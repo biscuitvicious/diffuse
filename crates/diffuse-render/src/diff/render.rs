@@ -6,7 +6,7 @@ use crate::{
     Badge,
     ansi::{SGR_RESET, optimize_ansi},
     core::{
-        ModGlyph, ModSide,
+        GroupGlyph, ModSide,
         notes::{ReviewNote, note_anchors_in_rows},
         parse::RowKind,
         wire::{OutputFile, OutputHunk, OutputNote, OutputRow, PipelineOutput},
@@ -259,65 +259,47 @@ pub fn render_file_diff_with_all_options(
     };
 
     let emit_slice = |rows: &[OutputRow], start_idx: usize, out: &mut String| {
-        let mut i = 0;
-        while i < rows.len() {
-            let r = &rows[i];
-            if side_by_side {
-                render_side_by_side_row_line(out, r, theme, width, styled_prefixes, ln_w, ln_w);
+        if side_by_side {
+            for (i, r) in rows.iter().enumerate() {
+                let group_glyph = GroupGlyph::for_slice_row(rows, i);
+                render_side_by_side_row_line(
+                    out,
+                    r,
+                    group_glyph,
+                    theme,
+                    width,
+                    styled_prefixes,
+                    ln_w,
+                    ln_w,
+                );
                 if let Some(notes) = row_notes.get(&(start_idx + i)) {
                     for note in notes {
                         emit_note(note, out);
                     }
                 }
-                i += 1;
-            } else if expand_mods == Some(true) && r.kind == RowKind::Mod {
-                let mut j = i + 1;
-                while j < rows.len() && rows[j].kind == RowKind::Mod {
-                    j += 1;
+            }
+            return;
+        }
+
+        let expand = expand_mods == Some(true);
+        for item in crate::core::plan_hunk_rows(rows, |_, r| expand && r.kind == RowKind::Mod) {
+            let r = &rows[item.row_idx];
+            render_row_line(
+                out,
+                r,
+                theme,
+                width,
+                styled_prefixes,
+                item.mod_side,
+                item.group_glyph,
+                ln_w,
+            );
+            if item.mod_side != Some(ModSide::Del)
+                && let Some(notes) = row_notes.get(&(start_idx + item.row_idx))
+            {
+                for note in notes {
+                    emit_note(note, out);
                 }
-                let k = j - i;
-                for (idx, row) in rows[i..j].iter().enumerate() {
-                    let glyph = ModGlyph::for_cluster(ModSide::Del, idx, k);
-                    render_row_line(
-                        out,
-                        row,
-                        theme,
-                        width,
-                        styled_prefixes,
-                        Some(ModSide::Del),
-                        Some(glyph),
-                        ln_w,
-                    );
-                }
-                for (idx, row) in rows[i..j].iter().enumerate() {
-                    let glyph = ModGlyph::for_cluster(ModSide::Add, idx, k);
-                    render_row_line(
-                        out,
-                        row,
-                        theme,
-                        width,
-                        styled_prefixes,
-                        Some(ModSide::Add),
-                        Some(glyph),
-                        ln_w,
-                    );
-                }
-                for row_idx in (start_idx + i)..(start_idx + j) {
-                    if let Some(notes) = row_notes.get(&row_idx) {
-                        for note in notes {
-                            emit_note(note, out);
-                        }
-                    }
-                }
-                i = j;
-            } else {
-                render_row_line(out, r, theme, width, styled_prefixes, None, None, ln_w);
-                if let Some(notes) = row_notes.get(&(start_idx + i)) {
-                    for note in notes {
-                        emit_note(note, out);
-                    }
-                }
-                i += 1;
             }
         }
     };

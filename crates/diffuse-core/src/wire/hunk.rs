@@ -33,29 +33,29 @@ pub enum ModSide {
     Add,
 }
 
-/// Identifies the box border glyph position within an expanded modification
-/// cluster.
+/// Identifies the heavy box border glyph position within a multiline peer
+/// group (`┏`, `┃`, `┗`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Hash, Default)]
 #[serde(rename_all = "lowercase")]
-pub enum ModGlyph {
-    /// Top corner of the box ("┌") - first line in an expanded cluster.
+pub enum GroupGlyph {
+    /// Heavy top corner ("┏") - first line of a peer group.
     #[default]
     Top,
-    /// Vertical edge of the box ("│") - intermediate lines in an expanded
-    /// cluster.
+    /// Heavy vertical bar ("┃") - intermediate line or continuation of a peer
+    /// group.
     Mid,
-    /// Bottom corner of the box ("└") - last line in an expanded cluster.
+    /// Heavy bottom corner ("┗") - last line of a peer group.
     Bottom,
 }
 
-impl ModGlyph {
+impl GroupGlyph {
     /// The box border glyph character.
     #[inline]
     pub const fn as_char(self) -> char {
         match self {
-            Self::Top => '┌',
-            Self::Mid => '│',
-            Self::Bottom => '└',
+            Self::Top => '┏',
+            Self::Mid => '┃',
+            Self::Bottom => '┗',
         }
     }
 
@@ -63,45 +63,212 @@ impl ModGlyph {
     #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Top => "┌",
-            Self::Mid => "│",
-            Self::Bottom => "└",
+            Self::Top => "┏",
+            Self::Mid => "┃",
+            Self::Bottom => "┗",
         }
     }
 
-    /// Returns true if this is the bottom of the box, terminating the cluster.
+    /// Returns true if this is the bottom corner of a box, terminating the
+    /// enclosing group.
     #[inline]
     pub const fn is_bottom(self) -> bool {
         matches!(self, Self::Bottom)
     }
 
-    /// Default glyph for an isolated (single-row) modification side.
+    /// Glyph for a row belonging to a peer group given whether it is the first
+    /// and/or last row of that group.
     #[inline]
-    pub const fn for_side(side: ModSide) -> Self {
-        Self::for_cluster(side, 0, 1)
-    }
-
-    /// Glyph for a modification row at offset `idx` (0..total) within a cluster
-    /// of `total` rows on the given side.
-    #[inline]
-    pub const fn for_cluster(side: ModSide, idx: usize, total: usize) -> Self {
-        match side {
-            ModSide::Del => {
-                if idx == 0 {
-                    Self::Top
-                } else {
-                    Self::Mid
-                }
-            }
-            ModSide::Add => {
-                if idx + 1 >= total {
-                    Self::Bottom
-                } else {
-                    Self::Mid
-                }
-            }
+    pub const fn for_slot(is_first: bool, is_last: bool) -> Self {
+        if is_first && !is_last {
+            Self::Top
+        } else if is_last && !is_first {
+            Self::Bottom
+        } else {
+            Self::Mid
         }
     }
+
+    /// Compute the peer-group box glyph for `rows[idx]` from its neighbors in
+    /// the hunk/file slice, returning `None` if `rows[idx]` is not in a
+    /// multiline peer group.
+    #[inline]
+    pub fn for_slice_row(rows: &[OutputRow], idx: usize) -> Option<Self> {
+        let g = rows.get(idx)?.group?;
+        if !g.is_multiline() {
+            return None;
+        }
+        let is_first = idx == 0 || rows[idx - 1].group.map(|p| p.id) != Some(g.id);
+        let is_last = idx + 1 >= rows.len() || rows[idx + 1].group.map(|p| p.id) != Some(g.id);
+        Some(Self::for_slot(is_first, is_last))
+    }
+
+    /// Resolve the box glyph for visual segment `s_idx` of `seg_count` wrapped
+    /// lines.
+    ///
+    /// Opening [`Self::Top`] (`┏`) appears on segment `0` and continues with
+    /// [`Self::Mid`] (`┃`). Closing [`Self::Bottom`] (`┗`) defers to the final
+    /// wrapped segment (`seg_count - 1`) while earlier segments draw
+    /// [`Self::Mid`] (`┃`).
+    #[inline]
+    pub const fn for_wrapped_segment(
+        glyph: Option<Self>,
+        s_idx: usize,
+        seg_count: usize,
+    ) -> Option<Self> {
+        let Some(g) = glyph else {
+            return None;
+        };
+        if seg_count <= 1 {
+            return Some(g);
+        }
+        if g.is_bottom() {
+            if s_idx + 1 == seg_count {
+                Some(Self::Bottom)
+            } else {
+                Some(Self::Mid)
+            }
+        } else if s_idx == 0 {
+            Some(g)
+        } else {
+            Some(Self::Mid)
+        }
+    }
+}
+
+/// A single display row planned from a hunk/file slice, carrying its source
+/// index, optional expanded modification side, and resolved peer-group border
+/// glyph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlannedRow {
+    pub row_idx: usize,
+    pub mod_side: Option<ModSide>,
+    pub group_glyph: Option<GroupGlyph>,
+}
+
+/// Plan visual emission order and peer-group box-drawing glyphs for a hunk/file
+/// row slice.
+///
+/// Within any contiguous run of `{Del, MovSrc, Add, MovTgt, expanded-Mod}`
+/// rows (bounded by multiline peer-group boundaries and barrier rows such as
+/// `Ctx` or unexpanded `Mod`), expanded modifications reflow all deletions
+/// (`Del`, `MovSrc`, `ExpandedMod::Del`) ahead of all additions (`Add`,
+/// `MovTgt`, `ExpandedMod::Add`), preserving original relative order within
+/// each side.
+///
+/// - Multiline peer groups carry a heavy box border (`┏`/`┃`/`┗`) across all
+///   slots (both collapsed and expanded).
+/// - Ungrouped rows (including expanded modifications) carry no box border
+///   (`group_glyph: None`).
+pub fn plan_hunk_rows<F>(rows: &[OutputRow], mut is_expanded_mod: F) -> Vec<PlannedRow>
+where
+    F: FnMut(usize, &OutputRow) -> bool,
+{
+    let expanded: Vec<bool> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| r.kind == RowKind::Mod && is_expanded_mod(i, r))
+        .collect();
+    let multiline_gid = |row: &OutputRow| row.group.filter(|g| g.is_multiline()).map(|g| g.id);
+    let is_del_like = |row: &OutputRow| {
+        row.kind == RowKind::Del || (row.kind == RowKind::Mov && row.mov_side == Some(MovSide::Src))
+    };
+    let is_add_like = |row: &OutputRow| {
+        row.kind == RowKind::Add || (row.kind == RowKind::Mov && row.mov_side == Some(MovSide::Tgt))
+    };
+    let is_reorderable =
+        |idx: usize| expanded[idx] || is_del_like(&rows[idx]) || is_add_like(&rows[idx]);
+
+    let push_run = |out: &mut Vec<(usize, Option<ModSide>)>, start: usize, end: usize| {
+        let has_expanded = (start..end).any(|idx| expanded[idx]);
+        if !has_expanded {
+            for idx in start..end {
+                out.push((idx, None));
+            }
+            return;
+        }
+        // Old-side items (Del, MovSrc, and expanded Mod Del) first, preserving
+        // order
+        for idx in start..end {
+            if expanded[idx] {
+                out.push((idx, Some(ModSide::Del)));
+            } else if is_del_like(&rows[idx]) {
+                out.push((idx, None));
+            }
+        }
+        // New-side items (Add, MovTgt, and expanded Mod Add) second, preserving
+        // order
+        for idx in start..end {
+            if expanded[idx] {
+                out.push((idx, Some(ModSide::Add)));
+            } else if is_add_like(&rows[idx]) {
+                out.push((idx, None));
+            }
+        }
+    };
+
+    let mut planned = Vec::with_capacity(rows.len());
+    let mut i = 0;
+    while i < rows.len() {
+        if let Some(gid) = multiline_gid(&rows[i]) {
+            let mut g_end = i + 1;
+            while g_end < rows.len() && multiline_gid(&rows[g_end]) == Some(gid) {
+                g_end += 1;
+            }
+            let mut items: Vec<(usize, Option<ModSide>)> = Vec::with_capacity(g_end - i);
+            let mut k = i;
+            while k < g_end {
+                if !is_reorderable(k) {
+                    items.push((k, None));
+                    k += 1;
+                } else {
+                    let mut r_end = k + 1;
+                    while r_end < g_end && is_reorderable(r_end) {
+                        r_end += 1;
+                    }
+                    push_run(&mut items, k, r_end);
+                    k = r_end;
+                }
+            }
+            let len = items.len();
+            for (idx, &(row_idx, mod_side)) in items.iter().enumerate() {
+                let group_glyph = Some(GroupGlyph::for_slot(idx == 0, idx + 1 == len));
+                planned.push(PlannedRow {
+                    row_idx,
+                    mod_side,
+                    group_glyph,
+                });
+            }
+            i = g_end;
+        } else if !is_reorderable(i) {
+            planned.push(PlannedRow {
+                row_idx: i,
+                mod_side: None,
+                group_glyph: None,
+            });
+            i += 1;
+        } else {
+            let mut u_end = i + 1;
+            while u_end < rows.len()
+                && multiline_gid(&rows[u_end]).is_none()
+                && is_reorderable(u_end)
+            {
+                u_end += 1;
+            }
+            let mut items: Vec<(usize, Option<ModSide>)> = Vec::with_capacity(u_end - i);
+            push_run(&mut items, i, u_end);
+            for &(row_idx, mod_side) in &items {
+                planned.push(PlannedRow {
+                    row_idx,
+                    mod_side,
+                    group_glyph: None,
+                });
+            }
+            i = u_end;
+        }
+    }
+
+    planned
 }
 
 /// A hunk in the wire contract: change coordinates and its collapsed rows.

@@ -867,45 +867,23 @@ fn test_render_file_diff_expanded_mod_continuation_lines_extend_box_glyph() {
         "expected 4 segments for expanded wrapped mod row: {diff_lines:#?}"
     );
 
-    // Del half segment 0: starts with "    1┌-"
+    // Ungrouped expanded mods carry no box borders: plain '-' / '+' prefixes
+    // and blank continuation gutters.
     let plain_del0 = strip_ansi(diff_lines[0]);
     let prefix_del0: String = plain_del0.chars().take(7).collect();
-    assert_eq!(prefix_del0, "    1┌-");
+    assert_eq!(prefix_del0, "    1 -");
 
-    // Del half segment 1 (continuation): must extend box glyph with "     │ "
     let plain_del1 = strip_ansi(diff_lines[1]);
     let prefix_del1: String = plain_del1.chars().take(7).collect();
-    assert_eq!(
-        prefix_del1, "     │ ",
-        "wrapped del continuation line must extend the box glyph with '│ '"
-    );
-    // Vertical line │ is colored in mod orange
-    let mod_icon_color = theme.palette[crate::theme::Cursor::Rest][crate::theme::DiffKind::Mod]
-        .gutter
-        .icon
-        .color;
-    assert!(
-        diff_lines[1].contains(&mod_icon_color.fg_code()),
-        "continuation vertical bar │ must use mod icon color"
-    );
+    assert_eq!(prefix_del1, "       ");
 
-    // Add half segment 0: starts with "    1│+" because the row wraps and does
-    // not terminate here
     let plain_add0 = strip_ansi(diff_lines[2]);
     let prefix_add0: String = plain_add0.chars().take(7).collect();
-    assert_eq!(prefix_add0, "    1│+");
+    assert_eq!(prefix_add0, "    1 +");
 
-    // Add half segment 1 (continuation): terminates box, starts with "     └ "
     let plain_add1 = strip_ansi(diff_lines[3]);
     let prefix_add1: String = plain_add1.chars().take(7).collect();
-    assert_eq!(
-        prefix_add1, "     └ ",
-        "wrapped add continuation line closes box and uses '└ '"
-    );
-    assert!(
-        diff_lines[3].contains(&mod_icon_color.fg_code()),
-        "continuation bottom corner └ must use mod icon color"
-    );
+    assert_eq!(prefix_add1, "       ");
 }
 
 #[test]
@@ -952,25 +930,15 @@ fn test_render_file_diff_expanded_mod_multi_segment_continuation_box_glyphs() {
         "expected 6 segments for 3-segment del + 3-segment add: {diff_lines:#?}"
     );
 
-    // Del segment 0: starts with "    1┌-"
+    // Ungrouped expanded mods carry no box borders on either styled or plain
+    // legs
     let pfx = |s: &str| -> String { strip_ansi(s).chars().take(7).collect() };
-    assert_eq!(pfx(diff_lines[0]), "    1┌-");
-
-    // Del segment 1 (continuation): starts with "     │ "
-    assert_eq!(pfx(diff_lines[1]), "     │ ");
-
-    // Del segment 2 (continuation of del row, still mid cluster): starts with "
-    // │ "
-    assert_eq!(pfx(diff_lines[2]), "     │ ");
-
-    // Add segment 0: starts with "    1│+"
-    assert_eq!(pfx(diff_lines[3]), "    1│+");
-
-    // Add segment 1 (intermediate continuation): starts with "     │ "
-    assert_eq!(pfx(diff_lines[4]), "     │ ");
-
-    // Add segment 2 (final continuation): starts with "     └ "
-    assert_eq!(pfx(diff_lines[5]), "     └ ");
+    assert_eq!(pfx(diff_lines[0]), "    1 -");
+    assert_eq!(pfx(diff_lines[1]), "       ");
+    assert_eq!(pfx(diff_lines[2]), "       ");
+    assert_eq!(pfx(diff_lines[3]), "    1 +");
+    assert_eq!(pfx(diff_lines[4]), "       ");
+    assert_eq!(pfx(diff_lines[5]), "       ");
 
     // Unstyled (plain text) leg verification
     let rendered_plain =
@@ -980,12 +948,12 @@ fn test_render_file_diff_expanded_mod_multi_segment_continuation_box_glyphs() {
         .filter(|l| !l.contains("a.txt") && !l.contains("──── 1/1"))
         .collect();
     let plain_pfx = |s: &str| -> String { strip_ansi(s).chars().take(7).collect() };
-    assert_eq!(plain_pfx(plain_lines[0]), "    1┌-");
-    assert_eq!(plain_pfx(plain_lines[1]), "     │ ");
-    assert_eq!(plain_pfx(plain_lines[2]), "     │ ");
-    assert_eq!(plain_pfx(plain_lines[3]), "    1│+");
-    assert_eq!(plain_pfx(plain_lines[4]), "     │ ");
-    assert_eq!(plain_pfx(plain_lines[5]), "     └ ");
+    assert_eq!(plain_pfx(plain_lines[0]), "    1 -");
+    assert_eq!(plain_pfx(plain_lines[1]), "       ");
+    assert_eq!(plain_pfx(plain_lines[2]), "       ");
+    assert_eq!(plain_pfx(plain_lines[3]), "    1 +");
+    assert_eq!(plain_pfx(plain_lines[4]), "       ");
+    assert_eq!(plain_pfx(plain_lines[5]), "       ");
 }
 
 #[test]
@@ -1035,43 +1003,34 @@ fn test_render_file_diff_adjacent_expanded_mods_merged_into_unified_cluster() {
         .filter(|l| !l.contains("a.txt") && !l.contains("──── 1/1"))
         .collect();
 
-    // 3 dels followed by 3 adds: 6 lines total
+    // Reflowed ungrouped expanded mods emit 3 deletions followed by 3 additions
+    // with no box borders
     assert_eq!(
         diff_lines.len(),
         6,
-        "expected 6 lines for 3 merged adjacent mod rows: {diff_lines:#?}"
+        "expected 6 lines for 3 reflowed adjacent mod rows: {diff_lines:#?}"
     );
 
-    // 3 deletions first
     let p0: String = strip_ansi(diff_lines[0]).chars().take(7).collect();
     let p1: String = strip_ansi(diff_lines[1]).chars().take(7).collect();
     let p2: String = strip_ansi(diff_lines[2]).chars().take(7).collect();
-    assert_eq!(p0, "    1┌-");
-    assert_eq!(p1, "    2│-");
-    assert_eq!(p2, "    3│-");
-
-    // 3 additions second
     let p3: String = strip_ansi(diff_lines[3]).chars().take(7).collect();
     let p4: String = strip_ansi(diff_lines[4]).chars().take(7).collect();
     let p5: String = strip_ansi(diff_lines[5]).chars().take(7).collect();
-    assert_eq!(p3, "    1│+");
-    assert_eq!(p4, "    2│+");
-    assert_eq!(p5, "    3└+");
+    assert_eq!(p0, "    1 -");
+    assert_eq!(p1, "    2 -");
+    assert_eq!(p2, "    3 -");
+    assert_eq!(p3, "    1 +");
+    assert_eq!(p4, "    2 +");
+    assert_eq!(p5, "    3 +");
 
-    // Verify text correspondence
-    assert!(diff_lines[0].contains("val_one"));
-    assert!(diff_lines[0].contains("1"));
-    assert!(diff_lines[1].contains("val_two"));
-    assert!(diff_lines[1].contains("2"));
-    assert!(diff_lines[2].contains("val_three"));
-    assert!(diff_lines[2].contains("3"));
-
-    assert!(diff_lines[3].contains("val_one"));
-    assert!(diff_lines[3].contains("10"));
-    assert!(diff_lines[4].contains("val_two"));
-    assert!(diff_lines[4].contains("20"));
-    assert!(diff_lines[5].contains("val_three"));
-    assert!(diff_lines[5].contains("30"));
+    // Verify reflowed text correspondence
+    assert!(diff_lines[0].contains("val_one") && diff_lines[0].contains("1"));
+    assert!(diff_lines[1].contains("val_two") && diff_lines[1].contains("2"));
+    assert!(diff_lines[2].contains("val_three") && diff_lines[2].contains("3"));
+    assert!(diff_lines[3].contains("val_one") && diff_lines[3].contains("10"));
+    assert!(diff_lines[4].contains("val_two") && diff_lines[4].contains("20"));
+    assert!(diff_lines[5].contains("val_three") && diff_lines[5].contains("30"));
 }
 
 #[test]
@@ -1596,4 +1555,213 @@ fn test_file_header_banner_size_delta_plain_coloring() {
         .find(|s| s.text == " (deleted, −21kB)")
         .expect("must have status tag span");
     assert_eq!(del_span.role, HeaderRole::Path);
+}
+
+#[test]
+fn test_peer_group_box_frame_unified_wrapped_expanded_and_split() {
+    use crate::core::{
+        merge::RunKind,
+        parse::{GroupId, PeerGroup, RowKind},
+        wire::{OutputFile, OutputHunk, OutputRow, OutputRun},
+    };
+    use diffuse_syntax::color::TokenColor;
+
+    let g = |slot| {
+        Some(PeerGroup {
+            id: GroupId(1),
+            slot,
+            n: 1,
+            m: 3,
+        })
+    };
+    let rows = vec![
+        OutputRow {
+            kind: RowKind::Mod,
+            mov_side: None,
+            old_line: Some(10),
+            new_line: Some(20),
+            runs: vec![
+                OutputRun {
+                    kind: RunKind::Ctx,
+                    color: TokenColor::Default,
+                    sgr: None,
+                    text: "fn f(".into(),
+                },
+                OutputRun {
+                    kind: RunKind::Del,
+                    color: TokenColor::Default,
+                    sgr: None,
+                    text: "a: usize)".into(),
+                },
+            ],
+            wholesale: false,
+            group: g(0),
+        },
+        OutputRow {
+            kind: RowKind::Add,
+            mov_side: None,
+            old_line: None,
+            new_line: Some(21),
+            runs: vec![OutputRun {
+                kind: RunKind::Add,
+                color: TokenColor::Default,
+                sgr: None,
+                text: "    a: usize,".into(),
+            }],
+            wholesale: false,
+            group: g(1),
+        },
+        OutputRow {
+            kind: RowKind::Add,
+            mov_side: None,
+            old_line: None,
+            new_line: Some(22),
+            runs: vec![OutputRun {
+                kind: RunKind::Add,
+                color: TokenColor::Default,
+                sgr: None,
+                text: ") -> very_long_closing_signature_text_that_wraps".into(),
+            }],
+            wholesale: false,
+            group: g(2),
+        },
+    ];
+    let file = OutputFile {
+        path: "src/lib.rs".into(),
+        status: diffuse_core::FileStatus::Modified,
+        old_bytes: Some(100),
+        new_bytes: Some(120),
+        hunks: vec![OutputHunk {
+            old_start: 10,
+            old_count: 1,
+            new_start: 20,
+            new_count: 3,
+            rows: rows.clone(),
+        }],
+        rows,
+        ..OutputFile::default()
+    };
+    let theme = DiffuseTheme::dark();
+
+    // 1. Unified collapsed (wide): ┏~ / ┃+ / ┗+
+    let unified =
+        render_file_diff_with_all_options(&file, None, &theme, true, 120, None, None, false);
+    let u_lines: Vec<String> = strip_ansi(&unified)
+        .lines()
+        .skip(2)
+        .map(str::to_string)
+        .collect();
+    assert!(
+        u_lines[0].starts_with("   20┏~"),
+        "slot 0: {:?}",
+        u_lines[0]
+    );
+    assert!(
+        u_lines[1].starts_with("   21┃+"),
+        "slot 1: {:?}",
+        u_lines[1]
+    );
+    assert!(
+        u_lines[2].starts_with("   22┗+"),
+        "slot 2: {:?}",
+        u_lines[2]
+    );
+
+    // 2. Unified wrapped (narrow width=32): bottom row opens with ┃+ and closes
+    //    on final wrapped seg with ┗
+    let wrapped =
+        render_file_diff_with_all_options(&file, None, &theme, true, 32, None, None, false);
+    let w_lines: Vec<String> = strip_ansi(&wrapped)
+        .lines()
+        .skip(2)
+        .map(str::to_string)
+        .collect();
+    assert!(
+        w_lines[0].starts_with("   20┏~"),
+        "wrap 0: {:?}",
+        w_lines[0]
+    );
+    assert!(
+        w_lines[1].starts_with("   21┃+"),
+        "wrap 1: {:?}",
+        w_lines[1]
+    );
+    assert!(
+        w_lines[2].starts_with("   22┃+"),
+        "wrapped bottom seg 0 must use ┃+, got: {:?}",
+        w_lines[2]
+    );
+    assert!(
+        w_lines.last().unwrap().starts_with("     ┗ "),
+        "wrapped bottom final seg must close with ┗, got: {:?}",
+        w_lines.last().unwrap()
+    );
+
+    // 3. Unified expanded mod inside group: ┏- / ┃+ / ┃+ / ┗+
+    let expanded =
+        render_file_diff_with_all_options(&file, None, &theme, true, 120, Some(true), None, false);
+    let e_lines: Vec<String> = strip_ansi(&expanded)
+        .lines()
+        .skip(2)
+        .map(str::to_string)
+        .collect();
+    assert!(
+        e_lines[0].starts_with("   10┏-"),
+        "exp del: {:?}",
+        e_lines[0]
+    );
+    assert!(
+        e_lines[1].starts_with("   20┃+"),
+        "exp add: {:?}",
+        e_lines[1]
+    );
+    assert!(
+        e_lines[2].starts_with("   21┃+"),
+        "exp slot1: {:?}",
+        e_lines[2]
+    );
+    assert!(
+        e_lines[3].starts_with("   22┗+"),
+        "exp slot2: {:?}",
+        e_lines[3]
+    );
+
+    // 4. Split (side-by-side): same heavy box extent on BOTH left (blank on
+    //    slots 1..2) and right panes
+    let split = render_file_diff_with_all_options(&file, None, &theme, true, 140, None, None, true);
+    let s_lines: Vec<String> = strip_ansi(&split)
+        .lines()
+        .skip(2)
+        .map(str::to_string)
+        .collect();
+    assert!(
+        s_lines[0].starts_with("   10┏~"),
+        "sbs0 left: {:?}",
+        s_lines[0]
+    );
+    assert!(
+        s_lines[0].contains("│   20┏~"),
+        "sbs0 right: {:?}",
+        s_lines[0]
+    );
+    assert!(
+        s_lines[1].starts_with("     ┃ "),
+        "sbs1 left blank: {:?}",
+        s_lines[1]
+    );
+    assert!(
+        s_lines[1].contains("│   21┃+"),
+        "sbs1 right: {:?}",
+        s_lines[1]
+    );
+    assert!(
+        s_lines[2].starts_with("     ┗ "),
+        "sbs2 left blank: {:?}",
+        s_lines[2]
+    );
+    assert!(
+        s_lines[2].contains("│   22┗+"),
+        "sbs2 right: {:?}",
+        s_lines[2]
+    );
 }

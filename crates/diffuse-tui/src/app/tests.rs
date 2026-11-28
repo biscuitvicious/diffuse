@@ -5296,14 +5296,14 @@ fn test_flat_coord_for_expanded_mod() {
         0,
         0,
         diffuse_core::ModSide::Del,
-        diffuse_core::ModGlyph::Top,
+        Some(diffuse_core::GroupGlyph::Top),
     );
     let fr_add = FlatRow::expanded_mod(
         0,
         0,
         0,
         diffuse_core::ModSide::Add,
-        diffuse_core::ModGlyph::Bottom,
+        Some(diffuse_core::GroupGlyph::Bottom),
     );
     assert_eq!(AppState::flat_coord(&output, false, &fr_del), Some(1));
     assert_eq!(AppState::flat_coord(&output, false, &fr_add), Some(1));

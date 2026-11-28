@@ -1421,15 +1421,158 @@ fn test_side_by_side_peer_group_gutter_icons() {
         }
         screen.push('\n');
     }
-    // Peer group row has "~ " icon
+    // Peer group heavy box frame spans all slots on both active and blank
+    // panes: top mod row draws ┏~ on both panes; continuation adds draw ┃+ /
+    // ┗+ on the right and matching ┃  / ┗  on the blank left pane.
     assert!(
-        screen.contains("~ "),
-        "screen must contain peer group icon '~ ':\n{screen}"
+        screen.contains("6┏~use std::fmt::{self, Write};") && screen.contains("6┏~use std::{"),
+        "top grouped mod row must draw ┏~ on both panes:\n{screen}"
     );
-    // Grouped addition row has "~+" icon
     assert!(
-        screen.contains("~+"),
-        "screen must contain grouped add icon '~+':\n{screen}"
+        screen.contains("  ┃ ") && screen.contains("7┃+    borrow::Cow,"),
+        "middle grouped add row must draw ┃+ on right and ┃ on blank left:\n{screen}"
+    );
+    assert!(
+        screen.contains("  ┗ ") && screen.contains("9┗+};"),
+        "bottom grouped add row must draw ┗+ on right and ┗ on blank left:\n{screen}"
+    );
+}
+
+#[test]
+fn test_tui_expanded_mod_inside_peer_group_merges_box_with_tee() {
+    let diff = "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -5,3 +5,6 @@\n \n-use std::fmt::{self, Write};\n+use std::{\n+    borrow::Cow,\n+    fmt::{self, Write},\n+};\n \n";
+    let output = run_pipeline_full(diff, None, None, PipelineOptions::default());
+    let mut state = AppState::new(
+        output,
+        "test".into(),
+        temp_notes_path(),
+        diffuse_render::DiffuseTheme::dark(),
+    );
+    state.side_by_side = false;
+
+    // Expand the grouped Mod row (line 6) in unified mode
+    let mod_flat_idx = state
+        .flat
+        .iter()
+        .position(|fr| {
+            state
+                .row_of(fr)
+                .is_some_and(|r| r.kind == diffuse_core::parse::RowKind::Mod)
+        })
+        .expect("must find grouped Mod row");
+    state.row_idx = mod_flat_idx;
+    state.toggle_expand_all_mods();
+
+    let (w, h) = (100, 24);
+    let buf = state.render_to_buffer(w, h);
+    let mut screen = String::new();
+    for y in 0..h {
+        for x in 0..w {
+            screen.push_str(buf[(x, y)].symbol());
+        }
+        screen.push('\n');
+    }
+
+    assert!(
+        screen.contains("┏-use std::fmt::{self, Write};"),
+        "expanded Del side at top of peer group must draw ┏-:\n{screen}"
+    );
+    assert!(
+        screen.contains("┃+use std::{"),
+        "expanded Add side inside peer group must draw ┃+:\n{screen}"
+    );
+    assert!(
+        screen.contains("┃+    borrow::Cow,"),
+        "middle grouped Add row must draw ┃+:\n{screen}"
+    );
+    assert!(
+        screen.contains("┗+};"),
+        "bottom grouped Add row must draw ┗+:\n{screen}"
+    );
+
+    // Narrow viewport wrapping: ┏- continues with ┃, short expanded Add stays
+    // ┃+, and pure Add rows stay ┃+ / ┗+
+    let narrow_buf = state.render_to_buffer(28, 24);
+    let mut narrow = String::new();
+    for y in 0..24 {
+        for x in 0..28 {
+            narrow.push_str(narrow_buf[(x, y)].symbol());
+        }
+        narrow.push('\n');
+    }
+    assert!(
+        narrow.contains("┏-use std::fmt::{self, Wr")
+            && narrow.contains("  ┃ ite};")
+            && narrow.contains("┃+use std::{")
+            && narrow.contains("┃+    borrow::Cow,")
+            && narrow.contains("┗+};"),
+        "narrow wrapped expanded mod inside peer group must maintain heavy ┏/┃/┗ frame:\n{narrow}"
+    );
+}
+
+#[test]
+fn test_tui_expanded_mods_merge_dels_up_and_adds_down_in_scrollbar_geometry() {
+    let Some(out) = load_scrollbar_grab_drag() else {
+        return;
+    };
+    let mut state = AppState::new(
+        out,
+        "test".into(),
+        temp_notes_path(),
+        diffuse_render::DiffuseTheme::dark(),
+    );
+    state.side_by_side = false;
+    state.toggle_expand_all_mods();
+
+    // Locate app/geometry.rs line 231 (top of the 5x2 peer group)
+    let fi = state
+        .output
+        .files
+        .iter()
+        .position(|f| f.path.ends_with("app/geometry.rs"))
+        .expect("app/geometry.rs must exist");
+    let target_idx = state
+        .flat
+        .iter()
+        .position(|fr| {
+            fr.file_idx == fi && state.row_of(fr).is_some_and(|r| r.old_line == Some(231))
+        })
+        .expect("must find line 231");
+    state.row_idx = (target_idx + 10).min(state.flat.len().saturating_sub(1));
+    state.vis_line = 0;
+
+    // Reflowed expanded mods inside peer group merge all 5 deletions above both
+    // additions, framed cleanly by heavy ┏ / ┃ / ┗
+    let buf = state.render_to_buffer(140, 40);
+    let mut lines = Vec::new();
+    for y in 0..40 {
+        let mut s = String::new();
+        for x in 0..140 {
+            s.push_str(buf[(x, y)].symbol());
+        }
+        lines.push(s);
+    }
+    let idx_231 = lines
+        .iter()
+        .position(|l| l.contains("231") && l.contains("┏-"))
+        .unwrap_or_else(|| panic!("must render 231 ┏-:\n{}", lines.join("\n")));
+    let screen = lines[idx_231..idx_231 + 7].join("\n");
+    assert!(
+        lines[idx_231].contains("231")
+            && lines[idx_231].contains("┏-")
+            && lines[idx_231 + 1].contains("232")
+            && lines[idx_231 + 1].contains("┃-")
+            && lines[idx_231 + 2].contains("233")
+            && lines[idx_231 + 2].contains("┃-")
+            && lines[idx_231 + 3].contains("234")
+            && lines[idx_231 + 3].contains("┃-")
+            && lines[idx_231 + 4].contains("235")
+            && lines[idx_231 + 4].contains("┃-")
+            && lines[idx_231 + 5].contains("243")
+            && lines[idx_231 + 5].contains("┃+")
+            && lines[idx_231 + 6].contains("244")
+            && lines[idx_231 + 6].contains("┗+"),
+        "expected reflowed dels (231..235) followed by adds (243..244) with heavy group frame:\n{screen}"
     );
 }
 
@@ -1453,17 +1596,22 @@ fn test_side_by_side_grouped_deletion_gutter_icon() {
         }
         screen.push('\n');
     }
-    // Peer group row has "~ " icon
+    // Peer group mod rows draw heavy box frame + ~ (line 53/67 starts with ┏~,
+    // wrapped bottom line 54/68 draws ┃~ on seg 0 and closes with ┗  on its
+    // final wrapped segment on both panes).
     assert!(
-        screen.contains("~ "),
-        "screen must contain peer group icon '~ ':\n{screen}"
+        screen.contains("53┏~")
+            && screen.contains("67┏~")
+            && screen.contains("54┃~")
+            && screen.contains("68┃~")
+            && screen.contains("  ┗ "),
+        "screen must contain peer group heavy box-framed mod icons '┏~', '┃~', and wrapped closing '┗ ':\n{screen}"
     );
     // The peer collapse models the comment reflow as Mod rows with moved
-    // runs rather than grouped rows: both reflowed lines carry the peer-group
-    // '~' gutter and no grouped icon appears.
+    // runs rather than grouped deletions: no grouped del icon appears.
     assert!(
-        !screen.contains("~-"),
-        "screen must not contain grouped del icon '~-':\n{screen}"
+        !screen.contains("┏-") && !screen.contains("┃-") && !screen.contains("┗-"),
+        "screen must not contain grouped del icons:\n{screen}"
     );
     // The reflowed words render on both sides (struck "five" left,
     // filled "in_progress, resolved" right; "seven" itself straddles the
@@ -1842,11 +1990,12 @@ fn test_scrollbar_grab_drag_closure_param_moved_with_trailing_space() {
             // The moved-out `|pat: &str| ` span (including its trailing space)
             // renders struck through immediately before `wrapped_glyph_hit`,
             // while leading indentation before it stays unstruck.
-            let moved_pos = line_str
+            let moved_byte = line_str
                 .find("|pat: &str| wrapped_glyph_hit")
                 .expect("row 289 must render moved-out `|pat: &str| ` before wrapped_glyph_hit");
-            let wgh_pos = moved_pos + "|pat: &str| ".len();
-            for x in 0..moved_pos {
+            let moved_col = line_str[..moved_byte].chars().count();
+            let wgh_col = moved_col + "|pat: &str| ".chars().count();
+            for x in 0..moved_col {
                 let cell = &buf[(x as u16, y)];
                 assert!(
                     !cell
@@ -1855,7 +2004,7 @@ fn test_scrollbar_grab_drag_closure_param_moved_with_trailing_space() {
                     "Indentation before moved-out `|pat: &str| ` on row 289 must not be struck out, found at col {x}: {cell:?}"
                 );
             }
-            for x in moved_pos..wgh_pos {
+            for x in moved_col..wgh_col {
                 let cell = &buf[(x as u16, y)];
                 assert!(
                     cell.modifier
@@ -1959,9 +2108,9 @@ fn test_side_by_side_suppresses_expanded_mods_and_returns_on_unified() {
         screen_sbs.push_str(&line);
         screen_sbs.push('\n');
     }
-    // Gutter box glyphs ┌ and └ must NOT appear in side-by-side
-    assert!(!screen_sbs.contains("┌-"));
-    assert!(!screen_sbs.contains("└+"));
+    // Gutter box glyphs ┏ and ┗ must NOT appear in side-by-side
+    assert!(!screen_sbs.contains("┏-"));
+    assert!(!screen_sbs.contains("┗+"));
 
     // Check that "let a =" appears in exactly one line of content
     let mod_occurrences = screen_sbs.lines().filter(|l| l.contains("let a =")).count();
@@ -2005,8 +2154,8 @@ fn test_side_by_side_suppresses_expanded_mods_and_returns_on_unified() {
         screen_unified.push_str(&line);
         screen_unified.push('\n');
     }
-    assert!(screen_unified.contains("┌-"));
-    assert!(screen_unified.contains("└+"));
+    assert!(screen_unified.contains(" -    let a = 1;"));
+    assert!(screen_unified.contains(" +    let a = 10;"));
 
     // 6. Switching to side-by-side again turns off expanded mods again!
     state.execute(TuiCommand::ToggleSideBySide);
@@ -2376,54 +2525,16 @@ fn test_tui_expanded_mod_row_continuation_box_glyphs() {
         "expected 6 visual segments (3 del + 3 add): {mod_lines:#?}"
     );
 
-    // Del half:
-    // Segment 0: ┌-
-    assert!(mod_lines[0].contains("┌-"), "del line 0 must have ┌-");
-    assert!(!mod_lines[0].contains("└"), "del line 0 must not have └");
-    // Continuation lines: │
-    assert!(
-        mod_lines[1].contains("│"),
-        "del continuation line 1 must have │"
-    );
-    assert!(
-        !mod_lines[1].contains("┌"),
-        "del continuation line 1 must not have ┌"
-    );
-    assert!(
-        mod_lines[2].contains("│"),
-        "del continuation line 2 must have │"
-    );
-    assert!(
-        !mod_lines[2].contains("└"),
-        "del continuation line 2 must not have └"
-    );
-
-    // Add half:
-    // First segment of wrapped add row must NOT terminate with └+, must have │+
-    assert!(
-        mod_lines[3].contains("│+"),
-        "add segment 0 must continue box with │+"
-    );
-    assert!(
-        !mod_lines[3].contains("└+"),
-        "add segment 0 must NOT terminate box with └+"
-    );
-
-    // Intermediate continuation segment must have │
-    assert!(
-        mod_lines[4].contains("│"),
-        "intermediate add segment must have │"
-    );
-    assert!(
-        !mod_lines[4].contains("└"),
-        "intermediate add segment must not have └"
-    );
-
-    // Final segment must terminate box with └
-    assert!(
-        mod_lines[5].contains("└"),
-        "final add segment must terminate box with └"
-    );
+    // Ungrouped expanded mods carry no box borders on either primary or
+    // continuation segments.
+    assert!(mod_lines[0].contains(" -"), "del line 0 must have ' -'");
+    assert!(!mod_lines[0].contains("┏"), "del line 0 must not have ┏");
+    assert!(!mod_lines[1].contains("┃"), "del cont 1 must not have ┃");
+    assert!(!mod_lines[2].contains("┃"), "del cont 2 must not have ┃");
+    assert!(mod_lines[3].contains(" +"), "add line 0 must have ' +'");
+    assert!(!mod_lines[3].contains("┗"), "add line 0 must not have ┗");
+    assert!(!mod_lines[4].contains("┃"), "add cont 1 must not have ┃");
+    assert!(!mod_lines[5].contains("┗"), "add cont 2 must not have ┗");
 }
 
 #[test]

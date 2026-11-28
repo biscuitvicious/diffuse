@@ -9,11 +9,13 @@ use super::buffer::escape_ansi_for_diagnostic;
 use crate::{
     app::{AppState, notes::NoteRowFocus},
     render::{
-        continuation_prefix_spans_with_mod_side_and_widths, raw_hunk_header_spans, raw_row_spans,
-        row_segment_spans, side_by_side_row_segment_spans, slice_by_visual_width, span::StyledSpan,
-        split_pane_widths, styled_prefix_spans_with_widths,
-        styled_split_left_continuation_prefix_spans, styled_split_left_prefix_spans,
-        styled_split_right_continuation_prefix_spans, styled_split_right_prefix_spans,
+        continuation_prefix_spans_with_group_glyph_and_widths, raw_hunk_header_spans,
+        raw_row_spans, row_segment_spans, side_by_side_row_segment_spans, slice_by_visual_width,
+        span::StyledSpan, split_pane_widths, styled_prefix_spans_with_widths,
+        styled_split_left_continuation_prefix_spans_with_group_glyph,
+        styled_split_left_prefix_spans_with_group_glyph,
+        styled_split_right_continuation_prefix_spans_with_group_glyph,
+        styled_split_right_prefix_spans_with_group_glyph,
     },
     types::{FlatRowKind, StickyHeaderInfo, StickyHunkInfo},
     view::{
@@ -499,15 +501,22 @@ impl AppState {
                     let seg_count = seg_counts[idx];
 
                     if self.is_side_by_side() {
+                        let group_glyph = item.group_glyph();
                         for s_idx in 0..seg_count {
                             if vis_i >= content_start_vis && vis_i < content_end_vis {
                                 let is_selected =
                                     idx == self.row_idx && self.vis_line == div_segs + s_idx;
+                                let seg_glyph = diffuse_core::GroupGlyph::for_wrapped_segment(
+                                    group_glyph,
+                                    s_idx,
+                                    seg_count,
+                                );
                                 let mut l_pref = if s_idx == 0 {
-                                    styled_split_left_prefix_spans(
+                                    styled_split_left_prefix_spans_with_group_glyph(
                                         r.kind,
                                         r.mov_side,
                                         r.group,
+                                        seg_glyph,
                                         r.old_line,
                                         in_hunk_extent,
                                         None,
@@ -515,7 +524,12 @@ impl AppState {
                                         sbs_old_w,
                                     )
                                 } else {
-                                    styled_split_left_continuation_prefix_spans(None, sbs_old_w)
+                                    styled_split_left_continuation_prefix_spans_with_group_glyph(
+                                        seg_glyph,
+                                        &self.theme,
+                                        None,
+                                        sbs_old_w,
+                                    )
                                 };
                                 let expand_icon =
                                     self.hunk_expand_icon_for_segment(idx, s_idx, &seg_counts);
@@ -531,10 +545,11 @@ impl AppState {
                                     .with_bold(expand_icon.is_some()),
                                 );
                                 let r_pref = if s_idx == 0 {
-                                    styled_split_right_prefix_spans(
+                                    styled_split_right_prefix_spans_with_group_glyph(
                                         r.kind,
                                         r.mov_side,
                                         r.group,
+                                        seg_glyph,
                                         r.new_line,
                                         in_hunk_extent,
                                         None,
@@ -542,7 +557,12 @@ impl AppState {
                                         sbs_new_w,
                                     )
                                 } else {
-                                    styled_split_right_continuation_prefix_spans(None, sbs_new_w)
+                                    styled_split_right_continuation_prefix_spans_with_group_glyph(
+                                        seg_glyph,
+                                        &self.theme,
+                                        None,
+                                        sbs_new_w,
+                                    )
                                 };
 
                                 let row = side_by_side_row_segment_spans(
@@ -566,7 +586,7 @@ impl AppState {
                         }
                     } else {
                         let mod_side = item.mod_side();
-                        let mod_glyph = item.mod_glyph();
+                        let group_glyph = item.group_glyph();
                         let row_text = match mod_side {
                             Some(diffuse_core::ModSide::Del) => r.old_text(),
                             Some(diffuse_core::ModSide::Add) => r.new_text(),
@@ -577,19 +597,17 @@ impl AppState {
                             if vis_i >= content_start_vis && vis_i < content_end_vis {
                                 let is_selected =
                                     idx == self.row_idx && self.vis_line == div_segs + s_idx;
+                                let seg_group_glyph = diffuse_core::GroupGlyph::for_wrapped_segment(
+                                    group_glyph,
+                                    s_idx,
+                                    seg_count,
+                                );
                                 let mut prefix = if s_idx == 0 {
-                                    let seg_mod_glyph = if seg_count > 1
-                                        && mod_glyph == Some(diffuse_core::ModGlyph::Bottom)
-                                    {
-                                        Some(diffuse_core::ModGlyph::Mid)
-                                    } else {
-                                        mod_glyph
-                                    };
                                     styled_prefix_spans_with_widths(
                                         r.kind,
                                         r.mov_side,
                                         mod_side,
-                                        seg_mod_glyph,
+                                        seg_group_glyph,
                                         r.group,
                                         r.new_line,
                                         r.old_line,
@@ -601,17 +619,8 @@ impl AppState {
                                         new_line_w,
                                     )
                                 } else {
-                                    let is_last_seg = s_idx + 1 == seg_count;
-                                    let seg_mod_glyph = match mod_glyph {
-                                        Some(diffuse_core::ModGlyph::Bottom) if is_last_seg => {
-                                            Some(diffuse_core::ModGlyph::Bottom)
-                                        }
-                                        Some(_) => Some(diffuse_core::ModGlyph::Mid),
-                                        None => None,
-                                    };
-                                    continuation_prefix_spans_with_mod_side_and_widths(
-                                        mod_side,
-                                        seg_mod_glyph,
+                                    continuation_prefix_spans_with_group_glyph_and_widths(
+                                        seg_group_glyph,
                                         &self.theme,
                                         None,
                                         old_line_w,

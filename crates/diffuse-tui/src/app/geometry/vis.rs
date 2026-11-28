@@ -361,11 +361,16 @@ impl AppState {
             if len == 0 { 1 } else { len.div_ceil(text_cols) }
         } else {
             let text_cols = content_width.saturating_sub(gutter_w).max(1);
+            let runs = if item.is_expanded_mod() {
+                &[][..]
+            } else {
+                &r.runs[..]
+            };
             let disp = display_text(
                 &text,
                 r.is_peer(),
                 r.kind,
-                &r.runs,
+                runs,
                 self.col_offset,
                 self.word_diff,
             );

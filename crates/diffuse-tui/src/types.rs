@@ -1,7 +1,7 @@
 //! TUI Domain Types — selection, navigation coordinates, and flat visual row
 //! models.
 
-use diffuse_core::{ModGlyph, ModSide, notes::DiffCoord, wire::OutputRow};
+use diffuse_core::{GroupGlyph, ModSide, notes::DiffCoord, wire::OutputRow};
 
 /// Context expansion indicator icon displayed in the TUI expand gutter column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,15 +158,20 @@ pub enum FlatRowKind {
     FileHeader,
     /// Raw hunk header divider (`@@ -lo,count +lo,count @@`) in raw diff mode.
     HunkDivider { hunk_idx: usize },
-    /// Diff modification or context line within a hunk.
-    DiffRow { hunk_idx: usize, row_idx: usize },
+    /// Diff modification or context line within a hunk, with optional
+    /// peer-group border glyph.
+    DiffRow {
+        hunk_idx: usize,
+        row_idx: usize,
+        group_glyph: Option<GroupGlyph>,
+    },
     /// An expanded modification line half (either Del pre-image or Add
-    /// post-image) with its cluster box glyph.
+    /// post-image) with its optional peer-group border glyph.
     ExpandedMod {
         hunk_idx: usize,
         row_idx: usize,
         side: ModSide,
-        glyph: ModGlyph,
+        group_glyph: Option<GroupGlyph>,
     },
     /// Trailing gap divider (`──── N more lines ────`) at the end of a file.
     BottomGapDivider { hunk_idx: usize },
@@ -198,9 +203,23 @@ impl FlatRow {
 
     #[inline]
     pub fn diff_row(file_idx: usize, hunk_idx: usize, row_idx: usize) -> Self {
+        Self::diff_row_with_group_glyph(file_idx, hunk_idx, row_idx, None)
+    }
+
+    #[inline]
+    pub fn diff_row_with_group_glyph(
+        file_idx: usize,
+        hunk_idx: usize,
+        row_idx: usize,
+        group_glyph: Option<GroupGlyph>,
+    ) -> Self {
         Self {
             file_idx,
-            kind: FlatRowKind::DiffRow { hunk_idx, row_idx },
+            kind: FlatRowKind::DiffRow {
+                hunk_idx,
+                row_idx,
+                group_glyph,
+            },
         }
     }
 
@@ -210,7 +229,7 @@ impl FlatRow {
         hunk_idx: usize,
         row_idx: usize,
         side: ModSide,
-        glyph: ModGlyph,
+        group_glyph: Option<GroupGlyph>,
     ) -> Self {
         Self {
             file_idx,
@@ -218,7 +237,7 @@ impl FlatRow {
                 hunk_idx,
                 row_idx,
                 side,
-                glyph,
+                group_glyph,
             },
         }
     }
@@ -261,9 +280,10 @@ impl FlatRow {
     }
 
     #[inline]
-    pub fn mod_glyph(&self) -> Option<ModGlyph> {
+    pub fn group_glyph(&self) -> Option<GroupGlyph> {
         match self.kind {
-            FlatRowKind::ExpandedMod { glyph, .. } => Some(glyph),
+            FlatRowKind::ExpandedMod { group_glyph, .. }
+            | FlatRowKind::DiffRow { group_glyph, .. } => group_glyph,
             _ => None,
         }
     }
@@ -348,7 +368,7 @@ mod tests {
 
     #[test]
     fn test_expanded_mod_flat_row_methods() {
-        let del = FlatRow::expanded_mod(1, 2, 3, ModSide::Del, ModGlyph::Top);
+        let del = FlatRow::expanded_mod(1, 2, 3, ModSide::Del, Some(GroupGlyph::Top));
         assert!(del.is_diff_row());
         assert!(del.is_expanded_mod());
         assert!(!del.is_file_header());
@@ -357,19 +377,19 @@ mod tests {
         assert_eq!(del.hunk_idx(), Some(2));
         assert_eq!(del.diff_row_idx(), Some(3));
         assert_eq!(del.mod_side(), Some(ModSide::Del));
-        assert_eq!(del.mod_glyph(), Some(ModGlyph::Top));
+        assert_eq!(del.group_glyph(), Some(GroupGlyph::Top));
 
-        let add = FlatRow::expanded_mod(1, 2, 3, ModSide::Add, ModGlyph::Bottom);
+        let add = FlatRow::expanded_mod(1, 2, 3, ModSide::Add, Some(GroupGlyph::Bottom));
         assert!(add.is_diff_row());
         assert!(add.is_expanded_mod());
         assert_eq!(add.mod_side(), Some(ModSide::Add));
-        assert_eq!(add.mod_glyph(), Some(ModGlyph::Bottom));
+        assert_eq!(add.group_glyph(), Some(GroupGlyph::Bottom));
 
         let diff = FlatRow::diff_row(1, 2, 3);
         assert!(diff.is_diff_row());
         assert!(!diff.is_expanded_mod());
         assert_eq!(diff.mod_side(), None);
-        assert_eq!(diff.mod_glyph(), None);
+        assert_eq!(diff.group_glyph(), None);
     }
 
     #[test]

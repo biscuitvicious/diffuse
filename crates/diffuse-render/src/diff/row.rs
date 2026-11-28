@@ -2,15 +2,16 @@
 
 use crate::{
     ansi::{SGR_RESET, strip_ansi},
-    core::{ModGlyph, ModSide, wire::OutputRow},
+    core::{GroupGlyph, ModSide, wire::OutputRow},
     row::{
-        continuation_prefix_plain_with_mod_side_and_width,
-        continuation_prefix_spans_with_mod_side_and_width, display_text, expand_tabs, gutter_width,
-        prefix_of_with_mod_side_and_width, render_side_by_side_row_segment,
+        continuation_prefix_plain_with_group_glyph_and_width,
+        continuation_prefix_spans_with_group_glyph_and_width, display_text, expand_tabs,
+        gutter_width, prefix_of_with_mod_side_and_width, render_side_by_side_row_segment,
         side_by_side_row_seg_count, split_pane_layout, styled_prefix_spans_with_width,
-        styled_split_left_continuation_prefix_spans, styled_split_left_prefix_spans,
-        styled_split_right_continuation_prefix_spans, styled_split_right_prefix_spans,
-        write_row_segment,
+        styled_split_left_continuation_prefix_spans_with_group_glyph,
+        styled_split_left_prefix_spans_with_group_glyph,
+        styled_split_right_continuation_prefix_spans_with_group_glyph,
+        styled_split_right_prefix_spans_with_group_glyph, write_row_segment,
     },
     span::StyledSpan,
     theme::DiffuseTheme,
@@ -20,7 +21,7 @@ use crate::{
 fn make_prefix(
     r: &OutputRow,
     mod_side: Option<ModSide>,
-    mod_glyph: Option<ModGlyph>,
+    group_glyph: Option<GroupGlyph>,
     styled_prefixes: bool,
     theme: &DiffuseTheme,
     line_num_width: usize,
@@ -30,7 +31,7 @@ fn make_prefix(
             r.kind,
             r.mov_side,
             mod_side,
-            mod_glyph,
+            group_glyph,
             r.group,
             r.new_line,
             r.old_line,
@@ -45,7 +46,7 @@ fn make_prefix(
             r.kind,
             r.mov_side,
             mod_side,
-            mod_glyph,
+            group_glyph,
             r.group,
             r.new_line,
             r.old_line,
@@ -57,23 +58,21 @@ fn make_prefix(
 }
 
 fn make_cont_prefix(
-    mod_side: Option<ModSide>,
-    mod_glyph: Option<ModGlyph>,
+    group_glyph: Option<GroupGlyph>,
     styled_prefixes: bool,
     theme: &DiffuseTheme,
     line_num_width: usize,
 ) -> Vec<StyledSpan> {
     if styled_prefixes {
-        continuation_prefix_spans_with_mod_side_and_width(
-            mod_side,
-            mod_glyph,
+        continuation_prefix_spans_with_group_glyph_and_width(
+            group_glyph,
             theme,
             None,
             line_num_width,
         )
     } else {
         vec![StyledSpan::plain(
-            continuation_prefix_plain_with_mod_side_and_width(mod_side, mod_glyph, line_num_width),
+            continuation_prefix_plain_with_group_glyph_and_width(group_glyph, line_num_width),
         )]
     }
 }
@@ -88,7 +87,7 @@ pub(crate) fn render_row_line(
     width: usize,
     styled_prefixes: bool,
     mod_side: Option<ModSide>,
-    mod_glyph: Option<ModGlyph>,
+    group_glyph: Option<GroupGlyph>,
     line_num_width: usize,
 ) {
     let text = match mod_side {
@@ -101,7 +100,7 @@ pub(crate) fn render_row_line(
         let pfx = make_prefix(
             r,
             mod_side,
-            mod_glyph,
+            group_glyph,
             styled_prefixes,
             theme,
             line_num_width,
@@ -147,7 +146,7 @@ pub(crate) fn render_row_line(
         let pfx = make_prefix(
             r,
             mod_side,
-            mod_glyph,
+            group_glyph,
             styled_prefixes,
             theme,
             line_num_width,
@@ -186,42 +185,23 @@ pub(crate) fn render_row_line(
         return;
     }
 
-    let (pfx, cont_mid_pfx, cont_bottom_pfx) = if mod_glyph == Some(ModGlyph::Bottom) {
-        (
-            make_prefix(
-                r,
-                mod_side,
-                Some(ModGlyph::Mid),
-                styled_prefixes,
-                theme,
-                line_num_width,
-            ),
-            make_cont_prefix(
-                mod_side,
-                Some(ModGlyph::Mid),
-                styled_prefixes,
-                theme,
-                line_num_width,
-            ),
-            make_cont_prefix(
-                mod_side,
-                Some(ModGlyph::Bottom),
-                styled_prefixes,
-                theme,
-                line_num_width,
-            ),
-        )
+    let first_glyph = GroupGlyph::for_wrapped_segment(group_glyph, 0, seg_count);
+    let mid_glyph = GroupGlyph::for_wrapped_segment(group_glyph, 1, seg_count.max(3));
+    let last_glyph = GroupGlyph::for_wrapped_segment(group_glyph, seg_count - 1, seg_count);
+
+    let pfx = make_prefix(
+        r,
+        mod_side,
+        first_glyph,
+        styled_prefixes,
+        theme,
+        line_num_width,
+    );
+    let cont_mid_pfx = make_cont_prefix(mid_glyph, styled_prefixes, theme, line_num_width);
+    let cont_bottom_pfx = if last_glyph == mid_glyph {
+        cont_mid_pfx.clone()
     } else {
-        let p = make_prefix(
-            r,
-            mod_side,
-            mod_glyph,
-            styled_prefixes,
-            theme,
-            line_num_width,
-        );
-        let c = make_cont_prefix(mod_side, mod_glyph, styled_prefixes, theme, line_num_width);
-        (p, c.clone(), c)
+        make_cont_prefix(last_glyph, styled_prefixes, theme, line_num_width)
     };
 
     for s_idx in 0..seg_count {
@@ -270,9 +250,11 @@ pub(crate) fn render_row_line(
 
 /// Render one diff row in side-by-side (split dual-pane) layout, appending
 /// complete lines to `out`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_side_by_side_row_line(
     out: &mut String,
     r: &OutputRow,
+    group_glyph: Option<GroupGlyph>,
     theme: &DiffuseTheme,
     width: usize,
     styled_prefixes: bool,
@@ -286,62 +268,66 @@ pub(crate) fn render_side_by_side_row_line(
 
     let seg_count = side_by_side_row_seg_count(r, layout.left_cols, layout.right_cols, 0);
 
-    let mut left_pfx = styled_split_left_prefix_spans(
-        r.kind,
-        r.mov_side,
-        r.group,
-        r.old_line,
-        false,
-        None,
-        theme,
-        old_line_num_width,
-    );
-    let mut right_pfx = styled_split_right_prefix_spans(
-        r.kind,
-        r.mov_side,
-        r.group,
-        r.new_line,
-        false,
-        None,
-        theme,
-        new_line_num_width,
-    );
-    let mut left_cont_pfx = styled_split_left_continuation_prefix_spans(None, old_line_num_width);
-    let mut right_cont_pfx = styled_split_right_continuation_prefix_spans(None, new_line_num_width);
-
-    if !styled_prefixes {
-        for s in &mut left_pfx {
-            *s = StyledSpan::plain(std::mem::take(&mut s.text));
+    let strip_if_plain = |spans: &mut Vec<StyledSpan>| {
+        if !styled_prefixes {
+            for s in spans {
+                *s = StyledSpan::plain(std::mem::take(&mut s.text));
+            }
         }
-        for s in &mut right_pfx {
-            *s = StyledSpan::plain(std::mem::take(&mut s.text));
-        }
-        for s in &mut left_cont_pfx {
-            *s = StyledSpan::plain(std::mem::take(&mut s.text));
-        }
-        for s in &mut right_cont_pfx {
-            *s = StyledSpan::plain(std::mem::take(&mut s.text));
-        }
-    }
+    };
 
     for s_idx in 0..seg_count {
-        let lp = if s_idx == 0 {
-            &left_pfx
+        let seg_glyph = GroupGlyph::for_wrapped_segment(group_glyph, s_idx, seg_count);
+        let mut lp = if s_idx == 0 {
+            styled_split_left_prefix_spans_with_group_glyph(
+                r.kind,
+                r.mov_side,
+                r.group,
+                seg_glyph,
+                r.old_line,
+                false,
+                None,
+                theme,
+                old_line_num_width,
+            )
         } else {
-            &left_cont_pfx
+            styled_split_left_continuation_prefix_spans_with_group_glyph(
+                seg_glyph,
+                theme,
+                None,
+                old_line_num_width,
+            )
         };
-        let rp = if s_idx == 0 {
-            &right_pfx
+        let mut rp = if s_idx == 0 {
+            styled_split_right_prefix_spans_with_group_glyph(
+                r.kind,
+                r.mov_side,
+                r.group,
+                seg_glyph,
+                r.new_line,
+                false,
+                None,
+                theme,
+                new_line_num_width,
+            )
         } else {
-            &right_cont_pfx
+            styled_split_right_continuation_prefix_spans_with_group_glyph(
+                seg_glyph,
+                theme,
+                None,
+                new_line_num_width,
+            )
         };
+        strip_if_plain(&mut lp);
+        strip_if_plain(&mut rp);
+
         let line = render_side_by_side_row_segment(
             r,
             s_idx,
             layout.left_w,
             layout.right_w,
-            lp,
-            rp,
+            &lp,
+            &rp,
             false,
             false,
             0,
@@ -365,7 +351,8 @@ pub fn render_source_rows(
     styled_prefixes: bool,
 ) -> Vec<String> {
     let mut out = String::with_capacity(rows.len() * 128);
-    for r in rows {
+    for (i, r) in rows.iter().enumerate() {
+        let group_glyph = GroupGlyph::for_slice_row(rows, i);
         render_row_line(
             &mut out,
             r,
@@ -373,7 +360,7 @@ pub fn render_source_rows(
             width,
             styled_prefixes,
             None,
-            None,
+            group_glyph,
             crate::row::DEFAULT_PAGER_LINE_NUM_WIDTH,
         );
     }

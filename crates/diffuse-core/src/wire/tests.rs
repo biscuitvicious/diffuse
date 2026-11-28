@@ -27,34 +27,317 @@ fn make_run(kind: RunKind, text: &str) -> OutputRun {
 }
 
 #[test]
-fn test_mod_glyph_variants_and_helpers() {
-    assert_eq!(ModGlyph::Top.as_char(), '┌');
-    assert_eq!(ModGlyph::Top.as_str(), "┌");
-    assert!(!ModGlyph::Top.is_bottom());
+fn test_group_glyph_variants_and_helpers() {
+    assert_eq!(GroupGlyph::Top.as_char(), '┏');
+    assert_eq!(GroupGlyph::Top.as_str(), "┏");
+    assert!(!GroupGlyph::Top.is_bottom());
 
-    assert_eq!(ModGlyph::Mid.as_char(), '│');
-    assert_eq!(ModGlyph::Mid.as_str(), "│");
-    assert!(!ModGlyph::Mid.is_bottom());
+    assert_eq!(GroupGlyph::Mid.as_char(), '┃');
+    assert_eq!(GroupGlyph::Mid.as_str(), "┃");
+    assert!(!GroupGlyph::Mid.is_bottom());
 
-    assert_eq!(ModGlyph::Bottom.as_char(), '└');
-    assert_eq!(ModGlyph::Bottom.as_str(), "└");
-    assert!(ModGlyph::Bottom.is_bottom());
+    assert_eq!(GroupGlyph::Bottom.as_char(), '┗');
+    assert_eq!(GroupGlyph::Bottom.as_str(), "┗");
+    assert!(GroupGlyph::Bottom.is_bottom());
 
-    // Isolated (single row) side glyphs
-    assert_eq!(ModGlyph::for_side(ModSide::Del), ModGlyph::Top);
-    assert_eq!(ModGlyph::for_side(ModSide::Add), ModGlyph::Bottom);
+    // Group slot helper (heavy strokes ┏ / ┃ / ┗)
+    assert_eq!(GroupGlyph::for_slot(true, false), GroupGlyph::Top);
+    assert_eq!(GroupGlyph::for_slot(false, false), GroupGlyph::Mid);
+    assert_eq!(GroupGlyph::for_slot(false, true), GroupGlyph::Bottom);
+    assert_eq!(GroupGlyph::for_slot(true, true), GroupGlyph::Mid);
 
-    // Single-row cluster (total = 1)
-    assert_eq!(ModGlyph::for_cluster(ModSide::Del, 0, 1), ModGlyph::Top);
-    assert_eq!(ModGlyph::for_cluster(ModSide::Add, 0, 1), ModGlyph::Bottom);
+    // Slice neighbor lookup
+    let make_row = |group: Option<PeerGroup>| OutputRow {
+        kind: RowKind::Add,
+        mov_side: None,
+        old_line: None,
+        new_line: Some(1),
+        group,
+        runs: vec![],
+        wholesale: false,
+    };
+    let rows = vec![
+        make_row(None),
+        make_row(peer_group(1, 0, 1, 1)), // non-multiline
+        make_row(peer_group(2, 0, 1, 3)),
+        make_row(peer_group(2, 1, 1, 3)),
+        make_row(peer_group(2, 2, 1, 3)),
+        make_row(peer_group(3, 0, 2, 1)),
+        make_row(peer_group(3, 1, 2, 1)),
+    ];
+    assert_eq!(GroupGlyph::for_slice_row(&rows, 0), None);
+    assert_eq!(GroupGlyph::for_slice_row(&rows, 1), None);
+    assert_eq!(GroupGlyph::for_slice_row(&rows, 2), Some(GroupGlyph::Top));
+    assert_eq!(GroupGlyph::for_slice_row(&rows, 3), Some(GroupGlyph::Mid));
+    assert_eq!(
+        GroupGlyph::for_slice_row(&rows, 4),
+        Some(GroupGlyph::Bottom)
+    );
+    assert_eq!(GroupGlyph::for_slice_row(&rows, 5), Some(GroupGlyph::Top));
+    assert_eq!(
+        GroupGlyph::for_slice_row(&rows, 6),
+        Some(GroupGlyph::Bottom)
+    );
+    assert_eq!(GroupGlyph::for_slice_row(&rows, 99), None);
 
-    // Multi-row cluster (total = 3)
-    assert_eq!(ModGlyph::for_cluster(ModSide::Del, 0, 3), ModGlyph::Top);
-    assert_eq!(ModGlyph::for_cluster(ModSide::Del, 1, 3), ModGlyph::Mid);
-    assert_eq!(ModGlyph::for_cluster(ModSide::Del, 2, 3), ModGlyph::Mid);
-    assert_eq!(ModGlyph::for_cluster(ModSide::Add, 0, 3), ModGlyph::Mid);
-    assert_eq!(ModGlyph::for_cluster(ModSide::Add, 1, 3), ModGlyph::Mid);
-    assert_eq!(ModGlyph::for_cluster(ModSide::Add, 2, 3), ModGlyph::Bottom);
+    // Wrapped segment resolution
+    assert_eq!(GroupGlyph::for_wrapped_segment(None, 0, 2), None);
+    assert_eq!(
+        GroupGlyph::for_wrapped_segment(Some(GroupGlyph::Bottom), 0, 1),
+        Some(GroupGlyph::Bottom)
+    );
+    assert_eq!(
+        GroupGlyph::for_wrapped_segment(Some(GroupGlyph::Top), 0, 2),
+        Some(GroupGlyph::Top)
+    );
+    assert_eq!(
+        GroupGlyph::for_wrapped_segment(Some(GroupGlyph::Top), 1, 2),
+        Some(GroupGlyph::Mid)
+    );
+    assert_eq!(
+        GroupGlyph::for_wrapped_segment(Some(GroupGlyph::Bottom), 0, 3),
+        Some(GroupGlyph::Mid)
+    );
+    assert_eq!(
+        GroupGlyph::for_wrapped_segment(Some(GroupGlyph::Bottom), 1, 3),
+        Some(GroupGlyph::Mid)
+    );
+    assert_eq!(
+        GroupGlyph::for_wrapped_segment(Some(GroupGlyph::Bottom), 2, 3),
+        Some(GroupGlyph::Bottom)
+    );
+}
+
+#[test]
+fn test_plan_hunk_rows_reflows_expanded_mods_and_frames_groups() {
+    let mk = |kind: RowKind, group: Option<PeerGroup>| OutputRow {
+        kind,
+        mov_side: None,
+        old_line: matches!(kind, RowKind::Del | RowKind::Mod | RowKind::Ctx).then_some(1),
+        new_line: matches!(kind, RowKind::Add | RowKind::Mod | RowKind::Ctx).then_some(1),
+        group,
+        runs: vec![],
+        wholesale: false,
+    };
+
+    // 1. Grouped [Del, Mod, Del, Mod, Del] (app/geometry.rs pattern): dels
+    //    merge upward, adds merge downward, framed by heavy ┏ / ┃ / ┗
+    let g = |slot| peer_group(1, slot, 5, 2);
+    let grouped = vec![
+        mk(RowKind::Del, g(0)),
+        mk(RowKind::Mod, g(1)),
+        mk(RowKind::Del, g(2)),
+        mk(RowKind::Mod, g(3)),
+        mk(RowKind::Del, g(4)),
+    ];
+    let p_grouped = plan_hunk_rows(&grouped, |_, r| r.kind == RowKind::Mod);
+    assert_eq!(
+        p_grouped,
+        vec![
+            PlannedRow {
+                row_idx: 0,
+                mod_side: None,
+                group_glyph: Some(GroupGlyph::Top),
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: Some(ModSide::Del),
+                group_glyph: Some(GroupGlyph::Mid),
+            },
+            PlannedRow {
+                row_idx: 2,
+                mod_side: None,
+                group_glyph: Some(GroupGlyph::Mid),
+            },
+            PlannedRow {
+                row_idx: 3,
+                mod_side: Some(ModSide::Del),
+                group_glyph: Some(GroupGlyph::Mid),
+            },
+            PlannedRow {
+                row_idx: 4,
+                mod_side: None,
+                group_glyph: Some(GroupGlyph::Mid),
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: Some(ModSide::Add),
+                group_glyph: Some(GroupGlyph::Mid),
+            },
+            PlannedRow {
+                row_idx: 3,
+                mod_side: Some(ModSide::Add),
+                group_glyph: Some(GroupGlyph::Bottom),
+            },
+        ]
+    );
+
+    // 2. Ungrouped [Del, Mod, Del, Mod, Add]: all dels precede all adds, and
+    //    ungrouped rows carry no box drawing (None).
+    let ungrouped_del = vec![
+        mk(RowKind::Del, None),
+        mk(RowKind::Mod, None),
+        mk(RowKind::Del, None),
+        mk(RowKind::Mod, None),
+        mk(RowKind::Add, None),
+    ];
+    let p_u1 = plan_hunk_rows(&ungrouped_del, |_, r| r.kind == RowKind::Mod);
+    assert_eq!(
+        p_u1,
+        vec![
+            PlannedRow {
+                row_idx: 0,
+                mod_side: None,
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: Some(ModSide::Del),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 2,
+                mod_side: None,
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 3,
+                mod_side: Some(ModSide::Del),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: Some(ModSide::Add),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 3,
+                mod_side: Some(ModSide::Add),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 4,
+                mod_side: None,
+                group_glyph: None,
+            },
+        ]
+    );
+
+    // 3. Ungrouped [Mod, Add, Mod]: dels merge up, adds merge down, unframed.
+    let ungrouped_add = vec![
+        mk(RowKind::Mod, None),
+        mk(RowKind::Add, None),
+        mk(RowKind::Mod, None),
+    ];
+    let p_u2 = plan_hunk_rows(&ungrouped_add, |_, r| r.kind == RowKind::Mod);
+    assert_eq!(
+        p_u2,
+        vec![
+            PlannedRow {
+                row_idx: 0,
+                mod_side: Some(ModSide::Del),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 2,
+                mod_side: Some(ModSide::Del),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 0,
+                mod_side: Some(ModSide::Add),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: None,
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 2,
+                mod_side: Some(ModSide::Add),
+                group_glyph: None,
+            },
+        ]
+    );
+
+    // 4. Unexpanded Mod acts as a barrier
+    let p_partial = plan_hunk_rows(&grouped, |idx, _| idx == 1);
+    assert_eq!(p_partial.len(), 6);
+    assert_eq!(p_partial[0].row_idx, 0);
+    assert_eq!(p_partial[1].row_idx, 1);
+    assert_eq!(p_partial[1].mod_side, Some(ModSide::Del));
+    assert_eq!(p_partial[2].row_idx, 2);
+    assert_eq!(p_partial[3].row_idx, 1);
+    assert_eq!(p_partial[3].mod_side, Some(ModSide::Add));
+    assert_eq!(p_partial[4].row_idx, 3);
+    assert_eq!(p_partial[4].mod_side, None);
+    assert_eq!(p_partial[5].row_idx, 4);
+
+    // 5. MovSrc merges upward with Dels and MovTgt merges downward with Adds
+    let mk_mov = |side: MovSide, group: Option<PeerGroup>| OutputRow {
+        kind: RowKind::Mov,
+        mov_side: Some(side),
+        old_line: (side == MovSide::Src).then_some(1),
+        new_line: (side == MovSide::Tgt).then_some(1),
+        group,
+        runs: vec![],
+        wholesale: false,
+    };
+    let mov_ungrouped = vec![
+        mk_mov(MovSide::Src, None),
+        mk(RowKind::Mod, None),
+        mk_mov(MovSide::Src, None),
+        mk_mov(MovSide::Tgt, None),
+        mk(RowKind::Mod, None),
+        mk_mov(MovSide::Tgt, None),
+    ];
+    let p_mov = plan_hunk_rows(&mov_ungrouped, |_, r| r.kind == RowKind::Mod);
+    assert_eq!(
+        p_mov,
+        vec![
+            PlannedRow {
+                row_idx: 0,
+                mod_side: None,
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: Some(ModSide::Del),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 2,
+                mod_side: None,
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 4,
+                mod_side: Some(ModSide::Del),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: Some(ModSide::Add),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 3,
+                mod_side: None,
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 4,
+                mod_side: Some(ModSide::Add),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 5,
+                mod_side: None,
+                group_glyph: None,
+            },
+        ]
+    );
 }
 
 #[test]

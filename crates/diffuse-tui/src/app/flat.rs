@@ -4,7 +4,6 @@ use std::collections::HashSet;
 
 use crate::{
     core::{
-        ModGlyph, ModSide,
         parse::RowKind,
         wire::{OutputFile, OutputRow, PipelineOutput},
     },
@@ -265,9 +264,10 @@ pub(crate) fn push_file_content_rows(
     }
 }
 
-/// Push rows for a hunk onto `flat`, merging contiguous expanded modification
-/// rows into unified clusters of `n` deletions followed by `n` additions with
-/// connected box glyphs (`┌`, `│`, `└`).
+/// Push rows for a hunk onto `flat`, reflowing expanded modifications so
+/// deletions (`Del`, `MovSrc`, expanded `Mod` deletions) precede additions
+/// (`Add`, `MovTgt`, expanded `Mod` additions), with heavy peer-group borders
+/// (`┏`/`┃`/`┗`) and unframed ungrouped expanded mods.
 pub(crate) fn push_hunk_rows(
     flat: &mut Vec<FlatRow>,
     fi: usize,
@@ -276,33 +276,28 @@ pub(crate) fn push_hunk_rows(
     start_ri: usize,
     expanded_mods: &HashSet<ModRowKey>,
 ) {
-    let mut i = 0;
-    while i < rows.len() {
-        let r = &rows[i];
-        let r_ri = start_ri + i;
-        if r.kind == RowKind::Mod && expanded_mods.contains(&ModRowKey::new(fi, r)) {
-            let mut j = i + 1;
-            while j < rows.len()
-                && rows[j].kind == RowKind::Mod
-                && expanded_mods.contains(&ModRowKey::new(fi, &rows[j]))
-            {
-                j += 1;
+    for item in diffuse_core::plan_hunk_rows(rows, |_, r| {
+        r.kind == RowKind::Mod && expanded_mods.contains(&ModRowKey::new(fi, r))
+    }) {
+        let row_idx = start_ri + item.row_idx;
+        match item.mod_side {
+            Some(side) => {
+                flat.push(FlatRow::expanded_mod(
+                    fi,
+                    hi,
+                    row_idx,
+                    side,
+                    item.group_glyph,
+                ));
             }
-            let k = j - i;
-            for idx in 0..k {
-                let row_idx = start_ri + i + idx;
-                let glyph = ModGlyph::for_cluster(ModSide::Del, idx, k);
-                flat.push(FlatRow::expanded_mod(fi, hi, row_idx, ModSide::Del, glyph));
+            None => {
+                flat.push(FlatRow::diff_row_with_group_glyph(
+                    fi,
+                    hi,
+                    row_idx,
+                    item.group_glyph,
+                ));
             }
-            for idx in 0..k {
-                let row_idx = start_ri + i + idx;
-                let glyph = ModGlyph::for_cluster(ModSide::Add, idx, k);
-                flat.push(FlatRow::expanded_mod(fi, hi, row_idx, ModSide::Add, glyph));
-            }
-            i = j;
-        } else {
-            flat.push(FlatRow::diff_row(fi, hi, r_ri));
-            i += 1;
         }
     }
 }

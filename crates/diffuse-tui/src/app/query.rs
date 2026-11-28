@@ -22,7 +22,9 @@ impl AppState {
         fr: &FlatRow,
     ) -> Option<&'a OutputRow> {
         let (hunk_idx, row_idx) = match fr.kind {
-            FlatRowKind::DiffRow { hunk_idx, row_idx }
+            FlatRowKind::DiffRow {
+                hunk_idx, row_idx, ..
+            }
             | FlatRowKind::ExpandedMod {
                 hunk_idx, row_idx, ..
             } => (hunk_idx, row_idx),

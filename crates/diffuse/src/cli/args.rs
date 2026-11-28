@@ -267,7 +267,7 @@ subword token alignment, relocation detection, or phrase anchoring."
         global = true,
         help_heading = "Execution Modes",
         help = "Expand modification rows into separate deletion and addition lines (pager and TUI only)",
-        long_help = "Expand modification rows into separate deletion ('┌-') and addition ('└+') \
+        long_help = "Expand modification rows into separate deletion ('-') and addition ('+') \
 lines. Relevant only for pager and TUI modes; ignored in raw, markdown, and JSON modes."
     )]
     pub expand_mods: bool,

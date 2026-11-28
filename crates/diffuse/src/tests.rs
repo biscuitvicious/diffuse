@@ -68,23 +68,26 @@ fn test_render_with_expand_mods_options() {
     assert_eq!(collapsed_none, collapsed_false);
     let stripped_collapsed = strip_ansi(&collapsed_none);
     assert!(
-        stripped_collapsed.contains("~"),
+        stripped_collapsed.contains("    1 ~"),
         "collapsed mode must render modification row glyph '~'"
     );
-    assert!(!stripped_collapsed.contains("┌-"));
-    assert!(!stripped_collapsed.contains("└+"));
+    assert!(!stripped_collapsed.contains("    1 -"));
+    assert!(!stripped_collapsed.contains("    1 +"));
 
-    // Some(true): expanded mod lines with ┌- and └+
+    // Some(true): expanded mod lines emit separate '-' and '+' rows (unboxed
+    // when ungrouped)
     let expanded = render_pipeline_output_with_options(&out, &theme, false, 80, Some(true), None);
     let stripped_expanded = strip_ansi(&expanded);
     assert!(
-        stripped_expanded.contains("┌-"),
-        "expanded mode must contain deletion line '┌-'"
+        stripped_expanded.contains("    1 -") && stripped_expanded.contains("old_value"),
+        "expanded mode must contain deletion line with old_value:\n{stripped_expanded}"
     );
     assert!(
-        stripped_expanded.contains("└+"),
-        "expanded mode must contain addition line '└+'"
+        stripped_expanded.contains("    1 +") && stripped_expanded.contains("new_value"),
+        "expanded mode must contain addition line with new_value:\n{stripped_expanded}"
     );
-    assert!(stripped_expanded.contains("old_value"));
-    assert!(stripped_expanded.contains("new_value"));
+    assert!(
+        !stripped_expanded.contains("    1 ~"),
+        "expanded mode must not keep collapsed '~' row:\n{stripped_expanded}"
+    );
 }
