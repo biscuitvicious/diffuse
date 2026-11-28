@@ -21,7 +21,10 @@
 
 use std::mem;
 
-use diffuse_algo::bipartite_matching::{BipartiteMatcher, HunkGridNeighborhood};
+use diffuse_algo::{
+    DelimiterCategory, SmallStack, UniversalDelimiterClassifier,
+    bipartite_matching::{BipartiteMatcher, HunkGridNeighborhood},
+};
 
 use crate::{
     lcs::word_spans_and_runs_with_profile,
@@ -590,7 +593,16 @@ pub fn absorb_mov_tails(
                 run_start = Some(ri);
             }
             if !is_src && let Some(start) = run_start.take() {
-                absorb_run_tail(f, hi, start, ri, &tgt_of, allow_ctx_break, &mut plan);
+                absorb_run_tail(
+                    f,
+                    hi,
+                    start,
+                    ri,
+                    &tgt_of,
+                    profile,
+                    allow_ctx_break,
+                    &mut plan,
+                );
             }
             ri += 1;
         }
@@ -1050,14 +1062,252 @@ struct PlanState {
     absorbed_lines: Vec<(u32, u32)>,
 }
 
+/// Syntactic delimiter event extracted from a single source line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DelimEvent {
+    Open(u8),
+    Close(u8),
+}
+
+/// Outcome of advancing a move block's Dyck delimiter stack across one line.
+struct DyckStep {
+    /// True when the line closed at least one container opened inside the
+    /// moved block (reducing the block's unclosed stack depth).
+    closed_internal: bool,
+    /// First closing delimiter encountered on the line that had no matching
+    /// opener on the moved block's stack (exiting a parent scope enclosing the
+    /// block).
+    first_external_close: Option<u8>,
+}
+
+/// Extracts code delimiter events from `text` left-to-right, skipping string
+/// literals, character literals (preserving Rust lifetimes), and comments
+/// recognized by `profile`.
+fn line_delim_events(
+    text: &str,
+    profile: Option<&diffuse_syntax::profile::LangProfile>,
+) -> Vec<DelimEvent> {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let allow_slash_comment = profile.is_none_or(|p| p.line_comment);
+    let allow_hash_comment = profile.is_some_and(|p| p.hash_comment);
+    let allow_block_comment = profile.is_none_or(|p| p.block_comment);
+    let mut events = Vec::new();
+    let mut in_str = false;
+    let mut str_char = b'"';
+    let mut escaped = false;
+    let mut i = 0;
+
+    while i < len {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if in_str {
+            if b == b'\\' {
+                escaped = true;
+            } else if b == str_char {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if allow_slash_comment && b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            break;
+        }
+        if allow_hash_comment && b == b'#' {
+            break;
+        }
+        if allow_block_comment && b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(len);
+            continue;
+        }
+        if b == b'"' || b == b'`' {
+            in_str = true;
+            str_char = b;
+            i += 1;
+            continue;
+        }
+        if b == b'\'' {
+            let is_char_lit = (i + 2 < len && bytes[i + 2] == b'\'')
+                || (i + 3 < len && bytes[i + 1] == b'\\' && bytes[i + 3] == b'\'');
+            if is_char_lit {
+                in_str = true;
+                str_char = b'\'';
+            }
+            i += 1;
+            continue;
+        }
+        match UniversalDelimiterClassifier.classify_char(b as char) {
+            Some(DelimiterCategory::Open(id)) => events.push(DelimEvent::Open(id)),
+            Some(DelimiterCategory::Close(id)) => events.push(DelimEvent::Close(id)),
+            _ => {}
+        }
+        i += 1;
+    }
+    events
+}
+
+/// Advances a block-internal Dyck stack across one line of source code.
+fn step_dyck_line(
+    stack: &mut SmallStack<u8, 32>,
+    text: &str,
+    profile: Option<&diffuse_syntax::profile::LangProfile>,
+) -> DyckStep {
+    let mut closed_internal = false;
+    let mut first_external_close = None;
+    for ev in line_delim_events(text, profile) {
+        match ev {
+            DelimEvent::Open(id) => stack.push(id),
+            DelimEvent::Close(id) => {
+                if stack.last() == Some(&id) {
+                    stack.pop();
+                    closed_internal = true;
+                } else if first_external_close.is_none() {
+                    first_external_close = Some(id);
+                }
+            }
+        }
+    }
+    DyckStep {
+        closed_internal,
+        first_external_close,
+    }
+}
+
+/// Finds the 1-indexed line number of the opening delimiter matching the first
+/// unmatched closing delimiter `close_id` on `line_1idx` by walking backward
+/// through `content`.
+fn matching_opener_line(
+    content: &[String],
+    line_1idx: u32,
+    close_id: u8,
+    profile: Option<&diffuse_syntax::profile::LangProfile>,
+) -> Option<u32> {
+    let idx = line_1idx as usize;
+    if idx <= 1 || idx > content.len() {
+        return None;
+    }
+    let mut need: SmallStack<u8, 32> = SmallStack::new();
+    need.push(close_id);
+    for prev_idx in (0..idx - 1).rev() {
+        for ev in line_delim_events(&content[prev_idx], profile)
+            .into_iter()
+            .rev()
+        {
+            match ev {
+                DelimEvent::Close(id) => need.push(id),
+                DelimEvent::Open(id) => {
+                    if need.last() == Some(&id) {
+                        need.pop();
+                        if need.is_empty() {
+                            return Some((prev_idx + 1) as u32);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Whether `old_line` and `new_line` correspond directly in `f` — either as a
+/// paired `Ctx`/`Mod` row inside a hunk, or at matching positions in the same
+/// unchanged inter-hunk gap.
+fn lines_are_paired(f: &DiffFile, old_line: u32, new_line: u32) -> bool {
+    let mut old_seen = false;
+    let mut new_seen = false;
+    for h in &f.hunks {
+        for r in &h.rows {
+            if r.old_line() == Some(old_line) {
+                old_seen = true;
+                if matches!(r, Row::Ctx { .. } | Row::Mod { .. }) && r.new_line() == Some(new_line)
+                {
+                    return true;
+                }
+            }
+            if r.new_line() == Some(new_line) {
+                new_seen = true;
+            }
+        }
+    }
+    if old_seen || new_seen {
+        return false;
+    }
+    if let Some(first) = f.hunks.first()
+        && old_line < first.old_start
+        && new_line < first.new_start
+    {
+        return i64::from(first.old_start) - i64::from(old_line)
+            == i64::from(first.new_start) - i64::from(new_line);
+    }
+    for pair in f.hunks.windows(2) {
+        let prev_o_end = pair[0].old_start + pair[0].old_count;
+        let prev_n_end = pair[0].new_start + pair[0].new_count;
+        if old_line >= prev_o_end
+            && old_line < pair[1].old_start
+            && new_line >= prev_n_end
+            && new_line < pair[1].new_start
+        {
+            return old_line - prev_o_end == new_line - prev_n_end;
+        }
+    }
+    if let Some(last) = f.hunks.last() {
+        let last_o_end = last.old_start + last.old_count;
+        let last_n_end = last.new_start + last.new_count;
+        if old_line >= last_o_end && new_line >= last_n_end {
+            return old_line - last_o_end == new_line - last_n_end;
+        }
+    }
+    false
+}
+
+/// True when `ctx` closes a syntactic container whose matching openers on the
+/// old and new sides are already paired (`Ctx`, `Mod`, or matching unchanged
+/// gap), certifying `ctx` as a tree-homomorphic identity that must not be
+/// broken by tail absorption.
+fn ctx_has_paired_opener(
+    f: &DiffFile,
+    ctx: &CtxLine,
+    close_id: u8,
+    profile: Option<&diffuse_syntax::profile::LangProfile>,
+) -> bool {
+    let Some(old_op) = matching_opener_line(&f.old_content, ctx.old_pos, close_id, profile) else {
+        return false;
+    };
+    let Some(new_op) = matching_opener_line(&f.new_content, ctx.new_pos, close_id, profile) else {
+        return false;
+    };
+    lines_are_paired(f, old_op, new_op)
+}
+
+/// One candidate tail-absorption step buffered before committing the optimal
+/// justified prefix.
+struct TailCandidate {
+    o_idx: usize,
+    n_idx: usize,
+    o_line: u32,
+    n_line: u32,
+    o_action: TailAction,
+    n_action: TailAction,
+}
+
 /// Plans tail absorption for one maximal `MovSrc` run `[start, end)` in
 /// hunk `hi`, recording actions into `plan`.
+#[allow(clippy::too_many_arguments)]
 fn absorb_run_tail(
     f: &DiffFile,
     hi: usize,
     start: usize,
     end: usize,
     tgt_of: &rustc_hash::FxHashMap<(usize, usize), (usize, usize)>,
+    profile: Option<&diffuse_syntax::profile::LangProfile>,
     allow_ctx_break: bool,
     plan: &mut PlanState,
 ) {
@@ -1100,9 +1350,18 @@ fn absorb_run_tail(
         Some(d) => d,
         None => return,
     };
+
+    // Seed the block-internal Dyck container stack from the locked core so we
+    // can distinguish closing delimiters owned by the moved block from
+    // external closers belonging to an enclosing parent scope.
+    let mut dyck_stack: SmallStack<u8, 32> = SmallStack::new();
+    for row in &f.hunks[hi].rows[start..end] {
+        step_dyck_line(&mut dyck_stack, row.text(), profile);
+    }
+
     // Extend file-order successors on both sides while the pair matches at
-    // the fixed block delta. Line numbers strictly increase, so the loop
-    // always terminates.
+    // the fixed block delta. Buffer candidates and commit only the longest
+    // justified prefix (edit-cost monotonicity + Dyck container ownership).
     let mut s_line = match f.hunks[hi].rows[end - 1].old_line() {
         Some(n) => n,
         None => return,
@@ -1111,6 +1370,11 @@ fn absorb_run_tail(
         Some(n) => n,
         None => return,
     };
+    let mut candidates: Vec<TailCandidate> = Vec::new();
+    let mut local_claimed: rustc_hash::FxHashSet<(usize, usize)> = rustc_hash::FxHashSet::default();
+    let mut cum_edit_gain: i32 = 0;
+    let mut best_len: usize = 0;
+
     loop {
         let o_idx = next_row_with_old_line(f, hi, s_line);
         let n_idx = next_row_with_new_line(f, ah, t_line);
@@ -1118,6 +1382,9 @@ fn absorb_run_tail(
             (Some(o), Some(n)) => (o, n),
             _ => break,
         };
+        if (hi, o_idx) == (ah, n_idx) {
+            break;
+        }
         let o_row = &f.hunks[hi].rows[o_idx];
         let n_row = &f.hunks[ah].rows[n_idx];
         let o_take = matches!(o_row, Row::Del { group: None, .. })
@@ -1127,12 +1394,35 @@ fn absorb_run_tail(
         if !o_take || !n_take {
             break;
         }
-        if plan.claimed.contains(&(hi, o_idx)) || plan.claimed.contains(&(ah, n_idx)) {
+        if plan.claimed.contains(&(hi, o_idx))
+            || plan.claimed.contains(&(ah, n_idx))
+            || local_claimed.contains(&(hi, o_idx))
+            || local_claimed.contains(&(ah, n_idx))
+        {
             break;
         }
         if !tail_pair_matches(o_row.text(), n_row.text(), delta) {
             break;
         }
+
+        let dyck = step_dyck_line(&mut dyck_stack, o_row.text(), profile);
+        // Tree homomorphism: never break a Ctx row whose external closing
+        // delimiter belongs to an already-paired (Ctx/Mod/unchanged) opener.
+        if let Some(close_id) = dyck.first_external_close
+            && !dyck.closed_internal
+        {
+            if let Row::Ctx { line, .. } = o_row
+                && ctx_has_paired_opener(f, line, close_id, profile)
+            {
+                break;
+            }
+            if let Row::Ctx { line, .. } = n_row
+                && ctx_has_paired_opener(f, line, close_id, profile)
+            {
+                break;
+            }
+        }
+
         let o_action = match o_row {
             Row::Del { .. } => TailAction::ClaimSrc {
                 add_text: n_row.text().to_owned(),
@@ -1151,6 +1441,12 @@ fn absorb_run_tail(
             },
             _ => break,
         };
+        let edit_delta = match (o_row, n_row) {
+            (Row::Del { .. }, Row::Add { .. }) => 2,
+            (Row::Ctx { .. }, Row::Add { .. }) | (Row::Del { .. }, Row::Ctx { .. }) => 0,
+            (Row::Ctx { .. }, Row::Ctx { .. }) => -2,
+            _ => break,
+        };
         let o_line = match o_row.old_line() {
             Some(n) => n,
             None => break,
@@ -1161,11 +1457,30 @@ fn absorb_run_tail(
         };
         s_line = o_line;
         t_line = n_line;
-        plan.absorbed_lines.push((o_line, n_line));
-        plan.actions.insert((hi, o_idx), o_action);
-        plan.actions.insert((ah, n_idx), n_action);
-        plan.claimed.insert((hi, o_idx));
-        plan.claimed.insert((ah, n_idx));
+        local_claimed.insert((hi, o_idx));
+        local_claimed.insert((ah, n_idx));
+        candidates.push(TailCandidate {
+            o_idx,
+            n_idx,
+            o_line,
+            n_line,
+            o_action,
+            n_action,
+        });
+        cum_edit_gain += edit_delta;
+        if (edit_delta > 0 && cum_edit_gain > 0)
+            || (edit_delta == 0 && dyck.closed_internal && cum_edit_gain >= 0)
+        {
+            best_len = candidates.len();
+        }
+    }
+
+    for cand in candidates.into_iter().take(best_len) {
+        plan.absorbed_lines.push((cand.o_line, cand.n_line));
+        plan.actions.insert((hi, cand.o_idx), cand.o_action);
+        plan.actions.insert((ah, cand.n_idx), cand.n_action);
+        plan.claimed.insert((hi, cand.o_idx));
+        plan.claimed.insert((ah, cand.n_idx));
     }
 }
 

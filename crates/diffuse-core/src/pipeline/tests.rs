@@ -3310,6 +3310,30 @@ fn test_dispatch_move_block_absorbs_uniform_tail() {
         assert_eq!(row.old_line, Some(old));
     }
 
+    // Conversely, old 55 <-> new 55 (`}` closing the `MouseScrollDown` match
+    // arm opened at paired Mod line 53) must stay Ctx: old 54 <-> new 434 is
+    // balanced (depth 0), so tail absorption must not rip old 55 out of its
+    // paired scope to attach it to `Add(435)` (`}` closing `else {`).
+    let row_55 = hunk_rows
+        .iter()
+        .find(|r| r.old_line == Some(55))
+        .expect("old line 55 must exist");
+    assert_eq!(
+        row_55.kind,
+        crate::parse::RowKind::Ctx,
+        "old 55 must stay Ctx paired with new 55, not MovSrc"
+    );
+    assert_eq!(row_55.new_line, Some(55));
+    let row_435 = hunk_rows
+        .iter()
+        .find(|r| r.new_line == Some(435))
+        .expect("new line 435 must exist");
+    assert_eq!(
+        row_435.kind,
+        crate::parse::RowKind::Add,
+        "new 435 must stay Add (closing `}} else {{`), not MovTgt"
+    );
+
     // The genuine `vis_line` split edit stops the tail: old 355 stays a
     // Del, new 351-352 stay Adds.
     assert_ne!(

@@ -677,15 +677,17 @@ fn test_mov_tail_absorbs_uniform_shift_continuation() {
     // dispatch case where the mid-hunk context precedes the block in file
     // order. File-order tail stepping therefore skips it.
     let mut f = file(vec![hunk(vec![
-        del(10, "    core_a();"),
+        del(10, "    let x = {"),
         del(11, "        core_b();"),
         ctx(5, 50, "real_code();"),
-        add(20, "        core_a();"),
+        add(20, "        let x = {"),
         add(21, "            core_b();"),
         add(22, "        };"),
         add(23, ""),
+        add(24, "        after();"),
         ctx(12, 100, "    };"),
         ctx(13, 101, ""),
+        del(14, "    after();"),
     ])]);
     let locked = mark_moves_with_profile(&mut f, None);
     // Core locked by the main pass (trimmed-only, cross-cluster).
@@ -699,8 +701,9 @@ fn test_mov_tail_absorbs_uniform_shift_continuation() {
 
     let _ = super::absorb_mov_tails(&mut f, &locked, None, true);
 
-    // Tail absorbed at Δ=+4: old 12/13 + new 22/23 join the move.
-    for line in [12, 13] {
+    // Tail absorbed at Δ=+4: old 12 (closes internal `{`), blank bridge 13,
+    // and continuation 14 + new 22/23/24 join the move.
+    for line in [12, 13, 14] {
         let row = f.hunks[0]
             .rows
             .iter()
@@ -708,7 +711,7 @@ fn test_mov_tail_absorbs_uniform_shift_continuation() {
             .unwrap_or_else(|| panic!("old line {line} must exist"));
         assert!(row.is_moved(), "old line {line} must be absorbed");
     }
-    for line in [22, 23] {
+    for line in [22, 23, 24] {
         let row = f.hunks[0]
             .rows
             .iter()
@@ -728,6 +731,158 @@ fn test_mov_tail_absorbs_uniform_shift_continuation() {
             "orphaned far partner (new {line}) must stay a leftover"
         );
     }
+}
+
+#[test]
+fn test_tail_absorption_preserves_paired_opener_ctx_and_trims_zero_gain_ctx_breaks() {
+    use crate::parse::{AddLine, DelLine, Spans};
+
+    let rs = diffuse_syntax::registry::lang_profile("rs");
+
+    // 1. Balanced single-line move inside a modified arm (`Mod(2, 2)`): `Ctx(4,
+    //    4, "}")` closes the paired opener at line 2, while `Add(21)` closes an
+    //    unrelated `Add(19, "} else {")`. Tail absorption must NOT break
+    //    `Ctx(4, 4)` even though indent delta matches (`-4`).
+    let mut f = file(vec![
+        hunk(vec![
+            Row::mod_with_alignment(
+                DelLine::new(2, "        Arm(n) => {"),
+                AddLine::new(2, "        Arm { n } => {"),
+                Spans::default(),
+                Vec::new(),
+            ),
+            del(3, "            self.scroll(n);"),
+            add(3, "            self.on_scroll(n);"),
+            ctx(4, 4, "        }"),
+        ]),
+        hunk(vec![
+            add(19, "    } else {"),
+            add(20, "        self.scroll(n);"),
+            add(21, "    }"),
+        ]),
+    ]);
+    f.old_content = vec![
+        "fn dispatch() {".into(),
+        "        Arm(n) => {".into(),
+        "            self.scroll(n);".into(),
+        "        }".into(),
+    ];
+    f.new_content = vec![
+        "fn dispatch() {".into(),
+        "        Arm { n } => {".into(),
+        "            self.on_scroll(n);".into(),
+        "        }".into(),
+    ];
+    while f.new_content.len() < 18 {
+        f.new_content.push(String::new());
+    }
+    f.new_content.push("    } else {".into());
+    f.new_content.push("        self.scroll(n);".into());
+    f.new_content.push("    }".into());
+
+    let locked = mark_moves_with_profile(&mut f, rs);
+    assert_eq!(locked.len(), 1);
+    let abs = super::absorb_mov_tails(&mut f, &locked, rs, true);
+    assert!(
+        abs.absorbed.is_empty(),
+        "must not break Ctx(4, 4) closing paired opener line 2: {abs:?}"
+    );
+    assert!(matches!(
+        f.hunks[0].rows.iter().find(|r| r.old_line() == Some(4)),
+        Some(Row::Ctx { line, .. }) if line.new_pos == 4
+    ));
+
+    // 2. Even if a Del+Add follows a paired-opener `Ctx`, tree homomorphism
+    //    still forbids breaking the paired-opener `Ctx` (and works when the
+    //    paired opener lives in an unchanged inter-hunk gap outside all hunks).
+    let mut f_gap = file(vec![
+        Hunk {
+            old_start: 3,
+            old_count: 3,
+            new_start: 3,
+            new_count: 2,
+            section: String::new(),
+            rows: vec![
+                del(3, "        moved_stmt();"),
+                ctx(4, 3, "    }"),
+                del(5, "    after_gap();"),
+            ],
+            above_ctx: 0,
+            below_ctx: 0,
+        },
+        Hunk {
+            old_start: 10,
+            old_count: 0,
+            new_start: 9,
+            new_count: 3,
+            section: String::new(),
+            rows: vec![
+                add(10, "    moved_stmt();"),
+                add(11, "}"),
+                add(12, "after_gap();"),
+            ],
+            above_ctx: 0,
+            below_ctx: 0,
+        },
+    ]);
+    f_gap.old_content = vec![
+        "fn outer() {".into(),
+        "    if cond {".into(),
+        "        moved_stmt();".into(),
+        "    }".into(),
+        "    after_gap();".into(),
+    ];
+    f_gap.new_content = vec![
+        "fn outer() {".into(),
+        "    if cond {".into(),
+        "    }".into(),
+    ];
+    let locked_gap = mark_moves_with_profile(&mut f_gap, rs);
+    let abs_gap = super::absorb_mov_tails(&mut f_gap, &locked_gap, rs, true);
+    assert!(
+        abs_gap.absorbed.is_empty(),
+        "must not cross paired inter-hunk opener `if cond {{` at line 2: {abs_gap:?}"
+    );
+
+    // 3. Trailing blank `Ctx` after an internal-scope close is trimmed when no
+    //    net-edit-reducing `Del`+`Add` follows, while the internal-scope closer
+    //    itself IS absorbed.
+    let mut f_trim = file(vec![hunk(vec![
+        del(10, "    if flag {"),
+        del(11, "        work();"),
+        ctx(5, 50, "barrier();"),
+        add(20, "        if flag {"),
+        add(21, "            work();"),
+        add(22, "        }"),
+        add(23, ""),
+        ctx(12, 100, "    }"),
+        ctx(13, 101, ""),
+    ])]);
+    let locked_trim = mark_moves_with_profile(&mut f_trim, rs);
+    let abs_trim = super::absorb_mov_tails(&mut f_trim, &locked_trim, rs, true);
+    assert_eq!(
+        abs_trim.absorbed,
+        vec![(12, 22)],
+        "must absorb internal closer (12, 22) and trim zero-gain trailing blank Ctx (13, 23)"
+    );
+
+    // 4. Double Ctx break (`Ctx` + `Ctx`, edit_delta = -2) is never committed
+    //    without net positive edit reduction.
+    let mut f_dbl = file(vec![hunk(vec![
+        del(10, "    if flag {"),
+        del(11, "        work();"),
+        ctx(5, 50, "barrier();"),
+        add(20, "        if flag {"),
+        add(21, "            work();"),
+        ctx(80, 22, "        }"),
+        ctx(12, 100, "    }"),
+    ])]);
+    let locked_dbl = mark_moves_with_profile(&mut f_dbl, rs);
+    let abs_dbl = super::absorb_mov_tails(&mut f_dbl, &locked_dbl, rs, true);
+    assert!(
+        abs_dbl.absorbed.is_empty(),
+        "double Ctx break (net edit delta -2) must be rejected: {abs_dbl:?}"
+    );
 }
 
 #[test]
