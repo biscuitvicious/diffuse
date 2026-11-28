@@ -1723,76 +1723,203 @@ fn test_styled_prefix_spans_carry_gutter_colors() {
 
 #[test]
 fn test_mov_row_prefix_line_number_colors() {
-    let theme = DiffuseTheme::dark();
-    let add_gutter = &theme.palette[Cursor::Rest][DiffKind::Add].gutter;
-    let del_gutter = &theme.palette[Cursor::Rest][DiffKind::Del].gutter;
-    let mov_gutter = &theme.palette[Cursor::Rest][DiffKind::MovSrc].gutter;
-    let r#mod_gutter = &theme.palette[Cursor::Rest][DiffKind::Mod].gutter;
+    for theme in [DiffuseTheme::dark(), DiffuseTheme::light()] {
+        let movsrc_gutter = &theme.palette[Cursor::Rest][DiffKind::MovSrc].gutter;
+        let movtgt_rest_gutter = &theme.palette[Cursor::Rest][DiffKind::MovTgt].gutter;
+        let movtgt_hunk_gutter = &theme.palette[Cursor::Hunk][DiffKind::MovTgt].gutter;
+        let ctx_rest_num = theme.palette[Cursor::Rest][DiffKind::Ctx].gutter.num;
+        let ctx_hunk_num = theme.palette[Cursor::Hunk][DiffKind::Ctx].gutter.num;
+        let r#mod_gutter = &theme.palette[Cursor::Rest][DiffKind::Mod].gutter;
 
-    // MovSrc: line number carries Del rendering (red + italic), icons stay
-    // mov.icon and del.icon
-    let src_spans = styled_prefix_spans(
-        RowKind::Mov,
-        Some(MovSide::Src),
-        None,
-        None,
-        None,
-        None,
-        Some(42),
-        &[],
-        true,
-        None,
-        &theme,
-    );
-    assert_eq!(src_spans[0].fg, Some(del_gutter.num.color));
-    assert_eq!(src_spans[0].italic, del_gutter.num.italic);
-    // An ungrouped move row leaves the group column blank, puts the move glyph
-    // in the sign column, and carries no `-`.
-    assert_eq!(src_spans[1].text, " ");
-    assert_eq!(src_spans[1].fg, None);
-    assert_eq!(src_spans[2].fg, Some(mov_gutter.icon.color));
-    assert_eq!(src_spans[2].text, "≈");
-    assert_eq!(span_text(&src_spans), "   42 ≈");
+        // Theme invariant: movsrc num uses purple fg + italic; movtgt num
+        // matches ctx
+        assert_eq!(
+            movsrc_gutter.num.color,
+            theme.palette[Cursor::Rest][DiffKind::MovSrc].surface.fg
+        );
+        assert!(movsrc_gutter.num.italic);
+        assert_eq!(movtgt_rest_gutter.num, ctx_rest_num);
+        assert_eq!(movtgt_hunk_gutter.num, ctx_hunk_num);
 
-    // MovTgt: line number carries Add rendering (green), icons stay mov.icon
-    // and add.icon
-    let tgt_spans = styled_prefix_spans(
-        RowKind::Mov,
-        Some(MovSide::Tgt),
-        None,
-        None,
-        None,
-        Some(99),
-        None,
-        &[],
-        true,
-        None,
-        &theme,
-    );
-    assert_eq!(tgt_spans[0].fg, Some(add_gutter.num.color));
-    assert_eq!(tgt_spans[0].italic, add_gutter.num.italic);
-    assert_eq!(tgt_spans[1].text, " ");
-    assert_eq!(tgt_spans[1].fg, None);
-    assert_eq!(tgt_spans[2].fg, Some(mov_gutter.icon.color));
-    assert_eq!(tgt_spans[2].text, "≈");
-    assert_eq!(span_text(&tgt_spans), "   99 ≈");
+        // 1. Unified single-width MovSrc: purple fg + italic, ≈ in movsrc.icon
+        let src_spans = styled_prefix_spans(
+            RowKind::Mov,
+            Some(MovSide::Src),
+            None,
+            None,
+            None,
+            None,
+            Some(42),
+            &[],
+            true,
+            None,
+            &theme,
+        );
+        assert_eq!(src_spans[0].fg, Some(movsrc_gutter.num.color));
+        assert!(src_spans[0].italic);
+        assert_eq!(src_spans[1].text, " ");
+        assert_eq!(src_spans[1].fg, None);
+        assert_eq!(src_spans[2].fg, Some(movsrc_gutter.icon.color));
+        assert_eq!(src_spans[2].text, "≈");
+        assert_eq!(span_text(&src_spans), "   42 ≈");
 
-    // A grouped move row marks its formation in the group column.
-    let grouped_spans = styled_prefix_spans(
-        RowKind::Mov,
-        Some(MovSide::Tgt),
-        None,
-        None,
-        Some(peer_group()),
-        Some(99),
-        None,
-        &[],
-        true,
-        None,
-        &theme,
-    );
-    assert_eq!(grouped_spans[1].fg, Some(r#mod_gutter.icon.color));
-    assert_eq!(span_text(&grouped_spans), "   99┏≈");
+        // 2. Unified single-width MovTgt: line number matches context (hunk vs
+        //    rest)
+        let tgt_hunk = styled_prefix_spans(
+            RowKind::Mov,
+            Some(MovSide::Tgt),
+            None,
+            None,
+            None,
+            Some(99),
+            None,
+            &[],
+            true,
+            None,
+            &theme,
+        );
+        assert_eq!(tgt_hunk[0].fg, Some(ctx_hunk_num.color));
+        assert_eq!(tgt_hunk[0].italic, ctx_hunk_num.italic);
+        assert_eq!(tgt_hunk[1].text, " ");
+        assert_eq!(tgt_hunk[1].fg, None);
+        assert_eq!(tgt_hunk[2].fg, Some(movtgt_rest_gutter.icon.color));
+        assert_eq!(tgt_hunk[2].text, "≈");
+        assert_eq!(span_text(&tgt_hunk), "   99 ≈");
+
+        let tgt_rest = styled_prefix_spans(
+            RowKind::Mov,
+            Some(MovSide::Tgt),
+            None,
+            None,
+            None,
+            Some(99),
+            None,
+            &[],
+            false,
+            None,
+            &theme,
+        );
+        assert_eq!(tgt_rest[0].fg, Some(ctx_rest_num.color));
+        assert_eq!(tgt_rest[0].italic, ctx_rest_num.italic);
+
+        // 3. Unified dual-width MovSrc / MovTgt
+        let dual_src = styled_prefix_spans_with_widths(
+            RowKind::Mov,
+            Some(MovSide::Src),
+            None,
+            None,
+            None,
+            None,
+            Some(42),
+            &[],
+            true,
+            None,
+            &theme,
+            3,
+            4,
+        );
+        assert_eq!(dual_src[0].fg, Some(movsrc_gutter.num.color));
+        assert!(dual_src[0].italic);
+        assert_eq!(dual_src[1].fg, Some(movsrc_gutter.num.color));
+        assert!(!dual_src[1].italic);
+
+        let dual_tgt_hunk = styled_prefix_spans_with_widths(
+            RowKind::Mov,
+            Some(MovSide::Tgt),
+            None,
+            None,
+            None,
+            Some(99),
+            None,
+            &[],
+            true,
+            None,
+            &theme,
+            3,
+            4,
+        );
+        assert_eq!(dual_tgt_hunk[0].fg, Some(ctx_hunk_num.color));
+        assert_eq!(dual_tgt_hunk[1].fg, Some(ctx_hunk_num.color));
+        assert_eq!(dual_tgt_hunk[1].italic, ctx_hunk_num.italic);
+
+        let dual_tgt_rest = styled_prefix_spans_with_widths(
+            RowKind::Mov,
+            Some(MovSide::Tgt),
+            None,
+            None,
+            None,
+            Some(99),
+            None,
+            &[],
+            false,
+            None,
+            &theme,
+            3,
+            4,
+        );
+        assert_eq!(dual_tgt_rest[0].fg, Some(ctx_rest_num.color));
+        assert_eq!(dual_tgt_rest[1].fg, Some(ctx_rest_num.color));
+
+        // 4. Split-mode MovSrc (left) and MovTgt (right, rest & hunk)
+        let split_src = styled_split_left_prefix_spans(
+            RowKind::Mov,
+            Some(MovSide::Src),
+            None,
+            Some(42),
+            true,
+            None,
+            &theme,
+            3,
+        );
+        assert_eq!(split_src[0].fg, Some(movsrc_gutter.num.color));
+        assert!(split_src[0].italic);
+        assert_eq!(split_src[2].fg, Some(movsrc_gutter.icon.color));
+
+        let split_tgt_hunk = styled_split_right_prefix_spans(
+            RowKind::Mov,
+            Some(MovSide::Tgt),
+            None,
+            Some(99),
+            true,
+            None,
+            &theme,
+            4,
+        );
+        assert_eq!(split_tgt_hunk[0].fg, Some(ctx_hunk_num.color));
+        assert_eq!(split_tgt_hunk[0].italic, ctx_hunk_num.italic);
+        assert_eq!(split_tgt_hunk[2].fg, Some(movtgt_rest_gutter.icon.color));
+
+        let split_tgt_rest = styled_split_right_prefix_spans(
+            RowKind::Mov,
+            Some(MovSide::Tgt),
+            None,
+            Some(99),
+            false,
+            None,
+            &theme,
+            4,
+        );
+        assert_eq!(split_tgt_rest[0].fg, Some(ctx_rest_num.color));
+        assert_eq!(split_tgt_rest[0].italic, ctx_rest_num.italic);
+
+        // 5. A grouped move row marks its formation in the group column.
+        let grouped_spans = styled_prefix_spans(
+            RowKind::Mov,
+            Some(MovSide::Tgt),
+            None,
+            None,
+            Some(peer_group()),
+            Some(99),
+            None,
+            &[],
+            true,
+            None,
+            &theme,
+        );
+        assert_eq!(grouped_spans[0].fg, Some(ctx_hunk_num.color));
+        assert_eq!(grouped_spans[1].fg, Some(r#mod_gutter.icon.color));
+        assert_eq!(span_text(&grouped_spans), "   99┏≈");
+    }
 }
 
 #[test]

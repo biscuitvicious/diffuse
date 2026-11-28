@@ -845,9 +845,10 @@ pub fn styled_prefix_spans_with_widths(
     new_line_width: usize,
 ) -> Vec<StyledSpan> {
     let palette = theme.palette;
-    let ctx_num = palette[if in_hunk { Cursor::Hunk } else { Cursor::Rest }][DiffKind::Ctx]
-        .gutter
-        .num;
+    let ctx_cursor = if in_hunk { Cursor::Hunk } else { Cursor::Rest };
+    let ctx_num = palette[ctx_cursor][DiffKind::Ctx].gutter.num;
+    let movsrc_num = palette[Cursor::Rest][DiffKind::MovSrc].gutter.num;
+    let movtgt_num = palette[ctx_cursor][DiffKind::MovTgt].gutter.num;
     let add = &palette[Cursor::Rest][DiffKind::Add].gutter;
     let del = &palette[Cursor::Rest][DiffKind::Del].gutter;
     let r#mod = &palette[Cursor::Rest][DiffKind::Mod].gutter;
@@ -918,9 +919,9 @@ pub fn styled_prefix_spans_with_widths(
             } else {
                 let pad = format_line_num(new_line.or(old_line), new_line_width, &mut buf);
                 if mov_side == Some(MovSide::Src) {
-                    vec![del.num.span(pad, bg)]
+                    vec![movsrc_num.span(pad, bg)]
                 } else {
-                    vec![add.num.span(pad, bg)]
+                    vec![movtgt_num.span(pad, bg)]
                 }
             };
             spans.extend(mov_glyph_spans(group, group_glyph, mov_side, theme, bg));
@@ -1075,13 +1076,13 @@ pub fn styled_prefix_spans_with_widths(
     if kind == RowKind::Mov {
         let mut spans = if mov_side == Some(MovSide::Src) {
             vec![
-                del.num.span(old_pad, bg),
-                StyledSpan::styled(pad_after_old, Some(del.num.color), bg),
+                movsrc_num.span(old_pad, bg),
+                StyledSpan::styled(pad_after_old, Some(movsrc_num.color), bg),
             ]
         } else {
             vec![
-                StyledSpan::styled(pad_before_new, Some(add.num.color), bg),
-                add.num.span(new_pad, bg),
+                StyledSpan::styled(pad_before_new, Some(movtgt_num.color), bg),
+                movtgt_num.span(new_pad, bg),
             ]
         };
         spans.extend(mov_glyph_spans(group, group_glyph, mov_side, theme, bg));
@@ -1266,7 +1267,8 @@ pub fn styled_split_left_prefix_spans_with_group_glyph(
     let pad = format_line_num(old_line, old_line_width, &mut buf);
 
     if kind == RowKind::Mov && mov_side == Some(MovSide::Src) {
-        let mut spans = vec![del.num.span(pad, bg)];
+        let movsrc_num = palette[Cursor::Rest][DiffKind::MovSrc].gutter.num;
+        let mut spans = vec![movsrc_num.span(pad, bg)];
         spans.extend(mov_glyph_spans(group, group_glyph, mov_side, theme, bg));
         return spans;
     }
@@ -1358,7 +1360,11 @@ pub fn styled_split_right_prefix_spans_with_group_glyph(
     let pad = format_line_num(new_line, new_line_width, &mut buf);
 
     if kind == RowKind::Mov && mov_side == Some(MovSide::Tgt) {
-        let mut spans = vec![add.num.span(pad, bg)];
+        let movtgt_num = palette[if in_hunk { Cursor::Hunk } else { Cursor::Rest }]
+            [DiffKind::MovTgt]
+            .gutter
+            .num;
+        let mut spans = vec![movtgt_num.span(pad, bg)];
         spans.extend(mov_glyph_spans(group, group_glyph, mov_side, theme, bg));
         return spans;
     }

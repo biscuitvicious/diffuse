@@ -2769,3 +2769,136 @@ fn test_split_mod_rows_use_del_add_gutter_number_styling() {
         assert!(verified, "must find {label} split Mod row in TUI buffer");
     }
 }
+
+#[test]
+fn test_movsrc_and_movtgt_gutter_number_styling() {
+    use diffuse_core::wire::MovSide;
+    use diffuse_render::{
+        ansi::Color as YColor,
+        theme::{Cursor, DiffKind, DiffuseTheme},
+    };
+    use ratatui::style::{Color as RColor, Modifier};
+
+    let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
+        return;
+    };
+
+    let to_ratatui = |c: YColor| match c {
+        YColor::Fixed(idx) => RColor::Indexed(idx),
+        YColor::Rgb(r, g, b) => RColor::Rgb(r, g, b),
+        _ => RColor::Reset,
+    };
+
+    let theme = DiffuseTheme::dark();
+    let movsrc_num = theme.palette[Cursor::Rest][DiffKind::MovSrc].gutter.num;
+    let ctx_hunk_num = theme.palette[Cursor::Hunk][DiffKind::Ctx].gutter.num;
+
+    let mut state = AppState::new(out, "test".into(), temp_notes_path(), theme);
+
+    let movsrc_idx = state
+        .flat
+        .iter()
+        .position(|it| {
+            state.row_of(it).is_some_and(|r| {
+                r.kind == diffuse_core::parse::RowKind::Mov && r.mov_side == Some(MovSide::Src)
+            })
+        })
+        .expect("scrollbar-grab-drag must contain a MovSrc row");
+    let movtgt_idx = state
+        .flat
+        .iter()
+        .position(|it| {
+            state.row_of(it).is_some_and(|r| {
+                r.kind == diffuse_core::parse::RowKind::Mov && r.mov_side == Some(MovSide::Tgt)
+            })
+        })
+        .expect("scrollbar-grab-drag must contain a MovTgt row");
+
+    let src_line = state
+        .row_of(&state.flat[movsrc_idx])
+        .unwrap()
+        .old_line
+        .expect("MovSrc row has old_line")
+        .to_string();
+    let tgt_line = state
+        .row_of(&state.flat[movtgt_idx])
+        .unwrap()
+        .new_line
+        .expect("MovTgt row has new_line")
+        .to_string();
+
+    for split in [false, true] {
+        state.side_by_side = split;
+        let (w, h) = (180u16, 36u16);
+
+        // MovSrc: purple fg + italic
+        state.row_idx = movsrc_idx;
+        state.vis_line = 0;
+        let buf = state.render_to_buffer(w, h);
+        let mut found_src = false;
+        for y in 0..h {
+            let line_str: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+            let search = if split {
+                line_str.split('│').next().unwrap_or("")
+            } else {
+                line_str.as_str()
+            };
+            if search.contains('≈')
+                && let Some(pos) = search.find(&src_line)
+            {
+                let col = search[..pos].chars().count() as u16;
+                let cell = &buf[(col, y)];
+                assert_eq!(
+                    cell.fg,
+                    to_ratatui(movsrc_num.color),
+                    "split={split} MovSrc gutter number must use purple movsrc.num color: {line_str}"
+                );
+                assert!(
+                    cell.modifier.contains(Modifier::ITALIC),
+                    "split={split} MovSrc gutter number must be italic: {line_str}"
+                );
+                found_src = true;
+                break;
+            }
+        }
+        assert!(found_src, "must find MovSrc row (split={split})");
+
+        // MovTgt (selected -> in_hunk): context hunk number color, non-italic
+        state.row_idx = movtgt_idx;
+        state.vis_line = 0;
+        let buf = state.render_to_buffer(w, h);
+        let mut found_tgt = false;
+        for y in 0..h {
+            let line_str: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+            let (search, col_offset) = if split {
+                let Some(div_byte) = line_str.find('│') else {
+                    continue;
+                };
+                let left = &line_str[..div_byte];
+                let right = &line_str[div_byte + '│'.len_utf8()..];
+                (right, left.chars().count() as u16 + 1)
+            } else {
+                (line_str.as_str(), 0)
+            };
+            if search.contains('≈')
+                && let Some(pos) = search.find(&tgt_line)
+            {
+                let col = col_offset + search[..pos].chars().count() as u16;
+                let cell = &buf[(col, y)];
+                assert_eq!(
+                    cell.fg,
+                    to_ratatui(ctx_hunk_num.color),
+                    "split={split} MovTgt gutter number must match context hunk num color: {line_str}"
+                );
+                assert_eq!(
+                    cell.modifier.contains(Modifier::ITALIC),
+                    ctx_hunk_num.italic,
+                    "split={split} MovTgt gutter number must match context italic: {line_str}"
+                );
+                found_tgt = true;
+                break;
+            }
+        }
+        assert!(found_tgt, "must find MovTgt row (split={split})");
+    }
+}
