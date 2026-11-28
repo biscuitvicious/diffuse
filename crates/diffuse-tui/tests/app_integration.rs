@@ -2791,6 +2791,8 @@ fn test_movsrc_and_movtgt_gutter_number_styling() {
 
     let theme = DiffuseTheme::dark();
     let movsrc_num = theme.palette[Cursor::Rest][DiffKind::MovSrc].gutter.num;
+    let movsrc_fg = theme.palette[Cursor::Rest][DiffKind::MovSrc].surface.fg;
+    let movsrc_cursor_bg = theme.palette[Cursor::Row][DiffKind::MovSrc].surface.bg;
     let ctx_hunk_num = theme.palette[Cursor::Hunk][DiffKind::Ctx].gutter.num;
 
     let mut state = AppState::new(out, "test".into(), temp_notes_path(), theme);
@@ -2857,6 +2859,31 @@ fn test_movsrc_and_movtgt_gutter_number_styling() {
                     cell.modifier.contains(Modifier::ITALIC),
                     "split={split} MovSrc gutter number must be italic: {line_str}"
                 );
+                // Every body cell of a MovSrc row (including re-indented moves)
+                // renders in uniform purple fg on deep purple bg with no syntax
+                // coloring and no strikethrough.
+                if let Some(body_byte) = search.find("self.scroll_to_visual") {
+                    let body_col = search[..body_byte].chars().count() as u16;
+                    for offset in 0..("self.scroll_to_visual".len() as u16) {
+                        let bcell = &buf[(body_col + offset, y)];
+                        assert_eq!(
+                            bcell.fg,
+                            to_ratatui(movsrc_fg),
+                            "split={split} MovSrc body col {} must use uniform purple movsrc fg: {line_str}",
+                            body_col + offset
+                        );
+                        assert_eq!(
+                            bcell.bg,
+                            to_ratatui(movsrc_cursor_bg),
+                            "split={split} MovSrc body col {} must use deep purple movsrc bg: {line_str}",
+                            body_col + offset
+                        );
+                        assert!(
+                            !bcell.modifier.contains(Modifier::CROSSED_OUT),
+                            "split={split} MovSrc body must not carry strikethrough: {line_str}"
+                        );
+                    }
+                }
                 found_src = true;
                 break;
             }

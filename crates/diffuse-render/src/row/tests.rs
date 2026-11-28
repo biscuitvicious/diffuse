@@ -1563,11 +1563,15 @@ fn test_edited_mov_src_and_mov_tgt_keep_inline_del_red_and_add_green() {
         &theme,
     );
     assert_eq!(src_seg.line_bg, Some(s_movsrc.tint_bg));
+    // Del runs on MovSrc keep regular del fill/fg + strikethrough.
     let del_span = src_seg.spans.iter().find(|s| s.text == "old_").unwrap();
     assert_eq!(del_span.bg, s_del.fill_bg);
     assert_eq!(del_span.fg, Some(s_del.fg));
     assert!(del_span.strikethrough);
+    // Non-Del runs on MovSrc render in uniform purple movsrc fg on deep purple
+    // bg with no syntax coloring.
     let ctx_span = src_seg.spans.iter().find(|s| s.text == "foo()").unwrap();
+    assert_eq!(ctx_span.fg, Some(s_movsrc.fg));
     assert_eq!(ctx_span.bg, Some(s_movsrc.tint_bg));
     assert!(!ctx_span.strikethrough);
 

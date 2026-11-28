@@ -409,8 +409,6 @@ pub fn row_segment_spans(
     let token_span_for = |tok: &OutputRun, piece: &str| -> StyledSpan {
         if is_mov_tgt && (!has_subwords || tok.kind != RunKind::Add) {
             theme.token_span_for_diff(tok.color, piece, DiffKind::MovTgt, tok.sgr)
-        } else if is_mov_src && tok.kind != RunKind::Del {
-            theme.token_span_for_diff(tok.color, piece, DiffKind::MovSrc, tok.sgr)
         } else {
             theme.token_span(tok.color, piece, kind, tok.kind, tok.sgr)
         }
@@ -498,6 +496,12 @@ pub fn row_segment_spans(
                     strikethrough: true,
                     sgrs: None,
                 });
+            } else if is_mov_src && tok.kind != RunKind::Add {
+                spans.push(StyledSpan::styled(
+                    tok.text.to_string(),
+                    Some(movsrc_fg),
+                    bg,
+                ));
             } else if !syntax_on {
                 spans.push(StyledSpan::styled(tok.text.to_string(), None, bg));
             } else {
@@ -560,6 +564,8 @@ pub fn row_segment_spans(
                 strikethrough: true,
                 sgrs: None,
             });
+        } else if is_mov_src && tok.kind != RunKind::Add {
+            spans.push(StyledSpan::styled(sub_piece, Some(movsrc_fg), bg));
         } else if !syntax_on {
             spans.push(StyledSpan::styled(sub_piece, None, bg));
         } else {
