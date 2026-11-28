@@ -284,12 +284,9 @@ pub const fn split_left_glyph_with_group(
     if grouped {
         let frame = group_group_glyph(group, group_glyph);
         return match (frame, kind) {
-            (Some(GroupGlyph::Top), RowKind::Mod) => "┏~",
-            (Some(GroupGlyph::Mid), RowKind::Mod) => "┃~",
-            (Some(GroupGlyph::Bottom), RowKind::Mod) => "┗~",
-            (Some(GroupGlyph::Top), RowKind::Del) => "┏-",
-            (Some(GroupGlyph::Mid), RowKind::Del) => "┃-",
-            (Some(GroupGlyph::Bottom), RowKind::Del) => "┗-",
+            (Some(GroupGlyph::Top), RowKind::Mod | RowKind::Del) => "┏-",
+            (Some(GroupGlyph::Mid), RowKind::Mod | RowKind::Del) => "┃-",
+            (Some(GroupGlyph::Bottom), RowKind::Mod | RowKind::Del) => "┗-",
             (_, RowKind::Mov) if matches!(mov_side, Some(MovSide::Src)) => {
                 mov_glyph_with_group(group, group_glyph)
             }
@@ -300,8 +297,7 @@ pub const fn split_left_glyph_with_group(
         };
     }
     match kind {
-        RowKind::Mod => " ~",
-        RowKind::Del => " -",
+        RowKind::Mod | RowKind::Del => " -",
         RowKind::Mov if matches!(mov_side, Some(MovSide::Src)) => " ≈",
         _ => "  ",
     }
@@ -334,12 +330,9 @@ pub const fn split_right_glyph_with_group(
     if grouped {
         let frame = group_group_glyph(group, group_glyph);
         return match (frame, kind) {
-            (Some(GroupGlyph::Top), RowKind::Mod) => "┏~",
-            (Some(GroupGlyph::Mid), RowKind::Mod) => "┃~",
-            (Some(GroupGlyph::Bottom), RowKind::Mod) => "┗~",
-            (Some(GroupGlyph::Top), RowKind::Add) => "┏+",
-            (Some(GroupGlyph::Mid), RowKind::Add) => "┃+",
-            (Some(GroupGlyph::Bottom), RowKind::Add) => "┗+",
+            (Some(GroupGlyph::Top), RowKind::Mod | RowKind::Add) => "┏+",
+            (Some(GroupGlyph::Mid), RowKind::Mod | RowKind::Add) => "┃+",
+            (Some(GroupGlyph::Bottom), RowKind::Mod | RowKind::Add) => "┗+",
             (_, RowKind::Mov) if matches!(mov_side, Some(MovSide::Tgt)) => {
                 mov_glyph_with_group(group, group_glyph)
             }
@@ -350,8 +343,7 @@ pub const fn split_right_glyph_with_group(
         };
     }
     match kind {
-        RowKind::Mod => " ~",
-        RowKind::Add => " +",
+        RowKind::Mod | RowKind::Add => " +",
         RowKind::Mov if matches!(mov_side, Some(MovSide::Tgt)) => " ≈",
         _ => "  ",
     }
@@ -1289,11 +1281,7 @@ pub fn styled_split_left_prefix_spans_with_group_glyph(
     }
     if let Some(frame) = multiline_frame {
         return match kind {
-            RowKind::Mod => vec![
-                r#mod.num.span(pad, bg),
-                r#mod.icon.span(format!("{frame}~"), bg),
-            ],
-            RowKind::Del => vec![
+            RowKind::Mod | RowKind::Del => vec![
                 del.num.span(pad, bg),
                 r#mod.icon.span(frame, bg),
                 del.icon.span("-", bg),
@@ -1303,11 +1291,7 @@ pub fn styled_split_left_prefix_spans_with_group_glyph(
     }
     match kind {
         RowKind::Ctx => vec![ctx_num.span(format!("{pad}  "), bg)],
-        RowKind::Mod => vec![
-            r#mod.num.span(format!("{pad} "), bg),
-            r#mod.icon.span("~", bg),
-        ],
-        RowKind::Del => vec![
+        RowKind::Mod | RowKind::Del => vec![
             del.num.span(pad, bg),
             StyledSpan::styled(" ", Some(del.num.color), bg),
             del.icon.span("-", bg),
@@ -1389,11 +1373,7 @@ pub fn styled_split_right_prefix_spans_with_group_glyph(
     }
     if let Some(frame) = multiline_frame {
         return match kind {
-            RowKind::Mod => vec![
-                r#mod.num.span(pad, bg),
-                r#mod.icon.span(format!("{frame}~"), bg),
-            ],
-            RowKind::Add => vec![
+            RowKind::Mod | RowKind::Add => vec![
                 add.num.span(pad, bg),
                 r#mod.icon.span(frame, bg),
                 add.icon.span("+", bg),
@@ -1403,11 +1383,9 @@ pub fn styled_split_right_prefix_spans_with_group_glyph(
     }
     match kind {
         RowKind::Ctx => vec![ctx_num.span(format!("{pad}  "), bg)],
-        RowKind::Mod => vec![
-            r#mod.num.span(format!("{pad} "), bg),
-            r#mod.icon.span("~", bg),
-        ],
-        RowKind::Add => vec![add.num.span(format!("{pad} "), bg), add.icon.span("+", bg)],
+        RowKind::Mod | RowKind::Add => {
+            vec![add.num.span(format!("{pad} "), bg), add.icon.span("+", bg)]
+        }
         _ => vec![ctx_num.span(format!("{pad}  "), bg)],
     }
 }

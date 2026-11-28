@@ -1735,12 +1735,12 @@ fn test_peer_group_box_frame_unified_wrapped_expanded_and_split() {
         .map(str::to_string)
         .collect();
     assert!(
-        s_lines[0].starts_with("   10┏~"),
+        s_lines[0].starts_with("   10┏-"),
         "sbs0 left: {:?}",
         s_lines[0]
     );
     assert!(
-        s_lines[0].contains("│   20┏~"),
+        s_lines[0].contains("│   20┏+"),
         "sbs0 right: {:?}",
         s_lines[0]
     );

@@ -1422,11 +1422,11 @@ fn test_side_by_side_peer_group_gutter_icons() {
         screen.push('\n');
     }
     // Peer group heavy box frame spans all slots on both active and blank
-    // panes: top mod row draws ┏~ on both panes; continuation adds draw ┃+ /
-    // ┗+ on the right and matching ┃  / ┗  on the blank left pane.
+    // panes: top mod row draws ┏- on the left and ┏+ on the right; continuation
+    // adds draw ┃+ / ┗+ on the right and matching ┃  / ┗  on the blank left.
     assert!(
-        screen.contains("6┏~use std::fmt::{self, Write};") && screen.contains("6┏~use std::{"),
-        "top grouped mod row must draw ┏~ on both panes:\n{screen}"
+        screen.contains("6┏-use std::fmt::{self, Write};") && screen.contains("6┏+use std::{"),
+        "top grouped mod row must draw ┏- on left and ┏+ on right:\n{screen}"
     );
     assert!(
         screen.contains("  ┃ ") && screen.contains("7┃+    borrow::Cow,"),
@@ -1596,22 +1596,20 @@ fn test_side_by_side_grouped_deletion_gutter_icon() {
         }
         screen.push('\n');
     }
-    // Peer group mod rows draw heavy box frame + ~ (line 53/67 starts with ┏~,
-    // wrapped bottom line 54/68 draws ┃~ on seg 0 and closes with ┗  on its
-    // final wrapped segment on both panes).
+    // Peer group mod rows draw heavy box frame + - on left / + on right
+    // (line 53/67 starts with ┏-/┏+, wrapped bottom line 54/68 draws ┃-/┃+ on
+    // seg 0 and closes with ┗  on its final wrapped segment on both panes).
     assert!(
-        screen.contains("53┏~")
-            && screen.contains("67┏~")
-            && screen.contains("54┃~")
-            && screen.contains("68┃~")
+        screen.contains("53┏-")
+            && screen.contains("67┏+")
+            && screen.contains("54┃-")
+            && screen.contains("68┃+")
             && screen.contains("  ┗ "),
-        "screen must contain peer group heavy box-framed mod icons '┏~', '┃~', and wrapped closing '┗ ':\n{screen}"
+        "screen must contain peer group heavy box-framed split mod icons '┏-'/'┏+', '┃-'/'┃+', and wrapped closing '┗ ':\n{screen}"
     );
-    // The peer collapse models the comment reflow as Mod rows with moved
-    // runs rather than grouped deletions: no grouped del icon appears.
     assert!(
-        !screen.contains("┏-") && !screen.contains("┃-") && !screen.contains("┗-"),
-        "screen must not contain grouped del icons:\n{screen}"
+        !screen.contains("┏~") && !screen.contains("┃~") && !screen.contains("┗~"),
+        "split mode must not draw '~' icons on grouped mod rows:\n{screen}"
     );
     // The reflowed words render on both sides (struck "five" left,
     // filled "in_progress, resolved" right; "seven" itself straddles the
@@ -2626,4 +2624,148 @@ fn test_theme_scrollbar_palette_agents_md_moved_tgt_renders_as_context() {
         }
     }
     assert!(checked, "must find rendered line 21 in TUI buffer");
+}
+
+#[test]
+fn test_split_mod_rows_use_del_add_gutter_number_styling() {
+    use diffuse_render::{
+        ansi::Color as YColor,
+        theme::{Cursor, DiffKind, DiffuseTheme},
+    };
+    use ratatui::style::{Color as RColor, Modifier};
+
+    let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
+        return;
+    };
+
+    let to_ratatui = |c: YColor| match c {
+        YColor::Fixed(idx) => RColor::Indexed(idx),
+        YColor::Rgb(r, g, b) => RColor::Rgb(r, g, b),
+        _ => RColor::Reset,
+    };
+
+    let theme = DiffuseTheme::dark();
+    let del_gutter = theme.palette[Cursor::Rest][DiffKind::Del].gutter;
+    let add_gutter = theme.palette[Cursor::Rest][DiffKind::Add].gutter;
+    let mod_icon = theme.palette[Cursor::Rest][DiffKind::Mod].gutter.icon;
+
+    let mut state = AppState::new(out, "test".into(), temp_notes_path(), theme);
+    state.side_by_side = true;
+
+    // Locate a grouped Mod row and an ungrouped Mod row in the corpus.
+    let grouped_idx = state
+        .flat
+        .iter()
+        .position(|it| {
+            state.row_of(it).is_some_and(|r| {
+                r.kind == diffuse_core::parse::RowKind::Mod
+                    && r.group.is_some_and(|g| g.is_multiline())
+            })
+        })
+        .expect("scrollbar-grab-drag must contain a multiline grouped Mod row");
+    let ungrouped_idx = state
+        .flat
+        .iter()
+        .position(|it| {
+            state.row_of(it).is_some_and(|r| {
+                r.kind == diffuse_core::parse::RowKind::Mod
+                    && r.group.is_none_or(|g| !g.is_multiline())
+            })
+        })
+        .expect("scrollbar-grab-drag must contain an ungrouped Mod row");
+
+    let (w, h) = (180u16, 36u16);
+
+    for (label, target_idx) in [("grouped", grouped_idx), ("ungrouped", ungrouped_idx)] {
+        let row = state.row_of(&state.flat[target_idx]).unwrap().clone();
+        let old_str = row.old_line.expect("mod row has old_line").to_string();
+        let new_str = row.new_line.expect("mod row has new_line").to_string();
+
+        state.row_idx = target_idx;
+        state.vis_line = 0;
+        let buf = state.render_to_buffer(w, h);
+
+        let mut verified = false;
+        for y in 0..h {
+            let line_str: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+            let Some(div_byte) = line_str.find('│') else {
+                continue;
+            };
+            let left_str = &line_str[..div_byte];
+            let right_str = &line_str[div_byte + '│'.len_utf8()..];
+            let left_pat = if label == "grouped" {
+                format!("{old_str}┏-")
+            } else {
+                format!("{old_str} -")
+            };
+            let right_pat = if label == "grouped" {
+                format!("{new_str}┏+")
+            } else {
+                format!("{new_str} +")
+            };
+            if let (Some(lb), Some(rb)) = (left_str.find(&left_pat), right_str.find(&right_pat)) {
+                let left_num_col = left_str[..lb].chars().count() as u16;
+                let left_frame_col = left_num_col + old_str.len() as u16;
+                let left_icon_col = left_frame_col + 1;
+                let div_col = left_str.chars().count() as u16;
+                let right_num_col = div_col + 1 + right_str[..rb].chars().count() as u16;
+                let right_frame_col = right_num_col + new_str.len() as u16;
+                let right_icon_col = right_frame_col + 1;
+
+                // Left pane Mod line number & '-' icon use Del gutter styling
+                let l_cell = &buf[(left_num_col, y)];
+                assert_eq!(
+                    l_cell.fg,
+                    to_ratatui(del_gutter.num.color),
+                    "{label} split Mod left line number must use del.num color: {line_str}"
+                );
+                assert_eq!(
+                    l_cell.modifier.contains(Modifier::ITALIC),
+                    del_gutter.num.italic,
+                    "{label} split Mod left line number must match del.num italic: {line_str}"
+                );
+                if label == "grouped" {
+                    assert_eq!(
+                        buf[(left_frame_col, y)].fg,
+                        to_ratatui(mod_icon.color),
+                        "{label} split Mod left group frame must keep mod.icon color: {line_str}"
+                    );
+                }
+                assert_eq!(
+                    buf[(left_icon_col, y)].fg,
+                    to_ratatui(del_gutter.icon.color),
+                    "{label} split Mod left '-' icon must use del.icon color: {line_str}"
+                );
+
+                // Right pane Mod line number & '+' icon use Add gutter styling
+                let r_cell = &buf[(right_num_col, y)];
+                assert_eq!(
+                    r_cell.fg,
+                    to_ratatui(add_gutter.num.color),
+                    "{label} split Mod right line number must use add.num color: {line_str}"
+                );
+                assert_eq!(
+                    r_cell.modifier.contains(Modifier::ITALIC),
+                    add_gutter.num.italic,
+                    "{label} split Mod right line number must match add.num italic: {line_str}"
+                );
+                if label == "grouped" {
+                    assert_eq!(
+                        buf[(right_frame_col, y)].fg,
+                        to_ratatui(mod_icon.color),
+                        "{label} split Mod right group frame must keep mod.icon color: {line_str}"
+                    );
+                }
+                assert_eq!(
+                    buf[(right_icon_col, y)].fg,
+                    to_ratatui(add_gutter.icon.color),
+                    "{label} split Mod right '+' icon must use add.icon color: {line_str}"
+                );
+
+                verified = true;
+                break;
+            }
+        }
+        assert!(verified, "must find {label} split Mod row in TUI buffer");
+    }
 }

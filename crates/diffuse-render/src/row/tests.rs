@@ -2994,7 +2994,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
 
     // 2c. split_left_glyph and split_right_glyph
     assert_eq!(split_left_glyph(RowKind::Ctx, None, None), "  ");
-    assert_eq!(split_left_glyph(RowKind::Mod, None, None), " ~");
+    assert_eq!(split_left_glyph(RowKind::Mod, None, None), " -");
     assert_eq!(split_left_glyph(RowKind::Del, None, None), " -");
     assert_eq!(
         split_left_glyph(RowKind::Mov, Some(MovSide::Src), None),
@@ -3006,7 +3006,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     );
     assert_eq!(
         split_left_glyph(RowKind::Mod, None, Some(peer_group())),
-        "┏~"
+        "┏-"
     );
     assert_eq!(
         split_left_glyph(RowKind::Del, None, Some(peer_group())),
@@ -3014,7 +3014,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     );
 
     assert_eq!(split_right_glyph(RowKind::Ctx, None, None), "  ");
-    assert_eq!(split_right_glyph(RowKind::Mod, None, None), " ~");
+    assert_eq!(split_right_glyph(RowKind::Mod, None, None), " +");
     assert_eq!(split_right_glyph(RowKind::Add, None, None), " +");
     assert_eq!(
         split_right_glyph(RowKind::Mov, Some(MovSide::Tgt), None),
@@ -3036,7 +3036,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     assert_eq!(split_right_glyph(RowKind::Ctx, None, None), "  ");
     assert_eq!(
         split_right_glyph(RowKind::Mod, None, Some(peer_group())),
-        "┏~"
+        "┏+"
     );
     assert_eq!(
         split_right_glyph(RowKind::Add, None, Some(peer_group())),
@@ -3050,7 +3050,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     );
     assert_eq!(
         split_left_prefix_of(RowKind::Mod, None, None, Some(42), 3),
-        " 42 ~"
+        " 42 -"
     );
     assert_eq!(
         split_left_prefix_of(RowKind::Del, None, None, Some(42), 3),
@@ -3081,7 +3081,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     );
     assert_eq!(
         split_right_prefix_of(RowKind::Mod, None, None, Some(105), 4),
-        " 105 ~"
+        " 105 +"
     );
     assert_eq!(
         split_right_prefix_of(RowKind::Add, None, None, Some(105), 4),
@@ -3107,7 +3107,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     // Peer group plain prefixes
     assert_eq!(
         split_left_prefix_of(RowKind::Mod, None, Some(peer_group()), Some(42), 3),
-        " 42┏~"
+        " 42┏-"
     );
     assert_eq!(
         split_left_prefix_of(RowKind::Del, None, Some(peer_group()), Some(42), 3),
@@ -3115,7 +3115,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     );
     assert_eq!(
         split_right_prefix_of(RowKind::Mod, None, Some(peer_group()), Some(105), 4),
-        " 105┏~"
+        " 105┏+"
     );
     assert_eq!(
         split_right_prefix_of(RowKind::Add, None, Some(peer_group()), Some(105), 4),
@@ -3131,12 +3131,23 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
             .sum::<usize>()
     };
 
+    let del_gutter = &theme.palette[Cursor::Rest][DiffKind::Del].gutter;
+    let add_gutter = &theme.palette[Cursor::Rest][DiffKind::Add].gutter;
+    let mod_gutter = &theme.palette[Cursor::Rest][DiffKind::Mod].gutter;
+
     let s_l_ctx =
         styled_split_left_prefix_spans(RowKind::Ctx, None, None, Some(42), false, None, &theme, 3);
     assert_eq!(span_len(&s_l_ctx), 5);
     let s_l_mod =
         styled_split_left_prefix_spans(RowKind::Mod, None, None, Some(42), false, None, &theme, 3);
     assert_eq!(span_len(&s_l_mod), 5);
+    assert_eq!(span_text(&s_l_mod), " 42 -");
+    assert_eq!(s_l_mod[0].fg, Some(del_gutter.num.color));
+    assert_eq!(s_l_mod[0].italic, del_gutter.num.italic);
+    assert_eq!(s_l_mod[1].text, " ");
+    assert!(!s_l_mod[1].italic);
+    assert_eq!(s_l_mod[2].text, "-");
+    assert_eq!(s_l_mod[2].fg, Some(del_gutter.icon.color));
     let s_l_del =
         styled_split_left_prefix_spans(RowKind::Del, None, None, Some(42), false, None, &theme, 3);
     assert_eq!(span_len(&s_l_del), 5);
@@ -3167,6 +3178,11 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
         4,
     );
     assert_eq!(span_len(&s_r_mod), 6);
+    assert_eq!(span_text(&s_r_mod), " 105 +");
+    assert_eq!(s_r_mod[0].fg, Some(add_gutter.num.color));
+    assert_eq!(s_r_mod[0].italic, add_gutter.num.italic);
+    assert_eq!(s_r_mod[1].text, "+");
+    assert_eq!(s_r_mod[1].fg, Some(add_gutter.icon.color));
     let s_r_add = styled_split_right_prefix_spans(
         RowKind::Add,
         None,
@@ -3195,7 +3211,12 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
         3,
     );
     assert_eq!(span_len(&s_l_peer), 5);
-    assert_eq!(s_l_peer[1].text, "┏~");
+    assert_eq!(s_l_peer[0].fg, Some(del_gutter.num.color));
+    assert_eq!(s_l_peer[0].italic, del_gutter.num.italic);
+    assert_eq!(s_l_peer[1].text, "┏");
+    assert_eq!(s_l_peer[1].fg, Some(mod_gutter.icon.color));
+    assert_eq!(s_l_peer[2].text, "-");
+    assert_eq!(s_l_peer[2].fg, Some(del_gutter.icon.color));
 
     let s_l_peer_del = styled_split_left_prefix_spans(
         RowKind::Del,
@@ -3237,7 +3258,12 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
         4,
     );
     assert_eq!(span_len(&s_r_peer_mod), 6);
-    assert_eq!(s_r_peer_mod[1].text, "┏~");
+    assert_eq!(s_r_peer_mod[0].fg, Some(add_gutter.num.color));
+    assert_eq!(s_r_peer_mod[0].italic, add_gutter.num.italic);
+    assert_eq!(s_r_peer_mod[1].text, "┏");
+    assert_eq!(s_r_peer_mod[1].fg, Some(mod_gutter.icon.color));
+    assert_eq!(s_r_peer_mod[2].text, "+");
+    assert_eq!(s_r_peer_mod[2].fg, Some(add_gutter.icon.color));
 
     let s_r_peer_add = styled_split_right_prefix_spans(
         RowKind::Add,
