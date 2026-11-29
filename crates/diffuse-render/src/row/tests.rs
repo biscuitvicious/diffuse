@@ -1424,6 +1424,79 @@ fn test_peer_del_row_strikes_moved_src_only() {
 }
 
 #[test]
+fn test_peer_del_row_with_moved_src_keeps_del_fg_without_syntax_and_when_sliced() {
+    let theme = DiffuseTheme::dark();
+    let s_del = theme.row_style(RowKind::Del);
+    let s_movsrc = theme.row_style_for_diff(DiffKind::MovSrc);
+    let text = "let x = moved_tok;";
+    let runs = vec![
+        OutputRun {
+            kind: RunKind::Del,
+            color: TokenColor::Keyword,
+            sgr: None,
+            text: "let x = ".into(),
+        },
+        OutputRun {
+            kind: RunKind::MovedSrc,
+            color: TokenColor::Default,
+            sgr: None,
+            text: "moved_tok".into(),
+        },
+        OutputRun {
+            kind: RunKind::Del,
+            color: TokenColor::Default,
+            sgr: None,
+            text: ";".into(),
+        },
+    ];
+
+    for (seg_start, seg_end, syntax_on) in [
+        (0, usize::MAX, false),
+        (0, usize::MAX, true),
+        (4, 18, false),
+    ] {
+        let line = row_segment_spans(
+            text,
+            true,
+            RowKind::Del,
+            None,
+            None,
+            &runs,
+            seg_start,
+            seg_end,
+            vec![StyledSpan::plain(" 10 - ")],
+            false,
+            false,
+            0,
+            true,
+            syntax_on,
+            &theme,
+        );
+        let del_span = line
+            .spans
+            .iter()
+            .find(|s| s.text.contains("x = "))
+            .expect("Del run must be rendered");
+        assert_eq!(
+            del_span.fg,
+            Some(s_del.fg),
+            "Del run on peer Del row must keep del_fg (seg={seg_start}..{seg_end}, syntax={syntax_on})"
+        );
+        assert_eq!(del_span.bg, Some(s_del.tint_bg));
+        assert!(!del_span.strikethrough);
+
+        let mov_span = line
+            .spans
+            .iter()
+            .find(|s| s.text == "moved_tok")
+            .expect("MovedSrc run must be rendered");
+        assert_eq!(mov_span.fg, Some(s_movsrc.fg));
+        assert_eq!(mov_span.bg, s_movsrc.fill_bg);
+        assert!(mov_span.strikethrough);
+    }
+}
+
+#[test]
 fn test_render_mov_tgt_inherits_ctx_row_bg_and_is_overridable() {
     let theme = DiffuseTheme::dark();
     let ctx_rest_bg = theme.palette[Cursor::Rest][DiffKind::Ctx].surface.bg;

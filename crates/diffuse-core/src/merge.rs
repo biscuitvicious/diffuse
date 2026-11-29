@@ -421,8 +421,8 @@ mod moved_src_tests {
         assert!(RunKind::Del.is_del_like());
         assert!(!RunKind::Ctx.is_del_like());
         assert!(!RunKind::Add.is_del_like());
-        // Del-like is not Del: renderers must distinguish struck-moved
-        // (skipped by default) from struck-deleted.
+        // Del-like is not Del: renderers distinguish moved-out source runs
+        // (`movsrc` highlight) from genuinely deleted runs (`del` highlight).
         assert_ne!(RunKind::MovedSrc, RunKind::Del);
     }
 

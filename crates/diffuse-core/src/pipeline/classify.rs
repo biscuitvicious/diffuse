@@ -140,24 +140,15 @@ pub fn colored_runs_with_next(
 
         let mut add_pos = 0usize;
         for run in merged_runs_with_profile(r, profile) {
-            if run.kind == RunKind::Del {
+            if run.kind.is_del_like() {
+                // Old-side runs (`Del` and `MovedSrc`) are absent from the new
+                // line, so emit them whole without new-side syntax slicing;
+                // renderers style them in their respective `del`/`movsrc`
+                // highlight channels.
                 push_output_run(
                     &mut out,
                     OutputRun {
-                        kind: RunKind::Del,
-                        color: TokenColor::Default,
-                        sgr: None,
-                        text: token_cow(run.text),
-                    },
-                );
-            } else if run.kind == RunKind::MovedSrc {
-                // Moved-out source text is old-side: emit it whole (no
-                // new-side token slicing — its characters are absent from
-                // the new line) for the wire; renderers skip it by default.
-                push_output_run(
-                    &mut out,
-                    OutputRun {
-                        kind: RunKind::MovedSrc,
+                        kind: run.kind,
                         color: TokenColor::Default,
                         sgr: None,
                         text: token_cow(run.text),

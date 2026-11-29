@@ -49,6 +49,22 @@ pub fn is_pure_deletion_mod(spans: &Spans, text: &str) -> bool {
     })
 }
 
+/// True when an old-side-only row (`Del`, `MovSrc`, or the `Del` half of a
+/// split/expanded `Mod`) carries no inline highlights (`Ctx` or `MovedSrc`),
+/// so the whole body renders in its flat row foreground without strikethrough.
+#[inline]
+fn is_plain_old_side(
+    kind: RowKind,
+    mov_side: Option<MovSide>,
+    mod_side: Option<ModSide>,
+    runs: &[OutputRun],
+) -> bool {
+    (kind == RowKind::Del || mov_side == Some(MovSide::Src) || mod_side == Some(ModSide::Del))
+        && !runs
+            .iter()
+            .any(|t| matches!(t.kind, RunKind::Ctx | RunKind::MovedSrc))
+}
+
 /// Write a single slice/segment of a row with full ANSI styling directly to a
 /// buffer. Style decisions come from [`row_segment_spans`]; this keeps the
 /// exact emission skeleton (lead background, gutter prefix, per-run
@@ -119,15 +135,9 @@ pub fn write_row_segment<W: Write>(
     let mid_italic_off = is_del_num && !is_continuation;
     write_gutter_prefix(out, prefix, mid_italic_off, !is_continuation)?;
     let body = &row.spans[prefix.len()..];
-    // Fast-path conditions mirror `row_segment_spans`: plain deletion rows and
+    // Fast-path conditions mirror `row_segment_spans`: plain old-side rows and
     // run-less rows render one body span with no trailing background.
-    let is_mov_src = mov_side == Some(MovSide::Src);
-    let has_moved_src = runs.iter().any(|t| t.kind == RunKind::MovedSrc);
-    let is_plain_del = (kind == RowKind::Del && !has_moved_src)
-        || ((is_mov_src || mod_side == Some(ModSide::Del))
-            && !runs
-                .iter()
-                .any(|t| t.kind == RunKind::Ctx || t.kind == RunKind::MovedSrc));
+    let is_plain_del = is_plain_old_side(kind, mov_side, mod_side, runs);
     let body_empty = runs.is_empty();
     if is_plain_del || body_empty {
         if let Some(span) = body.first() {
@@ -353,7 +363,6 @@ pub fn row_segment_spans(
     let has_subwords =
         runs.iter().any(|t| t.kind == RunKind::Add) && runs.iter().any(|t| t.kind != RunKind::Add);
     let is_expansion_add = kind == RowKind::Add && is_peer_row;
-    let has_moved_src = runs.iter().any(|t| t.kind == RunKind::MovedSrc);
 
     let filtered_runs: Vec<OutputRun>;
     let runs: &[OutputRun] = match (mov_side, mod_side) {
@@ -377,30 +386,26 @@ pub fn row_segment_spans(
     };
 
     let base_bg = |tok_kind: RunKind| -> Option<Color> {
-        if tok_kind == RunKind::Del {
-            if kind == RowKind::Del {
-                line_bg
-            } else {
-                del_bg
+        match tok_kind {
+            RunKind::Del if kind != RowKind::Del => del_bg,
+            RunKind::MovedSrc if !is_mov_src => movsrc_bg,
+            RunKind::Add
+                if is_mod_row
+                    || has_subwords
+                    || is_expansion_add
+                    || mod_side == Some(ModSide::Add) =>
+            {
+                word_bg
             }
-        } else if tok_kind == RunKind::MovedSrc {
-            if is_mov_src { line_bg } else { movsrc_bg }
-        } else if tok_kind == RunKind::Add
-            && (is_mod_row || has_subwords || is_expansion_add || mod_side == Some(ModSide::Add))
-        {
-            word_bg
-        } else {
-            line_bg
+            _ => line_bg,
         }
     };
 
     let is_struck_tok = |tok_kind: RunKind| -> bool {
-        if kind == RowKind::Del {
-            tok_kind == RunKind::MovedSrc
-        } else if is_mov_src {
-            tok_kind == RunKind::Del
-        } else {
-            tok_kind == RunKind::Del || tok_kind == RunKind::MovedSrc
+        match tok_kind {
+            RunKind::Del => kind != RowKind::Del,
+            RunKind::MovedSrc => !is_mov_src,
+            _ => false,
         }
     };
 
@@ -409,6 +414,38 @@ pub fn row_segment_spans(
             theme.token_span_for_diff(tok.color, piece, DiffKind::MovTgt, tok.sgr)
         } else {
             theme.token_span(tok.color, piece, kind, tok.kind, tok.sgr)
+        }
+    };
+
+    let style_run = |tok: &OutputRun, piece: String| -> StyledSpan {
+        let bg = base_bg(tok.kind);
+        if is_struck_tok(tok.kind) {
+            let struck_fg = if tok.kind == RunKind::MovedSrc {
+                movsrc_fg
+            } else {
+                del_fg
+            };
+            StyledSpan {
+                text: piece,
+                fg: Some(struck_fg),
+                bg,
+                bold: false,
+                dim: false,
+                italic: false,
+                underline: false,
+                strikethrough: true,
+                sgrs: None,
+            }
+        } else if kind == RowKind::Del && tok.kind == RunKind::Del {
+            StyledSpan::styled(piece, Some(del_fg), bg)
+        } else if is_mov_src && tok.kind != RunKind::Add {
+            StyledSpan::styled(piece, Some(movsrc_fg), bg)
+        } else if !syntax_on {
+            StyledSpan::styled(piece, None, bg)
+        } else {
+            let mut span = token_span_for(tok, &piece);
+            span.bg = bg;
+            span
         }
     };
 
@@ -430,12 +467,7 @@ pub fn row_segment_spans(
     };
     let text = exp_text.as_ref();
 
-    let is_plain_del = (kind == RowKind::Del && !has_moved_src)
-        || ((is_mov_src || mod_side == Some(ModSide::Del))
-            && !runs
-                .iter()
-                .any(|t| t.kind == RunKind::Ctx || t.kind == RunKind::MovedSrc));
-    if is_plain_del {
+    if is_plain_old_side(kind, mov_side, mod_side, runs) {
         let body = if is_full_row {
             text.to_string()
         } else {
@@ -476,37 +508,7 @@ pub fn row_segment_spans(
             if tok.text.is_empty() {
                 continue;
             }
-            let bg = base_bg(tok.kind);
-            if is_struck_tok(tok.kind) {
-                let struck_fg = if tok.kind == RunKind::MovedSrc {
-                    movsrc_fg
-                } else {
-                    del_fg
-                };
-                spans.push(StyledSpan {
-                    text: tok.text.to_string(),
-                    fg: Some(struck_fg),
-                    bg,
-                    bold: false,
-                    dim: false,
-                    italic: false,
-                    underline: false,
-                    strikethrough: true,
-                    sgrs: None,
-                });
-            } else if is_mov_src && tok.kind != RunKind::Add {
-                spans.push(StyledSpan::styled(
-                    tok.text.to_string(),
-                    Some(movsrc_fg),
-                    bg,
-                ));
-            } else if !syntax_on {
-                spans.push(StyledSpan::styled(tok.text.to_string(), None, bg));
-            } else {
-                let mut span = token_span_for(tok, &tok.text);
-                span.bg = bg;
-                spans.push(span);
-            }
+            spans.push(style_run(tok, tok.text.to_string()));
         }
         return RowSegmentLine { spans, line_bg };
     }
@@ -544,33 +546,7 @@ pub fn row_segment_spans(
             continue;
         }
 
-        let bg = base_bg(tok.kind);
-        if is_struck_tok(tok.kind) {
-            let struck_fg = if tok.kind == RunKind::MovedSrc {
-                movsrc_fg
-            } else {
-                del_fg
-            };
-            spans.push(StyledSpan {
-                text: sub_piece,
-                fg: Some(struck_fg),
-                bg,
-                bold: false,
-                dim: false,
-                italic: false,
-                underline: false,
-                strikethrough: true,
-                sgrs: None,
-            });
-        } else if is_mov_src && tok.kind != RunKind::Add {
-            spans.push(StyledSpan::styled(sub_piece, Some(movsrc_fg), bg));
-        } else if !syntax_on {
-            spans.push(StyledSpan::styled(sub_piece, None, bg));
-        } else {
-            let mut span = token_span_for(tok, &sub_piece);
-            span.bg = bg;
-            spans.push(span);
-        }
+        spans.push(style_run(tok, sub_piece));
     }
 
     RowSegmentLine { spans, line_bg }

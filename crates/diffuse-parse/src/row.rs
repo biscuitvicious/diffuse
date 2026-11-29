@@ -14,8 +14,8 @@ pub enum RunKind {
     /// Reflow-moved source text: characters that left this line for peer
     /// rows in the same reflow group. Old-side content, like [`RunKind::Del`],
     /// but explicitly *not* deleted — it survives verbatim elsewhere in the
-    /// hunk. Renderers skip it by default (the peer rows show where it went);
-    /// the strike is reserved for genuinely deleted text. See `is_del_like`.
+    /// hunk. Renders struck through in the `movsrc` highlight style (distinct
+    /// from genuinely deleted text in the `del` style). See `is_del_like`.
     MovedSrc,
     /// Reflow-moved target text: characters a peer-grouped row shares with
     /// its group — moved in, explicitly not novel. Emitted forward for

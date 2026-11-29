@@ -2747,11 +2747,10 @@ fn test_mod_rows_replay_cleanly() {
     assert!(mods > 0, "hunk must contain a Mod row");
 }
 
-/// Visible contiguity: replay a Mod row's runs tracking the old offset of
-/// the last VISIBLE run (Ctx/Del advance it; MovedSrc is skipped by
-/// renderers and must not). A Ctx run must start exactly there — anything
-/// else claims context the reader cannot verify against old. Del runs
-/// re-sync (their strike is visible). MovedSrc may not go backward.
+/// Contiguity across non-moved old runs: replay a Mod row's runs tracking the
+/// old offset of the last same-slot run (`Ctx`/`Del` advance it; `MovedSrc`
+/// relocates text to a peer row and must not precede a `Ctx` anchor without
+/// an intervening `Del`). Every run must match `old` monotonically.
 #[test]
 fn test_mod_rows_visible_contiguity() {
     let diff = r#"diff --git a/crates/diffuse-render/src/ansi.rs b/crates/diffuse-render/src/ansi.rs
