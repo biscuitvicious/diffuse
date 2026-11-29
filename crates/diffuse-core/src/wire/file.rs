@@ -56,7 +56,7 @@ pub struct OutputFile {
     pub notes: Vec<OutputNote>,
     /// Pre-classified syntax token runs for all context/content lines of the
     /// file.
-    #[serde(default, skip_serializing)]
+    #[serde(skip)]
     pub content_runs: Vec<Vec<OutputRun>>,
     /// Pre-assembled row sequence for default context.
     #[serde(default, skip_serializing)]

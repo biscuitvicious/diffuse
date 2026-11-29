@@ -756,67 +756,64 @@ fn test_row_group_wire_serialization() {
 
 #[test]
 fn test_compact_wire_run_and_row_serialization() {
-    // 1. Bare string scalar for run with no color or SGR
-    let run_ctx = OutputRun {
+    use crate::wire::run::{BatchedRuns, BatchedRunsRef};
+
+    // 1. 1-element array for unstyled run (legacy bare string still
+    //    deserializes)
+    let run_ctx = vec![OutputRun {
         kind: RunKind::Ctx,
         color: TokenColor::Default,
         sgr: None,
         text: "hello world".into(),
-    };
-    let json_ctx = serde_json::to_string(&run_ctx).unwrap();
-    assert_eq!(json_ctx, r#"" hello world""#);
-    let de_ctx: OutputRun = serde_json::from_str(&json_ctx).unwrap();
-    assert_eq!(de_ctx.kind, RunKind::Ctx);
-    assert_eq!(de_ctx.text, "hello world");
-    assert_eq!(de_ctx.color, TokenColor::Default);
-    assert_eq!(de_ctx.sgr, None);
+    }];
+    let json_ctx = serde_json::to_string(&BatchedRunsRef(&run_ctx)).unwrap();
+    assert_eq!(json_ctx, r#"[[" ",["hello world"]]]"#);
+    let de_ctx: BatchedRuns = serde_json::from_str(&json_ctx).unwrap();
+    assert_eq!(de_ctx.0, run_ctx);
+    let de_legacy_ctx: BatchedRuns = serde_json::from_str(r#"[[" ","hello world"]]"#).unwrap();
+    assert_eq!(de_legacy_ctx.0, run_ctx);
 
     // 2. 2-element array for run with color
-    let run_add = OutputRun {
+    let run_add = vec![OutputRun {
         kind: RunKind::Add,
         color: TokenColor::Keyword,
         sgr: None,
         text: "fn".into(),
-    };
-    let json_add = serde_json::to_string(&run_add).unwrap();
-    assert_eq!(json_add, r#"["+fn","kw"]"#);
-    let de_add: OutputRun = serde_json::from_str(&json_add).unwrap();
-    assert_eq!(de_add.kind, RunKind::Add);
-    assert_eq!(de_add.text, "fn");
-    assert_eq!(de_add.color, TokenColor::Keyword);
-    assert_eq!(de_add.sgr, None);
+    }];
+    let json_add = serde_json::to_string(&BatchedRunsRef(&run_add)).unwrap();
+    assert_eq!(json_add, r#"[["+",["fn","kw"]]]"#);
+    let de_add: BatchedRuns = serde_json::from_str(&json_add).unwrap();
+    assert_eq!(de_add.0, run_add);
 
     // 3. 3-element array for run with color and SGR
-    let run_del = OutputRun {
+    let run_del = vec![OutputRun {
         kind: RunKind::Del,
         color: TokenColor::Italic,
         sgr: Some(14),
         text: "header".into(),
-    };
-    let json_del = serde_json::to_string(&run_del).unwrap();
-    assert_eq!(json_del, r#"["-header","ita",14]"#);
-    let de_del: OutputRun = serde_json::from_str(&json_del).unwrap();
-    assert_eq!(de_del.kind, RunKind::Del);
-    assert_eq!(de_del.text, "header");
-    assert_eq!(de_del.color, TokenColor::Italic);
-    assert_eq!(de_del.sgr, Some(14));
+    }];
+    let json_del = serde_json::to_string(&BatchedRunsRef(&run_del)).unwrap();
+    assert_eq!(json_del, r#"[["-",["header","ita",14]]]"#);
+    let de_del: BatchedRuns = serde_json::from_str(&json_del).unwrap();
+    assert_eq!(de_del.0, run_del);
 
     // 4. Run with SGR but default color serializes color position as null
-    let run_sgr_no_color = OutputRun {
+    let run_sgr_no_color = vec![OutputRun {
         kind: RunKind::Add,
         color: TokenColor::Default,
         sgr: Some(4),
         text: "link".into(),
-    };
-    let json_sgr = serde_json::to_string(&run_sgr_no_color).unwrap();
-    assert_eq!(json_sgr, r#"["+link",null,4]"#);
-    let de_sgr: OutputRun = serde_json::from_str(&json_sgr).unwrap();
-    assert_eq!(de_sgr.color, TokenColor::Default);
-    assert_eq!(de_sgr.sgr, Some(4));
+    }];
+    let json_sgr = serde_json::to_string(&BatchedRunsRef(&run_sgr_no_color)).unwrap();
+    assert_eq!(json_sgr, r#"[["+",["link",null,4]]]"#);
+    let de_sgr: BatchedRuns = serde_json::from_str(&json_sgr).unwrap();
+    assert_eq!(de_sgr.0, run_sgr_no_color);
 
     // 5. null normalizes to TokenColor::Default on deserialize
-    let de_null: OutputRun = serde_json::from_str(r#"[" foo",null]"#).unwrap();
-    assert_eq!(de_null.color, TokenColor::Default);
+    let de_null: BatchedRuns = serde_json::from_str(r#"[[" ",["foo",null]]]"#).unwrap();
+    assert_eq!(de_null.0.len(), 1);
+    assert_eq!(de_null.0[0].color, TokenColor::Default);
+    assert_eq!(de_null.0[0].sgr, None);
 
     // 6. OutputRow serialization has no text, del_text, spans fields
     let row = OutputRow {
@@ -844,14 +841,19 @@ fn test_compact_wire_run_and_row_serialization() {
     let row_json = serde_json::to_string(&row).unwrap();
     assert_eq!(
         row_json,
-        r#"{"t":"row","k":"mod","ol":10,"nl":12,"r":[["-","old_call();"],["+",["new_call();","kw"]]]}"#
+        r#"{"t":"row","k":"mod","ol":10,"nl":12,"r":[["-",["old_call();"]],["+",["new_call();","kw"]]]}"#
     );
 
-    // Dynamic reconstruction
+    // Dynamic reconstruction (and legacy bare-string batch compatibility)
     let de_row: OutputRow = serde_json::from_str(&row_json).unwrap();
     assert_eq!(de_row.old_text(), "old_call();");
     assert_eq!(de_row.new_text(), "new_call();");
     assert_eq!(de_row.text(), "new_call();");
+    let de_legacy_row: OutputRow = serde_json::from_str(
+        r#"{"t":"row","k":"mod","ol":10,"nl":12,"r":[["-","old_call();"],["+",["new_call();","kw"]]]}"#,
+    )
+    .unwrap();
+    assert_eq!(de_legacy_row, de_row);
 
     // Blank row omits "r"
     let blank_row = OutputRow {
@@ -943,7 +945,7 @@ fn test_compact_wire_run_and_row_serialization() {
     let multi_json = serde_json::to_string(&multi_run_row).unwrap();
     assert_eq!(
         multi_json,
-        r#"{"t":"row","k":"mod","ol":10,"nl":10,"r":[[" ","    ",["let ","kw"]],["-","x"],["+","y"],[" ",[" = ","op"],["17","num"],[";","op"]]]}"#
+        r#"{"t":"row","k":"mod","ol":10,"nl":10,"r":[[" ",["    "],["let ","kw"]],["-",["x"]],["+",["y"]],[" ",[" = ","op"],["17","num"],[";","op"]]]}"#
     );
     let de_multi: OutputRow = serde_json::from_str(&multi_json).unwrap();
     assert_eq!(de_multi.old_text(), "    let x = 17;");

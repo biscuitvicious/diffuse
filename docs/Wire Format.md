@@ -35,9 +35,9 @@ Records are uniformly framed as JSON Objects (`{ ... }`) containing a type discr
 +----------------------------------------------------------------------------------------------------------------------+
 | {"t":"file_header", "path":"src/main.rs", ...}                                                                       | -> FileHeader
 |   {"t":"hunk_header", "oldStart":1, "newStart":1, ...}                                                               | -> HunkHeader
-|     {"t":"row", "k":"ctx", "ol":1, "nl":1, "r":[[" ", "fn main() {"]]}                                              | -> OutputRow (Line)
-|     {"t":"row", "k":"mod", "ol":2, "nl":2, "r":[["-", "    old();"], ["+", ["    new();", "kw"]]]}                  | -> OutputRow (Line)
-|     {"t":"row", "k":"ctx", "ol":3, "nl":3, "r":[[" ", "}"]]}                                                        | -> OutputRow (Line)
+|     {"t":"row", "k":"ctx", "ol":1, "nl":1, "r":[[" ", ["fn main() {"]]]}                                            | -> OutputRow (Line)
+|     {"t":"row", "k":"mod", "ol":2, "nl":2, "r":[["-", ["    old();"]], ["+", ["    new();", "kw"]]]}                | -> OutputRow (Line)
+|     {"t":"row", "k":"ctx", "ol":3, "nl":3, "r":[[" ", ["}"]]]}                                                      | -> OutputRow (Line)
 |   {"t":"file_footer", "path":"src/main.rs", ...}                                                                     | -> FileFooter
 +----------------------------------------------------------------------------------------------------------------------+
 ```
@@ -67,7 +67,7 @@ $$\text{RowRecord} = \{\text{"t"}: \text{"row"}, \text{"k"}: \text{kind}, \dots\
 
 1. **Context Row**:
    ```json
-   {"t": "row", "k": "ctx", "ol": 42, "nl": 42, "r": [[" ", "fn calculate() {"]]}
+   {"t": "row", "k": "ctx", "ol": 42, "nl": 42, "r": [[" ", ["fn calculate() {"]]]}
    ```
 2. **Blank Context Row** *(omits `"r"`)*:
    ```json
@@ -75,7 +75,7 @@ $$\text{RowRecord} = \{\text{"t"}: \text{"row"}, \text{"k"}: \text{kind}, \dots\
    ```
 3. **Deletion Row**:
    ```json
-   {"t": "row", "k": "del", "ol": 10, "r": [["-", "    let count = 0;"]]}
+   {"t": "row", "k": "del", "ol": 10, "r": [["-", ["    let count = 0;"]]]}
    ```
 4. **Addition Row**:
    ```json
@@ -83,7 +83,7 @@ $$\text{RowRecord} = \{\text{"t"}: \text{"row"}, \text{"k"}: \text{kind}, \dots\
    ```
 5. **Modified Row with Subword Highlighting**:
    ```json
-   {"t": "row", "k": "mod", "ol": 25, "nl": 27, "r": [[" ", "    let "], ["-", "old_value"], ["+", ["new_value", "ty"]], [" ", " = 1;"]]}
+   {"t": "row", "k": "mod", "ol": 25, "nl": 27, "r": [[" ", ["    let "]], ["-", ["old_value"]], ["+", ["new_value", "ty"]], [" ", [" = 1;"]]]}
    ```
 6. **Relocated Block Destination**:
    ```json
@@ -91,7 +91,7 @@ $$\text{RowRecord} = \{\text{"t"}: \text{"row"}, \text{"k"}: \text{kind}, \dots\
    ```
 7. **Grouped Peer Row**:
    ```json
-   {"t": "row", "k": "add", "nl": 142, "r": [["+", "    additional_field: true,"]], "g": {"id": 7, "slot": 2, "n": 2, "m": 3}}
+   {"t": "row", "k": "add", "nl": 142, "r": [["+", ["    additional_field: true,"]]], "g": {"id": 7, "slot": 2, "n": 2, "m": 3}}
    ```
 
 ---
@@ -118,14 +118,14 @@ The first element of every batch identifies the diff category for all contained 
 
 Individual syntax runs inside a batch carry text, syntax coloring, and optional SGR attributes without repeating the diff sign:
 
-1. **Unstyled / Default Text** *(scalar string)*:
-   $$\text{"<text>"}$$
-   *Example*: `"    let x = "` or `"old_fn();"`
+1. **Unstyled / Default Text** *(1-element array)*:
+   $$[\text{"<text>"}]$$
+   *Example*: `["    let x = "]` or `["old_fn();"]`
 2. **Syntax Highlighted Run** *(2-element array)*:
-   $$[\text{"<text>"}, \text{"<color>" package}]$$
+   $$[\text{"<text>"}, \text{"<color>"}]$$
    *Example*: `["struct ", "kw"]` or `["Point", "ty"]`
 3. **Syntax Highlighted with SGR Emphasis** *(3-element array)*:
-   $$[\text{"<text>"}, \text{"<color>" package \| null}, \text{sgr}]$$
+   $$[\text{"<text>"}, \text{"<color>"} \mid \text{null}, \text{sgr}]$$
    *Example*: `["# Architecture", "dlm", 1]` (heading with SGR 1 bold)
 
 ### 4.3 Compression & Delimiter Whitespace Absorption
