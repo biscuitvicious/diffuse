@@ -28,19 +28,19 @@ fn make_run(kind: RunKind, text: &str) -> OutputRun {
 
 #[test]
 fn test_group_glyph_variants_and_helpers() {
-    assert_eq!(GroupGlyph::Top.as_char(), '┏');
-    assert_eq!(GroupGlyph::Top.as_str(), "┏");
+    assert_eq!(GroupGlyph::Top.as_char(), '┌');
+    assert_eq!(GroupGlyph::Top.as_str(), "┌");
     assert!(!GroupGlyph::Top.is_bottom());
 
-    assert_eq!(GroupGlyph::Mid.as_char(), '┃');
-    assert_eq!(GroupGlyph::Mid.as_str(), "┃");
+    assert_eq!(GroupGlyph::Mid.as_char(), '│');
+    assert_eq!(GroupGlyph::Mid.as_str(), "│");
     assert!(!GroupGlyph::Mid.is_bottom());
 
-    assert_eq!(GroupGlyph::Bottom.as_char(), '┗');
-    assert_eq!(GroupGlyph::Bottom.as_str(), "┗");
+    assert_eq!(GroupGlyph::Bottom.as_char(), '└');
+    assert_eq!(GroupGlyph::Bottom.as_str(), "└");
     assert!(GroupGlyph::Bottom.is_bottom());
 
-    // Group slot helper (heavy strokes ┏ / ┃ / ┗)
+    // Group slot helper (heavy strokes ┌ / │ / └)
     assert_eq!(GroupGlyph::for_slot(true, false), GroupGlyph::Top);
     assert_eq!(GroupGlyph::for_slot(false, false), GroupGlyph::Mid);
     assert_eq!(GroupGlyph::for_slot(false, true), GroupGlyph::Bottom);
@@ -121,7 +121,7 @@ fn test_plan_hunk_rows_reflows_expanded_mods_and_frames_groups() {
     };
 
     // 1. Grouped [Del, Mod, Del, Mod, Del] (app/geometry.rs pattern): dels
-    //    merge upward, adds merge downward, framed by heavy ┏ / ┃ / ┗
+    //    merge upward, adds merge downward, framed by heavy ┌ / │ / └
     let g = |slot| peer_group(1, slot, 5, 2);
     let grouped = vec![
         mk(RowKind::Del, g(0)),

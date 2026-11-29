@@ -98,9 +98,9 @@ const fn multiline_box_str(
     } else if let Some(g) = group {
         if g.is_multiline() {
             if g.slot == 0 {
-                Some("┏")
+                Some("┌")
             } else {
-                Some("┃")
+                Some("│")
             }
         } else {
             None
@@ -124,9 +124,9 @@ pub const fn mov_glyph_with_group(
     group_glyph: Option<GroupGlyph>,
 ) -> &'static str {
     match group_group_glyph(group, group_glyph) {
-        Some(GroupGlyph::Top) => "┏≈",
-        Some(GroupGlyph::Mid) => "┃≈",
-        Some(GroupGlyph::Bottom) => "┗≈",
+        Some(GroupGlyph::Top) => "┌≈",
+        Some(GroupGlyph::Mid) => "│≈",
+        Some(GroupGlyph::Bottom) => "└≈",
         None => " ≈",
     }
 }
@@ -284,15 +284,15 @@ pub const fn split_left_glyph_with_group(
     if grouped {
         let frame = group_group_glyph(group, group_glyph);
         return match (frame, kind) {
-            (Some(GroupGlyph::Top), RowKind::Mod | RowKind::Del) => "┏-",
-            (Some(GroupGlyph::Mid), RowKind::Mod | RowKind::Del) => "┃-",
-            (Some(GroupGlyph::Bottom), RowKind::Mod | RowKind::Del) => "┗-",
+            (Some(GroupGlyph::Top), RowKind::Mod | RowKind::Del) => "┌-",
+            (Some(GroupGlyph::Mid), RowKind::Mod | RowKind::Del) => "│-",
+            (Some(GroupGlyph::Bottom), RowKind::Mod | RowKind::Del) => "└-",
             (_, RowKind::Mov) if matches!(mov_side, Some(MovSide::Src)) => {
                 mov_glyph_with_group(group, group_glyph)
             }
-            (Some(GroupGlyph::Top), _) => "┏ ",
-            (Some(GroupGlyph::Mid), _) => "┃ ",
-            (Some(GroupGlyph::Bottom), _) => "┗ ",
+            (Some(GroupGlyph::Top), _) => "┌ ",
+            (Some(GroupGlyph::Mid), _) => "│ ",
+            (Some(GroupGlyph::Bottom), _) => "└ ",
             (None, _) => "  ",
         };
     }
@@ -330,15 +330,15 @@ pub const fn split_right_glyph_with_group(
     if grouped {
         let frame = group_group_glyph(group, group_glyph);
         return match (frame, kind) {
-            (Some(GroupGlyph::Top), RowKind::Mod | RowKind::Add) => "┏+",
-            (Some(GroupGlyph::Mid), RowKind::Mod | RowKind::Add) => "┃+",
-            (Some(GroupGlyph::Bottom), RowKind::Mod | RowKind::Add) => "┗+",
+            (Some(GroupGlyph::Top), RowKind::Mod | RowKind::Add) => "┌+",
+            (Some(GroupGlyph::Mid), RowKind::Mod | RowKind::Add) => "│+",
+            (Some(GroupGlyph::Bottom), RowKind::Mod | RowKind::Add) => "└+",
             (_, RowKind::Mov) if matches!(mov_side, Some(MovSide::Tgt)) => {
                 mov_glyph_with_group(group, group_glyph)
             }
-            (Some(GroupGlyph::Top), _) => "┏ ",
-            (Some(GroupGlyph::Mid), _) => "┃ ",
-            (Some(GroupGlyph::Bottom), _) => "┗ ",
+            (Some(GroupGlyph::Top), _) => "┌ ",
+            (Some(GroupGlyph::Mid), _) => "│ ",
+            (Some(GroupGlyph::Bottom), _) => "└ ",
             (None, _) => "  ",
         };
     }
@@ -411,47 +411,47 @@ fn blank_spaces(width: usize) -> &'static str {
 }
 
 /// Static continuation box prefixes matching `line_num_width` spaces followed
-/// by `"┃ "`.
+/// by `"│ "`.
 pub const GROUP_BOX_PREFIXES: [&str; MAX_LINE_NUM_WIDTH + 1] = [
-    "┃ ",
-    " ┃ ",
-    "  ┃ ",
-    "   ┃ ",
-    "    ┃ ",
-    "     ┃ ",
-    "      ┃ ",
-    "       ┃ ",
-    "        ┃ ",
-    "         ┃ ",
-    "          ┃ ",
-    "           ┃ ",
-    "            ┃ ",
-    "             ┃ ",
-    "              ┃ ",
-    "               ┃ ",
-    "                ┃ ",
+    "│ ",
+    " │ ",
+    "  │ ",
+    "   │ ",
+    "    │ ",
+    "     │ ",
+    "      │ ",
+    "       │ ",
+    "        │ ",
+    "         │ ",
+    "          │ ",
+    "           │ ",
+    "            │ ",
+    "             │ ",
+    "              │ ",
+    "               │ ",
+    "                │ ",
 ];
 
 /// Static continuation box bottom prefixes matching `line_num_width` spaces
-/// followed by `"┗ "`.
+/// followed by `"└ "`.
 pub const GROUP_BOX_BOTTOM_PREFIXES: [&str; MAX_LINE_NUM_WIDTH + 1] = [
-    "┗ ",
-    " ┗ ",
-    "  ┗ ",
-    "   ┗ ",
-    "    ┗ ",
-    "     ┗ ",
-    "      ┗ ",
-    "       ┗ ",
-    "        ┗ ",
-    "         ┗ ",
-    "          ┗ ",
-    "           ┗ ",
-    "            ┗ ",
-    "             ┗ ",
-    "              ┗ ",
-    "               ┗ ",
-    "                ┗ ",
+    "└ ",
+    " └ ",
+    "  └ ",
+    "   └ ",
+    "    └ ",
+    "     └ ",
+    "      └ ",
+    "       └ ",
+    "        └ ",
+    "         └ ",
+    "          └ ",
+    "           └ ",
+    "            └ ",
+    "             └ ",
+    "              └ ",
+    "               └ ",
+    "                └ ",
 ];
 
 /// Format variable-width line numbers into a stack buffer without heap
@@ -1422,8 +1422,8 @@ pub fn continuation_prefix_spans_with_width(
 #[inline]
 const fn continuation_glyph_str(glyph: GroupGlyph) -> &'static str {
     match glyph {
-        GroupGlyph::Bottom => "┗",
-        GroupGlyph::Top | GroupGlyph::Mid => "┃",
+        GroupGlyph::Bottom => "└",
+        GroupGlyph::Top | GroupGlyph::Mid => "│",
     }
 }
 

@@ -1422,19 +1422,19 @@ fn test_side_by_side_peer_group_gutter_icons() {
         screen.push('\n');
     }
     // Peer group heavy box frame spans all slots on both active and blank
-    // panes: top mod row draws ┏- on the left and ┏+ on the right; continuation
-    // adds draw ┃+ / ┗+ on the right and matching ┃  / ┗  on the blank left.
+    // panes: top mod row draws ┌- on the left and ┌+ on the right; continuation
+    // adds draw │+ / └+ on the right and matching │  / └  on the blank left.
     assert!(
-        screen.contains("6┏-use std::fmt::{self, Write};") && screen.contains("6┏+use std::{"),
-        "top grouped mod row must draw ┏- on left and ┏+ on right:\n{screen}"
+        screen.contains("6┌-use std::fmt::{self, Write};") && screen.contains("6┌+use std::{"),
+        "top grouped mod row must draw ┌- on left and ┌+ on right:\n{screen}"
     );
     assert!(
-        screen.contains("  ┃ ") && screen.contains("7┃+    borrow::Cow,"),
-        "middle grouped add row must draw ┃+ on right and ┃ on blank left:\n{screen}"
+        screen.contains("  │ ") && screen.contains("7│+    borrow::Cow,"),
+        "middle grouped add row must draw │+ on right and │ on blank left:\n{screen}"
     );
     assert!(
-        screen.contains("  ┗ ") && screen.contains("9┗+};"),
-        "bottom grouped add row must draw ┗+ on right and ┗ on blank left:\n{screen}"
+        screen.contains("  └ ") && screen.contains("9└+};"),
+        "bottom grouped add row must draw └+ on right and └ on blank left:\n{screen}"
     );
 }
 
@@ -1474,24 +1474,24 @@ fn test_tui_expanded_mod_inside_peer_group_merges_box_with_tee() {
     }
 
     assert!(
-        screen.contains("┏-use std::fmt::{self, Write};"),
-        "expanded Del side at top of peer group must draw ┏-:\n{screen}"
+        screen.contains("┌-use std::fmt::{self, Write};"),
+        "expanded Del side at top of peer group must draw ┌-:\n{screen}"
     );
     assert!(
-        screen.contains("┃+use std::{"),
-        "expanded Add side inside peer group must draw ┃+:\n{screen}"
+        screen.contains("│+use std::{"),
+        "expanded Add side inside peer group must draw │+:\n{screen}"
     );
     assert!(
-        screen.contains("┃+    borrow::Cow,"),
-        "middle grouped Add row must draw ┃+:\n{screen}"
+        screen.contains("│+    borrow::Cow,"),
+        "middle grouped Add row must draw │+:\n{screen}"
     );
     assert!(
-        screen.contains("┗+};"),
-        "bottom grouped Add row must draw ┗+:\n{screen}"
+        screen.contains("└+};"),
+        "bottom grouped Add row must draw └+:\n{screen}"
     );
 
-    // Narrow viewport wrapping: ┏- continues with ┃, short expanded Add stays
-    // ┃+, and pure Add rows stay ┃+ / ┗+
+    // Narrow viewport wrapping: ┌- continues with │, short expanded Add stays
+    // │+, and pure Add rows stay │+ / └+
     let narrow_buf = state.render_to_buffer(28, 24);
     let mut narrow = String::new();
     for y in 0..24 {
@@ -1501,12 +1501,12 @@ fn test_tui_expanded_mod_inside_peer_group_merges_box_with_tee() {
         narrow.push('\n');
     }
     assert!(
-        narrow.contains("┏-use std::fmt::{self, Wr")
-            && narrow.contains("  ┃ ite};")
-            && narrow.contains("┃+use std::{")
-            && narrow.contains("┃+    borrow::Cow,")
-            && narrow.contains("┗+};"),
-        "narrow wrapped expanded mod inside peer group must maintain heavy ┏/┃/┗ frame:\n{narrow}"
+        narrow.contains("┌-use std::fmt::{self, Wr")
+            && narrow.contains("  │ ite};")
+            && narrow.contains("│+use std::{")
+            && narrow.contains("│+    borrow::Cow,")
+            && narrow.contains("└+};"),
+        "narrow wrapped expanded mod inside peer group must maintain heavy ┌/│/└ frame:\n{narrow}"
     );
 }
 
@@ -1542,7 +1542,7 @@ fn test_tui_expanded_mods_merge_dels_up_and_adds_down_in_scrollbar_geometry() {
     state.vis_line = 0;
 
     // Reflowed expanded mods inside peer group merge all 5 deletions above both
-    // additions, framed cleanly by heavy ┏ / ┃ / ┗
+    // additions, framed cleanly by heavy ┌ / │ / └
     let buf = state.render_to_buffer(140, 40);
     let mut lines = Vec::new();
     for y in 0..40 {
@@ -1554,24 +1554,24 @@ fn test_tui_expanded_mods_merge_dels_up_and_adds_down_in_scrollbar_geometry() {
     }
     let idx_231 = lines
         .iter()
-        .position(|l| l.contains("231") && l.contains("┏-"))
-        .unwrap_or_else(|| panic!("must render 231 ┏-:\n{}", lines.join("\n")));
+        .position(|l| l.contains("231") && l.contains("┌-"))
+        .unwrap_or_else(|| panic!("must render 231 ┌-:\n{}", lines.join("\n")));
     let screen = lines[idx_231..idx_231 + 7].join("\n");
     assert!(
         lines[idx_231].contains("231")
-            && lines[idx_231].contains("┏-")
+            && lines[idx_231].contains("┌-")
             && lines[idx_231 + 1].contains("232")
-            && lines[idx_231 + 1].contains("┃-")
+            && lines[idx_231 + 1].contains("│-")
             && lines[idx_231 + 2].contains("233")
-            && lines[idx_231 + 2].contains("┃-")
+            && lines[idx_231 + 2].contains("│-")
             && lines[idx_231 + 3].contains("234")
-            && lines[idx_231 + 3].contains("┃-")
+            && lines[idx_231 + 3].contains("│-")
             && lines[idx_231 + 4].contains("235")
-            && lines[idx_231 + 4].contains("┃-")
+            && lines[idx_231 + 4].contains("│-")
             && lines[idx_231 + 5].contains("243")
-            && lines[idx_231 + 5].contains("┃+")
+            && lines[idx_231 + 5].contains("│+")
             && lines[idx_231 + 6].contains("244")
-            && lines[idx_231 + 6].contains("┗+"),
+            && lines[idx_231 + 6].contains("└+"),
         "expected reflowed dels (231..235) followed by adds (243..244) with heavy group frame:\n{screen}"
     );
 }
@@ -1597,18 +1597,18 @@ fn test_side_by_side_grouped_deletion_gutter_icon() {
         screen.push('\n');
     }
     // Peer group mod rows draw heavy box frame + - on left / + on right
-    // (line 53/67 starts with ┏-/┏+, wrapped bottom line 54/68 draws ┃-/┃+ on
-    // seg 0 and closes with ┗  on its final wrapped segment on both panes).
+    // (line 53/67 starts with ┌-/┌+, wrapped bottom line 54/68 draws │-/│+ on
+    // seg 0 and closes with └  on its final wrapped segment on both panes).
     assert!(
-        screen.contains("53┏-")
-            && screen.contains("67┏+")
-            && screen.contains("54┃-")
-            && screen.contains("68┃+")
-            && screen.contains("  ┗ "),
-        "screen must contain peer group heavy box-framed split mod icons '┏-'/'┏+', '┃-'/'┃+', and wrapped closing '┗ ':\n{screen}"
+        screen.contains("53┌-")
+            && screen.contains("67┌+")
+            && screen.contains("54│-")
+            && screen.contains("68│+")
+            && screen.contains("  └ "),
+        "screen must contain peer group heavy box-framed split mod icons '┌-'/'┌+', '│-'/'│+', and wrapped closing '└ ':\n{screen}"
     );
     assert!(
-        !screen.contains("┏~") && !screen.contains("┃~") && !screen.contains("┗~"),
+        !screen.contains("┌~") && !screen.contains("│~") && !screen.contains("└~"),
         "split mode must not draw '~' icons on grouped mod rows:\n{screen}"
     );
     // The reflowed words render on both sides (struck "five" left,
@@ -2106,9 +2106,9 @@ fn test_side_by_side_suppresses_expanded_mods_and_returns_on_unified() {
         screen_sbs.push_str(&line);
         screen_sbs.push('\n');
     }
-    // Gutter box glyphs ┏ and ┗ must NOT appear in side-by-side
-    assert!(!screen_sbs.contains("┏-"));
-    assert!(!screen_sbs.contains("┗+"));
+    // Gutter box glyphs ┌ and └ must NOT appear in side-by-side
+    assert!(!screen_sbs.contains("┌-"));
+    assert!(!screen_sbs.contains("└+"));
 
     // Check that "let a =" appears in exactly one line of content
     let mod_occurrences = screen_sbs.lines().filter(|l| l.contains("let a =")).count();
@@ -2524,15 +2524,41 @@ fn test_tui_expanded_mod_row_continuation_box_glyphs() {
     );
 
     // Ungrouped expanded mods carry no box borders on either primary or
-    // continuation segments.
-    assert!(mod_lines[0].contains(" -"), "del line 0 must have ' -'");
-    assert!(!mod_lines[0].contains("┏"), "del line 0 must not have ┏");
-    assert!(!mod_lines[1].contains("┃"), "del cont 1 must not have ┃");
-    assert!(!mod_lines[2].contains("┃"), "del cont 2 must not have ┃");
-    assert!(mod_lines[3].contains(" +"), "add line 0 must have ' +'");
-    assert!(!mod_lines[3].contains("┗"), "add line 0 must not have ┗");
-    assert!(!mod_lines[4].contains("┃"), "add cont 1 must not have ┃");
-    assert!(!mod_lines[5].contains("┗"), "add cont 2 must not have ┗");
+    // continuation segments (slice the gutter so the rightmost scrollbar `│`
+    // does not collide with the box-bar check).
+    let gutter = |s: &str| -> String { s.chars().take(10).collect() };
+    assert!(
+        gutter(mod_lines[0]).contains(" -"),
+        "del line 0 must have ' -'"
+    );
+    assert!(
+        !gutter(mod_lines[0]).contains('┌'),
+        "del line 0 must not have ┌"
+    );
+    assert!(
+        !gutter(mod_lines[1]).contains('│'),
+        "del cont 1 must not have │"
+    );
+    assert!(
+        !gutter(mod_lines[2]).contains('│'),
+        "del cont 2 must not have │"
+    );
+    assert!(
+        gutter(mod_lines[3]).contains(" +"),
+        "add line 0 must have ' +'"
+    );
+    assert!(
+        !gutter(mod_lines[3]).contains('└'),
+        "add line 0 must not have └"
+    );
+    assert!(
+        !gutter(mod_lines[4]).contains('│'),
+        "add cont 1 must not have │"
+    );
+    assert!(
+        !gutter(mod_lines[5]).contains('└'),
+        "add cont 2 must not have └"
+    );
 }
 
 #[test]
@@ -2694,12 +2720,12 @@ fn test_split_mod_rows_use_del_add_gutter_number_styling() {
             let left_str = &line_str[..div_byte];
             let right_str = &line_str[div_byte + '│'.len_utf8()..];
             let left_pat = if label == "grouped" {
-                format!("{old_str}┏-")
+                format!("{old_str}┌-")
             } else {
                 format!("{old_str} -")
             };
             let right_pat = if label == "grouped" {
-                format!("{new_str}┏+")
+                format!("{new_str}┌+")
             } else {
                 format!("{new_str} +")
             };

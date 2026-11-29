@@ -60,7 +60,7 @@ fn test_prefix_gutters() {
 #[test]
 fn test_prefix_group_gutters() {
     // Grouped peer mod row draws heavy box frame in col 1 and ~ in col 2 ("
-    // 141┏~")
+    // 141┌~")
     let r_peer_mod = prefix_of(
         RowKind::Mod,
         None,
@@ -69,15 +69,15 @@ fn test_prefix_group_gutters() {
         Some(140),
         &[],
     );
-    assert_eq!(r_peer_mod, "  141┏~");
+    assert_eq!(r_peer_mod, "  141┌~");
 
-    // Grouped peer add row draws box frame + ("  140┏+")
+    // Grouped peer add row draws box frame + ("  140┌+")
     let r_peer_add = prefix_of(RowKind::Add, None, Some(peer_group()), Some(140), None, &[]);
-    assert_eq!(r_peer_add, "  140┏+");
+    assert_eq!(r_peer_add, "  140┌+");
 
-    // Grouped peer del row draws box frame - ("  140┏-")
+    // Grouped peer del row draws box frame - ("  140┌-")
     let r_peer_del = prefix_of(RowKind::Del, None, Some(peer_group()), None, Some(140), &[]);
-    assert_eq!(r_peer_del, "  140┏-");
+    assert_eq!(r_peer_del, "  140┌-");
 
     // Explicit GroupGlyph overrides slot fallback (Mid/Bottom)
     let r_peer_mid = prefix_of_with_mod_side(
@@ -90,7 +90,7 @@ fn test_prefix_group_gutters() {
         None,
         &[],
     );
-    assert_eq!(r_peer_mid, "  142┃+");
+    assert_eq!(r_peer_mid, "  142│+");
     let r_peer_bot = prefix_of_with_mod_side(
         RowKind::Add,
         None,
@@ -101,7 +101,7 @@ fn test_prefix_group_gutters() {
         None,
         &[],
     );
-    assert_eq!(r_peer_bot, "  143┗+");
+    assert_eq!(r_peer_bot, "  143└+");
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn test_styled_prefix_group_and_non_group() {
         )
     );
 
-    // Grouped peer mod row has box frame + ~ ("  141┏~")
+    // Grouped peer mod row has box frame + ~ ("  141┌~")
     let s_peer_mod = emitted_prefix(
         RowKind::Mod,
         None,
@@ -141,7 +141,7 @@ fn test_styled_prefix_group_and_non_group() {
         true,
         &theme,
     );
-    assert_eq!(crate::ansi::strip_ansi(&s_peer_mod), "  141┏~");
+    assert_eq!(crate::ansi::strip_ansi(&s_peer_mod), "  141┌~");
     assert!(
         s_peer_mod.contains(
             &theme.palette[Cursor::Rest][DiffKind::Mod]
@@ -152,7 +152,7 @@ fn test_styled_prefix_group_and_non_group() {
         )
     );
 
-    // Grouped peer add row has box frame + ("  140┏+")
+    // Grouped peer add row has box frame + ("  140┌+")
     let s_peer_add = emitted_prefix(
         RowKind::Add,
         None,
@@ -163,7 +163,7 @@ fn test_styled_prefix_group_and_non_group() {
         true,
         &theme,
     );
-    assert_eq!(crate::ansi::strip_ansi(&s_peer_add), "  140┏+");
+    assert_eq!(crate::ansi::strip_ansi(&s_peer_add), "  140┌+");
     assert!(
         s_peer_add.contains(
             &theme.palette[Cursor::Rest][DiffKind::Mod]
@@ -194,7 +194,7 @@ fn test_styled_prefix_group_and_non_group() {
         "peer add number must match standard add number color: {s_peer_add:?}"
     );
 
-    // Grouped peer del row has box frame - ("  140┏-")
+    // Grouped peer del row has box frame - ("  140┌-")
     let s_peer_del = emitted_prefix(
         RowKind::Del,
         None,
@@ -205,7 +205,7 @@ fn test_styled_prefix_group_and_non_group() {
         true,
         &theme,
     );
-    assert_eq!(crate::ansi::strip_ansi(&s_peer_del), "  140┏-");
+    assert_eq!(crate::ansi::strip_ansi(&s_peer_del), "  140┌-");
     assert!(
         s_peer_del.contains(
             &theme.palette[Cursor::Rest][DiffKind::Mod]
@@ -2030,7 +2030,7 @@ fn test_mov_row_prefix_line_number_colors() {
         );
         assert_eq!(grouped_spans[0].fg, Some(ctx_hunk_num.color));
         assert_eq!(grouped_spans[1].fg, Some(r#mod_gutter.icon.color));
-        assert_eq!(span_text(&grouped_spans), "   99┏≈");
+        assert_eq!(span_text(&grouped_spans), "   99┌≈");
     }
 }
 
@@ -2067,7 +2067,7 @@ fn test_grouped_ctx_row_renders_group_marker() {
     );
     assert_eq!(
         span_text(&grouped),
-        "   12┏ ",
+        "   12┌ ",
         "a context anchor marks its formation"
     );
     assert_eq!(crate::width::display_width(span_text(&grouped)), 7);
@@ -2087,7 +2087,7 @@ fn test_grouped_ctx_split_gutters_mark_both_panes() {
         &theme,
         3,
     );
-    assert_eq!(span_text(&left), " 42┏ ");
+    assert_eq!(span_text(&left), " 42┌ ");
 
     let right = styled_split_right_prefix_spans(
         RowKind::Ctx,
@@ -2099,7 +2099,7 @@ fn test_grouped_ctx_split_gutters_mark_both_panes() {
         &theme,
         4,
     );
-    assert_eq!(span_text(&right), " 105┏ ");
+    assert_eq!(span_text(&right), " 105┌ ");
 }
 
 #[test]
@@ -2383,11 +2383,11 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
     assert_eq!(del_prefix[0].fg, Some(del_gutter.num.color));
     assert!(del_prefix[0].text.contains("10"));
     assert_eq!(del_prefix[1].fg, Some(mod_gutter.icon.color));
-    assert_eq!(del_prefix[1].text, "┏");
+    assert_eq!(del_prefix[1].text, "┌");
     assert_eq!(del_prefix[2].fg, Some(del_gutter.icon.color));
     assert_eq!(del_prefix[2].text, "-");
 
-    // 2. Add half: new_line, ┗ (mod orange) and + (add icon color)
+    // 2. Add half: new_line, └ (mod orange) and + (add icon color)
     let add_prefix = styled_prefix_spans(
         RowKind::Mod,
         None,
@@ -2404,7 +2404,7 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
     assert_eq!(add_prefix[0].fg, Some(add_gutter.num.color));
     assert!(add_prefix[0].text.contains("20"));
     assert_eq!(add_prefix[1].fg, Some(mod_gutter.icon.color));
-    assert_eq!(add_prefix[1].text, "┗");
+    assert_eq!(add_prefix[1].text, "└");
     assert_eq!(add_prefix[2].fg, Some(add_gutter.icon.color));
     assert_eq!(add_prefix[2].text, "+");
 
@@ -2546,13 +2546,13 @@ fn test_mod_side_del_prefix_suppresses_italic_on_box_and_icon() {
         out.contains("\x1b[3;") || out.contains("\x1b[3m"),
         "line number should have italic: {out:?}"
     );
-    // After line number and before ┏, italic must be turned off with \x1b[23m
+    // After line number and before ┌, italic must be turned off with \x1b[23m
     let num_pos = out.find("10").expect("line number 10");
-    let box_pos = out.find("┏").expect("box glyph ┏");
+    let box_pos = out.find("┌").expect("box glyph ┌");
     let italic_off_pos = out.find("\x1b[23m").expect("italic off code");
     assert!(
         num_pos < italic_off_pos && italic_off_pos < box_pos,
-        "italic must be turned off between line number and box glyph ┏: {out:?}"
+        "italic must be turned off between line number and box glyph ┌: {out:?}"
     );
 }
 
@@ -2568,7 +2568,7 @@ fn test_continuation_prefix_with_group_glyph() {
     let spans_top = continuation_prefix_spans_with_group_glyph(Some(GroupGlyph::Top), &theme, None);
     assert_eq!(spans_top.len(), 3);
     assert_eq!(spans_top[0].text, "     ");
-    assert_eq!(spans_top[1].text, "┃");
+    assert_eq!(spans_top[1].text, "│");
     assert_eq!(
         spans_top[1].fg,
         Some(theme.palette[Cursor::Rest][DiffKind::Mod].gutter.icon.color)
@@ -2577,13 +2577,13 @@ fn test_continuation_prefix_with_group_glyph() {
 
     let spans_mid = continuation_prefix_spans_with_group_glyph(Some(GroupGlyph::Mid), &theme, None);
     assert_eq!(spans_mid.len(), 3);
-    assert_eq!(spans_mid[1].text, "┃");
+    assert_eq!(spans_mid[1].text, "│");
 
     let spans_bottom =
         continuation_prefix_spans_with_group_glyph(Some(GroupGlyph::Bottom), &theme, None);
     assert_eq!(spans_bottom.len(), 3);
     assert_eq!(spans_bottom[0].text, "     ");
-    assert_eq!(spans_bottom[1].text, "┗");
+    assert_eq!(spans_bottom[1].text, "└");
     assert_eq!(
         spans_bottom[1].fg,
         Some(theme.palette[Cursor::Rest][DiffKind::Mod].gutter.icon.color)
@@ -2592,15 +2592,15 @@ fn test_continuation_prefix_with_group_glyph() {
 
     assert_eq!(
         continuation_prefix_plain_with_group_glyph(Some(GroupGlyph::Top)),
-        "     ┃ "
+        "     │ "
     );
     assert_eq!(
         continuation_prefix_plain_with_group_glyph(Some(GroupGlyph::Mid)),
-        "     ┃ "
+        "     │ "
     );
     assert_eq!(
         continuation_prefix_plain_with_group_glyph(Some(GroupGlyph::Bottom)),
-        "     ┗ "
+        "     └ "
     );
 }
 
@@ -2623,7 +2623,7 @@ fn test_styled_prefix_spans_with_group_glyph() {
         None,
         &theme,
     );
-    assert_eq!(top_del[1].text, "┏");
+    assert_eq!(top_del[1].text, "┌");
     assert_eq!(top_del[1].fg, Some(mod_gutter.icon.color));
     assert_eq!(top_del[2].text, "-");
 
@@ -2641,7 +2641,7 @@ fn test_styled_prefix_spans_with_group_glyph() {
         None,
         &theme,
     );
-    assert_eq!(mid_del[1].text, "┃");
+    assert_eq!(mid_del[1].text, "│");
     assert_eq!(mid_del[1].fg, Some(mod_gutter.icon.color));
     assert_eq!(mid_del[2].text, "-");
 
@@ -2659,7 +2659,7 @@ fn test_styled_prefix_spans_with_group_glyph() {
         None,
         &theme,
     );
-    assert_eq!(mid_add[1].text, "┃");
+    assert_eq!(mid_add[1].text, "│");
     assert_eq!(mid_add[1].fg, Some(mod_gutter.icon.color));
     assert_eq!(mid_add[2].text, "+");
 
@@ -2677,7 +2677,7 @@ fn test_styled_prefix_spans_with_group_glyph() {
         None,
         &theme,
     );
-    assert_eq!(bottom_add[1].text, "┗");
+    assert_eq!(bottom_add[1].text, "└");
     assert_eq!(bottom_add[1].fg, Some(mod_gutter.icon.color));
     assert_eq!(bottom_add[2].text, "+");
 }
@@ -2750,7 +2750,7 @@ fn test_styled_prefix_spans_with_custom_line_num_width() {
         0,
     );
     let full_cont_w0: String = cont_w0.iter().map(|s| s.text.as_str()).collect();
-    assert_eq!(full_cont_w0, "┃ ");
+    assert_eq!(full_cont_w0, "│ ");
 
     // width = 2 continuation line
     let cont_w2 = continuation_prefix_spans_with_group_glyph_and_width(
@@ -2760,7 +2760,7 @@ fn test_styled_prefix_spans_with_custom_line_num_width() {
         2,
     );
     let full_cont_w2: String = cont_w2.iter().map(|s| s.text.as_str()).collect();
-    assert_eq!(full_cont_w2, "  ┃ ");
+    assert_eq!(full_cont_w2, "  │ ");
 }
 
 #[test]
@@ -2819,10 +2819,10 @@ fn test_format_line_num_fit_and_truncation_with_ellipsis() {
     assert_eq!(super::gutter::GUTTER_SPACES[5], "       ");
     assert_eq!(super::gutter::LINE_NUM_SPACES[0], "");
     assert_eq!(super::gutter::LINE_NUM_SPACES[5], "     ");
-    assert_eq!(super::gutter::GROUP_BOX_PREFIXES[0], "┃ ");
-    assert_eq!(super::gutter::GROUP_BOX_PREFIXES[5], "     ┃ ");
-    assert_eq!(super::gutter::GROUP_BOX_BOTTOM_PREFIXES[0], "┗ ");
-    assert_eq!(super::gutter::GROUP_BOX_BOTTOM_PREFIXES[5], "     ┗ ");
+    assert_eq!(super::gutter::GROUP_BOX_PREFIXES[0], "│ ");
+    assert_eq!(super::gutter::GROUP_BOX_PREFIXES[5], "     │ ");
+    assert_eq!(super::gutter::GROUP_BOX_BOTTOM_PREFIXES[0], "└ ");
+    assert_eq!(super::gutter::GROUP_BOX_BOTTOM_PREFIXES[5], "     └ ");
 }
 
 #[test]
@@ -2956,7 +2956,7 @@ fn test_dual_gutter_width_and_prefix_formatting() {
         4,
     );
     assert_eq!(
-        p_ctx_grouped, "  8   10┏ ",
+        p_ctx_grouped, "  8   10┌ ",
         "the anchor marks its formation"
     );
     assert_eq!(crate::width::display_width(&p_ctx_grouped), 10);
@@ -2974,7 +2974,7 @@ fn test_dual_gutter_width_and_prefix_formatting() {
         3,
         4,
     );
-    assert_eq!(p_mod_del, "  8     ┏-");
+    assert_eq!(p_mod_del, "  8     ┌-");
     assert_eq!(crate::width::display_width(&p_mod_del), 10);
 
     let p_mod_add = prefix_of_with_mod_side_and_widths(
@@ -2989,7 +2989,7 @@ fn test_dual_gutter_width_and_prefix_formatting() {
         3,
         4,
     );
-    assert_eq!(p_mod_add, "      10┗+");
+    assert_eq!(p_mod_add, "      10└+");
     assert_eq!(crate::width::display_width(&p_mod_add), 10);
 
     let p_mod_del_unboxed = prefix_of_with_mod_side_and_widths(
@@ -3146,7 +3146,7 @@ fn test_dual_gutter_width_and_prefix_formatting() {
     );
     assert_eq!(s_mod_del[0].text, "  8");
     assert_eq!(s_mod_del[1].text, "     "); // 1 space + 4 blank_new
-    assert_eq!(s_mod_del[2].text, "┏");
+    assert_eq!(s_mod_del[2].text, "┌");
     assert_eq!(s_mod_del[3].text, "-");
 
     // 4. continuation_prefix_spans_with_group_glyph_and_widths
@@ -3162,12 +3162,12 @@ fn test_dual_gutter_width_and_prefix_formatting() {
         4,
     );
     assert_eq!(cont_box[0].text, "        "); // 3 + 1 + 4 = 8 spaces
-    assert_eq!(cont_box[1].text, "┃");
+    assert_eq!(cont_box[1].text, "│");
     assert_eq!(cont_box[2].text, " ");
 
     let cont_plain_box =
         continuation_prefix_plain_with_group_glyph_and_widths(Some(GroupGlyph::Top), 3, 4);
-    assert_eq!(cont_plain_box, "        ┃ ");
+    assert_eq!(cont_plain_box, "        │ ");
 
     let cont_box_bottom = continuation_prefix_spans_with_group_glyph_and_widths(
         Some(GroupGlyph::Bottom),
@@ -3177,12 +3177,12 @@ fn test_dual_gutter_width_and_prefix_formatting() {
         4,
     );
     assert_eq!(cont_box_bottom[0].text, "        ");
-    assert_eq!(cont_box_bottom[1].text, "┗");
+    assert_eq!(cont_box_bottom[1].text, "└");
     assert_eq!(cont_box_bottom[2].text, " ");
 
     let cont_plain_box_bottom =
         continuation_prefix_plain_with_group_glyph_and_widths(Some(GroupGlyph::Bottom), 3, 4);
-    assert_eq!(cont_plain_box_bottom, "        ┗ ");
+    assert_eq!(cont_plain_box_bottom, "        └ ");
 }
 
 #[test]
@@ -3241,15 +3241,15 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     );
     assert_eq!(
         split_left_glyph(RowKind::Mov, Some(MovSide::Src), Some(peer_group())),
-        "┏≈"
+        "┌≈"
     );
     assert_eq!(
         split_left_glyph(RowKind::Mod, None, Some(peer_group())),
-        "┏-"
+        "┌-"
     );
     assert_eq!(
         split_left_glyph(RowKind::Del, None, Some(peer_group())),
-        "┏-"
+        "┌-"
     );
 
     assert_eq!(split_right_glyph(RowKind::Ctx, None, None), "  ");
@@ -3261,25 +3261,25 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     );
     assert_eq!(
         split_right_glyph(RowKind::Mov, Some(MovSide::Tgt), Some(peer_group())),
-        "┏≈"
+        "┌≈"
     );
     assert_eq!(
         split_left_glyph(RowKind::Ctx, None, Some(peer_group())),
-        "┏ "
+        "┌ "
     );
     assert_eq!(
         split_right_glyph(RowKind::Ctx, None, Some(peer_group())),
-        "┏ "
+        "┌ "
     );
     assert_eq!(split_left_glyph(RowKind::Ctx, None, None), "  ");
     assert_eq!(split_right_glyph(RowKind::Ctx, None, None), "  ");
     assert_eq!(
         split_right_glyph(RowKind::Mod, None, Some(peer_group())),
-        "┏+"
+        "┌+"
     );
     assert_eq!(
         split_right_glyph(RowKind::Add, None, Some(peer_group())),
-        "┏+"
+        "┌+"
     );
 
     // 3. Plain prefixes: left (old) side with width 3
@@ -3310,7 +3310,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
 
     assert_eq!(
         split_left_prefix_of(RowKind::Ctx, None, Some(peer_group()), Some(42), 3),
-        " 42┏ "
+        " 42┌ "
     );
 
     // 4. Plain prefixes: right (new) side with width 4
@@ -3336,7 +3336,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     );
     assert_eq!(
         split_right_prefix_of(RowKind::Ctx, None, Some(peer_group()), Some(105), 4),
-        " 105┏ "
+        " 105┌ "
     );
     assert_eq!(
         split_right_prefix_of(RowKind::Mov, Some(MovSide::Src), None, None, 4),
@@ -3346,19 +3346,19 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     // Peer group plain prefixes
     assert_eq!(
         split_left_prefix_of(RowKind::Mod, None, Some(peer_group()), Some(42), 3),
-        " 42┏-"
+        " 42┌-"
     );
     assert_eq!(
         split_left_prefix_of(RowKind::Del, None, Some(peer_group()), Some(42), 3),
-        " 42┏-"
+        " 42┌-"
     );
     assert_eq!(
         split_right_prefix_of(RowKind::Mod, None, Some(peer_group()), Some(105), 4),
-        " 105┏+"
+        " 105┌+"
     );
     assert_eq!(
         split_right_prefix_of(RowKind::Add, None, Some(peer_group()), Some(105), 4),
-        " 105┏+"
+        " 105┌+"
     );
 
     // 5. Styled prefix spans: width parity
@@ -3452,7 +3452,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     assert_eq!(span_len(&s_l_peer), 5);
     assert_eq!(s_l_peer[0].fg, Some(del_gutter.num.color));
     assert_eq!(s_l_peer[0].italic, del_gutter.num.italic);
-    assert_eq!(s_l_peer[1].text, "┏");
+    assert_eq!(s_l_peer[1].text, "┌");
     assert_eq!(s_l_peer[1].fg, Some(mod_gutter.icon.color));
     assert_eq!(s_l_peer[2].text, "-");
     assert_eq!(s_l_peer[2].fg, Some(del_gutter.icon.color));
@@ -3468,7 +3468,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
         3,
     );
     assert_eq!(span_len(&s_l_peer_del), 5);
-    assert_eq!(s_l_peer_del[1].text, "┏");
+    assert_eq!(s_l_peer_del[1].text, "┌");
     assert_eq!(s_l_peer_del[2].text, "-");
 
     // Blank left pane on grouped Add draws matching heavy box frame
@@ -3484,7 +3484,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
         3,
     );
     assert_eq!(span_len(&s_l_peer_blank), 5);
-    assert_eq!(span_text(&s_l_peer_blank), "   ┗ ");
+    assert_eq!(span_text(&s_l_peer_blank), "   └ ");
 
     let s_r_peer_mod = styled_split_right_prefix_spans(
         RowKind::Mod,
@@ -3499,7 +3499,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     assert_eq!(span_len(&s_r_peer_mod), 6);
     assert_eq!(s_r_peer_mod[0].fg, Some(add_gutter.num.color));
     assert_eq!(s_r_peer_mod[0].italic, add_gutter.num.italic);
-    assert_eq!(s_r_peer_mod[1].text, "┏");
+    assert_eq!(s_r_peer_mod[1].text, "┌");
     assert_eq!(s_r_peer_mod[1].fg, Some(mod_gutter.icon.color));
     assert_eq!(s_r_peer_mod[2].text, "+");
     assert_eq!(s_r_peer_mod[2].fg, Some(add_gutter.icon.color));
@@ -3515,7 +3515,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
         4,
     );
     assert_eq!(span_len(&s_r_peer_add), 6);
-    assert_eq!(s_r_peer_add[1].text, "┏");
+    assert_eq!(s_r_peer_add[1].text, "┌");
     assert_eq!(s_r_peer_add[2].text, "+");
 
     // Minimum split pane width threshold

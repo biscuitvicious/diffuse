@@ -33,18 +33,18 @@ pub enum ModSide {
     Add,
 }
 
-/// Identifies the heavy box border glyph position within a multiline peer
-/// group (`┏`, `┃`, `┗`).
+/// Identifies the light box border glyph position within a multiline peer
+/// group (`┌`, `│`, `└`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Hash, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum GroupGlyph {
-    /// Heavy top corner ("┏") - first line of a peer group.
+    /// Light top corner ("┌") - first line of a peer group.
     #[default]
     Top,
-    /// Heavy vertical bar ("┃") - intermediate line or continuation of a peer
+    /// Light vertical bar ("│") - intermediate line or continuation of a peer
     /// group.
     Mid,
-    /// Heavy bottom corner ("┗") - last line of a peer group.
+    /// Light bottom corner ("└") - last line of a peer group.
     Bottom,
 }
 
@@ -53,9 +53,9 @@ impl GroupGlyph {
     #[inline]
     pub const fn as_char(self) -> char {
         match self {
-            Self::Top => '┏',
-            Self::Mid => '┃',
-            Self::Bottom => '┗',
+            Self::Top => '┌',
+            Self::Mid => '│',
+            Self::Bottom => '└',
         }
     }
 
@@ -63,9 +63,9 @@ impl GroupGlyph {
     #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Top => "┏",
-            Self::Mid => "┃",
-            Self::Bottom => "┗",
+            Self::Top => "┌",
+            Self::Mid => "│",
+            Self::Bottom => "└",
         }
     }
 
@@ -106,10 +106,10 @@ impl GroupGlyph {
     /// Resolve the box glyph for visual segment `s_idx` of `seg_count` wrapped
     /// lines.
     ///
-    /// Opening [`Self::Top`] (`┏`) appears on segment `0` and continues with
-    /// [`Self::Mid`] (`┃`). Closing [`Self::Bottom`] (`┗`) defers to the final
+    /// Opening [`Self::Top`] (`┌`) appears on segment `0` and continues with
+    /// [`Self::Mid`] (`│`). Closing [`Self::Bottom`] (`└`) defers to the final
     /// wrapped segment (`seg_count - 1`) while earlier segments draw
-    /// [`Self::Mid`] (`┃`).
+    /// [`Self::Mid`] (`│`).
     #[inline]
     pub const fn for_wrapped_segment(
         glyph: Option<Self>,
@@ -156,7 +156,7 @@ pub struct PlannedRow {
 /// `MovTgt`, `ExpandedMod::Add`), preserving original relative order within
 /// each side.
 ///
-/// - Multiline peer groups carry a heavy box border (`┏`/`┃`/`┗`) across all
+/// - Multiline peer groups carry a light box border (`┌`/`│`/`└`) across all
 ///   slots (both collapsed and expanded).
 /// - Ungrouped rows (including expanded modifications) carry no box border
 ///   (`group_glyph: None`).

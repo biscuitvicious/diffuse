@@ -266,8 +266,8 @@ pub(crate) fn push_file_content_rows(
 
 /// Push rows for a hunk onto `flat`, reflowing expanded modifications so
 /// deletions (`Del`, `MovSrc`, expanded `Mod` deletions) precede additions
-/// (`Add`, `MovTgt`, expanded `Mod` additions), with heavy peer-group borders
-/// (`┏`/`┃`/`┗`) and unframed ungrouped expanded mods.
+/// (`Add`, `MovTgt`, expanded `Mod` additions), with light peer-group borders
+/// (`┌`/`│`/`└`) and unframed ungrouped expanded mods.
 pub(crate) fn push_hunk_rows(
     flat: &mut Vec<FlatRow>,
     fi: usize,

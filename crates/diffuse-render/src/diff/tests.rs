@@ -1643,7 +1643,7 @@ fn test_peer_group_box_frame_unified_wrapped_expanded_and_split() {
     };
     let theme = DiffuseTheme::dark();
 
-    // 1. Unified collapsed (wide): ┏~ / ┃+ / ┗+
+    // 1. Unified collapsed (wide): ┌~ / │+ / └+
     let unified =
         render_file_diff_with_all_options(&file, None, &theme, true, 120, None, None, false);
     let u_lines: Vec<String> = strip_ansi(&unified)
@@ -1652,23 +1652,23 @@ fn test_peer_group_box_frame_unified_wrapped_expanded_and_split() {
         .map(str::to_string)
         .collect();
     assert!(
-        u_lines[0].starts_with("   20┏~"),
+        u_lines[0].starts_with("   20┌~"),
         "slot 0: {:?}",
         u_lines[0]
     );
     assert!(
-        u_lines[1].starts_with("   21┃+"),
+        u_lines[1].starts_with("   21│+"),
         "slot 1: {:?}",
         u_lines[1]
     );
     assert!(
-        u_lines[2].starts_with("   22┗+"),
+        u_lines[2].starts_with("   22└+"),
         "slot 2: {:?}",
         u_lines[2]
     );
 
-    // 2. Unified wrapped (narrow width=32): bottom row opens with ┃+ and closes
-    //    on final wrapped seg with ┗
+    // 2. Unified wrapped (narrow width=32): bottom row opens with │+ and closes
+    //    on final wrapped seg with └
     let wrapped =
         render_file_diff_with_all_options(&file, None, &theme, true, 32, None, None, false);
     let w_lines: Vec<String> = strip_ansi(&wrapped)
@@ -1677,27 +1677,27 @@ fn test_peer_group_box_frame_unified_wrapped_expanded_and_split() {
         .map(str::to_string)
         .collect();
     assert!(
-        w_lines[0].starts_with("   20┏~"),
+        w_lines[0].starts_with("   20┌~"),
         "wrap 0: {:?}",
         w_lines[0]
     );
     assert!(
-        w_lines[1].starts_with("   21┃+"),
+        w_lines[1].starts_with("   21│+"),
         "wrap 1: {:?}",
         w_lines[1]
     );
     assert!(
-        w_lines[2].starts_with("   22┃+"),
-        "wrapped bottom seg 0 must use ┃+, got: {:?}",
+        w_lines[2].starts_with("   22│+"),
+        "wrapped bottom seg 0 must use │+, got: {:?}",
         w_lines[2]
     );
     assert!(
-        w_lines.last().unwrap().starts_with("     ┗ "),
-        "wrapped bottom final seg must close with ┗, got: {:?}",
+        w_lines.last().unwrap().starts_with("     └ "),
+        "wrapped bottom final seg must close with └, got: {:?}",
         w_lines.last().unwrap()
     );
 
-    // 3. Unified expanded mod inside group: ┏- / ┃+ / ┃+ / ┗+
+    // 3. Unified expanded mod inside group: ┌- / │+ / │+ / └+
     let expanded =
         render_file_diff_with_all_options(&file, None, &theme, true, 120, Some(true), None, false);
     let e_lines: Vec<String> = strip_ansi(&expanded)
@@ -1706,22 +1706,22 @@ fn test_peer_group_box_frame_unified_wrapped_expanded_and_split() {
         .map(str::to_string)
         .collect();
     assert!(
-        e_lines[0].starts_with("   10┏-"),
+        e_lines[0].starts_with("   10┌-"),
         "exp del: {:?}",
         e_lines[0]
     );
     assert!(
-        e_lines[1].starts_with("   20┃+"),
+        e_lines[1].starts_with("   20│+"),
         "exp add: {:?}",
         e_lines[1]
     );
     assert!(
-        e_lines[2].starts_with("   21┃+"),
+        e_lines[2].starts_with("   21│+"),
         "exp slot1: {:?}",
         e_lines[2]
     );
     assert!(
-        e_lines[3].starts_with("   22┗+"),
+        e_lines[3].starts_with("   22└+"),
         "exp slot2: {:?}",
         e_lines[3]
     );
@@ -1735,32 +1735,32 @@ fn test_peer_group_box_frame_unified_wrapped_expanded_and_split() {
         .map(str::to_string)
         .collect();
     assert!(
-        s_lines[0].starts_with("   10┏-"),
+        s_lines[0].starts_with("   10┌-"),
         "sbs0 left: {:?}",
         s_lines[0]
     );
     assert!(
-        s_lines[0].contains("│   20┏+"),
+        s_lines[0].contains("│   20┌+"),
         "sbs0 right: {:?}",
         s_lines[0]
     );
     assert!(
-        s_lines[1].starts_with("     ┃ "),
+        s_lines[1].starts_with("     │ "),
         "sbs1 left blank: {:?}",
         s_lines[1]
     );
     assert!(
-        s_lines[1].contains("│   21┃+"),
+        s_lines[1].contains("│   21│+"),
         "sbs1 right: {:?}",
         s_lines[1]
     );
     assert!(
-        s_lines[2].starts_with("     ┗ "),
+        s_lines[2].starts_with("     └ "),
         "sbs2 left blank: {:?}",
         s_lines[2]
     );
     assert!(
-        s_lines[2].contains("│   22┗+"),
+        s_lines[2].contains("│   22└+"),
         "sbs2 right: {:?}",
         s_lines[2]
     );
