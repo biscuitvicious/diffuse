@@ -388,15 +388,18 @@ pub fn build_hunk_output_row(
         Row::MovTgt { line, .. } => (RowKind::Mov, Some(MovSide::Tgt), Some(line.num), None),
         _ => (r.kind(), None, r.new_line(), r.old_line()),
     };
+    let runs = crate::wire::run::canonicalize_runs(&colored_runs_with_next(
+        r, next_line, profile, regions,
+    ));
+    let indent_only_mod = matches!(r, Row::Mod { .. }) && OutputRow::is_indent_only_runs(&runs);
+    let kind = if indent_only_mod { RowKind::Ctx } else { kind };
     OutputRow {
         kind,
         mov_side,
         new_line,
         old_line,
-        runs: crate::wire::run::canonicalize_runs(&colored_runs_with_next(
-            r, next_line, profile, regions,
-        )),
-        wholesale: matches!(r, Row::Mod { .. }) && is_wholesale_mod(r),
+        runs,
+        wholesale: !indent_only_mod && matches!(r, Row::Mod { .. }) && is_wholesale_mod(r),
         group: r.group(),
     }
 }

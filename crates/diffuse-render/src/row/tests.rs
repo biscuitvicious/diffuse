@@ -1614,6 +1614,114 @@ fn test_edited_mov_src_and_mov_tgt_keep_inline_del_red_and_add_green() {
 }
 
 #[test]
+fn test_indent_only_ctx_row_highlights_indent_runs_in_unified_and_split() {
+    let theme = DiffuseTheme::dark();
+    let ctx_bg = theme.palette[Cursor::Rest][DiffKind::Ctx].surface.bg;
+    let s_del = theme.row_style(RowKind::Del);
+    let s_mod = theme.row_style(RowKind::Mod);
+
+    let runs = vec![
+        OutputRun {
+            kind: RunKind::Del,
+            color: TokenColor::Default,
+            sgr: None,
+            text: "    ".into(),
+        },
+        OutputRun {
+            kind: RunKind::Add,
+            color: TokenColor::Default,
+            sgr: None,
+            text: "        ".into(),
+        },
+        OutputRun {
+            kind: RunKind::Ctx,
+            color: TokenColor::Function,
+            sgr: None,
+            text: "work()".into(),
+        },
+    ];
+
+    // 1. display_text includes merged Del+Add+Ctx runs for indent-only Ctx
+    assert_eq!(
+        display_text("        work()", false, RowKind::Ctx, &runs, 0, true),
+        "            work()"
+    );
+
+    // 2. Unified row_segment_spans: Ctx line_bg, Del fill + strike on deleted
+    //    indent, Add word_bg on added indent, Ctx bg on code.
+    let seg = row_segment_spans(
+        "        work()",
+        false,
+        RowKind::Ctx,
+        None,
+        None,
+        &runs,
+        0,
+        usize::MAX,
+        vec![StyledSpan::plain("   10  ")],
+        false,
+        false,
+        0,
+        true,
+        true,
+        &theme,
+    );
+    assert_eq!(seg.line_bg, Some(ctx_bg));
+    let del_span = seg.spans.iter().find(|s| s.text == "    ").unwrap();
+    assert_eq!(del_span.bg, s_del.fill_bg);
+    assert_eq!(del_span.fg, Some(s_del.fg));
+    assert!(del_span.strikethrough);
+    let add_span = seg.spans.iter().find(|s| s.text == "        ").unwrap();
+    assert_eq!(add_span.bg, s_mod.fill_bg);
+    assert!(!add_span.strikethrough);
+    let code_span = seg.spans.iter().find(|s| s.text == "work()").unwrap();
+    assert_eq!(code_span.bg, Some(ctx_bg));
+
+    // 3. Split side_by_side_row_segment_spans: left pane gets Del+Ctx on Ctx bg
+    //    (no Add spaces), right pane gets Add+Ctx on Ctx bg (no Del spaces).
+    let row = crate::core::wire::OutputRow {
+        kind: RowKind::Ctx,
+        mov_side: None,
+        old_line: Some(10),
+        new_line: Some(10),
+        runs,
+        wholesale: false,
+        group: None,
+    };
+    let l_pref =
+        styled_split_left_prefix_spans(RowKind::Ctx, None, None, Some(10), false, None, &theme, 3);
+    let r_pref =
+        styled_split_right_prefix_spans(RowKind::Ctx, None, None, Some(10), false, None, &theme, 3);
+    let sbs = side_by_side_row_segment_spans(
+        &row, 0, 39, 40, l_pref, r_pref, false, false, 0, true, true, &theme,
+    );
+    assert_eq!(sbs.line_bg, Some(ctx_bg));
+    let div_idx = sbs.spans.iter().position(|s| s.text == "│").unwrap();
+    let left_spans = &sbs.spans[..div_idx];
+    let right_spans = &sbs.spans[div_idx + 1..];
+    assert!(
+        left_spans
+            .iter()
+            .any(|s| s.text == "    " && s.bg == s_del.fill_bg && s.strikethrough),
+        "left pane must highlight deleted indent on Ctx bg: {left_spans:?}"
+    );
+    assert!(
+        !left_spans.iter().any(|s| s.bg == s_mod.fill_bg),
+        "left pane must not render Add indent fill: {left_spans:?}"
+    );
+    assert!(
+        right_spans
+            .iter()
+            .any(|s| s.text == "        " && s.bg == s_mod.fill_bg && !s.strikethrough),
+        "right pane must highlight added indent on Ctx bg: {right_spans:?}"
+    );
+    assert!(
+        !right_spans.iter().any(|s| s.strikethrough),
+        "right pane must not render Del indent strike: {right_spans:?}"
+    );
+}
+
+#[test]
 fn test_display_text_includes_moved_source_runs() {
     // Geometry must measure what renders: moved-out cross-slot source text
     // renders struck through on its source row, so display_text includes it.

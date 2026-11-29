@@ -2929,3 +2929,85 @@ fn test_movsrc_and_movtgt_gutter_number_styling() {
         assert!(found_tgt, "must find MovTgt row (split={split})");
     }
 }
+
+#[test]
+fn test_indent_only_ctx_rows_anchor_in_hunk_and_highlight_indent_on_ctx_bg() {
+    use diffuse_render::{
+        ansi::Color as YColor,
+        theme::{Cursor, DiffKind, DiffuseTheme},
+    };
+    use ratatui::style::Color as RColor;
+
+    let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
+        return;
+    };
+
+    let to_ratatui = |c: YColor| match c {
+        YColor::Fixed(idx) => RColor::Indexed(idx),
+        YColor::Rgb(r, g, b) => RColor::Rgb(r, g, b),
+        _ => RColor::Reset,
+    };
+
+    let theme = DiffuseTheme::dark();
+    let ctx_bg = theme.palette[Cursor::Rest][DiffKind::Ctx].surface.bg;
+    let fill_bg = theme.palette[Cursor::Rest][DiffKind::Mod]
+        .surface
+        .fill
+        .unwrap();
+
+    let mut state = AppState::new(out, "test".into(), temp_notes_path(), theme);
+
+    // Find the re-indented `let hit_indicator =` row in dispatch.rs
+    // (indent-only Ctx).
+    let target_idx = state
+        .flat
+        .iter()
+        .position(|it| {
+            state.row_of(it).is_some_and(|r| {
+                r.kind == diffuse_core::parse::RowKind::Ctx
+                    && r.has_edit_runs()
+                    && r.new_text().contains("let hit_indicator =")
+            })
+        })
+        .expect("scrollbar-grab-drag must emit `let hit_indicator =` as indent-only Ctx");
+
+    // Verify reset_hunk_slices keeps indent-only Ctx anchored as a change row.
+    let fi = state.flat[target_idx].file_idx;
+    let hi = state.flat[target_idx].hunk_idx().unwrap();
+    let hunk = &state.output.files[fi].hunks[hi];
+    let sliced = AppState::reset_hunk_slices(hunk, 4);
+    assert!(
+        sliced
+            .iter()
+            .flat_map(|h| &h.rows)
+            .any(|r| r.new_text().contains("let hit_indicator =")),
+        "reset_hunk_slices must keep indent-only Ctx rows anchored"
+    );
+
+    // Render in unified mode (scroll target into view, then place cursor below
+    // it so target renders unselected in Rest state).
+    state.side_by_side = false;
+    state.row_idx = (target_idx + 2).min(state.flat.len().saturating_sub(1));
+    state.vis_line = 0;
+    let (w, h) = (160u16, 36u16);
+    let buf = state.render_to_buffer(w, h);
+    let mut found = false;
+    for y in 0..h {
+        let line_str: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+        if let Some(code_byte) = line_str.find("let hit_indicator =") {
+            let code_col = line_str[..code_byte].chars().count() as u16;
+            assert_eq!(
+                buf[(code_col, y)].bg,
+                to_ratatui(ctx_bg),
+                "indent-only Ctx code must render on ctx bg: {line_str}"
+            );
+            assert!(
+                (0..code_col).any(|x| buf[(x, y)].bg == to_ratatui(fill_bg)),
+                "indent-only Ctx must highlight added leading spaces with add fill bg: {line_str}"
+            );
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "must find rendered `let hit_indicator =` row");
+}

@@ -90,6 +90,35 @@ impl OutputRow {
         self.group.is_some()
     }
 
+    /// Whether this row carries any non-context edit runs (for example, an
+    /// indentation-only `Ctx` row carrying leading `Del`/`Add` whitespace
+    /// runs).
+    #[inline]
+    pub fn has_edit_runs(&self) -> bool {
+        self.runs.iter().any(|r| r.kind != RunKind::Ctx)
+    }
+
+    /// True when every non-`Ctx` run in `runs` is whitespace-only and precedes
+    /// the first non-whitespace character, with at least one leading-whitespace
+    /// edit and at least one non-whitespace character (so trailing, interior,
+    /// and blank-line whitespace edits stay `Mod`).
+    pub fn is_indent_only_runs(runs: &[OutputRun]) -> bool {
+        let mut saw_non_ws = false;
+        let mut saw_indent_edit = false;
+        for r in runs {
+            let is_ws = r.text.chars().all(char::is_whitespace);
+            if r.kind != RunKind::Ctx {
+                if saw_non_ws || !is_ws {
+                    return false;
+                }
+                saw_indent_edit = true;
+            } else if !is_ws {
+                saw_non_ws = true;
+            }
+        }
+        saw_indent_edit && saw_non_ws
+    }
+
     /// Computes the new-side line text projected across this row's runs (Ctx +
     /// Add).
     #[inline]
@@ -128,10 +157,11 @@ impl OutputRow {
 /// pairing is the contract.
 #[cfg(test)]
 pub(crate) fn test_rows_pair_with(rows: &[&OutputRow], old: u32, new: u32) -> bool {
-    if rows
-        .iter()
-        .any(|r| r.kind == RowKind::Mod && r.old_line == Some(old) && r.new_line == Some(new))
-    {
+    if rows.iter().any(|r| {
+        (r.kind == RowKind::Mod || (r.kind == RowKind::Ctx && r.has_edit_runs()))
+            && r.old_line == Some(old)
+            && r.new_line == Some(new)
+    }) {
         return true;
     }
     rows.windows(2).any(|w| {
@@ -198,7 +228,17 @@ impl From<&OutputRow> for Row {
             RowKind::Ctx => {
                 let old_pos = r.old_line.expect("Ctx row must have old line");
                 let new_pos = r.new_line.expect("Ctx row must have new line");
-                Row::ctx(CtxLine::new(old_pos, new_pos, r.new_text())).with_group(r.group)
+                if r.has_edit_runs() {
+                    Row::Mod {
+                        old_line: DelLine::new(old_pos, r.old_text()),
+                        new_line: AddLine::new(new_pos, r.new_text()),
+                        spans,
+                        cached_runs,
+                        group: r.group,
+                    }
+                } else {
+                    Row::ctx(CtxLine::new(old_pos, new_pos, r.new_text())).with_group(r.group)
+                }
             }
             RowKind::Del => {
                 let num = r.old_line.expect("Del row must have old line");

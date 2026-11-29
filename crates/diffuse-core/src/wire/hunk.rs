@@ -409,8 +409,10 @@ impl OutputHunk {
                             r.new_line, r.old_line
                         ));
                     }
-                    if r.runs.iter().any(|run| run.kind != RunKind::Ctx) {
-                        return Err(format!("Hunk row {row_idx}: Ctx row has non-Ctx runs"));
+                    if r.has_edit_runs() && !OutputRow::is_indent_only_runs(&r.runs) {
+                        return Err(format!(
+                            "Hunk row {row_idx}: Ctx row has non-indent edit runs"
+                        ));
                     }
                 }
                 RowKind::Mov => {

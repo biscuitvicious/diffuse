@@ -377,9 +377,7 @@ pub fn row_segment_spans(
     };
 
     let base_bg = |tok_kind: RunKind| -> Option<Color> {
-        if is_ctx {
-            line_bg
-        } else if tok_kind == RunKind::Del {
+        if tok_kind == RunKind::Del {
             if kind == RowKind::Del {
                 line_bg
             } else {
@@ -719,15 +717,16 @@ pub fn side_by_side_row_segment_spans(
     let (left_spans, left_bg) = if left_width == 0 {
         (Vec::new(), None)
     } else if is_left_active(row.kind, row.mov_side) {
-        let (kind, mod_side) = if row.kind == RowKind::Mod {
-            (RowKind::Mod, Some(ModSide::Del))
-        } else {
-            (row.kind, None)
-        };
+        let mod_side =
+            if row.kind == RowKind::Mod || (row.kind == RowKind::Ctx && row.has_edit_runs()) {
+                Some(ModSide::Del)
+            } else {
+                None
+            };
         build_pane_segment_spans(
             &row.old_text(),
             row.is_peer(),
-            kind,
+            row.kind,
             row.mov_side,
             mod_side,
             &row.runs,
@@ -748,15 +747,16 @@ pub fn side_by_side_row_segment_spans(
     let (right_spans, _right_bg) = if right_width == 0 {
         (Vec::new(), None)
     } else if is_right_active(row.kind, row.mov_side) {
-        let (kind, mod_side) = if row.kind == RowKind::Mod {
-            (RowKind::Mod, Some(ModSide::Add))
-        } else {
-            (row.kind, None)
-        };
+        let mod_side =
+            if row.kind == RowKind::Mod || (row.kind == RowKind::Ctx && row.has_edit_runs()) {
+                Some(ModSide::Add)
+            } else {
+                None
+            };
         build_pane_segment_spans(
             &row.new_text(),
             row.is_peer(),
-            kind,
+            row.kind,
             row.mov_side,
             mod_side,
             &row.runs,

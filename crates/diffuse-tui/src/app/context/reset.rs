@@ -108,7 +108,7 @@ impl AppState {
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, r)| r.kind != RowKind::Ctx)
+            .filter(|(_, r)| r.kind != RowKind::Ctx || r.has_edit_runs())
             .map(|(i, _)| i)
             .collect();
 
@@ -173,7 +173,7 @@ impl AppState {
     pub(crate) fn count_output_hunk_ctx(h: &OutputHunk) -> (u32, u32) {
         let mut above = 0u32;
         for r in &h.rows {
-            if r.kind == RowKind::Ctx {
+            if r.kind == RowKind::Ctx && !r.has_edit_runs() {
                 above += 1;
             } else {
                 break;
@@ -181,7 +181,7 @@ impl AppState {
         }
         let mut below = 0u32;
         for r in h.rows.iter().rev() {
-            if r.kind == RowKind::Ctx {
+            if r.kind == RowKind::Ctx && !r.has_edit_runs() {
                 below += 1;
             } else {
                 break;

@@ -149,7 +149,7 @@ impl AppState {
             .map(|h| {
                 let mut above = 0usize;
                 for r in &h.rows {
-                    if r.kind == RowKind::Ctx {
+                    if r.kind == RowKind::Ctx && !r.has_edit_runs() {
                         above += 1;
                     } else {
                         break;
@@ -157,7 +157,7 @@ impl AppState {
                 }
                 let mut below = 0usize;
                 for r in h.rows.iter().rev() {
-                    if r.kind == RowKind::Ctx {
+                    if r.kind == RowKind::Ctx && !r.has_edit_runs() {
                         below += 1;
                     } else {
                         break;

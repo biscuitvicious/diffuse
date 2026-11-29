@@ -2602,11 +2602,12 @@ fn test_verbatim_seed_forces_true_move_over_rival() {
     let verbatim = rows
         .iter()
         .find(|r| {
-            r.kind == crate::parse::RowKind::Mod
+            r.kind == crate::parse::RowKind::Ctx
+                && r.has_edit_runs()
                 && r.old_line == Some(2)
                 && r.text().contains("{r}@")
         })
-        .expect("verbatim reindent must pair as Mod");
+        .expect("verbatim reindent must pair as indent-only Ctx");
     assert_eq!(
         verbatim.new_line,
         Some(3),
@@ -2948,13 +2949,14 @@ fn test_contiguous_ngram_block_pipeline_integration() {
     // indentation as the new block, and the earlier block renders as deleted.
     for (old_l, new_l) in [(2, 2), (3, 3), (9, 4), (10, 5), (11, 6)] {
         let paired = rows.iter().find(|r| {
-            r.kind == crate::parse::RowKind::Mod
+            r.kind == crate::parse::RowKind::Ctx
+                && r.has_edit_runs()
                 && r.old_line == Some(old_l)
                 && r.new_line == Some(new_l)
         });
         assert!(
             paired.is_some(),
-            "expected Mod row pairing old line {old_l} with new line {new_l}, rows:\n{:#?}",
+            "expected indent-only Ctx row pairing old line {old_l} with new line {new_l}, rows:\n{:#?}",
             rows.iter()
                 .map(|r| (r.kind, r.old_line, r.new_line, r.text()))
                 .collect::<Vec<_>>()
@@ -3126,34 +3128,36 @@ fn test_cross_cluster_strong_move_group_guards_against_spurious_mod() {
     );
 
     // Old line 330 must pair with new line 326: the touching halves
-    // collapse to a direct Mod, never a move and never the spurious 352.
+    // collapse to a direct indent-only Ctx, never a move and never 352.
     let old_330 = rows
         .iter()
         .find(|r| r.old_line == Some(330))
         .expect("Old line 330 must exist");
     assert_eq!(
         old_330.kind,
-        crate::parse::RowKind::Mod,
-        "Old line 330 must be Mod, got {:?}",
+        crate::parse::RowKind::Ctx,
+        "Old line 330 must be indent-only Ctx, got {:?}",
         old_330.kind
     );
+    assert!(old_330.has_edit_runs());
     assert_eq!(
         old_330.new_line,
         Some(326),
         "Old line 330 must pair with new line 326"
     );
 
-    // New line 326 must be marked as Mod paired with old 330
+    // New line 326 must be marked as indent-only Ctx paired with old 330
     let new_326 = rows
         .iter()
         .find(|r| r.new_line == Some(326))
         .expect("New line 326 must exist");
     assert_eq!(
         new_326.kind,
-        crate::parse::RowKind::Mod,
-        "New line 326 must be Mod, got {:?}",
+        crate::parse::RowKind::Ctx,
+        "New line 326 must be indent-only Ctx, got {:?}",
         new_326.kind
     );
+    assert!(new_326.has_edit_runs());
     assert_eq!(
         new_326.old_line,
         Some(330),
@@ -3240,21 +3244,37 @@ fn test_dispatch_move_block_absorbs_uniform_tail() {
 
     // Locked core plus absorbed uniform-Δ tail (verified: the whole
     // continuation through old 354 / new 350 is a rigid +4 shift): the
-    // touching halves collapse into direct pairs — Mod where the indent
-    // differs, Ctx for the identical blank pairs (old 338 / new 334 and
-    // old 352 / new 348).
+    // touching halves collapse into direct pairs — indent-only Ctx with
+    // leading Add runs where the indent differs, plain Ctx for the identical
+    // blank pairs (old 338 / new 334 and old 352 / new 348).
     for line in [315..=337, 339..=351, 353..=354].into_iter().flatten() {
+        let row = rows
+            .iter()
+            .find(|r| r.old_line == Some(line))
+            .unwrap_or_else(|| panic!("Old line {line} must exist"));
         assert_eq!(
-            kind_of_old(line),
-            crate::parse::RowKind::Mod,
-            "Old line {line} must be Mod (touching halves collapse)"
+            row.kind,
+            crate::parse::RowKind::Ctx,
+            "Old line {line} (uniform +4 indent) must emit as indent-only Ctx"
+        );
+        assert!(
+            row.has_edit_runs(),
+            "Old line {line} must preserve its leading indent edit runs"
         );
     }
     for line in [310..=333, 335..=347, 349..=350].into_iter().flatten() {
+        let row = rows
+            .iter()
+            .find(|r| r.new_line == Some(line))
+            .unwrap_or_else(|| panic!("New line {line} must exist"));
         assert_eq!(
-            kind_of_new(line),
-            crate::parse::RowKind::Mod,
-            "New line {line} must be Mod (touching halves collapse)"
+            row.kind,
+            crate::parse::RowKind::Ctx,
+            "New line {line} (uniform +4 indent) must emit as indent-only Ctx"
+        );
+        assert!(
+            row.has_edit_runs(),
+            "New line {line} must preserve its leading indent edit runs"
         );
     }
     for line in [338, 352] {
@@ -3283,31 +3303,33 @@ fn test_dispatch_move_block_absorbs_uniform_tail() {
 
     // The coincidental `}`/`break;` context barriers (old 309-311 vs new
     // 345-347) split before pairing, so old 308-312 pair with their true
-    // pre-move partners (new 304-308, uniform -4 shift) instead of stranding
-    // as Del orphans; new 345-347 stay paired with old 349-351 (asserted
-    // below via the absorbed-tail expectations).
+    // pre-move partners (new 304-308, uniform -4 shift -> indent-only Ctx)
+    // instead of stranding as Del orphans; new 345-347 stay paired with
+    // old 349-351 (asserted below via the absorbed-tail expectations).
     for (old_line, new_line) in [(308, 304), (309, 305), (310, 306), (311, 307), (312, 308)] {
+        let row = rows
+            .iter()
+            .find(|r| r.old_line == Some(old_line))
+            .unwrap_or_else(|| panic!("Old line {old_line} must exist"));
         assert_eq!(
-            kind_of_old(old_line),
-            crate::parse::RowKind::Mod,
-            "Old line {old_line} must be Mod (true pre-move partner, not orphan)"
+            row.kind,
+            crate::parse::RowKind::Ctx,
+            "Old line {old_line} (uniform -4 indent) must emit as indent-only Ctx"
         );
-        assert_eq!(
-            kind_of_new(new_line),
-            crate::parse::RowKind::Mod,
-            "New line {new_line} must be Mod (true pre-move partner, not orphan)"
-        );
+        assert_eq!(row.new_line, Some(new_line));
+        assert!(row.has_edit_runs());
     }
     // The absorbed tail rows collapse with their partners: new 345-347
-    // are Mod rows paired with old 349-351, not Mov leftovers.
+    // are indent-only Ctx rows paired with old 349-351, not Mov leftovers.
     let hunk_rows: Vec<_> = out.hunks.iter().flat_map(|h| &h.rows).collect();
     for (new, old) in [(345, 349), (346, 350), (347, 351)] {
         let row = hunk_rows
             .iter()
             .find(|r| r.new_line == Some(new))
             .unwrap_or_else(|| panic!("New line {new} must exist"));
-        assert_eq!(row.kind, crate::parse::RowKind::Mod);
+        assert_eq!(row.kind, crate::parse::RowKind::Ctx);
         assert_eq!(row.old_line, Some(old));
+        assert!(row.has_edit_runs());
     }
 
     // Conversely, old 55 <-> new 55 (`}` closing the `MouseScrollDown` match
@@ -3406,21 +3428,32 @@ fn test_touching_move_halves_collapse_to_mod() {
     };
 
     // The rigid -4 shift pairs old 314-354 with new 310-350 directly:
-    // indent-differing pairs collapse to Mod, the two identical blank
-    // pairs (old 338/new 334, old 352/new 348) collapse to Ctx.
+    // indent-differing pairs collapse to indent-only Ctx (with edit runs),
+    // the two identical blank pairs (old 338/new 334, old 352/new 348)
+    // collapse to plain Ctx.
     for line in [314..=337, 339..=351, 353..=354].into_iter().flatten() {
+        let row = rows
+            .iter()
+            .find(|r| r.old_line == Some(line))
+            .unwrap_or_else(|| panic!("Old line {line} must exist"));
         assert_eq!(
-            kind_of_old(line),
-            crate::parse::RowKind::Mod,
-            "Old line {line} must be Mod (touching move halves collapse)"
+            row.kind,
+            crate::parse::RowKind::Ctx,
+            "Old line {line} must be indent-only Ctx (touching move halves collapse)"
         );
+        assert!(row.has_edit_runs());
     }
     for line in [310..=333, 335..=347, 349..=350].into_iter().flatten() {
+        let row = rows
+            .iter()
+            .find(|r| r.new_line == Some(line))
+            .unwrap_or_else(|| panic!("New line {line} must exist"));
         assert_eq!(
-            kind_of_new(line),
-            crate::parse::RowKind::Mod,
-            "New line {line} must be Mod (touching move halves collapse)"
+            row.kind,
+            crate::parse::RowKind::Ctx,
+            "New line {line} must be indent-only Ctx (touching move halves collapse)"
         );
+        assert!(row.has_edit_runs());
     }
     for line in [338, 352] {
         assert_eq!(
@@ -3474,4 +3507,85 @@ fn test_process_single_diff_file_rejects_hunk_count_mismatch() {
     f.hunks[0].old_count = 9;
     assert!(crate::parse::check_hunk_counts(&f).is_err());
     process_single_diff_file(f, None, None, None, &PipelineOptions::default());
+}
+
+#[test]
+fn test_indent_only_mod_converts_to_ctx_with_runs_and_excludes_from_mod_counts() {
+    use crate::{
+        merge::RunKind,
+        wire::{OutputRow, OutputRun},
+    };
+
+    // 1. Predicate edge cases
+    let r = |k: RunKind, t: &'static str| OutputRun::new(k, t);
+    assert!(OutputRow::is_indent_only_runs(&[
+        r(RunKind::Add, "    "),
+        r(RunKind::Ctx, "    let x = 1;"),
+    ]));
+    assert!(OutputRow::is_indent_only_runs(&[
+        r(RunKind::Del, "    "),
+        r(RunKind::Ctx, "    let x = 1;"),
+    ]));
+    assert!(OutputRow::is_indent_only_runs(&[
+        r(RunKind::Del, "\t"),
+        r(RunKind::Add, "    "),
+        r(RunKind::Ctx, "let x = 1;"),
+    ]));
+    // Trailing whitespace change stays Mod
+    assert!(!OutputRow::is_indent_only_runs(&[
+        r(RunKind::Ctx, "    let x = 1;"),
+        r(RunKind::Add, "  "),
+    ]));
+    // Interior whitespace change stays Mod
+    assert!(!OutputRow::is_indent_only_runs(&[
+        r(RunKind::Ctx, "    let x"),
+        r(RunKind::Add, " "),
+        r(RunKind::Ctx, "= 1;"),
+    ]));
+    // Blank-to-spaces stays Mod (no non-whitespace code)
+    assert!(!OutputRow::is_indent_only_runs(&[r(RunKind::Add, "    ")]));
+    // Identical line (no edit runs) returns false
+    assert!(!OutputRow::is_indent_only_runs(&[r(
+        RunKind::Ctx,
+        "    let x = 1;"
+    )]));
+    // Code edit + indent change stays Mod
+    assert!(!OutputRow::is_indent_only_runs(&[
+        r(RunKind::Add, "    "),
+        r(RunKind::Del, "foo"),
+        r(RunKind::Add, "bar"),
+        r(RunKind::Ctx, "();"),
+    ]));
+
+    // 2. End-to-end pipeline: pure reindent hunk stays anchored, emits
+    //    RowKind::Ctx with leading Add/Del runs, and does not count as Mod.
+    let diff = "\
+diff --git a/demo.rs b/demo.rs
+--- a/demo.rs
++++ b/demo.rs
+@@ -1,4 +1,4 @@
+ fn main() {
+-    let a = 1;
+-        let b = 2;
++        let a = 1;
++    let b = 2;
+ }
+";
+    let out = crate::pipeline::run_pipeline(diff, None);
+    let file = &out.files[0];
+    assert_eq!(
+        file.counts.mods, 0,
+        "indent-only mods must not count toward ~"
+    );
+    let rows = &file.hunks[0].rows;
+    let row_a = rows.iter().find(|r| r.new_line == Some(2)).unwrap();
+    assert_eq!(row_a.kind, crate::parse::RowKind::Ctx);
+    assert_eq!(row_a.old_text(), "    let a = 1;");
+    assert_eq!(row_a.new_text(), "        let a = 1;");
+    assert!(row_a.has_edit_runs());
+    let row_b = rows.iter().find(|r| r.new_line == Some(3)).unwrap();
+    assert_eq!(row_b.kind, crate::parse::RowKind::Ctx);
+    assert_eq!(row_b.old_text(), "        let b = 2;");
+    assert_eq!(row_b.new_text(), "    let b = 2;");
+    assert!(row_b.has_edit_runs());
 }

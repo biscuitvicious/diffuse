@@ -1101,15 +1101,17 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                         f.path,
                         ri
                     );
-                    let concat: String = r.runs.iter().map(|x| x.text.as_ref()).collect();
-                    check!(
-                        concat == r.new_text(),
-                        "{}: visible ctx row {} runs concat {:?} != text {:?}",
-                        f.path,
-                        ri,
-                        concat,
-                        r.new_text()
-                    );
+                    if !r.has_edit_runs() {
+                        let concat: String = r.runs.iter().map(|x| x.text.as_ref()).collect();
+                        check!(
+                            concat == r.new_text(),
+                            "{}: visible ctx row {} runs concat {:?} != text {:?}",
+                            f.path,
+                            ri,
+                            concat,
+                            r.new_text()
+                        );
+                    }
                 }
             }
         }

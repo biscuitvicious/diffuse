@@ -498,6 +498,15 @@ pub fn process_single_diff_file(
         t_hunks_end.duration_since(t_hunks_start).as_micros() as u64,
         atomic::Ordering::Relaxed,
     );
+    // Indentation-only `Mod` rows are emitted as `RowKind::Ctx` (with their
+    // indent runs intact) and do not count toward `~` modification totals.
+    if !is_plain_common_context {
+        counts.mods = hunks_out
+            .iter()
+            .flat_map(|h| &h.rows)
+            .filter(|r| r.kind == RowKind::Mod)
+            .count();
+    }
 
     let mut raw_hunks_out = Vec::new();
     for h in &f.raw_hunks {

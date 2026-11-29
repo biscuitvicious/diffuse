@@ -17,10 +17,15 @@ pub fn display_text(
     col_offset: usize,
     word_diff: bool,
 ) -> String {
-    let use_merged =
-        (kind == RowKind::Mod || kind == RowKind::Mov || (kind == RowKind::Add && is_peer_row))
-            && word_diff
-            && !runs.is_empty();
+    let use_merged = (kind == RowKind::Mod
+        || kind == RowKind::Mov
+        || (kind == RowKind::Add && is_peer_row)
+        || (kind == RowKind::Ctx
+            && runs
+                .iter()
+                .any(|r| r.kind != crate::core::merge::RunKind::Ctx)))
+        && word_diff
+        && !runs.is_empty();
 
     // Measure what renders: every `MovedSrc` run relocated to a different slot
     // and renders struck through on its source row (same-slot text is `Ctx`),
