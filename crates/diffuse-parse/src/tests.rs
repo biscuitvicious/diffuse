@@ -496,3 +496,179 @@ fn test_second_hunk_corruption_is_refused() {
     assert_eq!((err.old_start, err.new_start), (2, 2));
     assert_eq!((err.declared_old, err.actual_old), (7, 2));
 }
+
+#[test]
+fn test_row_display_formatting() {
+    let grp_top = Some(PeerGroup {
+        id: GroupId(1),
+        slot: 0,
+        n: 1,
+        m: 2,
+    });
+    let grp_cont = Some(PeerGroup {
+        id: GroupId(1),
+        slot: 1,
+        n: 1,
+        m: 2,
+    });
+
+    // Ctx (plain, blank, grouped)
+    let ctx = Row::ctx(CtxLine::new(999, 1000, "    fn main() {"));
+    assert_eq!(ctx.to_string(), " 999 1000   │    fn main() {");
+    let blank_ctx = Row::ctx(CtxLine::new(10, 10, ""));
+    assert_eq!(blank_ctx.to_string(), "  10   10   │");
+    let grouped_ctx = Row::ctx(CtxLine::new(12, 14, "}")).with_group(grp_cont);
+    assert_eq!(grouped_ctx.to_string(), "  12   14 │ │}");
+
+    // Del (plain unwrapped, merged same-kind unwrapped, mixed with MovedSrc,
+    // all MovedSrc)
+    let del = Row::del(DelLine::new(42, "    old();"));
+    assert_eq!(del.to_string(), "  42       -│    old();");
+    let del_merged = Row::Del {
+        line: DelLine::new(42, "ab"),
+        spans: Spans::default(),
+        cached_runs: vec![
+            (RunKind::Del, "a".to_string()),
+            (RunKind::Del, String::new()),
+            (RunKind::Del, "b".to_string()),
+        ],
+        group: None,
+    };
+    assert_eq!(del_merged.to_string(), "  42       -│ab");
+    let del_moved = Row::Del {
+        line: DelLine::new(42, "let x = foo;"),
+        spans: Spans::default(),
+        cached_runs: vec![
+            (RunKind::Del, "let x = ".to_string()),
+            (RunKind::MovedSrc, "foo".to_string()),
+            (RunKind::Del, ";".to_string()),
+        ],
+        group: grp_top,
+    };
+    assert_eq!(del_moved.to_string(), "  42      ╭-│[-let x = ][<foo][-;]");
+    let del_all_moved = Row::Del {
+        line: DelLine::new(42, "foo"),
+        spans: Spans::default(),
+        cached_runs: vec![(RunKind::MovedSrc, "foo".to_string())],
+        group: grp_cont,
+    };
+    assert_eq!(del_all_moved.to_string(), "  42      │-│[<foo]");
+
+    // Add (plain unwrapped, mixed with MovedTgt, all MovedTgt)
+    let add = Row::add(AddLine::new(7, "    new();"));
+    assert_eq!(add.to_string(), "        7  +│    new();");
+    let add_moved = Row::Add {
+        line: AddLine::new(8, "    fmt,}"),
+        spans: Spans::default(),
+        cached_runs: vec![
+            (RunKind::Add, "    ".to_string()),
+            (RunKind::MovedTgt, "fmt".to_string()),
+            (RunKind::MovedTgt, ",".to_string()),
+            (RunKind::Add, "}".to_string()),
+        ],
+        group: grp_cont,
+    };
+    assert_eq!(add_moved.to_string(), "        8 │+│[+    ][>fmt,][+}]");
+    let add_all_moved = Row::Add {
+        line: AddLine::new(9, "};"),
+        spans: Spans::default(),
+        cached_runs: vec![(RunKind::MovedTgt, "};".to_string())],
+        group: grp_cont,
+    };
+    assert_eq!(add_all_moved.to_string(), "        9 │+│[>};]");
+
+    // Mod (merged runs, uncached fallback, identical uncached, 5-digit lines)
+    let mod_row = Row::Mod {
+        old_line: DelLine::new(999, "    if a {"),
+        new_line: AddLine::new(1000, "    if b {"),
+        spans: Spans::default(),
+        cached_runs: vec![
+            (RunKind::Ctx, "    ".to_string()),
+            (RunKind::Ctx, "if ".to_string()),
+            (RunKind::Del, "a".to_string()),
+            (RunKind::Add, "b".to_string()),
+            (RunKind::Ctx, " {".to_string()),
+        ],
+        group: grp_top,
+    };
+    assert_eq!(mod_row.to_string(), " 999 1000 ╭~│    if [-a][+b] {");
+
+    let mod_uncached = Row::mod_row(DelLine::new(1, "old"), AddLine::new(2, "new"));
+    assert_eq!(mod_uncached.to_string(), "   1    2  ~│[-old][+new]");
+
+    let mod_identical_uncached =
+        Row::mod_row(DelLine::new(10000, "same"), AddLine::new(10001, "same"));
+    assert_eq!(mod_identical_uncached.to_string(), "10000 10001  ~│same");
+
+    // MovSrc / MovTgt (plain unwrapped and edited)
+    let mov_src = Row::MovSrc {
+        line: DelLine::new(46, "foo();"),
+        spans: Spans::default(),
+        cached_runs: Vec::new(),
+        group: None,
+    };
+    assert_eq!(mov_src.to_string(), "  46       <│foo();");
+    let mov_src_edited = Row::MovSrc {
+        line: DelLine::new(46, "    foo();"),
+        spans: Spans::default(),
+        cached_runs: vec![
+            (RunKind::Del, "    ".to_string()),
+            (RunKind::Ctx, "foo();".to_string()),
+        ],
+        group: grp_top,
+    };
+    assert_eq!(mov_src_edited.to_string(), "  46      ╭<│[-    ]foo();");
+
+    let mov_tgt = Row::MovTgt {
+        line: AddLine::new(52, "foo();"),
+        spans: Spans::default(),
+        cached_runs: Vec::new(),
+        group: None,
+    };
+    assert_eq!(mov_tgt.to_string(), "       52  >│foo();");
+    let mov_tgt_edited = Row::MovTgt {
+        line: AddLine::new(52, "    foo();"),
+        spans: Spans::default(),
+        cached_runs: vec![
+            (RunKind::Add, "    ".to_string()),
+            (RunKind::Ctx, "foo();".to_string()),
+        ],
+        group: None,
+    };
+    assert_eq!(mov_tgt_edited.to_string(), "       52  >│[+    ]foo();");
+
+    // Sep
+    let sep = Row::Sep("@@ -1,2 +1,3 @@".to_string());
+    assert_eq!(sep.to_string(), "          S │@@ -1,2 +1,3 @@");
+}
+
+#[test]
+fn test_row_display_escapes_ascii_control_chars() {
+    // Every ASCII control character and literal backslash is written in
+    // backslash-escape form, in bare text and inside bracketed runs alike;
+    // other printable ASCII and non-ASCII text pass through untouched.
+    let ctx = Row::ctx(CtxLine::new(1, 1, "\0\x07\x08\t\n\x0b\x0c\r\x1b\x7f|\\|→"));
+    assert_eq!(
+        ctx.to_string(),
+        "   1    1   │\\0\\a\\b\\t\\n\\v\\f\\r\\x1b\\x7f|\\\\|→"
+    );
+
+    let modified = Row::Mod {
+        old_line: DelLine::new(2, "\told"),
+        new_line: AddLine::new(2, "\tnew\r"),
+        spans: Spans::default(),
+        cached_runs: vec![
+            (RunKind::Ctx, "\t".to_string()),
+            (RunKind::Del, "old".to_string()),
+            (RunKind::Add, "new\r".to_string()),
+        ],
+        group: None,
+    };
+    assert_eq!(modified.to_string(), "   2    2  ~│\\t[-old][+new\\r]");
+
+    // Uncached Mod fallback and Sep escape too.
+    let uncached = Row::mod_row(DelLine::new(3, "a\tb"), AddLine::new(3, "a\nb"));
+    assert_eq!(uncached.to_string(), "   3    3  ~│[-a\\tb][+a\\nb]");
+    let sep = Row::Sep("\x0c".to_string());
+    assert_eq!(sep.to_string(), "          S │\\f");
+}

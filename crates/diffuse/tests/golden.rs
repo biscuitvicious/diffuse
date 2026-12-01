@@ -305,6 +305,10 @@ fn expected_markdown_path(name: &str) -> PathBuf {
     golden_dir().join(name).join("expect").join("markdown.md")
 }
 
+fn expected_structure_path(name: &str) -> PathBuf {
+    golden_dir().join(name).join("expect").join("structure.txt")
+}
+
 fn load_expected_file(path: &Path, desc: &str) -> Arc<String> {
     {
         let cache = EXPECTED_FILE_CACHE.lock().unwrap();
@@ -1562,6 +1566,47 @@ fn assert_markdown_matches(output: &PipelineOutput, name: &str) {
     }
 }
 
+/// Render every row of every file through its `Display` form: one
+/// `=== path ===` line per file, one `@@ … @@` line per hunk, then one line
+/// per row. A structural, style-free view of the engine's row classification,
+/// run merging and peer grouping, for review and regression diffing.
+fn render_structure(output: &PipelineOutput) -> String {
+    let mut out = String::new();
+    for file in &output.files {
+        out.push_str(&format!("=== {} ===\n", file.path));
+        for hunk in &file.hunks {
+            out.push_str(&format!(
+                "@@ -{},{} +{},{} @@\n",
+                hunk.old_start, hunk.old_count, hunk.new_start, hunk.new_count
+            ));
+            for row in &hunk.rows {
+                out.push_str(&row.to_string());
+                out.push('\n');
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn assert_structure_matches(output: &PipelineOutput, name: &str) {
+    let actual = render_structure(output);
+    let path = expected_structure_path(name);
+    if env::var("GEN_GOLDEN").is_ok() || env::var("UPDATE_STRUCTURE").is_ok() {
+        write_file_plain(&path, actual.as_bytes())
+            .unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
+        return;
+    }
+    let expected = load_expected_file(&path, &format!("{name} structure"));
+    if actual != *expected.as_ref() {
+        print_render_diff(&format!("{name}.structure"), &actual, expected.as_ref());
+        panic!(
+            "[{name}] structure output deviates from expected static golden ({}). See render diff above. Use GEN_GOLDEN=1 or UPDATE_STRUCTURE=1 to update.",
+            path.display()
+        );
+    }
+}
+
 /// Spawn the golden `diffuse` binary for a bin-leg comparison with a
 /// hermetic environment: the ambient shell must not rewrite the bytes under
 /// comparison (`COLUMNS` rewidths the row fills; the theme indicators
@@ -1757,6 +1802,7 @@ fn is_generating() -> bool {
         "UPDATE_PAGER",
         "UPDATE_TUI",
         "UPDATE_MARKDOWN",
+        "UPDATE_STRUCTURE",
     ]
     .iter()
     .any(|key| env::var(key).is_ok())
@@ -2186,6 +2232,7 @@ fn run_acceptance_test_impl(is_inited: bool, name: &str, num_files: usize) -> bo
     assert_pager_render_matches(&output, name);
     assert_tui_render_matches(name, &fixture, &output);
     assert_markdown_matches(&output, name);
+    assert_structure_matches(&output, name);
     run_oracle_for_corpus(name, &fixture, &output);
     true
 }

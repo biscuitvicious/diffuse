@@ -1,6 +1,6 @@
 //! Unified diff row definitions, classifications, coordinates, and span models.
 
-use std::fmt;
+use std::{borrow::Cow, fmt};
 
 use diffuse_algo::require;
 use serde::{Deserialize, Serialize};
@@ -642,6 +642,295 @@ impl Row {
                 group: group.map(PeerGroup::reverse),
             },
             Row::Sep(s) => Row::Sep(s),
+        }
+    }
+}
+
+/// Format a diff row in canonical structural display form:
+/// `{old:>4} {new:>4} {group}{icon}│{runs}`
+///
+/// Adjacent runs of the same [`RunKind`] are merged without syntax/styling.
+/// When a row consists solely of a single merged run whose kind is listed in
+/// `unwrapped_kinds` (e.g. plain `Del`, `Add`, `MovSrc`, `MovTgt`, `Ctx`,
+/// `File`, `Sep`), that run is written bare; otherwise non-`Ctx` runs are
+/// bracketed (`[-…]`, `[+…]`, `[<…]`, `[>…]`).
+pub fn fmt_diff_row<'a, I>(
+    f: &mut fmt::Formatter<'_>,
+    old_line: Option<u32>,
+    new_line: Option<u32>,
+    group: char,
+    icon: char,
+    unwrapped_kinds: &[RunKind],
+    runs: I,
+) -> fmt::Result
+where
+    I: IntoIterator<Item = (RunKind, &'a str)>,
+{
+    match old_line {
+        Some(n) => write!(f, "{n:>4} ")?,
+        None => f.write_str("     ")?,
+    }
+    match new_line {
+        Some(n) => write!(f, "{n:>4} ")?,
+        None => f.write_str("     ")?,
+    }
+    write!(f, "{group}{icon}│")?;
+
+    let mut merged: Vec<(RunKind, Cow<'a, str>)> = Vec::new();
+    for (kind, text) in runs {
+        if text.is_empty() {
+            continue;
+        }
+        if let Some((last_kind, last_text)) = merged.last_mut()
+            && *last_kind == kind
+        {
+            last_text.to_mut().push_str(text);
+        } else {
+            merged.push((kind, Cow::Borrowed(text)));
+        }
+    }
+
+    if let [(kind, text)] = merged.as_slice()
+        && unwrapped_kinds.contains(kind)
+    {
+        return write_escaped(f, text);
+    }
+
+    for (kind, text) in &merged {
+        let open = match kind {
+            RunKind::Ctx => None,
+            RunKind::Del => Some("[-"),
+            RunKind::Add => Some("[+"),
+            RunKind::MovedSrc => Some("[<"),
+            RunKind::MovedTgt => Some("[>"),
+        };
+        if let Some(open) = open {
+            f.write_str(open)?;
+        }
+        write_escaped(f, text)?;
+        if open.is_some() {
+            f.write_str("]")?;
+        }
+    }
+    Ok(())
+}
+
+/// Write `text` with literal backslashes (`\\`) and every ASCII control
+/// character in backslash-escape form (`\0 \a \b \t \n \v \f \r`, otherwise
+/// `\xNN`), so escapes are unambiguous and a displayed row always occupies
+/// exactly one line. Other printable ASCII and non-ASCII text pass through
+/// unchanged.
+fn write_escaped(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
+    let mut start = 0;
+    for (i, c) in text.char_indices() {
+        if c != '\\' && !c.is_ascii_control() {
+            continue;
+        }
+        f.write_str(&text[start..i])?;
+        match c {
+            '\\' => f.write_str("\\\\")?,
+            '\0' => f.write_str("\\0")?,
+            '\x07' => f.write_str("\\a")?,
+            '\x08' => f.write_str("\\b")?,
+            '\t' => f.write_str("\\t")?,
+            '\n' => f.write_str("\\n")?,
+            '\x0b' => f.write_str("\\v")?,
+            '\x0c' => f.write_str("\\f")?,
+            '\r' => f.write_str("\\r")?,
+            other => write!(f, "\\x{:02x}", other as u32)?,
+        }
+        start = i + c.len_utf8();
+    }
+    f.write_str(&text[start..])
+}
+
+/// Single-character peer-group gutter rail for `Display`: `╭` on slot 0 (the
+/// first row of a group), `│` on subsequent slots, and `' '` when ungrouped.
+#[inline]
+pub const fn peer_group_char(group: Option<PeerGroup>) -> char {
+    match group {
+        Some(g) if g.slot == 0 => '╭',
+        Some(_) => '│',
+        None => ' ',
+    }
+}
+
+impl fmt::Display for Row {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let group_char = |g: &Option<PeerGroup>| peer_group_char(*g);
+        match self {
+            Row::Ctx { line, group } => fmt_diff_row(
+                f,
+                Some(line.old_pos),
+                Some(line.new_pos),
+                group_char(group),
+                ' ',
+                &[RunKind::Ctx],
+                [(RunKind::Ctx, line.text.as_str())],
+            ),
+            Row::Del {
+                line,
+                cached_runs,
+                group,
+                ..
+            } => {
+                if cached_runs.is_empty() {
+                    fmt_diff_row(
+                        f,
+                        Some(line.num),
+                        None,
+                        group_char(group),
+                        '-',
+                        &[RunKind::Del],
+                        [(RunKind::Del, line.text.as_str())],
+                    )
+                } else {
+                    fmt_diff_row(
+                        f,
+                        Some(line.num),
+                        None,
+                        group_char(group),
+                        '-',
+                        &[RunKind::Del],
+                        cached_runs.iter().map(|(k, t)| (*k, t.as_str())),
+                    )
+                }
+            }
+            Row::Add {
+                line,
+                cached_runs,
+                group,
+                ..
+            } => {
+                if cached_runs.is_empty() {
+                    fmt_diff_row(
+                        f,
+                        None,
+                        Some(line.num),
+                        group_char(group),
+                        '+',
+                        &[RunKind::Add],
+                        [(RunKind::Add, line.text.as_str())],
+                    )
+                } else {
+                    fmt_diff_row(
+                        f,
+                        None,
+                        Some(line.num),
+                        group_char(group),
+                        '+',
+                        &[RunKind::Add],
+                        cached_runs.iter().map(|(k, t)| (*k, t.as_str())),
+                    )
+                }
+            }
+            Row::Mod {
+                old_line,
+                new_line,
+                cached_runs,
+                group,
+                ..
+            } => {
+                if !cached_runs.is_empty() {
+                    fmt_diff_row(
+                        f,
+                        Some(old_line.num),
+                        Some(new_line.num),
+                        group_char(group),
+                        '~',
+                        &[RunKind::Ctx],
+                        cached_runs.iter().map(|(k, t)| (*k, t.as_str())),
+                    )
+                } else if old_line.text == new_line.text {
+                    fmt_diff_row(
+                        f,
+                        Some(old_line.num),
+                        Some(new_line.num),
+                        group_char(group),
+                        '~',
+                        &[RunKind::Ctx],
+                        [(RunKind::Ctx, new_line.text.as_str())],
+                    )
+                } else {
+                    fmt_diff_row(
+                        f,
+                        Some(old_line.num),
+                        Some(new_line.num),
+                        group_char(group),
+                        '~',
+                        &[RunKind::Ctx],
+                        [
+                            (RunKind::Del, old_line.text.as_str()),
+                            (RunKind::Add, new_line.text.as_str()),
+                        ],
+                    )
+                }
+            }
+            Row::MovSrc {
+                line,
+                cached_runs,
+                group,
+                ..
+            } => {
+                if cached_runs.is_empty() {
+                    fmt_diff_row(
+                        f,
+                        Some(line.num),
+                        None,
+                        group_char(group),
+                        '<',
+                        &[RunKind::Del, RunKind::MovedSrc, RunKind::Ctx],
+                        [(RunKind::Del, line.text.as_str())],
+                    )
+                } else {
+                    fmt_diff_row(
+                        f,
+                        Some(line.num),
+                        None,
+                        group_char(group),
+                        '<',
+                        &[RunKind::Del, RunKind::MovedSrc, RunKind::Ctx],
+                        cached_runs.iter().map(|(k, t)| (*k, t.as_str())),
+                    )
+                }
+            }
+            Row::MovTgt {
+                line,
+                cached_runs,
+                group,
+                ..
+            } => {
+                if cached_runs.is_empty() {
+                    fmt_diff_row(
+                        f,
+                        None,
+                        Some(line.num),
+                        group_char(group),
+                        '>',
+                        &[RunKind::Add, RunKind::MovedTgt, RunKind::Ctx],
+                        [(RunKind::Add, line.text.as_str())],
+                    )
+                } else {
+                    fmt_diff_row(
+                        f,
+                        None,
+                        Some(line.num),
+                        group_char(group),
+                        '>',
+                        &[RunKind::Add, RunKind::MovedTgt, RunKind::Ctx],
+                        cached_runs.iter().map(|(k, t)| (*k, t.as_str())),
+                    )
+                }
+            }
+            Row::Sep(s) => fmt_diff_row(
+                f,
+                None,
+                None,
+                'S',
+                ' ',
+                &[RunKind::Ctx],
+                [(RunKind::Ctx, s.as_str())],
+            ),
         }
     }
 }

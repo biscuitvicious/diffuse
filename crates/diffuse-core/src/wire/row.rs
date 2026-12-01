@@ -4,7 +4,7 @@
 //! flags?]`), span derivation, and conversion back to structural AST `Row`
 //! nodes.
 
-use std::ops::Not;
+use std::{fmt, ops::Not};
 
 use serde::{Deserialize, Serialize};
 
@@ -297,6 +297,37 @@ impl From<&OutputRow> for Row {
             },
             RowKind::File | RowKind::Sep => Row::Sep(r.new_text()),
         }
+    }
+}
+
+impl fmt::Display for OutputRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let group = match self.kind {
+            RowKind::File => 'F',
+            RowKind::Sep => 'S',
+            _ => diffuse_parse::row::peer_group_char(self.group),
+        };
+        let (icon, unwrapped): (char, &[RunKind]) = match self.kind {
+            RowKind::Mod => ('~', &[RunKind::Ctx]),
+            RowKind::Del => ('-', &[RunKind::Del]),
+            RowKind::Add => ('+', &[RunKind::Add]),
+            RowKind::Mov => match self.mov_side {
+                Some(MovSide::Src) => ('<', &[RunKind::Del, RunKind::MovedSrc, RunKind::Ctx]),
+                Some(MovSide::Tgt) | None => {
+                    ('>', &[RunKind::Add, RunKind::MovedTgt, RunKind::Ctx])
+                }
+            },
+            RowKind::Ctx | RowKind::File | RowKind::Sep => (' ', &[RunKind::Ctx]),
+        };
+        diffuse_parse::row::fmt_diff_row(
+            f,
+            self.old_line,
+            self.new_line,
+            group,
+            icon,
+            unwrapped,
+            self.runs.iter().map(|r| (r.kind, r.text.as_ref())),
+        )
     }
 }
 

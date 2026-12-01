@@ -867,3 +867,171 @@ fn test_output_file_moved_character_conservation() {
     let err = file.validate_invariants().unwrap_err();
     assert!(err.contains("moved character conservation mismatch"));
 }
+
+#[test]
+fn test_output_row_display_formatting_and_row_parity() {
+    let grp = peer_group(1, 0, 1, 2);
+
+    // Mod with syntax-split runs that must merge by RunKind with no styling
+    let mod_row = OutputRow {
+        kind: RowKind::Mod,
+        mov_side: None,
+        old_line: Some(999),
+        new_line: Some(1000),
+        runs: vec![
+            OutputRun {
+                kind: RunKind::Ctx,
+                color: TokenColor::Default,
+                sgr: None,
+                text: "    ".into(),
+            },
+            OutputRun {
+                kind: RunKind::Ctx,
+                color: TokenColor::Keyword,
+                sgr: None,
+                text: "if ".into(),
+            },
+            make_run(RunKind::Del, "a"),
+            OutputRun {
+                kind: RunKind::Add,
+                color: TokenColor::Function,
+                sgr: Some(1),
+                text: "b".into(),
+            },
+            OutputRun {
+                kind: RunKind::Ctx,
+                color: TokenColor::Operator,
+                sgr: None,
+                text: " {".into(),
+            },
+        ],
+        wholesale: false,
+        group: grp,
+    };
+    assert_eq!(mod_row.to_string(), " 999 1000 ╭~│    if [-a][+b] {");
+    assert_eq!(mod_row.reconstruct().to_string(), mod_row.to_string());
+
+    let grouped_cont = OutputRow {
+        kind: RowKind::Add,
+        mov_side: None,
+        old_line: None,
+        new_line: Some(1001),
+        runs: vec![make_run(RunKind::Add, "    c();")],
+        wholesale: false,
+        group: peer_group(1, 1, 1, 2),
+    };
+    assert_eq!(grouped_cont.to_string(), "     1001 │+│    c();");
+    assert_eq!(
+        grouped_cont.reconstruct().to_string(),
+        grouped_cont.to_string()
+    );
+
+    // Plain Del, Add, MovSrc, MovTgt unwrap single matching kind (even across
+    // multiple syntax-colored runs)
+    let del_row = OutputRow {
+        kind: RowKind::Del,
+        mov_side: None,
+        old_line: Some(10),
+        new_line: None,
+        runs: vec![make_run(RunKind::Del, "let "), make_run(RunKind::Del, "x;")],
+        wholesale: false,
+        group: None,
+    };
+    assert_eq!(del_row.to_string(), "  10       -│let x;");
+    assert_eq!(del_row.reconstruct().to_string(), del_row.to_string());
+
+    let add_row = OutputRow {
+        kind: RowKind::Add,
+        mov_side: None,
+        old_line: None,
+        new_line: Some(11),
+        runs: vec![
+            OutputRun {
+                kind: RunKind::Add,
+                color: TokenColor::Keyword,
+                sgr: None,
+                text: "let ".into(),
+            },
+            make_run(RunKind::Add, "y;"),
+        ],
+        wholesale: false,
+        group: None,
+    };
+    assert_eq!(add_row.to_string(), "       11  +│let y;");
+    assert_eq!(add_row.reconstruct().to_string(), add_row.to_string());
+
+    let mov_src = OutputRow {
+        kind: RowKind::Mov,
+        mov_side: Some(MovSide::Src),
+        old_line: Some(46),
+        new_line: None,
+        runs: vec![make_run(RunKind::Del, "foo();")],
+        wholesale: false,
+        group: None,
+    };
+    assert_eq!(mov_src.to_string(), "  46       <│foo();");
+    assert_eq!(mov_src.reconstruct().to_string(), mov_src.to_string());
+
+    let mov_tgt = OutputRow {
+        kind: RowKind::Mov,
+        mov_side: Some(MovSide::Tgt),
+        old_line: None,
+        new_line: Some(52),
+        runs: vec![make_run(RunKind::Add, "foo();")],
+        wholesale: false,
+        group: None,
+    };
+    assert_eq!(mov_tgt.to_string(), "       52  >│foo();");
+    assert_eq!(mov_tgt.reconstruct().to_string(), mov_tgt.to_string());
+
+    // Indent-only Ctx row retains bracketed leading indent edit
+    let indent_ctx = OutputRow {
+        kind: RowKind::Ctx,
+        mov_side: None,
+        old_line: Some(5),
+        new_line: Some(6),
+        runs: vec![
+            make_run(RunKind::Add, "    "),
+            make_run(RunKind::Ctx, "body();"),
+        ],
+        wholesale: false,
+        group: None,
+    };
+    assert_eq!(indent_ctx.to_string(), "   5    6   │[+    ]body();");
+
+    // File and Sep rows use F / S in the group slot
+    let file_row = OutputRow {
+        kind: RowKind::File,
+        mov_side: None,
+        old_line: None,
+        new_line: None,
+        runs: vec![make_run(RunKind::Ctx, "src/lib.rs")],
+        wholesale: false,
+        group: None,
+    };
+    assert_eq!(file_row.to_string(), "          F │src/lib.rs");
+
+    let sep_row = OutputRow {
+        kind: RowKind::Sep,
+        mov_side: None,
+        old_line: None,
+        new_line: None,
+        runs: vec![make_run(RunKind::Ctx, "@@ -1,2 +1,3 @@")],
+        wholesale: false,
+        group: None,
+    };
+    assert_eq!(sep_row.to_string(), "          S │@@ -1,2 +1,3 @@");
+
+    // Control characters and backslashes are escaped identically to `Row`.
+    let tab_row = OutputRow {
+        kind: RowKind::Add,
+        mov_side: None,
+        old_line: None,
+        new_line: Some(3),
+        runs: vec![make_run(RunKind::Add, "\t\\x\n")],
+        wholesale: false,
+        group: None,
+    };
+    assert_eq!(tab_row.to_string(), "        3  +│\\t\\\\x\\n");
+    assert_eq!(tab_row.reconstruct().to_string(), tab_row.to_string());
+}
