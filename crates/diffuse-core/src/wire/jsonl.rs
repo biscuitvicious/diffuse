@@ -131,13 +131,69 @@ pub struct FileFooter {
     pub notes: Vec<OutputNote>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileHeaderRef<'a> {
+    path: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    old_path: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    old_mode: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_mode: Option<&'a str>,
+    status: FileStatus,
+    #[serde(skip_serializing_if = "ops::Not::not")]
+    is_binary: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    old_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_bytes: Option<usize>,
+    new_line_count: usize,
+    old_line_count: usize,
+    hunk_count: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HunkHeaderRef {
+    old_start: u32,
+    old_count: u32,
+    new_start: u32,
+    new_count: u32,
+    row_count: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileFooterRef<'a> {
+    path: &'a str,
+    counts: FileCounts,
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    fences: &'a [OutputFence],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    notes: &'a [OutputNote],
+}
+
+#[inline]
+fn slice_is_empty<T>(slice: &[T]) -> bool {
+    slice.is_empty()
+}
+
+#[derive(Serialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+enum EmitRecordRef<'a> {
+    FileHeader(FileHeaderRef<'a>),
+    HunkHeader(HunkHeaderRef),
+    FileFooter(FileFooterRef<'a>),
+}
+
 /// Emits a single `OutputFile` as a sequence of line-by-line JSONL records.
 pub fn emit_file_jsonl<W: Write>(file: &OutputFile, writer: &mut W) -> io::Result<()> {
-    let header = WireRecord::FileHeader(FileHeader {
-        path: file.path.clone(),
-        old_path: file.old_path.clone(),
-        old_mode: file.old_mode.clone(),
-        new_mode: file.new_mode.clone(),
+    let header = EmitRecordRef::FileHeader(FileHeaderRef {
+        path: &file.path,
+        old_path: file.old_path.as_deref(),
+        old_mode: file.old_mode.as_deref(),
+        new_mode: file.new_mode.as_deref(),
         status: file.status,
         is_binary: file.is_binary,
         old_bytes: file.old_bytes,
@@ -150,29 +206,27 @@ pub fn emit_file_jsonl<W: Write>(file: &OutputFile, writer: &mut W) -> io::Resul
     writer.write_all(b"\n")?;
 
     for hunk in &file.hunks {
-        let hunk_header = WireRecord::HunkHeader(HunkHeader {
+        let hunk_header = EmitRecordRef::HunkHeader(HunkHeaderRef {
             old_start: hunk.old_start,
             old_count: hunk.old_count,
             new_start: hunk.new_start,
             new_count: hunk.new_count,
             row_count: hunk.rows.len(),
-            section: String::new(),
         });
         serde_json::to_writer(&mut *writer, &hunk_header)?;
         writer.write_all(b"\n")?;
 
         for row in &hunk.rows {
-            let line_rec = WireRecord::Line(row.clone());
-            serde_json::to_writer(&mut *writer, &line_rec)?;
+            serde_json::to_writer(&mut *writer, row)?;
             writer.write_all(b"\n")?;
         }
     }
 
-    let footer = WireRecord::FileFooter(FileFooter {
-        path: file.path.clone(),
+    let footer = EmitRecordRef::FileFooter(FileFooterRef {
+        path: &file.path,
         counts: file.counts,
-        fences: file.fences.clone(),
-        notes: file.notes.clone(),
+        fences: &file.fences,
+        notes: &file.notes,
     });
     serde_json::to_writer(&mut *writer, &footer)?;
     writer.write_all(b"\n")?;

@@ -9,6 +9,7 @@ use std::{borrow::Cow, fmt};
 
 pub use diffuse_syntax::color::TokenColor;
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 
 use crate::merge::RunKind;
 
@@ -119,6 +120,42 @@ impl Serialize for SyntaxRun {
     }
 }
 
+struct SyntaxRunRef<'a> {
+    text: Cow<'a, str>,
+    color: TokenColor,
+    sgr: Option<u32>,
+}
+
+impl Serialize for SyntaxRunRef<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeSeq;
+        let text = self.text.as_ref();
+        if let Some(sgr) = self.sgr {
+            let mut seq = serializer.serialize_seq(Some(3))?;
+            seq.serialize_element(text)?;
+            if self.color.is_default() {
+                seq.serialize_element(&Option::<&str>::None)?;
+            } else {
+                seq.serialize_element(&self.color)?;
+            }
+            seq.serialize_element(&sgr)?;
+            seq.end()
+        } else if !self.color.is_default() {
+            let mut seq = serializer.serialize_seq(Some(2))?;
+            seq.serialize_element(text)?;
+            seq.serialize_element(&self.color)?;
+            seq.end()
+        } else {
+            let mut seq = serializer.serialize_seq(Some(1))?;
+            seq.serialize_element(text)?;
+            seq.end()
+        }
+    }
+}
+
 /// A batch of syntax token runs sharing the same diff change category.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Batch {
@@ -128,7 +165,7 @@ pub struct Batch {
 
 struct BatchRef<'a> {
     kind: RunKind,
-    runs: &'a [SyntaxRun],
+    runs: &'a [SyntaxRunRef<'a>],
 }
 
 impl Serialize for BatchRef<'_> {
@@ -138,8 +175,7 @@ impl Serialize for BatchRef<'_> {
     {
         use serde::ser::SerializeSeq;
         let mut seq = serializer.serialize_seq(Some(1 + self.runs.len()))?;
-        let sign = self.kind.sign_char().to_string();
-        seq.serialize_element(&sign)?;
+        seq.serialize_element(self.kind.sign_str())?;
         for run in self.runs {
             seq.serialize_element(run)?;
         }
@@ -147,88 +183,140 @@ impl Serialize for BatchRef<'_> {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn is_all_whitespace_unicode(s: &str) -> bool {
+    s.chars().all(char::is_whitespace)
+}
+
+#[inline]
+fn is_all_whitespace(s: &str) -> bool {
+    for &b in s.as_bytes() {
+        if b >= 0x80 {
+            return is_all_whitespace_unicode(s);
+        }
+        if !matches!(b, b' ' | 0x09..=0x0d) {
+            return false;
+        }
+    }
+    true
+}
+
+#[inline]
+fn push_compressed_run<'a>(
+    syntax_runs: &mut SmallVec<[SyntaxRunRef<'a>; 16]>,
+    r: &'a OutputRun,
+    is_first_batch: bool,
+) {
+    if let Some(last) = syntax_runs.last_mut() {
+        // Rule 1: Coalesce adjacent runs with identical color and SGR.
+        if last.color == r.color && last.sgr == r.sgr {
+            last.text.to_mut().push_str(&r.text);
+            return;
+        }
+
+        // Rule 2: Absorb trailing whitespace into preceding run if neither has
+        // SGR and the preceding run's syntax color allows whitespace
+        // absorption.
+        if r.sgr.is_none()
+            && last.sgr.is_none()
+            && last.color.allows_trailing_whitespace()
+            && is_all_whitespace(&r.text)
+        {
+            last.text.to_mut().push_str(&r.text);
+            return;
+        }
+    }
+
+    // Rule 3: If this run has no SGR and allows leading whitespace, and the
+    // preceding run in this batch was whitespace-only (and not line
+    // indentation), absorb the leading whitespace.
+    if syntax_runs.len() == 1
+        && !is_first_batch
+        && r.sgr.is_none()
+        && syntax_runs[0].sgr.is_none()
+        && r.color.allows_leading_whitespace()
+        && is_all_whitespace(&syntax_runs[0].text)
+    {
+        let ws = syntax_runs.pop().unwrap();
+        let mut merged_text = ws.text.into_owned();
+        merged_text.push_str(&r.text);
+        syntax_runs.push(SyntaxRunRef {
+            text: Cow::Owned(merged_text),
+            color: r.color,
+            sgr: r.sgr,
+        });
+        return;
+    }
+
+    syntax_runs.push(SyntaxRunRef {
+        text: Cow::Borrowed(r.text.as_ref()),
+        color: r.color,
+        sgr: r.sgr,
+    });
+}
+
+/// Calls `visit` once per contiguous non-empty [`RunKind`] batch with its
+/// compressed [`SyntaxRunRef`] slice, reusing a single stack-backed scratch
+/// buffer across batches.
+fn for_each_compressed_batch<'a, E>(
+    runs: &'a [OutputRun],
+    mut visit: impl FnMut(RunKind, &mut SmallVec<[SyntaxRunRef<'a>; 16]>) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut syntax_runs: SmallVec<[SyntaxRunRef<'a>; 16]> = SmallVec::new();
+    let mut idx = 0usize;
+    let mut batch_idx = 0usize;
+    while idx < runs.len() {
+        while idx < runs.len() && runs[idx].text.is_empty() {
+            idx += 1;
+        }
+        if idx >= runs.len() {
+            break;
+        }
+        let kind = runs[idx].kind;
+        let is_first_batch = batch_idx == 0;
+        batch_idx += 1;
+        syntax_runs.clear();
+        while idx < runs.len() {
+            let r = &runs[idx];
+            if r.text.is_empty() {
+                idx += 1;
+                continue;
+            }
+            if r.kind != kind {
+                break;
+            }
+            push_compressed_run(&mut syntax_runs, r, is_first_batch);
+            idx += 1;
+        }
+        if !syntax_runs.is_empty() {
+            visit(kind, &mut syntax_runs)?;
+        }
+    }
+    Ok(())
+}
+
 /// Groups contiguous runs by [`RunKind`], strips empty runs, coalesces
 /// adjacent runs with identical styling, and absorbs delimiter whitespace into
 /// tokens.
 pub fn compress_and_batch_runs(runs: &[OutputRun]) -> Vec<Batch> {
-    let mut raw_batches: Vec<(RunKind, Vec<&OutputRun>)> = Vec::new();
-    for r in runs {
-        if r.text.is_empty() {
-            continue;
-        }
-        if let Some(last) = raw_batches.last_mut()
-            && last.0 == r.kind
-        {
-            last.1.push(r);
-        } else {
-            raw_batches.push((r.kind, vec![r]));
-        }
-    }
-
-    let mut batches = Vec::with_capacity(raw_batches.len());
-    for (batch_idx, (kind, group)) in raw_batches.into_iter().enumerate() {
-        let mut syntax_runs: Vec<SyntaxRun> = Vec::with_capacity(group.len());
-        let is_first_batch = batch_idx == 0;
-
-        for r in group {
-            let cur = SyntaxRun {
-                text: r.text.to_string(),
-                color: r.color,
-                sgr: r.sgr,
-            };
-
-            if let Some(last) = syntax_runs.last_mut() {
-                // Rule 1: Coalesce adjacent runs with identical color and SGR.
-                if last.color == cur.color && last.sgr == cur.sgr {
-                    last.text.push_str(&cur.text);
-                    continue;
-                }
-
-                // Rule 2: Absorb trailing whitespace into preceding run if
-                // neither has SGR and the preceding run's syntax color allows
-                // whitespace absorption.
-                if cur.sgr.is_none()
-                    && last.sgr.is_none()
-                    && cur.text.chars().all(|c| c.is_whitespace())
-                    && last.color.allows_trailing_whitespace()
-                {
-                    last.text.push_str(&cur.text);
-                    continue;
-                }
-            }
-
-            // Rule 3: If this run has no SGR and allows leading whitespace, and
-            // the preceding run in this batch was whitespace-only (and not line
-            // indentation), absorb the leading whitespace.
-            if syntax_runs.len() == 1
-                && !is_first_batch
-                && cur.sgr.is_none()
-                && syntax_runs[0].sgr.is_none()
-                && syntax_runs[0].text.chars().all(|c| c.is_whitespace())
-                && cur.color.allows_leading_whitespace()
-            {
-                let ws = syntax_runs.pop().unwrap();
-                let mut merged_text = ws.text;
-                merged_text.push_str(&cur.text);
-                syntax_runs.push(SyntaxRun {
-                    text: merged_text,
-                    color: cur.color,
-                    sgr: cur.sgr,
-                });
-                continue;
-            }
-
-            syntax_runs.push(cur);
-        }
-
-        if !syntax_runs.is_empty() {
+    let mut batches = Vec::new();
+    let Ok(()) =
+        for_each_compressed_batch::<std::convert::Infallible>(runs, |kind, syntax_runs| {
+            let owned_runs = syntax_runs
+                .drain(..)
+                .map(|sr| SyntaxRun {
+                    text: sr.text.into_owned(),
+                    color: sr.color,
+                    sgr: sr.sgr,
+                })
+                .collect();
             batches.push(Batch {
                 kind,
-                runs: syntax_runs,
+                runs: owned_runs,
             });
-        }
-    }
-
+            Ok(())
+        });
     batches
 }
 
@@ -236,18 +324,19 @@ pub fn compress_and_batch_runs(runs: &[OutputRun]) -> Vec<Batch> {
 /// empty runs, coalescing adjacent runs with identical styling, and absorbing
 /// delimiter whitespace.
 pub fn canonicalize_runs(runs: &[OutputRun]) -> Vec<OutputRun> {
-    let batches = compress_and_batch_runs(runs);
-    let mut out = Vec::new();
-    for b in batches {
-        for r in b.runs {
-            out.push(OutputRun {
-                kind: b.kind,
-                color: r.color,
-                sgr: r.sgr,
-                text: Cow::Owned(r.text),
-            });
-        }
-    }
+    let mut out = Vec::with_capacity(runs.len());
+    let Ok(()) =
+        for_each_compressed_batch::<std::convert::Infallible>(runs, |kind, syntax_runs| {
+            for sr in syntax_runs.drain(..) {
+                out.push(OutputRun {
+                    kind,
+                    color: sr.color,
+                    sgr: sr.sgr,
+                    text: Cow::Owned(sr.text.into_owned()),
+                });
+            }
+            Ok(())
+        });
     out
 }
 
@@ -260,14 +349,21 @@ impl Serialize for BatchedRunsRef<'_> {
         S: serde::Serializer,
     {
         use serde::ser::SerializeSeq;
-        let batches = compress_and_batch_runs(self.0);
-        let mut seq = serializer.serialize_seq(Some(batches.len()))?;
-        for b in &batches {
-            seq.serialize_element(&BatchRef {
-                kind: b.kind,
-                runs: &b.runs,
-            })?;
+        let mut batch_count = 0usize;
+        let mut prev_kind: Option<RunKind> = None;
+        for r in self.0 {
+            if !r.text.is_empty() && prev_kind != Some(r.kind) {
+                batch_count += 1;
+                prev_kind = Some(r.kind);
+            }
         }
+        let mut seq = serializer.serialize_seq(Some(batch_count))?;
+        for_each_compressed_batch(self.0, |kind, syntax_runs| {
+            seq.serialize_element(&BatchRef {
+                kind,
+                runs: syntax_runs,
+            })
+        })?;
         seq.end()
     }
 }

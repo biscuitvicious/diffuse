@@ -787,6 +787,18 @@ fn test_run_kind_sign_char_and_from_sign_char() {
     assert_eq!(RunKind::Ctx.sign_char(), ' ');
     assert_eq!(RunKind::Del.sign_char(), '-');
     assert_eq!(RunKind::Add.sign_char(), '+');
+    assert_eq!(RunKind::MovedSrc.sign_char(), '<');
+    assert_eq!(RunKind::MovedTgt.sign_char(), '>');
+
+    for kind in [
+        RunKind::Ctx,
+        RunKind::Del,
+        RunKind::Add,
+        RunKind::MovedSrc,
+        RunKind::MovedTgt,
+    ] {
+        assert_eq!(kind.sign_str(), kind.sign_char().to_string());
+    }
 
     assert_eq!(RunKind::from_sign_char(' '), Some(RunKind::Ctx));
     assert_eq!(RunKind::from_sign_char('_'), Some(RunKind::Ctx));

@@ -958,3 +958,160 @@ fn test_compact_wire_run_and_row_serialization() {
     let de_line: WireRecord = serde_json::from_str(&line_json).unwrap();
     assert_eq!(de_line, line_rec);
 }
+
+#[test]
+fn test_batched_runs_streaming_edge_cases_and_canonicalize() {
+    use crate::wire::run::{
+        BatchedRuns, BatchedRunsRef, canonicalize_runs, compress_and_batch_runs,
+    };
+
+    // 1. Interleaved empty run between same-kind runs must not split the batch.
+    let interleaved = vec![
+        OutputRun::new(RunKind::Ctx, "a"),
+        OutputRun::new(RunKind::Add, ""),
+        OutputRun::new(RunKind::Ctx, "b"),
+    ];
+    assert_eq!(
+        serde_json::to_string(&BatchedRunsRef(&interleaved)).unwrap(),
+        r#"[[" ",["ab"]]]"#
+    );
+    assert_eq!(compress_and_batch_runs(&interleaved).len(), 1);
+    assert_eq!(canonicalize_runs(&interleaved).len(), 1);
+
+    // 2. Trailing Unicode whitespace absorption (Rule 2) and non-first-batch
+    // leading whitespace absorption (Rule 3) vs first-batch indentation kept.
+    let ws_cases = vec![
+        OutputRun::new(RunKind::Ctx, "  "),
+        OutputRun {
+            kind: RunKind::Ctx,
+            color: TokenColor::Operator,
+            sgr: None,
+            text: "=".into(),
+        },
+        OutputRun::new(RunKind::Ctx, "\u{00a0}"),
+        OutputRun::new(RunKind::Del, "x"),
+        OutputRun::new(RunKind::Add, "\u{00a0}"),
+        OutputRun {
+            kind: RunKind::Add,
+            color: TokenColor::Operator,
+            sgr: None,
+            text: "+".into(),
+        },
+        OutputRun::new(RunKind::MovedSrc, "m1"),
+        OutputRun::new(RunKind::MovedTgt, "m2"),
+    ];
+    let serialized = serde_json::to_string(&BatchedRunsRef(&ws_cases)).unwrap();
+    let expected =
+        r#"[[" ",["  "],["=\u{00a0}","op"]],["-",["x"]],["+",["\u{00a0}+","op"]],["<",["m1"]],[">",["m2"]]]"#
+            .replace(r"\u{00a0}", "\u{00a0}");
+    assert_eq!(serialized, expected);
+    let roundtrip: BatchedRuns = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(roundtrip.0, canonicalize_runs(&ws_cases));
+
+    // 3. More than 16 distinct runs in one batch spills SmallVec cleanly.
+    let colors = [TokenColor::Keyword, TokenColor::Operator];
+    let many: Vec<OutputRun> = (0..20)
+        .map(|i| OutputRun {
+            kind: RunKind::Ctx,
+            color: colors[i % 2],
+            sgr: None,
+            text: format!("t{i}").into(),
+        })
+        .collect();
+    let many_json = serde_json::to_string(&BatchedRunsRef(&many)).unwrap();
+    let many_rt: BatchedRuns = serde_json::from_str(&many_json).unwrap();
+    assert_eq!(many_rt.0.len(), 20);
+    assert_eq!(many_rt.0, canonicalize_runs(&many));
+}
+
+#[test]
+fn test_emit_file_jsonl_borrowed_matches_owned_wire_records() {
+    use crate::wire::jsonl::{FileFooter, FileHeader, HunkHeader};
+
+    let file = OutputFile {
+        path: "src/new.rs".to_string(),
+        old_path: Some("src/old.rs".to_string()),
+        old_mode: Some("100644".to_string()),
+        new_mode: Some("100755".to_string()),
+        status: FileStatus::Renamed,
+        is_binary: true,
+        old_bytes: Some(12),
+        new_bytes: Some(34),
+        new_line_count: 5,
+        old_line_count: 4,
+        new_content: vec![],
+        old_content: vec![],
+        hunks: vec![OutputHunk {
+            old_start: 1,
+            old_count: 1,
+            new_start: 1,
+            new_count: 1,
+            rows: vec![OutputRow {
+                kind: RowKind::Ctx,
+                mov_side: None,
+                old_line: Some(1),
+                new_line: Some(1),
+                runs: vec![OutputRun::new(RunKind::Ctx, "hello")],
+                wholesale: false,
+                group: None,
+            }],
+        }],
+        raw_hunks: vec![],
+        counts: FileCounts {
+            adds: 1,
+            dels: 2,
+            mods: 3,
+            movs: 0,
+            ..FileCounts::default()
+        },
+        fences: vec![],
+        notes: vec![],
+        content_runs: vec![],
+        rows: vec![],
+        raw_source: None,
+    };
+
+    let mut emitted = Vec::new();
+    emit_file_jsonl(&file, &mut emitted).expect("emit_file_jsonl");
+    let emitted_str = String::from_utf8(emitted).unwrap();
+
+    let mut expected = Vec::new();
+    let header = WireRecord::FileHeader(FileHeader {
+        path: file.path.clone(),
+        old_path: file.old_path.clone(),
+        old_mode: file.old_mode.clone(),
+        new_mode: file.new_mode.clone(),
+        status: file.status,
+        is_binary: file.is_binary,
+        old_bytes: file.old_bytes,
+        new_bytes: file.new_bytes,
+        new_line_count: file.new_line_count,
+        old_line_count: file.old_line_count,
+        hunk_count: file.hunks.len(),
+    });
+    serde_json::to_writer(&mut expected, &header).unwrap();
+    expected.push(b'\n');
+    let hh = WireRecord::HunkHeader(HunkHeader {
+        old_start: 1,
+        old_count: 1,
+        new_start: 1,
+        new_count: 1,
+        row_count: 1,
+        section: String::new(),
+    });
+    serde_json::to_writer(&mut expected, &hh).unwrap();
+    expected.push(b'\n');
+    let line = WireRecord::Line(file.hunks[0].rows[0].clone());
+    serde_json::to_writer(&mut expected, &line).unwrap();
+    expected.push(b'\n');
+    let footer = WireRecord::FileFooter(FileFooter {
+        path: file.path.clone(),
+        counts: file.counts,
+        fences: file.fences.clone(),
+        notes: file.notes.clone(),
+    });
+    serde_json::to_writer(&mut expected, &footer).unwrap();
+    expected.push(b'\n');
+
+    assert_eq!(emitted_str, String::from_utf8(expected).unwrap());
+}

@@ -580,7 +580,7 @@ fn dispatch_git_review(
         }
         let _ = stdout.flush();
     } else if is_jsonl {
-        let mut stdout = io::stdout().lock();
+        let mut stdout = io::BufWriter::with_capacity(64 * 1024, io::stdout().lock());
         for file in consumer {
             if let Err(e) = emit_file_jsonl(&file, &mut stdout) {
                 if e.kind() == io::ErrorKind::BrokenPipe {
@@ -589,7 +589,11 @@ fn dispatch_git_review(
                 return Err(e);
             }
         }
-        let _ = stdout.flush();
+        if let Err(e) = stdout.flush()
+            && e.kind() != io::ErrorKind::BrokenPipe
+        {
+            return Err(e);
+        }
     } else if is_markdown {
         let files: Vec<_> = consumer.collect();
         let out = PipelineOutput {
@@ -629,7 +633,15 @@ fn dispatch_git_review(
             branch: String::new(),
             untracked_skipped: Vec::new(),
         };
-        println!("{}", serde_json::to_string(&out).expect("serialize"));
+        let mut stdout = io::BufWriter::with_capacity(64 * 1024, io::stdout().lock());
+        if let Err(e) = serde_json::to_writer(&mut stdout, &out)
+            .map_err(io::Error::from)
+            .and_then(|()| stdout.write_all(b"\n"))
+            .and_then(|()| stdout.flush())
+            && e.kind() != io::ErrorKind::BrokenPipe
+        {
+            return Err(e);
+        }
     } else {
         let mut stdout = io::stdout().lock();
         let term_width = detect_terminal_width();
@@ -747,7 +759,7 @@ fn consume_and_render(
         }
         let _ = stdout.flush();
     } else if is_jsonl {
-        let mut stdout = io::stdout().lock();
+        let mut stdout = io::BufWriter::with_capacity(64 * 1024, io::stdout().lock());
         for file in consumer {
             if let Err(e) = emit_file_jsonl(&file, &mut stdout) {
                 if e.kind() == io::ErrorKind::BrokenPipe {
@@ -756,7 +768,11 @@ fn consume_and_render(
                 return Err(e);
             }
         }
-        let _ = stdout.flush();
+        if let Err(e) = stdout.flush()
+            && e.kind() != io::ErrorKind::BrokenPipe
+        {
+            return Err(e);
+        }
     } else if is_json {
         let files: Vec<_> = consumer.collect();
         let out = PipelineOutput {
@@ -764,7 +780,15 @@ fn consume_and_render(
             branch: String::new(),
             untracked_skipped: Vec::new(),
         };
-        println!("{}", serde_json::to_string(&out).expect("serialize"));
+        let mut stdout = io::BufWriter::with_capacity(64 * 1024, io::stdout().lock());
+        if let Err(e) = serde_json::to_writer(&mut stdout, &out)
+            .map_err(io::Error::from)
+            .and_then(|()| stdout.write_all(b"\n"))
+            .and_then(|()| stdout.flush())
+            && e.kind() != io::ErrorKind::BrokenPipe
+        {
+            return Err(e);
+        }
     } else {
         let mut stdout = io::stdout().lock();
         let term_width = detect_terminal_width();

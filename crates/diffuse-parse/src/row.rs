@@ -38,6 +38,17 @@ impl RunKind {
     }
 
     #[inline]
+    pub const fn sign_str(self) -> &'static str {
+        match self {
+            RunKind::Ctx => " ",
+            RunKind::Del => "-",
+            RunKind::Add => "+",
+            RunKind::MovedSrc => "<",
+            RunKind::MovedTgt => ">",
+        }
+    }
+
+    #[inline]
     pub fn from_sign_char(c: char) -> Option<Self> {
         match c {
             ' ' | '_' => Some(RunKind::Ctx),
