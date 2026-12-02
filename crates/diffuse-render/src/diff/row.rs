@@ -1,7 +1,7 @@
 //! Single diff row line formatting and original source row rendering.
 
 use crate::{
-    ansi::{SGR_RESET, strip_ansi},
+    ansi::SGR_RESET,
     core::{GroupGlyph, ModSide, wire::OutputRow},
     row::{
         continuation_prefix_plain_with_group_glyph_and_width,
@@ -12,11 +12,22 @@ use crate::{
         styled_split_left_prefix_spans_with_group_glyph,
         styled_split_right_continuation_prefix_spans_with_group_glyph,
         styled_split_right_prefix_spans_with_group_glyph, write_row_segment,
+        write_row_segment_with_width,
     },
     span::StyledSpan,
     theme::DiffuseTheme,
     width::display_width,
 };
+
+#[inline]
+fn push_spaces(out: &mut String, mut count: usize) {
+    const SPACES: &str = "                                                                ";
+    while count > 0 {
+        let chunk = count.min(SPACES.len());
+        out.push_str(&SPACES[..chunk]);
+        count -= chunk;
+    }
+}
 
 fn make_prefix(
     r: &OutputRow,
@@ -105,9 +116,8 @@ pub(crate) fn render_row_line(
             theme,
             line_num_width,
         );
-        let mut row_buf = String::with_capacity(text.len() + 64);
         let _ = write_row_segment(
-            &mut row_buf,
+            out,
             &text,
             r.is_peer(),
             r.kind,
@@ -125,7 +135,6 @@ pub(crate) fn render_row_line(
             true,
             theme,
         );
-        out.push_str(&row_buf);
         out.push_str(SGR_RESET);
         out.push('\n');
         return;
@@ -151,9 +160,8 @@ pub(crate) fn render_row_line(
             theme,
             line_num_width,
         );
-        let mut row_buf = String::with_capacity(text.len() + 64);
-        let _ = write_row_segment(
-            &mut row_buf,
+        let vis_w = write_row_segment_with_width(
+            out,
             &text,
             r.is_peer(),
             r.kind,
@@ -170,15 +178,10 @@ pub(crate) fn render_row_line(
             true,
             true,
             theme,
-        );
-        let plain = strip_ansi(&row_buf);
-        let exp = expand_tabs(&plain, 4);
-        let vis_w = display_width(&exp);
-        out.push_str(&row_buf);
+        )
+        .unwrap_or(0);
         if vis_w < width {
-            for _ in 0..(width - vis_w) {
-                out.push(' ');
-            }
+            push_spaces(out, width - vis_w);
         }
         out.push_str(SGR_RESET);
         out.push('\n');
@@ -214,9 +217,8 @@ pub(crate) fn render_row_line(
         };
         let seg_start = s_idx * text_cols;
         let seg_end = seg_start + text_cols;
-        let mut row_buf = String::with_capacity(text_cols + 64);
-        let _ = write_row_segment(
-            &mut row_buf,
+        let vis_w = write_row_segment_with_width(
+            out,
             &text,
             r.is_peer(),
             r.kind,
@@ -233,15 +235,10 @@ pub(crate) fn render_row_line(
             true,
             true,
             theme,
-        );
-        let plain = strip_ansi(&row_buf);
-        let exp = expand_tabs(&plain, 4);
-        let vis_w = display_width(&exp);
-        out.push_str(&row_buf);
+        )
+        .unwrap_or(0);
         if vis_w < width {
-            for _ in 0..(width - vis_w) {
-                out.push(' ');
-            }
+            push_spaces(out, width - vis_w);
         }
         out.push_str(SGR_RESET);
         out.push('\n');

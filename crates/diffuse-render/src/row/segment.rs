@@ -18,17 +18,63 @@ use crate::{
     },
     span::{StyledSpan, pad_spans, spans_width, write_span_token},
     theme::{Cursor, DiffKind, DiffuseTheme},
-    width::{display_width, grapheme_width},
+    width::{display_width, grapheme_width, is_printable_ascii},
 };
 
-/// Background escape for an optional line color: [`None`] and
-/// [`Color::Primary`] inherit (no escape), matching the ANSI path where a
-/// primary background resolves to an empty code.
-fn bg_code(bg: Option<Color>) -> String {
-    match bg.filter(|color| *color != Color::Primary) {
-        Some(color) => color.bg_code(),
-        None => String::new(),
+/// Write the background escape for an optional line color directly into `out`
+/// without allocating: [`None`] and [`Color::Primary`] inherit (no escape),
+/// matching the ANSI path where a primary background resolves to an empty code.
+#[inline]
+fn write_opt_bg<W: Write>(out: &mut W, bg: Option<Color>) -> fmt::Result {
+    if let Some(color) = bg.filter(|color| *color != Color::Primary) {
+        color.write_bg(out)?;
     }
+    Ok(())
+}
+
+/// Computes the exact visual column width of the concatenated plain text of
+/// `prefix` and `body`, matching `display_width(&expand_tabs(&strip_ansi(..),
+/// 4))`.
+fn emitted_spans_visual_width(prefix: &[StyledSpan], body: &[StyledSpan]) -> usize {
+    let mut width = 0usize;
+    let mut prev_ended_non_ascii = false;
+    let mut needs_concat = false;
+    for span in prefix.iter().chain(body.iter()) {
+        let bytes = span.text.as_bytes();
+        if bytes.is_empty() {
+            continue;
+        }
+        if bytes.iter().all(|&b| (0x20..0x7f).contains(&b)) {
+            width += bytes.len();
+            prev_ended_non_ascii = false;
+            continue;
+        }
+        let starts_non_ascii = bytes[0] >= 0x80;
+        if (prev_ended_non_ascii && starts_non_ascii)
+            || bytes.contains(&b'\t')
+            || bytes.contains(&0x1b)
+        {
+            needs_concat = true;
+            break;
+        }
+        width += display_width(&span.text);
+        prev_ended_non_ascii = bytes[bytes.len() - 1] >= 0x80;
+    }
+    if !needs_concat {
+        return width;
+    }
+
+    let total_bytes: usize = prefix.iter().chain(body.iter()).map(|s| s.text.len()).sum();
+    let mut plain = String::with_capacity(total_bytes);
+    for span in prefix.iter().chain(body.iter()) {
+        if span.text.contains('\x1b') {
+            plain.push_str(&crate::ansi::strip_ansi(&span.text));
+        } else {
+            plain.push_str(&span.text);
+        }
+    }
+    let exp = expand_tabs(&plain, 4);
+    display_width(&exp)
 }
 
 /// Check whether a row consists solely of common/context runs.
@@ -91,6 +137,50 @@ pub fn write_row_segment<W: Write>(
     syntax_on: bool,
     theme: &DiffuseTheme,
 ) -> fmt::Result {
+    write_row_segment_with_width(
+        out,
+        text,
+        is_peer_row,
+        kind,
+        mov_side,
+        mod_side,
+        runs,
+        seg_start,
+        seg_end,
+        prefix,
+        is_continuation,
+        selected,
+        band,
+        col_offset,
+        word_diff,
+        syntax_on,
+        theme,
+    )
+    .map(|_| ())
+}
+
+/// Same as [`write_row_segment`], returning the rendered visual column width so
+/// callers can right-pad without stripping ANSI escapes from the emitted line.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_row_segment_with_width<W: Write>(
+    out: &mut W,
+    text: &str,
+    is_peer_row: bool,
+    kind: RowKind,
+    mov_side: Option<MovSide>,
+    mod_side: Option<ModSide>,
+    runs: &[OutputRun],
+    seg_start: usize,
+    seg_end: usize,
+    prefix: &[StyledSpan],
+    is_continuation: bool,
+    selected: bool,
+    band: bool,
+    col_offset: usize,
+    word_diff: bool,
+    syntax_on: bool,
+    theme: &DiffuseTheme,
+) -> Result<usize, fmt::Error> {
     let row = row_segment_spans(
         text,
         is_peer_row,
@@ -108,7 +198,6 @@ pub fn write_row_segment<W: Write>(
         syntax_on,
         theme,
     );
-    let line_bg_code = bg_code(row.line_bg);
     let ctx_tinted = theme.palette[Cursor::Rest][DiffKind::Ctx].surface.bg != Color::Primary;
     // Mirrors the old `prefix.starts_with("\\x1b")` probe: a prefix with
     // no foreground color carries no escapes.
@@ -118,18 +207,11 @@ pub fn write_row_segment<W: Write>(
         || selected
         || band
         || ctx_tinted;
-    let lead_bg = if has_styled_prefix {
-        line_bg_code.clone()
-    } else {
-        String::new()
-    };
     let is_ctx = matches!(kind, RowKind::Ctx) || is_common_only_row(kind, runs);
-    let trail_bg = if selected || band || !is_ctx || ctx_tinted {
-        line_bg_code
-    } else {
-        String::new()
-    };
-    out.write_str(&lead_bg)?;
+    let has_trail_bg = selected || band || !is_ctx || ctx_tinted;
+    if has_styled_prefix {
+        write_opt_bg(out, row.line_bg)?;
+    }
     let is_mov_src = mov_side == Some(MovSide::Src);
     let is_del_num = kind == RowKind::Del || is_mov_src || mod_side == Some(ModSide::Del);
     let mid_italic_off = is_del_num && !is_continuation;
@@ -139,24 +221,30 @@ pub fn write_row_segment<W: Write>(
     // run-less rows render one body span with no trailing background.
     let is_plain_del = is_plain_old_side(kind, mov_side, mod_side, runs);
     let body_empty = runs.is_empty();
-    if is_plain_del || body_empty {
+    let emitted_body = if is_plain_del || body_empty {
         if let Some(span) = body.first() {
-            out.write_str(&bg_code(span.bg))?;
+            write_opt_bg(out, span.bg)?;
             write_span_token(out, span)?;
+            &body[..1]
+        } else {
+            &body[..0]
         }
     } else {
         for span in body {
-            out.write_str(&bg_code(span.bg))?;
+            write_opt_bg(out, span.bg)?;
             write_span_token(out, span)?;
             // Deletion-run spans close without a trailing background, as
             // on the ANSI path; every other run repaints its background.
             if span.sgrs.is_some() || !span.strikethrough {
-                out.write_str(&bg_code(span.bg))?;
+                write_opt_bg(out, span.bg)?;
             }
         }
+        body
+    };
+    if has_trail_bg {
+        write_opt_bg(out, row.line_bg)?;
     }
-    out.write_str(&trail_bg)?;
-    Ok(())
+    Ok(emitted_spans_visual_width(prefix, emitted_body))
 }
 
 /// Render a single slice/segment of a row with full ANSI styling.
@@ -524,7 +612,12 @@ pub fn row_segment_spans(
     };
     let mut pos = 0usize;
     for tok in runs {
-        let tok_width: usize = tok.text.graphemes(true).map(grapheme_width).sum();
+        let ascii = is_printable_ascii(&tok.text);
+        let tok_width: usize = if ascii {
+            tok.text.len()
+        } else {
+            tok.text.graphemes(true).map(grapheme_width).sum()
+        };
         let tok_start = pos;
         let tok_end = pos + tok_width;
         pos = tok_end;
@@ -537,11 +630,21 @@ pub fn row_segment_spans(
 
         let s = seg_start.max(d_start);
         let e = seg_end.min(d_end);
-        let sub_piece = slice_by_visual_width(
-            &tok.text,
-            (s + skipped_visual).saturating_sub(tok_start),
-            e.saturating_sub(s),
-        );
+        let sub_piece = if ascii {
+            let start = (s + skipped_visual)
+                .saturating_sub(tok_start)
+                .min(tok.text.len());
+            let end = start
+                .saturating_add(e.saturating_sub(s))
+                .min(tok.text.len());
+            tok.text[start..end].to_string()
+        } else {
+            slice_by_visual_width(
+                &tok.text,
+                (s + skipped_visual).saturating_sub(tok_start),
+                e.saturating_sub(s),
+            )
+        };
         if sub_piece.is_empty() {
             continue;
         }

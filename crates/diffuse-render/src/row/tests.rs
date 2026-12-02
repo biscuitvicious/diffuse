@@ -4090,3 +4090,97 @@ fn test_side_by_side_row_segment_spans_and_ansi_serialization() {
     let band_bg = theme.palette[Cursor::Row].band.bg;
     assert_eq!(sel_line.spans[div_idx].bg, Some(band_bg));
 }
+
+#[test]
+fn test_slice_by_visual_width_ascii_and_unicode_fast_paths() {
+    // Printable ASCII fast path (including start >= len and max_cols =
+    // usize::MAX).
+    assert_eq!(slice_by_visual_width("abcdef", 0, 3), "abc");
+    assert_eq!(slice_by_visual_width("abcdef", 2, 3), "cde");
+    assert_eq!(slice_by_visual_width("abcdef", 10, 3), "");
+    assert_eq!(slice_by_visual_width("abcdef", 0, usize::MAX), "abcdef");
+    assert_eq!(slice_by_visual_width("abcdef", 2, usize::MAX), "cdef");
+
+    // Control characters, tabs, and wide Unicode fall back to grapheme slicing.
+    assert_eq!(slice_by_visual_width("a\x07bc", 0, 2), "a\x07");
+    assert_eq!(slice_by_visual_width("\tabc", 2, 4), "  ab");
+    assert_eq!(slice_by_visual_width("a✅b", 1, 2), "✅");
+}
+
+#[test]
+fn test_write_row_segment_with_width_matches_strip_ansi_width() {
+    use crate::{ansi::strip_ansi, width::display_width};
+
+    let theme = DiffuseTheme::dark();
+    let cases: &[(&str, Vec<OutputRun>)] = &[
+        (
+            "let x = 42;",
+            vec![
+                OutputRun {
+                    kind: RunKind::Ctx,
+                    color: TokenColor::Keyword,
+                    sgr: None,
+                    text: "let".into(),
+                },
+                OutputRun::new(RunKind::Ctx, " x = "),
+                OutputRun {
+                    kind: RunKind::Add,
+                    color: TokenColor::Number,
+                    sgr: None,
+                    text: "42".into(),
+                },
+                OutputRun::new(RunKind::Ctx, ";"),
+            ],
+        ),
+        (
+            "\tlet s = \"✅中\";",
+            vec![OutputRun::new(RunKind::Ctx, "\tlet s = \"✅中\";")],
+        ),
+        (
+            "\u{644}\u{627}",
+            vec![
+                OutputRun::new(RunKind::Ctx, "\u{644}"),
+                OutputRun::new(RunKind::Ctx, "\u{627}"),
+            ],
+        ),
+    ];
+
+    for (text, runs) in cases {
+        let pfx = styled_prefix_spans(
+            RowKind::Mod,
+            None,
+            None,
+            None,
+            None,
+            Some(1),
+            Some(1),
+            runs,
+            false,
+            None,
+            &theme,
+        );
+        let mut out = String::new();
+        let vis_w = super::segment::write_row_segment_with_width(
+            &mut out,
+            text,
+            false,
+            RowKind::Mod,
+            None,
+            None,
+            runs,
+            0,
+            usize::MAX,
+            &pfx,
+            false,
+            false,
+            false,
+            0,
+            true,
+            true,
+            &theme,
+        )
+        .unwrap();
+        let expected = display_width(expand_tabs(&strip_ansi(&out), 4));
+        assert_eq!(vis_w, expected, "width mismatch for {text:?}");
+    }
+}

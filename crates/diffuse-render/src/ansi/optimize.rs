@@ -1,5 +1,6 @@
 //! Redundant ANSI SGR escape sequence elimination and optimization.
 
+use smallvec::SmallVec;
 use std::{
     borrow::Cow,
     fmt::{self, Write},
@@ -118,22 +119,30 @@ impl SgrState {
 /// intermediate string: this is the single implementation backing
 /// [`optimize_ansi_line`].
 pub fn write_optimized_ansi_line<W: Write>(out: &mut W, line: &str) -> fmt::Result {
-    // Parse one `ESC [ … m` body (digits/semicolons only — callers exclude
-    // anything else) into parameters. Empty body (`ESC[m`) resets.
-    fn parse_params(body: &str) -> Option<Vec<u32>> {
+    // Parse one `ESC [ … m` body (digits/semicolons only) into a stack-backed
+    // parameter list without heap allocation for normal SGR sequences. Empty
+    // body (`ESC[m`) resets.
+    fn parse_params(body: &[u8]) -> Option<SmallVec<[u32; 16]>> {
+        let mut params = SmallVec::new();
         if body.is_empty() {
-            return Some(Vec::new());
+            return Some(params);
         }
-        body.split(';')
-            .map(|w| {
-                if w.is_empty() {
-                    Ok(0)
-                } else {
-                    w.parse::<u32>().map_err(|_| ())
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .ok()
+        let mut val: u32 = 0;
+        let mut has_digits = false;
+        for &b in body {
+            if b == b';' {
+                params.push(if has_digits { val } else { 0 });
+                val = 0;
+                has_digits = false;
+            } else if b.is_ascii_digit() {
+                val = val.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
+                has_digits = true;
+            } else {
+                return None;
+            }
+        }
+        params.push(if has_digits { val } else { 0 });
+        Some(params)
     }
 
     let bytes = line.as_bytes();
@@ -142,28 +151,27 @@ pub fn write_optimized_ansi_line<W: Write>(out: &mut W, line: &str) -> fmt::Resu
     // `false` once an unmodeled sequence escapes tracking.
     let mut known = true;
     let mut i = 0;
-    while i < bytes.len() {
+    while let Some(rel) = line[i..].find('\x1b') {
+        i += rel;
         // Scan a CSI body. Colons ride along so colon-form SGR (`38:5:1`,
         // which real terminals apply) is recognised as unmodeled rather
         // than silently passed through untracked; anything else ending in
         // a non-`m` final byte is not SGR and passes through untouched.
-        let seq_end = if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
-            let mut j = i + 2;
-            while j < bytes.len()
-                && (bytes[j].is_ascii_digit() || bytes[j] == b';' || bytes[j] == b':')
-            {
-                j += 1;
-            }
-            (j < bytes.len() && bytes[j] == b'm').then_some(j)
-        } else {
-            None
-        };
-        let Some(j) = seq_end else {
+        if i + 1 >= bytes.len() || bytes[i + 1] != b'[' {
             i += 1;
             continue;
-        };
+        }
+        let mut j = i + 2;
+        while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b';' || bytes[j] == b':')
+        {
+            j += 1;
+        }
+        if j >= bytes.len() || bytes[j] != b'm' {
+            i += 1;
+            continue;
+        }
         // Bytes [i..=j]: one SGR-shaped sequence with body [i+2..j].
-        let body = &line[i + 2..j];
+        let body = &bytes[i + 2..j];
         // Shared emitter for kept sequences.
         macro_rules! keep {
             () => {
@@ -171,15 +179,8 @@ pub fn write_optimized_ansi_line<W: Write>(out: &mut W, line: &str) -> fmt::Resu
                 last_copied = j + 1;
             };
         }
-        if body.contains(':') {
-            // Unmodeled shape: emit verbatim, poison tracking.
-            keep!();
-            known = false;
-            i = j + 1;
-            continue;
-        }
         let Some(params) = parse_params(body) else {
-            // Unparseable body: emit verbatim, poison tracking.
+            // Colon-form or unparseable body: emit verbatim, poison tracking.
             keep!();
             known = false;
             i = j + 1;
@@ -232,38 +233,23 @@ pub fn optimize_ansi_line(line: &str) -> Cow<'_, str> {
 /// line by line (each line renders independently, so tracking restarts
 /// per line — matching what terminal emulators and the TUI's per-line
 /// parser assume). Returns borrowed input when it contains no escapes at
-/// all; otherwise rebuilds once through [`write_optimized_ansi_line`].
+/// all; otherwise rebuilds once directly through [`write_optimized_ansi_line`].
 #[must_use]
 pub fn optimize_ansi(output: &str) -> Cow<'_, str> {
     if !output.contains('\x1b') {
         return Cow::Borrowed(output);
     }
-    let mut out: Option<String> = None;
-    let mut pos = 0usize;
+    let mut out = String::with_capacity(output.len());
     for chunk in output.split_inclusive('\n') {
         let body = chunk.strip_suffix('\n').unwrap_or(chunk);
-        match optimize_ansi_line(body) {
-            Cow::Borrowed(_) => {
-                if let Some(s) = out.as_mut() {
-                    s.push_str(chunk);
-                }
-            }
-            Cow::Owned(opt) => {
-                let s = out.get_or_insert_with(|| {
-                    let mut v = String::with_capacity(output.len());
-                    v.push_str(&output[..pos]);
-                    v
-                });
-                s.push_str(&opt);
-                if chunk.len() > body.len() {
-                    s.push('\n');
-                }
+        if !body.contains('\x1b') {
+            out.push_str(chunk);
+        } else {
+            write_optimized_ansi_line(&mut out, body).expect("writing to a String cannot fail");
+            if chunk.len() > body.len() {
+                out.push('\n');
             }
         }
-        pos += chunk.len();
     }
-    match out {
-        Some(s) => Cow::Owned(s),
-        None => Cow::Borrowed(output),
-    }
+    Cow::Owned(out)
 }

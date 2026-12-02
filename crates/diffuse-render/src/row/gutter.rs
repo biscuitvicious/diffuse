@@ -1648,7 +1648,7 @@ pub fn write_gutter_prefix<W: Write>(
                 dim: span.dim,
                 underline: span.underline,
             };
-            out.write_str(&styled.fg_code())?;
+            styled.write_fg(out)?;
             emitted_fg = true;
         }
         out.write_str(&span.text)?;

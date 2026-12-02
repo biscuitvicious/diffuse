@@ -116,36 +116,70 @@ impl StyledColor {
         self
     }
 
+    /// Write the ANSI foreground escape sequence directly to `out` without
+    /// heap allocation, fusing this color's attribute flags into a single
+    /// leading SGR group before the color parameters (matching
+    /// [`Self::fg_code`]).
+    pub fn write_fg<W: std::fmt::Write>(&self, out: &mut W) -> std::fmt::Result {
+        if !(self.bold || self.italic || self.dim || self.underline) {
+            return self.color.write_fg(out);
+        }
+        // Small stack-backed fmt::Write buffer to capture the color's raw SGR
+        // sequence without heap allocation (max length is
+        // `\x1b[38;2;255;255;255m` = 19 bytes).
+        struct StackBuf {
+            bytes: [u8; 32],
+            len: usize,
+        }
+        impl std::fmt::Write for StackBuf {
+            fn write_str(&mut self, s: &str) -> std::fmt::Result {
+                let b = s.as_bytes();
+                let end = self.len + b.len();
+                if end > self.bytes.len() {
+                    return Err(std::fmt::Error);
+                }
+                self.bytes[self.len..end].copy_from_slice(b);
+                self.len = end;
+                Ok(())
+            }
+        }
+        let mut fg_buf = StackBuf {
+            bytes: [0u8; 32],
+            len: 0,
+        };
+        let _ = self.color.write_fg(&mut fg_buf);
+        let fg = std::str::from_utf8(&fg_buf.bytes[..fg_buf.len]).expect("ASCII SGR sequence");
+        let params = fg
+            .strip_prefix("\x1b[")
+            .and_then(|p| p.strip_suffix('m'))
+            .unwrap_or("39");
+
+        out.write_str("\x1b[")?;
+        if self.bold {
+            out.write_str("1;")?;
+        }
+        if self.italic {
+            out.write_str("3;")?;
+        }
+        if self.dim {
+            out.write_str("2;")?;
+        }
+        if self.underline {
+            out.write_str("4;")?;
+        }
+        out.write_str(params)?;
+        out.write_str("m")
+    }
+
     /// Format the ANSI foreground escape sequence, fusing this color's
     /// attribute flags into a single leading SGR group before the color
     /// parameters (`\x1b[3;38;5;203m` for italic fixed 203). Unadorned
     /// colors emit the plain foreground sequence unchanged.
     #[must_use]
     pub fn fg_code(&self) -> String {
-        let fg = self.color.fg_code();
-        if self.bold || self.italic || self.dim || self.underline {
-            let mut attrs = String::new();
-            if self.bold {
-                attrs.push_str("1;");
-            }
-            if self.italic {
-                attrs.push_str("3;");
-            }
-            if self.dim {
-                attrs.push_str("2;");
-            }
-            if self.underline {
-                attrs.push_str("4;");
-            }
-            // fg has the shape `\x1b[<params>m`; splice the attribute group
-            // in front of the color parameters.
-            let params = fg
-                .strip_prefix("\x1b[")
-                .and_then(|p| p.strip_suffix('m'))
-                .unwrap_or("39");
-            return format!("\x1b[{attrs}{params}m");
-        }
-        fg
+        let mut out = String::with_capacity(28);
+        let _ = self.write_fg(&mut out);
+        out
     }
 
     /// Project this gutter color onto a renderer-agnostic [`StyledSpan`]

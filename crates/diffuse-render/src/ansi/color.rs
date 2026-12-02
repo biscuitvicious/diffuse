@@ -132,10 +132,73 @@ pub trait ColorExt {
     fn write_bg<W: Write>(&self, out: &mut W) -> fmt::Result;
 }
 
+#[inline]
+fn push_u8_ascii(buf: &mut [u8], pos: &mut usize, n: u8) {
+    if n >= 100 {
+        buf[*pos] = b'0' + (n / 100);
+        *pos += 1;
+        buf[*pos] = b'0' + ((n / 10) % 10);
+        *pos += 1;
+    } else if n >= 10 {
+        buf[*pos] = b'0' + (n / 10);
+        *pos += 1;
+    }
+    buf[*pos] = b'0' + (n % 10);
+    *pos += 1;
+}
+
+#[inline]
+fn write_sgr_color<W: Write>(out: &mut W, color: Color, is_bg: bool) -> fmt::Result {
+    if !yansi::is_enabled() {
+        return Ok(());
+    }
+    let base = if is_bg { b'4' } else { b'3' };
+    match color {
+        Color::Fixed(idx) => {
+            let mut buf = [0u8; 16];
+            buf[..7].copy_from_slice(&[0x1b, b'[', base, b'8', b';', b'5', b';']);
+            let mut pos = 7;
+            push_u8_ascii(&mut buf, &mut pos, idx);
+            buf[pos] = b'm';
+            pos += 1;
+            // All bytes written into `buf[..pos]` are ASCII.
+            let s = std::str::from_utf8(&buf[..pos]).expect("ASCII SGR sequence");
+            out.write_str(s)
+        }
+        Color::Rgb(r, g, b) => {
+            let mut buf = [0u8; 24];
+            buf[..7].copy_from_slice(&[0x1b, b'[', base, b'8', b';', b'2', b';']);
+            let mut pos = 7;
+            push_u8_ascii(&mut buf, &mut pos, r);
+            buf[pos] = b';';
+            pos += 1;
+            push_u8_ascii(&mut buf, &mut pos, g);
+            buf[pos] = b';';
+            pos += 1;
+            push_u8_ascii(&mut buf, &mut pos, b);
+            buf[pos] = b'm';
+            pos += 1;
+            let s = std::str::from_utf8(&buf[..pos]).expect("ASCII SGR sequence");
+            out.write_str(s)
+        }
+        Color::Primary => out.write_str(if is_bg { BG_RESET } else { FG_RESET }),
+        other => {
+            let style = if is_bg {
+                Style::new().bg(other)
+            } else {
+                Style::new().fg(other)
+            };
+            write!(out, "{}", style.prefix())
+        }
+    }
+}
+
 impl ColorExt for Color {
     #[inline]
     fn fg_code(&self) -> String {
-        format!("{}", Style::new().fg(*self).prefix())
+        let mut s = String::with_capacity(20);
+        let _ = self.write_fg(&mut s);
+        s
     }
 
     #[inline]
@@ -145,7 +208,9 @@ impl ColorExt for Color {
 
     #[inline]
     fn bg_code(&self) -> String {
-        format!("{}", Style::new().bg(*self).prefix())
+        let mut s = String::with_capacity(20);
+        let _ = self.write_bg(&mut s);
+        s
     }
 
     #[inline]
@@ -160,11 +225,11 @@ impl ColorExt for Color {
 
     #[inline]
     fn write_fg<W: Write>(&self, out: &mut W) -> fmt::Result {
-        write!(out, "{}", Style::new().fg(*self).prefix())
+        write_sgr_color(out, *self, false)
     }
 
     #[inline]
     fn write_bg<W: Write>(&self, out: &mut W) -> fmt::Result {
-        write!(out, "{}", Style::new().bg(*self).prefix())
+        write_sgr_color(out, *self, true)
     }
 }

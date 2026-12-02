@@ -5,7 +5,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     core::{parse::RowKind, wire::OutputRun},
-    width::{char_width, grapheme_width},
+    width::{char_width, grapheme_width, is_printable_ascii},
 };
 
 /// Extract display text of a row considering word diff and column offset.
@@ -112,9 +112,15 @@ pub fn expand_runs_tabs(runs: &[OutputRun], tab_width: usize) -> Vec<OutputRun> 
 /// character counts.
 pub fn slice_by_visual_width(text: &str, start_col: usize, max_cols: usize) -> String {
     let exp_text = expand_tabs(text, 4);
+    if is_printable_ascii(&exp_text) {
+        let start = start_col.min(exp_text.len());
+        let end = start.saturating_add(max_cols).min(exp_text.len());
+        return exp_text[start..end].to_string();
+    }
     let mut current_col = 0;
     let mut out = String::new();
     let mut accumulated = 0;
+    let end_col = start_col.saturating_add(max_cols);
     for g in exp_text.graphemes(true) {
         let gw = grapheme_width(g);
         if current_col >= start_col && accumulated + gw <= max_cols {
@@ -122,7 +128,7 @@ pub fn slice_by_visual_width(text: &str, start_col: usize, max_cols: usize) -> S
             accumulated += gw;
         }
         current_col += gw;
-        if current_col >= start_col + max_cols {
+        if current_col >= end_col {
             break;
         }
     }

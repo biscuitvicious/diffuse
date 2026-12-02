@@ -263,3 +263,93 @@ fn test_write_optimized_ansi_line_matches_cow() {
         );
     }
 }
+
+#[test]
+fn test_optimize_ansi_parser_edge_cases() {
+    // Empty semicolon parameters treat omitted slots as 0 (reset).
+    assert_eq!(optimize_ansi_line("\x1b[;mplain").as_ref(), "plain");
+    assert_eq!(
+        optimize_ansi_line("\x1b[;1mbold\x1b[1;mplain").as_ref(),
+        "\x1b[;1mbold\x1b[1;mplain"
+    );
+    // Overflowing u32 parameter poisons tracking conservatively until reset.
+    assert_eq!(
+        optimize_ansi_line("\x1b[99999999999999999999m\x1b[31m\x1b[31m\x1b[0m\x1b[31mok").as_ref(),
+        "\x1b[99999999999999999999m\x1b[31m\x1b[31m\x1b[0m\x1b[31mok"
+    );
+    // More than 16 parameters spills SmallVec cleanly and still detects no-ops.
+    let many = "\x1b[1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1m";
+    assert_eq!(
+        optimize_ansi_line(&format!("{many}{many}x")).as_ref(),
+        format!("{many}x")
+    );
+    // Trailing bare ESC and non-CSI ESC pass through untouched.
+    assert_eq!(optimize_ansi_line("abc\x1b").as_ref(), "abc\x1b");
+    assert_eq!(
+        optimize_ansi_line("a\x1b]0;title\x07b").as_ref(),
+        "a\x1b]0;title\x07b"
+    );
+    // Colon-form SGR poisons tracking until reset.
+    assert_eq!(
+        optimize_ansi_line("\x1b[38:5:1m\x1b[31m\x1b[31m\x1b[0mx").as_ref(),
+        "\x1b[38:5:1m\x1b[31m\x1b[31m\x1b[0mx"
+    );
+}
+
+#[test]
+fn test_color_and_styled_color_write_parity_with_yansi() {
+    use crate::theme::StyledColor;
+
+    yansi::whenever(Condition::ALWAYS);
+    let colors = [
+        Color::Primary,
+        Color::Fixed(0),
+        Color::Fixed(9),
+        Color::Fixed(10),
+        Color::Fixed(99),
+        Color::Fixed(100),
+        Color::Fixed(255),
+        Color::Rgb(0, 12, 255),
+        Color::Rgb(100, 5, 42),
+        Color::Red,
+        Color::BrightCyan,
+    ];
+    for c in colors {
+        let mut fg = String::new();
+        c.write_fg(&mut fg).unwrap();
+        assert_eq!(fg, format!("{}", Style::new().fg(c).prefix()), "fg {c:?}");
+
+        let mut bg = String::new();
+        c.write_bg(&mut bg).unwrap();
+        assert_eq!(bg, format!("{}", Style::new().bg(c).prefix()), "bg {c:?}");
+
+        for &(bold, italic, dim, underline) in &[
+            (false, false, false, false),
+            (true, false, false, false),
+            (false, true, false, false),
+            (true, true, true, true),
+        ] {
+            let sc = StyledColor {
+                color: c,
+                bold,
+                italic,
+                dim,
+                underline,
+            };
+            let mut out = String::new();
+            sc.write_fg(&mut out).unwrap();
+            assert_eq!(out, sc.fg_code(), "StyledColor::write_fg {sc:?}");
+        }
+    }
+
+    // Disabled yansi must suppress ColorExt::write_fg/write_bg identically to
+    // yansi.
+    yansi::whenever(Condition::NEVER);
+    let mut fg_off = String::new();
+    let mut bg_off = String::new();
+    Color::Rgb(1, 2, 3).write_fg(&mut fg_off).unwrap();
+    Color::Fixed(120).write_bg(&mut bg_off).unwrap();
+    assert!(fg_off.is_empty());
+    assert!(bg_off.is_empty());
+    yansi::whenever(Condition::DEFAULT);
+}

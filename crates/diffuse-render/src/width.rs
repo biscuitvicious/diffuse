@@ -14,13 +14,26 @@
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+/// Returns whether every byte in `s` is printable ASCII (`0x20..=0x7e`), where
+/// each byte is a standalone 1-column grapheme cluster with no combining marks,
+/// control codes, or multi-char ligatures.
+#[inline]
+pub(crate) fn is_printable_ascii(s: &str) -> bool {
+    s.as_bytes().iter().all(|&b| (0x20..0x7f).contains(&b))
+}
+
 /// Display width of one extended grapheme cluster in terminal columns.
 ///
 /// Measured in isolation: cross-grapheme UAX #11 sequencing rules (e.g. the
 /// Arabic Lam-Alef ligature) do not apply. Use this when accumulating
 /// widths cluster by cluster, as slicing loops do.
+#[inline]
 pub fn grapheme_width(glyph: impl AsRef<str>) -> usize {
-    glyph.as_ref().width()
+    let s = glyph.as_ref();
+    if is_printable_ascii(s) {
+        return s.len();
+    }
+    s.width()
 }
 
 /// Display width of a text run in terminal columns.
@@ -30,13 +43,22 @@ pub fn grapheme_width(glyph: impl AsRef<str>) -> usize {
 /// resolve exactly as terminals render them. Note this can differ from the
 /// sum of [`grapheme_width`] over the string where UAX #11 assigns a
 /// multi-grapheme sequence a single column.
+#[inline]
 pub fn display_width(text: impl AsRef<str>) -> usize {
-    text.as_ref().width()
+    let s = text.as_ref();
+    if is_printable_ascii(s) {
+        return s.len();
+    }
+    s.width()
 }
 
 /// Display width of a single character in terminal columns; control
 /// characters count as zero.
+#[inline]
 pub fn char_width(c: char) -> usize {
+    if (0x20..0x7f).contains(&(c as u32)) {
+        return 1;
+    }
     c.width().unwrap_or(0)
 }
 
@@ -130,6 +152,17 @@ mod tests {
         assert_eq!(grapheme_width("e\u{301}"), 1);
         assert_eq!(display_width("a✅b"), 4);
         assert_eq!(display_width(""), 0);
+        assert_eq!(display_width("hello world! ~"), 14);
+        assert_eq!(
+            display_width("a\x00b\x1fc\x7fd"),
+            "a\x00b\x1fc\x7fd".width()
+        );
+        assert_eq!(grapheme_width("a"), 1);
+        assert_eq!(grapheme_width("\x07"), "\x07".width());
+        assert_eq!(char_width(' '), 1);
+        assert_eq!(char_width('~'), 1);
+        assert_eq!(char_width('\x7f'), 0);
+        assert_eq!(char_width('中'), 2);
     }
 
     #[test]
