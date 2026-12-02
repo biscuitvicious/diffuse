@@ -2976,16 +2976,42 @@ fn test_interior_donor_inlining_mod_group_assembly() {
         Row::add(AddLine::new(237, "                if is_on_scrollbar {")),
     ]);
     let out = collapse_hunk_rows(&h, None, None, rs);
-    assert_eq!(out.len(), 2, "kept deletion plus the seed modification");
+    assert_eq!(out.len(), 2, "donor deletion plus the seed modification");
     assert_eq!(out[0].kind(), RowKind::Del);
     assert_eq!(out[0].old_line(), Some(227));
-    assert!(out[0].group().is_none());
     assert_eq!(out[1].kind(), RowKind::Mod);
     assert_eq!(out[1].old_line(), Some(228));
     assert_eq!(out[1].new_line(), Some(237));
-    // The donor statement is not part of the replacement line, so the two
-    // rows are independent and the formation dissolves.
-    assert!(out[1].group().is_none());
+    assert!(
+        out[0].group().is_some()
+            && out[1].group().is_some()
+            && out[0].group().map(|g| g.id) == out[1].group().map(|g| g.id),
+        "whole-symbol residual conservation must unify 227 and 228/237: {out:?}"
+    );
+    assert!(
+        out[0]
+            .cached_runs()
+            .iter()
+            .any(|(k, t)| *k == RunKind::MovedSrc && t == "is_on_scrollbar"),
+        "227 must donate `is_on_scrollbar`: {:?}",
+        out[0].cached_runs()
+    );
+    assert!(
+        out[1]
+            .cached_runs()
+            .iter()
+            .any(|(k, t)| *k == RunKind::MovedTgt && t == "is_on_scrollbar"),
+        "228/237 must receive `is_on_scrollbar`: {:?}",
+        out[1].cached_runs()
+    );
+    assert!(
+        out[1]
+            .cached_runs()
+            .iter()
+            .any(|(k, t)| *k == RunKind::Ctx && t.contains("if ")),
+        "228/237 must keep `if ` as Ctx: {:?}",
+        out[1].cached_runs()
+    );
 }
 
 #[test]

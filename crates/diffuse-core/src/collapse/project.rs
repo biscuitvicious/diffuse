@@ -94,7 +94,14 @@ pub(crate) fn align_window_2d_tape(
                     RunKind::Add,
                 );
                 let runs = merge_mod_slot(&old_pieces, &new_pieces);
-                if slot_runs_are_wholesale(&runs, window.old_lines[ol], window.new_lines[nl]) {
+                if slot_runs_are_wholesale(&runs, window.old_lines[ol], window.new_lines[nl])
+                    || mod_slot_evicts_same_slot_ctx(
+                        &runs,
+                        window.old_lines[ol],
+                        window.new_lines[nl],
+                        profile,
+                    )
+                {
                     return None;
                 }
                 slot_runs.push(runs);
@@ -146,6 +153,65 @@ pub(crate) fn slot_runs_are_wholesale(
         .iter()
         .any(|(kind, text)| *kind == RunKind::Ctx && !text.trim().is_empty());
     !has_non_ws_ctx && (!old_text.trim().is_empty() || !new_text.trim().is_empty())
+}
+
+/// Returns `true` when Stage 1's monotone 2D projection places a cross-slot
+/// move (`MovedSrc`/`MovedTgt`) onto a `Mod` slot while stranding an identical
+/// whole alphabetic word in both `Del` and `Add` on that same slot — and
+/// canonical 1D alignment of the slot would keep strictly more `Ctx`
+/// occurrences of that word.
+///
+/// Falling back lets per-slot 1D alignment preserve the slot's in-place `Ctx`
+/// while Stage 2 relocates the transposed cross-slot move cleanly.
+fn mod_slot_evicts_same_slot_ctx(
+    runs: &[(RunKind, String)],
+    old_text: &str,
+    new_text: &str,
+    profile: Option<&LangProfile>,
+) -> bool {
+    let has_move = runs
+        .iter()
+        .any(|(k, _)| matches!(k, RunKind::MovedSrc | RunKind::MovedTgt));
+    if !has_move {
+        return false;
+    }
+    let mut del_words: FxHashSet<&str> = FxHashSet::default();
+    for (k, text) in runs {
+        if *k == RunKind::Del {
+            for w in text.split(|c: char| !c.is_alphanumeric() && c != '_') {
+                if !w.is_empty() && w.chars().any(char::is_alphabetic) {
+                    del_words.insert(w);
+                }
+            }
+        }
+    }
+    if del_words.is_empty() {
+        return false;
+    }
+    let mut shared: FxHashSet<&str> = FxHashSet::default();
+    for (k, text) in runs {
+        if *k == RunKind::Add {
+            for w in text.split(|c: char| !c.is_alphanumeric() && c != '_') {
+                if !w.is_empty() && del_words.contains(w) {
+                    shared.insert(w);
+                }
+            }
+        }
+    }
+    if shared.is_empty() {
+        return false;
+    }
+    let count_ctx_words = |seq: &[(RunKind, String)], word: &str| -> usize {
+        seq.iter()
+            .filter(|(k, _)| *k == RunKind::Ctx)
+            .flat_map(|(_, text)| text.split(|c: char| !c.is_alphanumeric() && c != '_'))
+            .filter(|&w| w == word)
+            .count()
+    };
+    let runs_1d = crate::lcs::owned_runs_for_texts_with_profile(old_text, new_text, profile);
+    shared
+        .iter()
+        .any(|&w| count_ctx_words(&runs_1d, w) > count_ctx_words(runs, w))
 }
 
 /// Non-moved old/new lines extracted from a window alongside bidirectional
@@ -1229,6 +1295,38 @@ mod tests {
         assert_eq!(
             moved_runs[1],
             vec![(RunKind::Ctx, "    moved_line();".to_string())]
+        );
+    }
+
+    #[test]
+    fn align_window_2d_tape_falls_back_when_crossing_move_evicts_same_slot_ctx() {
+        let rs = diffuse_syntax::registry::lang_profile("rs");
+
+        // Crossing `Sep => RowKind::` (slot 1 -> slot 0) would evict same-slot
+        // `Ctx` on slot 0 into both `Del("Ctx,")` and `Add("Ctx")`; Stage 1
+        // must return `None` so per-slot 1D alignment + Stage 2 preserves
+        // `=> RowKind::Ctx,` as `Ctx`.
+        let o0 = make_del(29, "            RowKind::Ctx => RowKind::Ctx,");
+        let n0 = make_add(
+            31,
+            "            RowKind::Ctx | RowKind::Sep => RowKind::Ctx,",
+        );
+        let d1 = make_del(30, "            RowKind::Sep => RowKind::Sep,");
+        let crossing = vec![WindowSlot::Mod(&o0, &n0), WindowSlot::Del(&d1)];
+        assert!(
+            align_window_2d_tape(&crossing, rs).is_none(),
+            "Stage 1 must fall back when a crossing move evicts a Mod slot's 1D Ctx word"
+        );
+
+        // A Mod slot whose `Del` and `Add` already share a word in 1D alignment
+        // (`as` in `as f64` vs `as usize`) must NOT trigger a false fallback.
+        let a0 = make_add(268, "        let t = (scroll.saturating_sub(min) as f64)");
+        let o_mod = make_del(265, "        (1.0 + (scroll - 1) as f64).floor()");
+        let n_mod = make_add(270, "        1 + (t * span as f64).round() as usize");
+        let non_evicting = vec![WindowSlot::Add(&a0), WindowSlot::Mod(&o_mod, &n_mod)];
+        assert!(
+            align_window_2d_tape(&non_evicting, rs).is_some(),
+            "pre-existing 1D Del/Add word overlap must not trigger eviction fallback"
         );
     }
 }

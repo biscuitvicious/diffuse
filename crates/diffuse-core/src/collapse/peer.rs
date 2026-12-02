@@ -483,6 +483,36 @@ fn emit_window_segment(
         return;
     }
 
+    // A multi-slot window that produced zero relocated runs will be dissolved
+    // by `recalibrate_peer_groups`; emit its `Mod` slots via canonical 1D
+    // alignment so dissolved windows never leak stale 2D tape artifacts.
+    let has_any_moved = group_rows.slots.iter().any(|s| {
+        s.is_moved_src
+            || s.is_moved_tgt
+            || s.runs
+                .iter()
+                .any(|(k, _)| matches!(k, RunKind::MovedSrc | RunKind::MovedTgt))
+    });
+    if !has_any_moved {
+        for slot in group_rows.slots {
+            match (slot.old_line, slot.new_line) {
+                (Some(u), Some(v)) => {
+                    let u_row = Row::del(DelLine::new(u, slot.old_text.unwrap_or_default()));
+                    let v_row = Row::add(AddLine::new(v, slot.new_text.unwrap_or_default()));
+                    emit_plain_pair(&u_row, &v_row, profile, cluster_out);
+                }
+                (None, Some(v)) => {
+                    cluster_out.push(Row::add(AddLine::new(v, slot.new_text.unwrap_or_default())));
+                }
+                (Some(u), None) => {
+                    cluster_out.push(Row::del(DelLine::new(u, slot.old_text.unwrap_or_default())));
+                }
+                (None, None) => {}
+            }
+        }
+        return;
+    }
+
     let n = formation.old_count();
     let m = formation.new_count();
     let has_mod = group_rows
@@ -1114,6 +1144,54 @@ mod tests {
             res.iter().all(|r| r.group().is_none()),
             "identical anchors relocate nothing, so no peer group may remain: {:?}",
             res.iter().filter_map(|r| r.group()).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn zero_move_window_dissolves_with_canonical_1d_mod_runs() {
+        let rs = diffuse_syntax::registry::lang_profile("rs");
+        let hunk = Hunk {
+            old_start: 287,
+            old_count: 3,
+            new_start: 302,
+            new_count: 2,
+            rows: vec![
+                make_ctx(
+                    287,
+                    302,
+                    "    let del_op = char_slice(del_text, *ds, *de).trim();",
+                ),
+                make_del(
+                    288,
+                    "    let op_chars = del_op.chars().collect::<Vec<char>>();",
+                ),
+                make_del(289, "    let is_compare_op = !op_chars.is_empty()"),
+                make_add(
+                    303,
+                    "    let is_compare_op = matches!(del_op, \"<\" | \">\" | \"<=\" | \">=\");",
+                ),
+            ],
+            ..Default::default()
+        };
+
+        let res = peer_reflow_pipeline(&hunk, None, None, rs);
+        let mod_row = res
+            .iter()
+            .find(|r| matches!(r, Row::Mod { .. }))
+            .expect("must emit Mod row for 289/303");
+        assert!(
+            mod_row.group().is_none(),
+            "zero-move window must dissolve: {mod_row:?}"
+        );
+        let expected_1d = owned_runs_for_texts_with_profile(
+            "    let is_compare_op = !op_chars.is_empty()",
+            "    let is_compare_op = matches!(del_op, \"<\" | \">\" | \"<=\" | \">=\");",
+            rs,
+        );
+        assert_eq!(
+            mod_row.cached_runs(),
+            expected_1d.as_slice(),
+            "dissolved zero-move window must emit canonical 1D runs"
         );
     }
 }

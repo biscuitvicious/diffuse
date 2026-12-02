@@ -2961,16 +2961,16 @@ fn test_scrollbar_grab_drag_reference_formations_and_pairings() {
         assert_eq!(r.group, None);
     }
 
-    // 4. dispatch.rs: Hunk 2 preserves 2x3 `let hit =` and 1x2 `self.vis_line
-    //    =` formations plus plain Mods for `if is_on_scrollbar {` and `} else
-    //    {`.
+    // 4. dispatch.rs: Hunk 2 preserves 2x3 `let hit =`, 1x2 `self.vis_line =`,
+    //    and 2x1 `is_on_scrollbar` inlining formations plus plain Mod for `}
+    //    else {`.
     let dispatch = file("crates/diffuse-tui/src/app/dispatch.rs");
     let dh2 = &dispatch.hunks[1];
     assert!(dh2.rows.iter().any(|r| {
         r.kind == RowKind::Mod
             && r.old_line == Some(228)
             && r.new_line == Some(237)
-            && r.group.is_none()
+            && r.group.is_some_and(|g| (g.n, g.m) == (2, 1))
     }));
     assert!(dh2.rows.iter().any(|r| {
         r.kind == RowKind::Mod
@@ -3321,5 +3321,129 @@ fn test_format_structure_diff_reports_enclosing_file_and_hunk() {
             && len_diff.contains("EXP: <EOF>")
             && len_diff.contains("ACT:    2    2   │extra"),
         "must report EOF mismatch clearly:\n{len_diff}"
+    );
+}
+
+#[test]
+fn test_whole_symbol_residual_and_stage1_locality_golden() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let run_corpus = |name: &str| {
+        let fixture = load_fixture(name);
+        diffuse::core::pipeline::run_pipeline_arc(
+            Arc::clone(&fixture.diff),
+            (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone()),
+            (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone()),
+            diffuse::core::pipeline::PipelineOptions::default(),
+        )
+    };
+    fn find_row<'a>(
+        out: &'a PipelineOutput,
+        path: &str,
+        old_line: Option<u32>,
+        new_line: Option<u32>,
+    ) -> Option<&'a OutputRow> {
+        let file = out.files.iter().find(|f| f.path == path)?;
+        file.hunks.iter().flat_map(|h| &h.rows).find(|r| {
+            old_line.is_none_or(|ol| r.old_line == Some(ol))
+                && new_line.is_none_or(|nl| r.new_line == Some(nl))
+        })
+    }
+
+    // 1. `scrollbar-grab-drag` `dispatch.rs:227` -> `228/237`: whole-symbol
+    //    residual conservation admits the deleted `let scrollbar_seek =
+    //    is_on_scrollbar;` line, Stage 1 refuses to evict `if` into `Del+Add`,
+    //    and Stage 2 relocates `is_on_scrollbar` cleanly while preserving `if`
+    //    and `{` as `Ctx`.
+    let sb = run_corpus("scrollbar-grab-drag");
+    let r227 = find_row(
+        &sb,
+        "crates/diffuse-tui/src/app/dispatch.rs",
+        Some(227),
+        None,
+    )
+    .expect("scrollbar-grab-drag dispatch.rs 227");
+    let r228 = find_row(
+        &sb,
+        "crates/diffuse-tui/src/app/dispatch.rs",
+        Some(228),
+        Some(237),
+    )
+    .expect("scrollbar-grab-drag dispatch.rs 228/237");
+    assert!(
+        r227.group.is_some()
+            && r228.group.is_some()
+            && r227.group.map(|g| g.id) == r228.group.map(|g| g.id),
+        "227 and 228/237 must share a peer group: r227={r227:?}, r228={r228:?}"
+    );
+    assert!(
+        r227.runs
+            .iter()
+            .any(|run| run.kind == RunKind::MovedSrc && run.text == "is_on_scrollbar"),
+        "227 must donate `is_on_scrollbar` as MovedSrc: {r227:?}"
+    );
+    assert!(
+        r228.runs
+            .iter()
+            .any(|run| run.kind == RunKind::MovedTgt && run.text == "is_on_scrollbar"),
+        "228/237 must receive `is_on_scrollbar` as MovedTgt: {r228:?}"
+    );
+    assert!(
+        r228.runs
+            .iter()
+            .any(|run| run.kind == RunKind::Ctx && run.text.contains("if ")),
+        "228/237 must preserve `if ` as same-slot Ctx: {r228:?}"
+    );
+
+    // 2. `diffcoord-anchoring` `721` / `722/718`: clipped subword `coord`
+    //    inside `flat_row_coord` must not falsely relocate to
+    //    `format!(...{coord})`.
+    let dc = run_corpus("diffcoord-anchoring");
+    let r721 = find_row(&dc, "crates/diffuse-tui/src/app/render.rs", Some(721), None)
+        .expect("diffcoord-anchoring app/render.rs 721");
+    assert!(
+        r721.group.is_none() && !r721.runs.iter().any(|run| run.kind == RunKind::MovedSrc),
+        "721 must not falsely donate clipped subword `coord`: {r721:?}"
+    );
+
+    // 3. `diffuse-history-mid` `29/31`: Stage 1 locality fallback preserves `=>
+    //    RowKind::Ctx,` as Ctx while relocating `RowKind::Sep ` from line 30.
+    let hist = run_corpus("diffuse-history-mid");
+    let r29 = find_row(
+        &hist,
+        "crates/diffuse-core/src/parse/mod.rs",
+        Some(29),
+        Some(31),
+    )
+    .expect("diffuse-history-mid parse/mod.rs 29/31");
+    let r29_ctx: String = r29
+        .runs
+        .iter()
+        .filter(|run| run.kind == RunKind::Ctx)
+        .map(|run| &*run.text)
+        .collect();
+    assert!(
+        r29_ctx.ends_with("=> RowKind::Ctx,")
+            && !r29.runs.iter().any(|run| run.kind == RunKind::Del),
+        "29/31 must preserve `=> RowKind::Ctx,` as Ctx without evicting it: {r29:?}"
+    );
+
+    // 4. `container-compatibility` `675/709`: zero-move dissolved window emits
+    //    clean canonical 1D runs (`Ctx(",")` instead of `Del(",") + Add(",")`).
+    let cc = run_corpus("container-compatibility");
+    let r675 = find_row(
+        &cc,
+        "crates/diffuse-core/src/token.rs",
+        Some(675),
+        Some(709),
+    )
+    .expect("container-compatibility token.rs 675/709");
+    assert!(
+        r675.runs
+            .iter()
+            .any(|run| run.kind == RunKind::Ctx && run.text == ","),
+        "675/709 must keep trailing `,` as Ctx via 1D re-emission: {r675:?}"
     );
 }

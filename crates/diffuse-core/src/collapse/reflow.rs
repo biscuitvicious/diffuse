@@ -26,14 +26,15 @@ use std::ops::Range;
 
 use diffuse_algo::{DelimiterCategory, UniversalDelimiterClassifier};
 use diffuse_syntax::profile::LangProfile;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-    collapse::{
-        prose::{is_prose_boundary_wrap, is_prose_or_comment_line, prose_prefix_sig},
-        tokens::is_salient_word_match,
+    collapse::prose::{is_prose_boundary_wrap, is_prose_or_comment_line, prose_prefix_sig},
+    lcs::{
+        merged_runs_for_texts_with_profile, token_is_salient, tokenize_line,
+        tokenizer::COMMON_KEYWORDS,
     },
-    lcs::{is_token_salient_in_context, tokenize_line},
+    merge::RunKind,
     parse::Row,
 };
 
@@ -234,8 +235,8 @@ impl<'a> PathSegmenter<'a> {
             old_rows,
             new_rows,
             profile,
-            old_tokens: salient_tokens(old_rows, profile),
-            new_tokens: salient_tokens(new_rows, profile),
+            old_tokens: whole_salient_tokens(old_rows, profile),
+            new_tokens: whole_salient_tokens(new_rows, profile),
             old_delims: old_rows.iter().map(LineDelims::of).collect(),
             new_delims: new_rows.iter().map(LineDelims::of).collect(),
         }
@@ -311,18 +312,37 @@ impl<'a> PathSegmenter<'a> {
                 return false;
             }
         }
-        match side {
-            Side::Old => matches_unmatched_tokens(
+        let (skip_tokens, donor_tokens, kept_tokens) = match side {
+            Side::Old => (
                 &self.old_tokens[skip],
                 &self.new_tokens[an],
                 &self.old_tokens[ao],
             ),
-            Side::New => matches_unmatched_tokens(
+            Side::New => (
                 &self.new_tokens[skip],
                 &self.old_tokens[ao],
                 &self.new_tokens[an],
             ),
+        };
+        let candidates: FxHashSet<&str> = skip_tokens
+            .keys()
+            .copied()
+            .filter(|&w| {
+                let donor_count = donor_tokens.get(w).copied().unwrap_or(0);
+                let kept_count = kept_tokens.get(w).copied().unwrap_or(0);
+                donor_count > kept_count
+            })
+            .collect();
+        if candidates.is_empty() {
+            return false;
         }
+        has_unexplained_whole_identifier(
+            side,
+            self.old_rows[ao].text(),
+            self.new_rows[an].text(),
+            &candidates,
+            self.profile,
+        )
     }
 
     fn salient_preceding_skip(
@@ -1067,17 +1087,66 @@ fn common_suffix_len(a: &[u8], b: &[u8]) -> usize {
         .count()
 }
 
-fn matches_unmatched_tokens(
-    skip_tokens: &FxHashMap<&str, usize>,
-    donor: &FxHashMap<&str, usize>,
-    already_kept: &FxHashMap<&str, usize>,
+/// Returns `true` when at least one whole-identifier occurrence in `candidates`
+/// on the donor side of `(old_anchor, new_anchor)` lies completely inside
+/// unexplained edit runs (`Add` for `Side::Old`, `Del` for `Side::New`) of the
+/// pair's 1D alignment, ruling out partially-matched compound renames.
+fn has_unexplained_whole_identifier(
+    side: Side,
+    old_anchor: &str,
+    new_anchor: &str,
+    candidates: &FxHashSet<&str>,
+    profile: Option<&LangProfile>,
 ) -> bool {
-    skip_tokens.keys().any(|t| {
-        t.len() >= 4
-            && donor.iter().any(|(a, &donor_count)| {
-                let kept_count = already_kept.get(a).copied().unwrap_or(0);
-                a.len() >= 4 && donor_count > kept_count && is_salient_word_match(t, a)
-            })
+    let (donor_text, target_kind, on_donor_side): (&str, RunKind, fn(RunKind) -> bool) = match side
+    {
+        Side::Old => (new_anchor, RunKind::Add, |k| !k.is_del_like()),
+        Side::New => (old_anchor, RunKind::Del, |k| !k.is_add_like()),
+    };
+    let runs = merged_runs_for_texts_with_profile(old_anchor, new_anchor, profile);
+    let mut covered = vec![false; donor_text.len()];
+    let mut off = 0usize;
+    for r in &runs {
+        if on_donor_side(r.kind) {
+            let len = r.text.len();
+            if r.kind == target_kind {
+                let end = (off + len).min(covered.len());
+                for b in &mut covered[off..end] {
+                    *b = true;
+                }
+            }
+            off += len;
+        }
+    }
+    whole_identifier_spans(donor_text).any(|(start, end, word)| {
+        candidates.contains(word) && covered[start..end].iter().all(|&b| b)
+    })
+}
+
+/// Iterates maximal contiguous `[alphanumeric | '_']` whole-identifier byte
+/// spans within `text`.
+fn whole_identifier_spans(text: &str) -> impl Iterator<Item = (usize, usize, &str)> {
+    let len = text.len();
+    let mut idx = 0usize;
+    std::iter::from_fn(move || {
+        while idx < len {
+            let ch = text[idx..].chars().next()?;
+            if ch.is_alphanumeric() || ch == '_' {
+                let start = idx;
+                idx += ch.len_utf8();
+                while idx < len {
+                    let next = text[idx..].chars().next()?;
+                    if next.is_alphanumeric() || next == '_' {
+                        idx += next.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                return Some((start, idx, &text[start..idx]));
+            }
+            idx += ch.len_utf8();
+        }
+        None
     })
 }
 
@@ -1140,23 +1209,26 @@ fn alnum_token_counts(text: &str) -> FxHashMap<&str, usize> {
     counts
 }
 
-/// Identifier-grade tokens of each row with multiplicities, for terminal
-/// participation tests.
+/// Whole salient identifiers (`len >= 4`, contiguous `[alnum | '_']`) of each
+/// row with multiplicities, for exact whole-symbol conservation tests.
 ///
-/// Multiplicities matter when a collapsed or expanded line repeats a subword
-/// (e.g. `step1(); step2();` carries `"step"` twice while `step1();` carries it
-/// once): set subtraction would discard the unmatched extra occurrence.
-fn salient_tokens<'a>(
+/// Using whole identifiers rather than `_`-split subwords prevents distinct
+/// compound names sharing a subword (e.g. `scrollbar_seek` vs
+/// `is_on_scrollbar`) from canceling each other out and prevents clipped
+/// subwords (e.g. `coord` inside `flat_row_coord`) from forging false links.
+fn whole_salient_tokens<'a>(
     rows: &'a [Row],
     profile: Option<&LangProfile>,
 ) -> Vec<FxHashMap<&'a str, usize>> {
     rows.iter()
         .map(|row| {
-            let tokens: Vec<&str> = tokenize_line(row.text()).collect();
             let mut salient: FxHashMap<&'a str, usize> = FxHashMap::default();
-            for (i, token) in tokens.iter().enumerate() {
-                if is_token_salient_in_context(&tokens, i, profile) {
-                    *salient.entry(*token).or_insert(0) += 1;
+            for (_, _, word) in whole_identifier_spans(row.text()) {
+                if word.len() >= 4
+                    && !COMMON_KEYWORDS.contains(&word)
+                    && token_is_salient(word, profile)
+                {
+                    *salient.entry(word).or_insert(0) += 1;
                 }
             }
             salient
@@ -1711,7 +1783,7 @@ mod tests {
     /// without dragging the opposite side's unrelated skip into the window.
     #[test]
     fn two_sided_gap_salient_attachment_ignores_tie_break_order() {
-        let old = ["    let value = compute_alpha();", "    input_token_extra"];
+        let old = ["    let value = compute_alpha();", "    input_token"];
         let new = [
             "    let value = compute_alpha(input_token);",
             "    unrelated_added_line();",
@@ -2068,6 +2140,123 @@ mod tests {
                 Segment::Del { old: 3 },
                 Segment::Pair { old: 4, new: 1 },
             ]
+        );
+    }
+
+    #[test]
+    fn whole_symbol_residual_admits_inlining_and_extraction_symmetrically() {
+        let rs = diffuse_syntax::registry::lang_profile("rs");
+
+        // Inlining (`Side::Old` skip): `scrollbar_seek` and `is_on_scrollbar`
+        // share subword `scrollbar`, yet `is_on_scrollbar` is a genuine whole-
+        // symbol deficit (`1 > 0`) lying 100% inside the anchor's `Add` run.
+        assert_eq!(
+            segment_with_profile(
+                &[
+                    "                let scrollbar_seek = is_on_scrollbar;",
+                    "                if scrollbar_seek {",
+                ],
+                &["                if is_on_scrollbar {"],
+                &[PathStep::DropOld, PathStep::Diag],
+                rs,
+            ),
+            vec![Segment::Window {
+                old: 0..2,
+                new: 0..1,
+            }]
+        );
+
+        // Extraction (`Side::New` skip): exact diff-reversal dual.
+        assert_eq!(
+            segment_with_profile(
+                &["                if is_on_scrollbar {"],
+                &[
+                    "                let scrollbar_seek = is_on_scrollbar;",
+                    "                if scrollbar_seek {",
+                ],
+                &[PathStep::DropNew, PathStep::Diag],
+                rs,
+            ),
+            vec![Segment::Window {
+                old: 0..1,
+                new: 0..2,
+            }]
+        );
+    }
+
+    #[test]
+    fn whole_symbol_residual_rejects_transposition_partial_rename_and_clipped_subwords() {
+        let rs = diffuse_syntax::registry::lang_profile("rs");
+
+        // 1. Intra-line transposition (`note` appears once on each side of the
+        //    anchor): zero net whole-symbol deficit, so preceding `note` skip
+        //    must stay ungrouped.
+        assert_eq!(
+            segment_with_profile(
+                &["    /// the row for `note.end`. Otherwise, falls back to"],
+                &[
+                    "    /// the flat row matching the note's end coordinate",
+                    "    /// receives the callout. Otherwise, the note falls back to",
+                ],
+                &[PathStep::DropNew, PathStep::Diag],
+                rs,
+            ),
+            vec![Segment::Add { new: 0 }, Segment::Pair { old: 0, new: 1 }]
+        );
+
+        // 2. Partial compound-identifier rename (`new_line:` -> `let mut new =`
+        //    where `new` is aligned as `Ctx`): `new_line` is not 100% inside
+        //    unexplained edit runs, so adjacent `new_line` skip is rejected.
+        assert_eq!(
+            segment_with_profile(
+                &["                new_line: AddLine::with_spans("],
+                &[
+                    "                old.group = new_line.group;",
+                    "                let mut new = AddLine::with_spans(",
+                ],
+                &[PathStep::DropNew, PathStep::Diag],
+                rs,
+            ),
+            vec![Segment::Add { new: 0 }, Segment::Pair { old: 0, new: 1 }]
+        );
+
+        // 3. Clipped subword (`flat_row_coord` vs `coord`): not a whole-symbol
+        //    match, so deleted line must stay separate.
+        assert_eq!(
+            segment_with_profile(
+                &[
+                    "    let line = self.flat_row_coord(fr).unwrap_or(0);",
+                    "    format!(\"{file_path}:{line}\")",
+                ],
+                &["    format!(\"{file_path}:{coord}\")"],
+                &[PathStep::DropOld, PathStep::Diag],
+                rs,
+            ),
+            vec![Segment::Del { old: 0 }, Segment::Pair { old: 1, new: 0 }]
+        );
+
+        // 4. Empty donor salient identifiers (short / keyword-only tokens) and
+        //    Unicode whole-symbol boundary handling.
+        assert_eq!(
+            segment_with_profile(
+                &["    let x = 1;", "    if a {"],
+                &["    if b {"],
+                &[PathStep::DropOld, PathStep::Diag],
+                rs,
+            ),
+            vec![Segment::Del { old: 0 }, Segment::Pair { old: 1, new: 0 }]
+        );
+        assert_eq!(
+            segment_with_profile(
+                &["    let über_tmp = naïve_val;", "    if über_tmp {"],
+                &["    if naïve_val {"],
+                &[PathStep::DropOld, PathStep::Diag],
+                rs,
+            ),
+            vec![Segment::Window {
+                old: 0..2,
+                new: 0..1,
+            }]
         );
     }
 }
