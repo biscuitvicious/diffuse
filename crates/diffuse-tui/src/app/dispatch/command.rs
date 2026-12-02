@@ -266,13 +266,82 @@ impl AppState {
 
                         for (i, &s) in starts.iter().enumerate() {
                             if target_vis >= s && target_vis < s + counts[i] {
-                                let div_lines = if !self.raw_diff
-                                    && let Some(hs) = self.hunk_starts.iter().find(|h| h.flat == i)
-                                {
-                                    self.hunk_div_seg_count(hs.file, hs.hunk, cw)
+                                let hunk_div = if !self.raw_diff {
+                                    self.hunk_starts
+                                        .iter()
+                                        .find(|h| h.flat == i)
+                                        .map(|hs| (hs.file, hs.hunk))
                                 } else {
-                                    0
+                                    None
                                 };
+                                let div_lines = hunk_div
+                                    .map_or(0, |(fi, hi)| self.hunk_div_seg_count(fi, hi, cw));
+
+                                // Clicking the context-expansion triangles (▼ /
+                                // ▲) on a hunk divider (3-char hit area
+                                // centered on each triangle) expands context in
+                                // that direction and swallows the click.
+                                if let Some((fi, hi)) = hunk_div
+                                    && target_vis < s + div_lines
+                                {
+                                    let hidden_gap = self.hunk_leading_gap(fi, hi);
+                                    if hidden_gap > 0
+                                        && let Some(f) = self.output.files.get(fi)
+                                        && let Some(h) = f.hunks.get(hi)
+                                    {
+                                        let seg_off = target_vis - s;
+                                        let eff_col = seg_off * cw + col;
+                                        let cols = crate::view::diff_grid::hunk_divider_arrow_cols(
+                                            crate::render::Badge {
+                                                idx: hi,
+                                                total: Some(f.hunks.len()),
+                                            },
+                                            h,
+                                            hidden_gap,
+                                        );
+                                        if hi > 0
+                                            && crate::view::diff_grid::DividerArrowCols::hit(
+                                                cols.down, eff_col,
+                                            )
+                                        {
+                                            self.expand_hunk_below(fi, hi - 1);
+                                            break;
+                                        }
+                                        if crate::view::diff_grid::DividerArrowCols::hit(
+                                            cols.up, eff_col,
+                                        ) {
+                                            self.expand_hunk_above(fi, hi);
+                                            break;
+                                        }
+                                    }
+                                }
+
+                                // Clicking the ▼ triangle on a bottom gap
+                                // divider (3-char hit area centered on ▼)
+                                // expands the last hunk downward and swallows
+                                // the click.
+                                if !self.raw_diff
+                                    && let Some(item) = self.flat.get(i)
+                                    && let crate::types::FlatRowKind::BottomGapDivider { hunk_idx } =
+                                        item.kind
+                                {
+                                    let fi = item.file_idx;
+                                    let gap = self.hunk_trailing_gap(fi);
+                                    if gap > 0 {
+                                        let seg_off = target_vis - s;
+                                        let eff_col = seg_off * cw + col;
+                                        let cols =
+                                            crate::view::diff_grid::bottom_gap_divider_arrow_cols(
+                                                gap,
+                                            );
+                                        if crate::view::diff_grid::DividerArrowCols::hit(
+                                            cols.down, eff_col,
+                                        ) {
+                                            self.expand_hunk_below(fi, hunk_idx);
+                                            break;
+                                        }
+                                    }
+                                }
 
                                 // Clicking the context expansion arrow in the
                                 // gutter (columns 0 and 1) expands context and

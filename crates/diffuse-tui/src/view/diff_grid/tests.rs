@@ -410,11 +410,7 @@ fn test_hunk_divider_modified_lines_excludes_context() {
         80,
         &theme,
     );
-    assert!(
-        expanded
-            .to_string()
-            .contains("2/2 −1 +4 ~1 · 8 more lines ────")
-    );
+    assert!(expanded.to_string().contains("2/2 −1 +4 ~1 · ▼ 8 ▲ ────"));
     assert!(!expanded.to_string().contains("lines:"));
 
     // Zero-change hunk (e.g. synthetic note hunk) -> count badge is omitted
@@ -439,7 +435,7 @@ fn test_hunk_divider_modified_lines_excludes_context() {
     assert!(zero_div.to_string().contains("1/1 ────"));
     assert!(!zero_div.to_string().contains("0 lines"));
 
-    // Zero-change hunk with hidden gap -> shows gap without count badge
+    // Zero-change hunk with hidden gap -> shows gap + ▲ without count badge
     let zero_gap_div = hunk_divider_line(
         Badge {
             idx: 0,
@@ -451,11 +447,7 @@ fn test_hunk_divider_modified_lines_excludes_context() {
         80,
         &theme,
     );
-    assert!(
-        zero_gap_div
-            .to_string()
-            .contains("1/1 · 30 more lines ────")
-    );
+    assert!(zero_gap_div.to_string().contains("1/1 · 30 ▲ ────"));
     assert!(!zero_gap_div.to_string().contains("0 lines"));
 
     // With movs (both source and target count towards modified lines)
@@ -478,7 +470,7 @@ fn test_hunk_divider_modified_lines_excludes_context() {
         Some(crate::view::to_color(ui.count_movs))
     );
 
-    // Single line hidden
+    // Single line hidden on interior hunk
     let single = hunk_divider_line(
         Badge {
             idx: 1,
@@ -490,9 +482,9 @@ fn test_hunk_divider_modified_lines_excludes_context() {
         80,
         &DiffuseTheme::dark(),
     );
-    assert!(single.to_string().contains("· 1 more line ────"));
+    assert!(single.to_string().contains("· ▼ 1 ▲ ────"));
 
-    // Top gap divider (50 lines hidden at top of file, no icons)
+    // Top gap divider (50 lines hidden at top of file: ▲ only, no ▼)
     let top_gap = hunk_divider_line(
         Badge {
             idx: 0,
@@ -504,14 +496,19 @@ fn test_hunk_divider_modified_lines_excludes_context() {
         80,
         &DiffuseTheme::dark(),
     );
-    assert!(top_gap.to_string().contains("· 50 more lines ────"));
-    assert!(!top_gap.to_string().contains("▲"));
+    assert!(top_gap.to_string().contains("· 50 ▲ ────"));
+    assert!(!top_gap.to_string().contains('▼'));
 
-    // Bottom gap divider — 4-dash prefix and post
+    // Bottom gap divider — 4-dash prefix, ▼ + count, and 4-dash postfix
     let bottom = bottom_gap_divider_text(80);
-    assert_eq!(bottom, "──── 80 more lines ────");
+    assert_eq!(bottom, "──── ▼ 80 ────");
     assert!(!bottom.contains('▲'));
-    assert!(!bottom.contains('▼'));
+    assert_eq!(bottom_gap_divider_arrow_cols(80).down, Some(5));
+    assert_eq!(bottom_gap_divider_arrow_cols(80).up, None);
+    assert_eq!(
+        bottom_gap_divider_arrow_cols(0),
+        DividerArrowCols::default()
+    );
 }
 
 #[test]
@@ -578,11 +575,11 @@ fn test_hunk_divider_wraps_across_segments_when_wide() {
     );
     let txt_w = display_width(txt);
     assert!(
-        txt_w > 30,
-        "test setup: hunk divider text must be wider than 30, got {txt_w}"
+        txt_w > 20,
+        "test setup: hunk divider text must be wider than 20, got {txt_w}"
     );
 
-    // Segment 0 contains the first 30 visual columns
+    // Segment 0 contains the first 20 visual columns
     let seg0 = hunk_divider_segment_line(
         Badge {
             idx: 1,
@@ -593,7 +590,7 @@ fn test_hunk_divider_wraps_across_segments_when_wide() {
         false,
         false,
         0,
-        30,
+        20,
         &DiffuseTheme::dark(),
     );
     assert!(seg0.to_string().contains("──── 2/2 +50 ·"));
@@ -608,8 +605,8 @@ fn test_hunk_divider_wraps_across_segments_when_wide() {
         400,
         false,
         false,
-        30,
-        30,
+        20,
+        20,
         &DiffuseTheme::dark(),
     );
     assert!(seg1.width() > 0);
@@ -675,10 +672,10 @@ fn test_ratatui_diff_grid_lines() {
         &DiffuseTheme::dark(),
     );
     assert!(h_line.to_string().contains("1/1"));
-    assert!(h_line.to_string().contains("10 more lines"));
+    assert!(h_line.to_string().contains("· 10 ▲"));
 
     let b_line = bottom_gap_divider_line(5, false, false, 80, &DiffuseTheme::dark());
-    assert!(b_line.to_string().contains("5 more lines"));
+    assert!(b_line.to_string().contains("──── ▼ 5 ────"));
 }
 
 #[test]

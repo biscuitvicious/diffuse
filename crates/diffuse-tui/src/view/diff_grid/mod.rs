@@ -8,8 +8,9 @@ pub use file::{
     file_header_text_with_prefix, raw_file_header_segment_line,
 };
 pub use hunk::{
-    bottom_gap_divider_line, bottom_gap_divider_segment_line, bottom_gap_divider_text,
-    divider_seg_count, hunk_divider_line, hunk_divider_segment_line, hunk_divider_text,
+    DividerArrowCols, bottom_gap_divider_arrow_cols, bottom_gap_divider_line,
+    bottom_gap_divider_segment_line, bottom_gap_divider_text, divider_seg_count,
+    hunk_divider_arrow_cols, hunk_divider_line, hunk_divider_segment_line, hunk_divider_text,
 };
 
 #[cfg(test)]

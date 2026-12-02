@@ -619,7 +619,7 @@ fn test_initial_screen_rendered_visual_frame() {
     // Row 3: Hunk divider with context
     assert!(screen_lines[3].contains("1/1 +1 ~1"));
     assert!(!screen_lines[3].contains("2 lines"));
-    assert!(screen_lines[3].contains("1021 more lines"));
+    assert!(screen_lines[3].contains("· 1021 ▲"));
 
     // Row 4..: Context and diff lines with gutter expand icon
     assert!(screen_lines[4].contains("⇑1022"));
@@ -948,28 +948,28 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
     let (w, h) = (120, 50);
     let buf = state.render_to_buffer(w, h);
 
-    // 1. Verify buffer rendering: hunk headers omit arrows
+    // 1. Verify buffer rendering: hunk headers with a hidden gap show triangle
+    //    expansion indicators (`· N ▲` or `· ▼ N ▲`) rather than gutter
+    //    `⇑`/`⇓`.
     let mut hunk_header_count = 0;
     for y in 0..buf.area().height {
         let mut line = String::new();
         for x in 0..buf.area().width {
             line.push_str(buf.cell((x, y)).map(|c| c.symbol()).unwrap_or(" "));
         }
-        if line.contains("──── ") && line.contains("more lines") {
+        if line.contains("──── ") && line.contains(" · ") {
             hunk_header_count += 1;
             assert!(
-                !line.contains('⇑')
-                    && !line.contains('⇓')
-                    && !line.contains('⇕')
-                    && !line.contains('↑')
-                    && !line.contains('↓')
-                    && !line.contains('▲')
-                    && !line.contains('▼'),
-                "hunk header line {y} must not contain expansion arrows: {line:?}"
+                !line.contains('⇑') && !line.contains('⇓') && !line.contains('⇕'),
+                "hunk header line {y} must use triangles, not gutter arrows: {line:?}"
             );
             assert!(
-                line.contains("more lines"),
-                "hunk header line {y} must still contain hidden line count: {line:?}"
+                line.contains('▲'),
+                "hunk header line {y} with hidden gap must show ▲: {line:?}"
+            );
+            assert!(
+                !line.contains("more line"),
+                "hunk header line {y} must omit `more lines` text: {line:?}"
             );
         }
     }
@@ -3036,4 +3036,179 @@ fn test_indent_only_ctx_rows_anchor_in_hunk_and_highlight_indent_on_ctx_bg() {
         }
     }
     assert!(found, "must find rendered `let hit_indicator =` row");
+}
+
+#[test]
+fn test_hunk_and_bottom_gap_divider_expansion_arrows_and_clicks() {
+    let Some(out) = load_scrollbar_grab_drag() else {
+        return;
+    };
+    let mut state = AppState::new(
+        out,
+        "test".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    );
+    let (w, h) = (120u16, 40u16);
+
+    // Find a file with at least 2 hunks where hunk 0 has a leading gap, hunk 1
+    // has a leading gap, and the file has a trailing gap.
+    let (fi, total_hunks) = state
+        .output
+        .files
+        .iter()
+        .enumerate()
+        .find_map(|(fi, f)| {
+            (f.hunks.len() >= 2
+                && state.hunk_leading_gap(fi, 0) > 0
+                && state.hunk_leading_gap(fi, 1) > 0
+                && state.hunk_trailing_gap(fi) > 0)
+                .then_some((fi, f.hunks.len()))
+        })
+        .expect("scrollbar-grab-drag must contain a multi-hunk file with top, interior, and bottom gaps");
+
+    let find_line_row = |buf: &ratatui::buffer::Buffer, needle: &str| -> Option<(u16, String)> {
+        for y in 0..h {
+            let line: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+            if line.contains(needle) {
+                return Some((y, line));
+            }
+        }
+        None
+    };
+
+    // 1. Hunk 0 divider (top of file): shows `· {gap} ▲` without `▼` or `more
+    //    lines`.
+    let gap0_before = state.hunk_leading_gap(fi, 0);
+    let hs0_flat = state
+        .hunk_starts
+        .iter()
+        .find(|hs| hs.file == fi && hs.hunk == 0)
+        .unwrap()
+        .flat;
+    state.row_idx = hs0_flat;
+    state.vis_line = 0;
+    let buf = state.render_to_buffer(w, h);
+    let badge0 = format!("──── 1/{total_hunks}");
+    let (y0, line0) = find_line_row(&buf, &badge0).expect("hunk 0 divider must render");
+    assert!(
+        line0.contains(&format!("· {gap0_before} ▲")),
+        "hunk 0 divider must show `· {gap0_before} ▲`: {line0:?}"
+    );
+    assert!(
+        !line0.contains('▼') && !line0.contains("more line"),
+        "hunk 0 divider must not show ▼ or `more lines`: {line0:?}"
+    );
+
+    // Clicking `col - 1` (left edge of 3-char hit area centered on ▲) expands
+    // hunk 0 upward (adds context below the divider) and swallows the click.
+    let up0_col = line0[..line0.find('▲').unwrap()].chars().count();
+    let rows0_before = state.output.files[fi].hunks[0].rows.len();
+    state.row_idx = hs0_flat + 1;
+    state.execute(TuiCommand::MouseClick {
+        row: y0 as usize,
+        col: up0_col - 1,
+        shift: false,
+    });
+    assert!(
+        state.output.files[fi].hunks[0].rows.len() > rows0_before,
+        "clicking 3-char hit area left of ▲ on hunk 0 divider must expand hunk 0 upward"
+    );
+    assert!(
+        state.hunk_leading_gap(fi, 0) < gap0_before,
+        "hunk 0 leading gap must shrink after clicking ▲"
+    );
+
+    // 2. Interior hunk 1 divider: shows `· ▼ {gap} ▲`.
+    let gap1_before = state.hunk_leading_gap(fi, 1);
+    let hs1_flat = state
+        .hunk_starts
+        .iter()
+        .find(|hs| hs.file == fi && hs.hunk == 1)
+        .unwrap()
+        .flat;
+    state.row_idx = hs1_flat;
+    state.vis_line = 0;
+    let buf = state.render_to_buffer(w, h);
+    let badge1 = format!("──── 2/{total_hunks}");
+    let (y1, line1) = find_line_row(&buf, &badge1).expect("hunk 1 divider must render");
+    assert!(
+        line1.contains(&format!("· ▼ {gap1_before} ▲")),
+        "interior hunk divider must show `· ▼ {gap1_before} ▲`: {line1:?}"
+    );
+
+    // Clicking `col + 1` (right edge of 3-char hit area centered on ▼) expands
+    // hunk 0 downward (adds context above the divider) without expanding hunk
+    // 1.
+    let down1_col = line1[..line1.find('▼').unwrap()].chars().count();
+    let h0_rows_before = state.output.files[fi].hunks[0].rows.len();
+    let h1_rows_before = state.output.files[fi].hunks[1].rows.len();
+    state.execute(TuiCommand::MouseClick {
+        row: y1 as usize,
+        col: down1_col + 1,
+        shift: false,
+    });
+    assert!(
+        state.output.files[fi].hunks[0].rows.len() > h0_rows_before,
+        "clicking ▼ on hunk 1 divider must expand previous hunk 0 downward"
+    );
+    assert_eq!(
+        state.output.files[fi].hunks[1].rows.len(),
+        h1_rows_before,
+        "clicking ▼ on hunk 1 divider must not expand hunk 1 upward"
+    );
+
+    // Re-render and click ▲ on hunk 1 divider: expands hunk 1 upward only.
+    let buf = state.render_to_buffer(w, h);
+    let (y1_after, line1_after) =
+        find_line_row(&buf, &badge1).expect("hunk 1 divider must still render");
+    let up1_col = line1_after[..line1_after.find('▲').unwrap()]
+        .chars()
+        .count();
+    let h0_rows_mid = state.output.files[fi].hunks[0].rows.len();
+    state.execute(TuiCommand::MouseClick {
+        row: y1_after as usize,
+        col: up1_col,
+        shift: false,
+    });
+    assert!(
+        state.output.files[fi].hunks[1].rows.len() > h1_rows_before,
+        "clicking ▲ on hunk 1 divider must expand hunk 1 upward"
+    );
+    assert_eq!(
+        state.output.files[fi].hunks[0].rows.len(),
+        h0_rows_mid,
+        "clicking ▲ on hunk 1 divider must not expand hunk 0 downward"
+    );
+
+    // 3. Bottom gap divider: shows `──── ▼ {gap} ────` and clicking ▼ expands
+    //    the last hunk downward.
+    let bot_gap_before = state.hunk_trailing_gap(fi);
+    let bot_flat = state
+        .flat
+        .iter()
+        .position(|r| r.file_idx == fi && r.is_bottom_gap_divider())
+        .expect("file must have a bottom gap divider");
+    state.row_idx = bot_flat;
+    state.vis_line = 0;
+    let buf = state.render_to_buffer(w, h);
+    let bot_needle = format!("──── ▼ {bot_gap_before} ────");
+    let (yb, lineb) =
+        find_line_row(&buf, &bot_needle).expect("bottom gap divider must show `──── ▼ {gap} ────`");
+    let down_bot_col = lineb[..lineb.find('▼').unwrap()].chars().count();
+    let last_hi = state.output.files[fi].hunks.len() - 1;
+    let last_rows_before = state.output.files[fi].hunks[last_hi].rows.len();
+    state.execute(TuiCommand::MouseClick {
+        row: yb as usize,
+        col: down_bot_col,
+        shift: false,
+    });
+    assert!(
+        state.output.files[fi].hunks[last_hi].rows.len() > last_rows_before,
+        "clicking ▼ on bottom gap divider must expand last hunk downward"
+    );
+    assert!(
+        state.hunk_trailing_gap(fi) < bot_gap_before,
+        "trailing gap must shrink after clicking ▼ on bottom gap divider"
+    );
 }

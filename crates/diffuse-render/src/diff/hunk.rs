@@ -7,8 +7,53 @@ use crate::{
     counts::{count_cells, format_counts_plain},
     span::{StyledSpan, slice_spans, spans_width},
     theme::{DiffuseTheme, SurfaceColors, UiPalette},
+    width::display_width,
 };
 use yansi::Color;
+
+/// Visual column positions of the optional context-expansion triangles
+/// (`▼` / `▲`) inside a hunk or bottom-gap divider line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DividerArrowCols {
+    /// Visual column of `▼` (expands context above the divider / previous hunk
+    /// downward).
+    pub down: Option<usize>,
+    /// Visual column of `▲` (expands context below the divider / current hunk
+    /// upward).
+    pub up: Option<usize>,
+}
+
+impl DividerArrowCols {
+    /// Returns `true` when `eff_col` falls within the 3-character hit area
+    /// centered on `target` (`[target - 1 ..= target + 1]`).
+    #[inline]
+    #[must_use]
+    pub fn hit(target: Option<usize>, eff_col: usize) -> bool {
+        target.is_some_and(|c| eff_col >= c.saturating_sub(1) && eff_col <= c + 1)
+    }
+
+    /// Locate `▼` and `▲` visual columns within a rendered divider string.
+    #[must_use]
+    pub fn from_divider_text(text: &str) -> Self {
+        let down = text.find('▼').map(|i| display_width(&text[..i]));
+        let up = text.find('▲').map(|i| display_width(&text[..i]));
+        Self { down, up }
+    }
+}
+
+/// Format the optional hidden-gap segment of a hunk divider:
+/// - `hidden_gap == 0`: empty
+/// - hunk 0 (`badge.idx == 0`): ` · {hidden_gap} ▲`
+/// - interior hunk (`badge.idx > 0`): ` · ▼ {hidden_gap} ▲`
+fn format_hunk_gap_part(badge: Badge, hidden_gap: usize) -> String {
+    if hidden_gap == 0 {
+        String::new()
+    } else if badge.idx == 0 {
+        format!(" · {hidden_gap} ▲")
+    } else {
+        format!(" · ▼ {hidden_gap} ▲")
+    }
+}
 
 /// Compute the hidden line count before hunk `hi` in `file`.
 #[must_use]
@@ -51,7 +96,8 @@ pub fn hunk_leading_gap(file: &OutputFile, hi: usize) -> usize {
 }
 
 /// Build the raw text of a hunk header divider with format
-/// `──── 2/3 −1 +4 ~1 ────` plus optional hidden-gap tail.
+/// `──── 2/3 −1 +4 ~1 ────` plus optional hidden-gap tail (`· 65 ▲` on hunk 0
+/// or `· ▼ 65 ▲` on interior hunks).
 #[must_use]
 pub fn hunk_divider_text(badge: Badge, hunk: &OutputHunk, hidden_gap: usize) -> String {
     let counts = hunk.counts();
@@ -62,13 +108,23 @@ pub fn hunk_divider_text(badge: Badge, hunk: &OutputHunk, hidden_gap: usize) -> 
         format!(" {counts_str}")
     };
 
-    let gap_part = if hidden_gap > 0 {
-        let gap_unit = if hidden_gap == 1 { "line" } else { "lines" };
-        format!(" · {hidden_gap} more {gap_unit}")
-    } else {
-        String::new()
-    };
+    let gap_part = format_hunk_gap_part(badge, hidden_gap);
     format!("──── {}{summary_part}{gap_part} ────", badge.number_text())
+}
+
+/// Visual column positions of the `▼`/`▲` context-expansion triangles inside a
+/// hunk header divider.
+#[must_use]
+pub fn hunk_divider_arrow_cols(
+    badge: Badge,
+    hunk: &OutputHunk,
+    hidden_gap: usize,
+) -> DividerArrowCols {
+    if hidden_gap == 0 {
+        return DividerArrowCols::default();
+    }
+    let txt = hunk_divider_text(badge, hunk, hidden_gap);
+    DividerArrowCols::from_divider_text(&txt)
 }
 
 /// Build the structured spans of a hunk header divider. Base spans (rule
@@ -102,9 +158,8 @@ pub fn hunk_divider_spans(
     }
 
     // 3. Hidden gap (if any)
-    if hidden_gap > 0 {
-        let gap_unit = if hidden_gap == 1 { "line" } else { "lines" };
-        let gap_str = format!(" · {hidden_gap} more {gap_unit}");
+    let gap_str = format_hunk_gap_part(badge, hidden_gap);
+    if !gap_str.is_empty() {
         spans.push(StyledSpan::styled(gap_str, Some(divider.fg), bg).with_bold(true));
     }
 

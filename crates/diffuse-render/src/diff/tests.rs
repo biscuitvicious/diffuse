@@ -1305,7 +1305,9 @@ fn test_raw_pipeline_output_opens_with_traditional_header() {
 }
 
 #[test]
-fn test_hunk_divider_text_omits_icons() {
+fn test_hunk_divider_text_and_arrow_cols() {
+    use super::hunk::{DividerArrowCols, hunk_divider_arrow_cols};
+
     let hunk = OutputHunk {
         old_start: 10,
         old_count: 5,
@@ -1313,12 +1315,45 @@ fn test_hunk_divider_text_omits_icons() {
         new_count: 5,
         rows: vec![],
     };
-    let badge = Badge {
+
+    // Hunk 0 (top of file): only `▲` (expand upward into top gap)
+    let badge0 = Badge {
+        idx: 0,
+        total: Some(3),
+    };
+    let text0 = hunk_divider_text(badge0, &hunk, 8);
+    assert_eq!(text0, "──── 1/3 · 8 ▲ ────");
+    let cols0 = hunk_divider_arrow_cols(badge0, &hunk, 8);
+    assert_eq!(cols0.down, None);
+    assert_eq!(cols0.up, Some(13));
+    assert!(!DividerArrowCols::hit(cols0.up, 11));
+    assert!(DividerArrowCols::hit(cols0.up, 12));
+    assert!(DividerArrowCols::hit(cols0.up, 13));
+    assert!(DividerArrowCols::hit(cols0.up, 14));
+    assert!(!DividerArrowCols::hit(cols0.up, 15));
+
+    // Interior hunk (`idx > 0`): both `▼` and `▲` around the count
+    let badge1 = Badge {
         idx: 1,
         total: Some(3),
     };
-    let text = hunk_divider_text(badge, &hunk, 8);
-    assert_eq!(text, "──── 2/3 · 8 more lines ────");
+    let text1 = hunk_divider_text(badge1, &hunk, 8);
+    assert_eq!(text1, "──── 2/3 · ▼ 8 ▲ ────");
+    let cols1 = hunk_divider_arrow_cols(badge1, &hunk, 8);
+    assert_eq!(cols1.down, Some(11));
+    assert_eq!(cols1.up, Some(15));
+    // 3-char hit areas centered on `▼` (10..=12) and `▲` (14..=16) never
+    // overlap.
+    assert!(DividerArrowCols::hit(cols1.down, 12));
+    assert!(!DividerArrowCols::hit(cols1.up, 12));
+    assert!(!DividerArrowCols::hit(cols1.down, 14));
+    assert!(DividerArrowCols::hit(cols1.up, 14));
+
+    // Zero gap: no arrows
+    assert_eq!(
+        hunk_divider_arrow_cols(badge1, &hunk, 0),
+        DividerArrowCols::default()
+    );
 }
 
 #[test]
@@ -1355,7 +1390,7 @@ fn test_hunk_divider_text_change_counts_without_lines_prefix() {
     assert!(!text_no_gap.contains("lines:"));
 
     let text_with_gap = hunk_divider_text(badge, &hunk, 8);
-    assert_eq!(text_with_gap, "──── 2/3 −1 +2 ~1 · 8 more lines ────");
+    assert_eq!(text_with_gap, "──── 2/3 −1 +2 ~1 · ▼ 8 ▲ ────");
     assert!(!text_with_gap.contains("lines:"));
 }
 

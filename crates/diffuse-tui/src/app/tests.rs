@@ -1075,8 +1075,8 @@ fn test_separator_expand_by_enter_and_click_and_merge() {
         "H2 divider must still exist before fully merged"
     );
     assert!(
-        frame.contains("more lines"),
-        "H2 divider must reflect hidden gap"
+        frame.contains("· ▼ "),
+        "H2 divider must reflect hidden gap with expansion arrows"
     );
 
     // Keep expanding until H1 and H2 merge
@@ -1341,7 +1341,7 @@ index 1111111..2222222 100644
 
     // Render initial frame with small viewport (14 rows)
     let frame = state.render_frame(80, 14);
-    assert!(frame.contains("6 more lines"));
+    assert!(frame.contains("· 6 ▲"));
 
     // Click up arrow on H1 first row gutter
     let (starts, counts, seg_counts, _) = state.visual_geometry(state.last_content_width);
@@ -1537,8 +1537,8 @@ index 1111111..2222222 100644
         .with_new_content(contents)
         .with_old_content(old_contents)
         .run();
-    // Narrow: the divider (~33 chars with the gap tail) wraps to 2 segs.
-    let (w, h) = (24, 16);
+    // Narrow: the divider (~24 chars with the gap tail) wraps to 2 segs.
+    let (w, h) = (18, 16);
     let mut state = AppState::new(
         output.clone(),
         "test_repo".into(),

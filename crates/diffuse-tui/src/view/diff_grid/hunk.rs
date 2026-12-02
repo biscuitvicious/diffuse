@@ -1,4 +1,6 @@
-pub use diffuse_render::{hunk_divider_spans, hunk_divider_text};
+pub use diffuse_render::{
+    DividerArrowCols, hunk_divider_arrow_cols, hunk_divider_spans, hunk_divider_text,
+};
 use ratatui::text::Line;
 
 use crate::{
@@ -34,10 +36,20 @@ pub fn divider_seg_count(txt: &str, content_width: usize) -> usize {
 }
 
 /// Build the raw text of a bottom gap divider with format
-/// `──── {hidden_gap} more {unit} ────`.
+/// `──── ▼ {hidden_gap} ────`.
 pub fn bottom_gap_divider_text(hidden_gap: usize) -> String {
-    let unit = if hidden_gap == 1 { "line" } else { "lines" };
-    format!("──── {hidden_gap} more {unit} ────")
+    format!("──── ▼ {hidden_gap} ────")
+}
+
+/// Visual column position of the `▼` context-expansion triangle inside a
+/// bottom gap divider.
+#[must_use]
+pub fn bottom_gap_divider_arrow_cols(hidden_gap: usize) -> DividerArrowCols {
+    if hidden_gap == 0 {
+        return DividerArrowCols::default();
+    }
+    let txt = bottom_gap_divider_text(hidden_gap);
+    DividerArrowCols::from_divider_text(&txt)
 }
 
 /// Style one divider span: bold foreground, inheriting the canvas when

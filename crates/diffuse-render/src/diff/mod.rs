@@ -16,7 +16,10 @@ pub use header::{
     file_header_text, raw_file_header_lines, write_file_header_bar,
     write_file_header_bar_with_width, write_raw_file_header,
 };
-pub use hunk::{hunk_divider_spans, hunk_divider_text, hunk_leading_gap, render_hunk_divider};
+pub use hunk::{
+    DividerArrowCols, hunk_divider_arrow_cols, hunk_divider_spans, hunk_divider_text,
+    hunk_leading_gap, render_hunk_divider,
+};
 pub use render::{
     render_file_diff, render_file_diff_with_all_options, render_file_diff_with_options,
     render_file_diff_with_width, render_pipeline_output, render_pipeline_output_with_all_options,
