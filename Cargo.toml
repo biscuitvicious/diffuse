@@ -43,9 +43,15 @@ yansi = "1.0"
 notify = "8"
 libc = "0.2"
 
-# Tests build at the uniform dev opt-level (no per-package overrides).
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
+
+# Optimize third-party dependencies once (cached across workspace edits) and
+# omit their DWARF debuginfo so dev/test binaries stay small and link fast.
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
 
 [profile.release]
 debug = 1

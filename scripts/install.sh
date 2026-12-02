@@ -39,31 +39,61 @@ if [ -n "$PINNED_TOOLCHAIN" ] && command -v rustup >/dev/null 2>&1; then
 fi
 
 # harvest is opt-in: the default install ships only the diffuse CLI.
-BINS=(--bin diffuse)
+BIN_NAMES=(diffuse)
 if [ "${INSTALL_HARVEST:-}" = "1" ]; then
-  BINS+=(--bin harvest)
+  BIN_NAMES+=(harvest)
 fi
+
+BINS=()
+for b in "${BIN_NAMES[@]}"; do
+  BINS+=(--bin "$b")
+done
 
 PROFILE="${PROFILE:-release}"
-CARGO_INSTALL_ARGS=(install --quiet --locked --offline --path crates/diffuse "${BINS[@]}" --force)
+CARGO_BUILD_ARGS=(build --quiet --locked --offline -p diffuse "${BINS[@]}")
 if [ -n "$TARGET" ]; then
-    CARGO_INSTALL_ARGS+=(--target "$TARGET")
+    CARGO_BUILD_ARGS+=(--target "$TARGET")
 fi
 
+PROFILE_DIR="release"
 if [ "$PROFILE" = "dev" ]; then
-  CARGO_INSTALL_ARGS+=(--debug)
+  PROFILE_DIR="debug"
+else
+  CARGO_BUILD_ARGS+=(--release)
 fi
 
-"${CARGO[@]}" "${CARGO_INSTALL_ARGS[@]}" "$@"
+# Build inside the workspace so dev installs reuse the warm target/ cache.
+# When invoked from check.sh immediately after `cargo test --no-run --workspace
+# --all-targets`, SKIP_BUILD=1 reuses the already-built `target/debug/diffuse`
+# binary instead of re-resolving workspace features without dev-dependencies.
+if [ "${SKIP_BUILD:-0}" != "1" ]; then
+  (cd "$WORKSPACE_ROOT" && "${CARGO[@]}" "${CARGO_BUILD_ARGS[@]}" "$@")
+fi
 
-# Determine installed binary path
-BIN_NAME="diffuse"
 EFFECTIVE_TARGET="${TARGET:-$HOST_TARGET}"
+BIN_EXT=""
 case "$EFFECTIVE_TARGET" in
-  *windows*) BIN_NAME="diffuse.exe" ;;
+  *windows*) BIN_EXT=".exe" ;;
 esac
-INSTALLED_BIN="$(command -v "$BIN_NAME" 2>/dev/null || echo "$HOME/.cargo/bin/$BIN_NAME")"
-echo "diffuse binary installed to $INSTALLED_BIN ($PROFILE, ${TARGET:-$HOST_TARGET (cargo default)})"
+
+TARGET_SUBDIR=""
+if [ -n "$TARGET" ]; then
+  TARGET_SUBDIR="$TARGET/"
+fi
+
+BIN_DIR="${CARGO_HOME:-$HOME/.cargo}/bin"
+mkdir -p "$BIN_DIR"
+
+for b in "${BIN_NAMES[@]}"; do
+  src_bin="$WORKSPACE_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/${b}${BIN_EXT}"
+  dst_bin="$BIN_DIR/${b}${BIN_EXT}"
+  tmp_bin="$BIN_DIR/.${b}.tmp.$$"
+  cp "$src_bin" "$tmp_bin"
+  chmod +x "$tmp_bin"
+  mv -f "$tmp_bin" "$dst_bin"
+done
+
+echo "diffuse binary installed to $BIN_DIR/diffuse${BIN_EXT} ($PROFILE, ${TARGET:-$HOST_TARGET (cargo default)})"
 
 # Install the Pi extension (only if Pi is installed)
-PROFILE="$PROFILE" TARGET="$TARGET" "$WORKSPACE_ROOT/extension/pi/scripts/install.sh"
+SKIP_BUILD="${SKIP_BUILD:-0}" PROFILE="$PROFILE" TARGET="$TARGET" "$WORKSPACE_ROOT/extension/pi/scripts/install.sh"

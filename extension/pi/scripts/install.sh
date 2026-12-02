@@ -13,15 +13,19 @@ set -e
 cd "$(dirname "$(readlink -f "$0")")/../../.."   # workspace root
 PROFILE="${PROFILE:-release}"
 EXT_DIR="extension/pi"
-PROFILE="$PROFILE" "$EXT_DIR/scripts/build-bin.sh"
 
-cd "$EXT_DIR"
 DEST="${INSTALL_DIR:-$HOME/.pi/agent/extensions/diffuse-review}"
 EXT_PARENT="$(dirname "$DEST")"
 if [ -z "${INSTALL_DIR-}" ] && [ ! -d "$EXT_PARENT" ]; then
 	echo "Pi extensions directory not found at $EXT_PARENT; skipping Pi extension installation."
 	exit 0
 fi
+
+if [ "${SKIP_BUILD:-0}" != "1" ]; then
+	PROFILE="$PROFILE" "$EXT_DIR/scripts/build-bin.sh"
+fi
+
+cd "$EXT_DIR"
 
 BUILD="$(git log -1 --format='%h %ad' --date=short 2>/dev/null || echo dev)"
 

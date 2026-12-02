@@ -176,7 +176,14 @@ if [ "$no_install" != true ]; then
     echo
     echo "-----{ INSTALL: DEV BINARY & PI EXTENSION }-----"
     t_start=$(date +%s%N)
-    PROFILE=dev TARGET="$TARGET" "$SCRIPT_DIR/install.sh"
+    # When Step 3 ran `cargo test --no-run --workspace --all-targets`, the dev
+    # `diffuse` binary in target/debug/ is already freshly built; skip the
+    # redundant build unless --no-test was passed or INSTALL_HARVEST=1 is set.
+    install_skip_build=0
+    if [ "$no_test" != true ] && [ "${INSTALL_HARVEST:-}" != "1" ]; then
+        install_skip_build=1
+    fi
+    SKIP_BUILD="$install_skip_build" PROFILE=dev TARGET="$TARGET" "$SCRIPT_DIR/install.sh"
     t_end=$(date +%s%N)
     echo "-----{ INSTALL: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
 fi
