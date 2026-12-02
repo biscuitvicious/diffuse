@@ -262,29 +262,30 @@ impl LangProfile {
 
     /// Whether the keyword slice contains `word` (binary search on sorted
     /// slice).
+    #[inline]
     pub fn is_keyword(&self, word: &str) -> bool {
-        self.keywords.binary_search(&word).is_ok()
+        sorted_contains(self.keywords, word)
     }
 
     /// Whether the literal slice contains `word` (binary search on sorted
     /// slice).
     #[inline]
     pub fn is_literal(&self, word: &str) -> bool {
-        self.literals.binary_search(&word).is_ok()
+        sorted_contains(self.literals, word)
     }
 
     /// Whether the builtin types slice contains `word` (binary search on
     /// sorted slice).
     #[inline]
     pub fn is_builtin_type(&self, word: &str) -> bool {
-        self.builtin_types.binary_search(&word).is_ok()
+        sorted_contains(self.builtin_types, word)
     }
 
     /// Whether the operator keyword slice contains `word` (binary search on
     /// sorted slice).
     #[inline]
     pub fn is_operator_keyword(&self, word: &str) -> bool {
-        self.operator_keywords.binary_search(&word).is_ok()
+        sorted_contains(self.operator_keywords, word)
     }
 
     /// Whether `word` represents a non-salient syntax token in this language
@@ -301,14 +302,14 @@ impl LangProfile {
     /// sorted slice).
     #[inline]
     pub fn is_control_flow(&self, word: &str) -> bool {
-        self.control_flow_keywords.binary_search(&word).is_ok()
+        sorted_contains(self.control_flow_keywords, word)
     }
 
     /// Whether the declaration keyword slice contains `word` (binary search on
     /// sorted slice).
     #[inline]
     pub fn is_declaration_keyword(&self, word: &str) -> bool {
-        self.declaration_keywords.binary_search(&word).is_ok()
+        sorted_contains(self.declaration_keywords, word)
     }
 
     /// Whether `word` represents an import statement head in this language
@@ -337,7 +338,7 @@ impl LangProfile {
     /// Whether `t` is a recognized multi-character operator in this language.
     #[inline]
     pub fn is_operator_anchor(&self, t: &str) -> bool {
-        self.operators.binary_search(&t).is_ok()
+        sorted_contains(self.operators, t)
     }
 
     /// Whether a line acts as an opening delimiter of a syntactic block.
@@ -365,21 +366,14 @@ impl LangProfile {
     /// Whether a line consists solely of an opening delimiter for blocks or
     /// expressions (`{`, `(`, `[`, or Unicode paired openers).
     pub fn is_expression_open(&self, line: &str) -> bool {
-        let t = line.trim();
-        t == "{"
-            || t == "("
-            || t == "["
-            || (t.graphemes(true).count() == 1
-                && t.chars().next().is_some_and(is_opening_delimiter_char))
+        is_single_grapheme_matching(line.trim(), is_opening_delimiter_char)
     }
 
     /// Whether a token or text fragment acts as an expression or block
     /// opening delimiter (e.g. `(`, `{`, `[`, `（`, `【`, `«`).
+    #[inline]
     pub fn is_opening_delimiter(&self, text: &str) -> bool {
-        let t = text.trim();
-        self.is_expression_open(t)
-            || (t.graphemes(true).count() == 1
-                && t.chars().next().is_some_and(is_opening_delimiter_char))
+        self.is_expression_open(text)
     }
 
     /// Whether a line acts as a closing delimiter for expressions or statements
@@ -403,10 +397,9 @@ impl LangProfile {
         let t = text.trim();
         self.classify_exact_close(t) != CloseDelimiter::None
             || self.classify_close_tail(t) != CloseDelimiter::None
-            || (t.graphemes(true).count() == 1
-                && t.chars().next().is_some_and(|c| {
-                    (self.is_trailing_delimiter(c) && c != ':') || is_closing_delimiter_char(c)
-                }))
+            || is_single_grapheme_matching(t, |c| {
+                (self.is_trailing_delimiter(c) && c != ':') || is_closing_delimiter_char(c)
+            })
     }
 
     /// Whether text represents a statement terminator or closing statement
@@ -420,13 +413,10 @@ impl LangProfile {
             || t == "；"
             || t == "؛"
             || t == ";"
-            || (t.ends_with(';') && (self.is_expression_close(t) || self.is_block_close(t)))
-            || (t.ends_with('；') && (self.is_expression_close(t) || self.is_block_close(t)))
             || self.is_block_close(t)
             || self.is_expression_close(t)
             || self.classify_exact_close(t) != CloseDelimiter::None
-            || (t.graphemes(true).count() == 1
-                && t.chars().next().is_some_and(is_statement_terminator_char))
+            || is_single_grapheme_matching(t, is_statement_terminator_char)
     }
 
     /// Whether text represents a syntax continuation phrase
@@ -699,8 +689,8 @@ impl LangProfile {
         if t.is_empty() {
             return false;
         }
-        if t.chars().count() == 1 {
-            let c = t.chars().next().unwrap();
+        let mut chars = t.chars();
+        if let (Some(c), None) = (chars.next(), chars.next()) {
             return self.is_trailing_delimiter(c) || is_closing_delimiter_char(c);
         }
         self.classify_exact_close(t) != CloseDelimiter::None
@@ -714,6 +704,45 @@ impl LangProfile {
         is_opening_delimiter_char(c)
             || is_closing_delimiter_char(c)
             || self.is_trailing_delimiter(c)
+    }
+}
+
+/// Checks membership in a lexicographically sorted string slice, rejecting
+/// words whose leading byte falls outside the slice's first-byte range before
+/// binary search.
+#[inline]
+fn sorted_contains(slice: &[&str], word: &str) -> bool {
+    let (Some(&first), Some(&last)) = (slice.first(), slice.last()) else {
+        return false;
+    };
+    if let (Some(&fb), Some(&lb), Some(&wb)) = (
+        first.as_bytes().first(),
+        last.as_bytes().first(),
+        word.as_bytes().first(),
+    ) && (wb < fb || wb > lb)
+    {
+        return false;
+    }
+    slice.binary_search(&word).is_ok()
+}
+
+/// Returns whether `t` is a single extended grapheme cluster whose leading
+/// scalar satisfies `pred`, evaluating `pred` before grapheme segmentation so
+/// non-matching tokens exit in O(1).
+#[inline]
+fn is_single_grapheme_matching(t: &str, pred: impl FnOnce(char) -> bool) -> bool {
+    let mut chars = t.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !pred(first) {
+        return false;
+    }
+    match chars.next() {
+        None => true,
+        // Two ASCII scalars only join into one grapheme cluster for `\r\n`.
+        Some(second) if first.is_ascii() && second.is_ascii() && first != '\r' => false,
+        Some(_) => t.graphemes(true).nth(1).is_none(),
     }
 }
 

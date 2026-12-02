@@ -44,11 +44,16 @@ pub(crate) fn is_delim(t: &str) -> bool {
             )
     } else {
         use unicode_segmentation::UnicodeSegmentation;
-        t.graphemes(true).count() == 1
-            && t.chars().next().is_some_and(|c| {
-                diffuse_syntax::profile::is_opening_delimiter_char(c)
-                    || diffuse_syntax::profile::is_closing_delimiter_char(c)
-            })
+        let mut chars = t.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        if !(diffuse_syntax::profile::is_opening_delimiter_char(first)
+            || diffuse_syntax::profile::is_closing_delimiter_char(first))
+        {
+            return false;
+        }
+        chars.next().is_none() || t.graphemes(true).nth(1).is_none()
     }
 }
 

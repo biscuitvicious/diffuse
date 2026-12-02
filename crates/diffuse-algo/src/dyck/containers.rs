@@ -5,22 +5,11 @@ use super::{
     stack::SmallStack,
 };
 
-/// Computes enclosing container IDs for each item in `items`, continuing
-/// from the delimiter state established by `prev_items`. Writes into `out`.
-///
-/// Returns 0 for items outside any container, or the delimiter ID of the active
-/// enclosing container (e.g. 1 for `()`, 2 for `[]`, 3 for `{}`).
-pub fn track_enclosing_containers_into<T, C>(
-    prev_items: &[T],
-    items: &[T],
-    classifier: &C,
-    out: &mut [u8],
-) where
+#[inline]
+fn advance_dyck_prev<T, C>(prev_items: &[T], classifier: &C, stack: &mut SmallStack<(u8, bool), 32>)
+where
     C: DelimiterClassifier<T>,
 {
-    debug_assert_eq!(items.len(), out.len());
-    let mut stack: SmallStack<(u8, bool), 32> = SmallStack::new();
-
     for item in prev_items {
         let cat = classifier.classify(item);
         if let Some(&(top_id, true)) = stack.last() {
@@ -47,6 +36,24 @@ pub fn track_enclosing_containers_into<T, C>(
             _ => {}
         }
     }
+}
+
+/// Computes enclosing container IDs for each item in `items`, continuing
+/// from the delimiter state established by `prev_items`. Writes into `out`.
+///
+/// Returns 0 for items outside any container, or the delimiter ID of the active
+/// enclosing container (e.g. 1 for `()`, 2 for `[]`, 3 for `{}`).
+pub fn track_enclosing_containers_into<T, C>(
+    prev_items: &[T],
+    items: &[T],
+    classifier: &C,
+    out: &mut [u8],
+) where
+    C: DelimiterClassifier<T>,
+{
+    debug_assert_eq!(items.len(), out.len());
+    let mut stack: SmallStack<(u8, bool), 32> = SmallStack::new();
+    advance_dyck_prev(prev_items, classifier, &mut stack);
 
     for (item, slot) in items.iter().zip(out.iter_mut()) {
         let cat = classifier.classify(item);
@@ -86,6 +93,74 @@ pub fn track_enclosing_containers_into<T, C>(
     }
 }
 
+/// Computes both delimiter nesting depths and active enclosing container IDs
+/// for each item in `items` in a single Dyck pass, continuing from the
+/// delimiter state established by `prev_items`.
+///
+/// Equivalent to calling [`track_nesting_depths_into`] and
+/// [`track_enclosing_containers_into`] over the same inputs, classifying each
+/// item once instead of twice.
+pub fn track_depths_and_enclosing_into<T, C>(
+    prev_items: &[T],
+    items: &[T],
+    classifier: &C,
+    depths_out: &mut [u16],
+    enclosing_out: &mut [u8],
+) where
+    C: DelimiterClassifier<T>,
+{
+    debug_assert_eq!(items.len(), depths_out.len());
+    debug_assert_eq!(items.len(), enclosing_out.len());
+    let mut stack: SmallStack<(u8, bool), 32> = SmallStack::new();
+    advance_dyck_prev(prev_items, classifier, &mut stack);
+
+    for ((item, depth_slot), enc_slot) in items
+        .iter()
+        .zip(depths_out.iter_mut())
+        .zip(enclosing_out.iter_mut())
+    {
+        let cat = classifier.classify(item);
+        if let Some(&(top_id, true)) = stack.last() {
+            if let Some(DelimiterCategory::Symmetric(id)) = cat
+                && id == top_id
+            {
+                stack.pop();
+                *enc_slot = id;
+            } else {
+                *enc_slot = top_id;
+            }
+            *depth_slot = stack.len() as u16;
+            continue;
+        }
+
+        match cat {
+            Some(DelimiterCategory::Open(id)) => {
+                *depth_slot = stack.len() as u16;
+                stack.push((id, false));
+                *enc_slot = id;
+            }
+            Some(DelimiterCategory::Close(id)) => {
+                if stack.last() == Some(&(id, false)) {
+                    stack.pop();
+                    *enc_slot = id;
+                } else {
+                    *enc_slot = stack.last().map(|&(id, _)| id).unwrap_or(0);
+                }
+                *depth_slot = stack.len() as u16;
+            }
+            Some(DelimiterCategory::Symmetric(id)) => {
+                *depth_slot = stack.len() as u16;
+                stack.push((id, true));
+                *enc_slot = id;
+            }
+            _ => {
+                *depth_slot = stack.len() as u16;
+                *enc_slot = stack.last().map(|&(id, _)| id).unwrap_or(0);
+            }
+        }
+    }
+}
+
 /// Computes the surrounding container ID (the active enclosing container
 /// outside the delimiter boundary) for each item in `items`, continuing from
 /// the delimiter state established by `prev_items`. Writes into `out`.
@@ -104,33 +179,7 @@ pub fn track_surrounding_containers_into<T, C>(
 {
     debug_assert_eq!(items.len(), out.len());
     let mut stack: SmallStack<(u8, bool), 32> = SmallStack::new();
-
-    for item in prev_items {
-        let cat = classifier.classify(item);
-        if let Some(&(top_id, true)) = stack.last() {
-            if let Some(DelimiterCategory::Symmetric(id)) = cat
-                && id == top_id
-            {
-                stack.pop();
-            }
-            continue;
-        }
-
-        match cat {
-            Some(DelimiterCategory::Open(id)) => {
-                stack.push((id, false));
-            }
-            Some(DelimiterCategory::Close(id)) => {
-                if stack.last() == Some(&(id, false)) {
-                    stack.pop();
-                }
-            }
-            Some(DelimiterCategory::Symmetric(id)) => {
-                stack.push((id, true));
-            }
-            _ => {}
-        }
-    }
+    advance_dyck_prev(prev_items, classifier, &mut stack);
 
     for (item, slot) in items.iter().zip(out.iter_mut()) {
         let cat = classifier.classify(item);
@@ -217,33 +266,7 @@ pub fn track_nesting_depths_into<T, C>(
 {
     debug_assert_eq!(items.len(), out.len());
     let mut stack: SmallStack<(u8, bool), 32> = SmallStack::new();
-
-    for item in prev_items {
-        let cat = classifier.classify(item);
-        if let Some(&(top_id, true)) = stack.last() {
-            if let Some(DelimiterCategory::Symmetric(id)) = cat
-                && id == top_id
-            {
-                stack.pop();
-            }
-            continue;
-        }
-
-        match cat {
-            Some(DelimiterCategory::Open(id)) => {
-                stack.push((id, false));
-            }
-            Some(DelimiterCategory::Close(id)) => {
-                if stack.last() == Some(&(id, false)) {
-                    stack.pop();
-                }
-            }
-            Some(DelimiterCategory::Symmetric(id)) => {
-                stack.push((id, true));
-            }
-            _ => {}
-        }
-    }
+    advance_dyck_prev(prev_items, classifier, &mut stack);
 
     for (item, slot) in items.iter().zip(out.iter_mut()) {
         let cat = classifier.classify(item);

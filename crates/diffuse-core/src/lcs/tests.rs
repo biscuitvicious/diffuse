@@ -1009,4 +1009,28 @@ fn test_token_is_salient_profile_literals_and_keywords() {
     assert!(crate::lcs::token_is_salient("ident", None));
     assert!(!crate::lcs::token_is_salient("   ", None));
     assert!(!crate::lcs::token_is_salient("==", None));
+
+    // ASCII and Unicode edge cases for token_is_ws / token_is_alnum /
+    // token_is_salient
+    assert!(!crate::lcs::token_is_ws(""));
+    assert!(crate::lcs::token_is_ws(" "));
+    assert!(crate::lcs::token_is_ws("\x0b"));
+    assert!(crate::lcs::token_is_ws("a b"));
+    assert!(!crate::lcs::token_is_ws("abc"));
+    assert!(crate::lcs::token_is_ws("\u{200b}"));
+    assert!(crate::lcs::token_is_ws("\u{feff}"));
+    assert!(crate::lcs::token_is_ws("α\u{00a0}β"));
+    assert!(!crate::lcs::token_is_ws("αβ"));
+
+    assert!(!crate::lcs::token_is_alnum(""));
+    assert!(crate::lcs::token_is_alnum("a1"));
+    assert!(crate::lcs::token_is_alnum("42"));
+    assert!(!crate::lcs::token_is_alnum("::"));
+    assert!(crate::lcs::token_is_alnum("αβ"));
+    assert!(crate::lcs::token_is_alnum("２"));
+    assert!(!crate::lcs::token_is_alnum("—"));
+
+    assert!(!crate::lcs::token_is_salient("42", None));
+    assert!(crate::lcs::token_is_salient("αβ", None));
+    assert!(!crate::lcs::token_is_salient("２", None));
 }

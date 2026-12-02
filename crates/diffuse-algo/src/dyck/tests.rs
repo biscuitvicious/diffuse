@@ -348,3 +348,98 @@ fn test_has_trailing_delimiter_expansion() {
         add5, del5, &u
     ));
 }
+
+#[test]
+fn test_universal_delimiter_classifier_ascii_and_unicode_fast_paths() {
+    let u = UniversalDelimiterClassifier;
+
+    // Empty string and multi-char whitespace (ASCII including vertical tab,
+    // mixed ASCII + Unicode, and pure Unicode).
+    assert_eq!(u.classify_str(""), Some(DelimiterCategory::Whitespace));
+    assert_eq!(
+        u.classify_str(" \t\x0b\x0c\r\n"),
+        Some(DelimiterCategory::Whitespace)
+    );
+    assert_eq!(
+        u.classify_str(" \u{00a0}"),
+        Some(DelimiterCategory::Whitespace)
+    );
+    assert_eq!(
+        u.classify_str("\u{3000}\u{00a0}"),
+        Some(DelimiterCategory::Whitespace)
+    );
+    assert_eq!(
+        u.classify_str("\u{3000}"),
+        Some(DelimiterCategory::Whitespace)
+    );
+
+    // Multi-char non-whitespace starting with ASCII whitespace, ASCII
+    // identifier, or Unicode delimiter.
+    assert_eq!(u.classify_str(" a"), None);
+    assert_eq!(u.classify_str("foo"), None);
+    assert_eq!(u.classify_str("(("), None);
+    assert_eq!(u.classify_str("（a"), None);
+
+    // Exhaustive ASCII single-byte parity between `classify_str` and
+    // `classify_char`.
+    for byte in 0u8..128 {
+        let ch = byte as char;
+        let mut buf = [0u8; 4];
+        let s = ch.encode_utf8(&mut buf);
+        assert_eq!(
+            u.classify_str(s),
+            u.classify_char(ch),
+            "mismatch for ASCII byte 0x{byte:02x}"
+        );
+    }
+    assert_eq!(u.classify_char('\x0b'), Some(DelimiterCategory::Whitespace));
+    assert_eq!(u.classify_char('>'), Some(DelimiterCategory::LeadingCloser));
+    assert_eq!(u.classify_char('\\'), Some(DelimiterCategory::Escape));
+}
+
+#[test]
+fn test_track_depths_and_enclosing_into_matches_separate_passes() {
+    let u = UniversalDelimiterClassifier;
+    let prev = vec!["fn", "(", "\"", "pre", "\"", "["];
+    let items = vec![
+        "a", "(", "b", "\"", "(", "c", "\"", ")", "]", ")", "}", "{", "x", "}",
+    ];
+
+    let mut expected_depths = vec![0u16; items.len()];
+    let mut expected_enclosing = vec![0u8; items.len()];
+    track_nesting_depths_into(&prev, &items, &u, &mut expected_depths);
+    track_enclosing_containers_into(&prev, &items, &u, &mut expected_enclosing);
+
+    let mut fused_depths = vec![0u16; items.len()];
+    let mut fused_enclosing = vec![0u8; items.len()];
+    super::containers::track_depths_and_enclosing_into(
+        &prev,
+        &items,
+        &u,
+        &mut fused_depths,
+        &mut fused_enclosing,
+    );
+
+    assert_eq!(fused_depths, expected_depths);
+    assert_eq!(fused_enclosing, expected_enclosing);
+
+    // Also verify starting from an unclosed symmetric quote in `prev`.
+    let prev_quote = vec!["\"", "open"];
+    let items_quote = vec!["(", "still", "\"", "after", "(", ")"];
+    let mut exp_d = vec![0u16; items_quote.len()];
+    let mut exp_e = vec![0u8; items_quote.len()];
+    track_nesting_depths_into(&prev_quote, &items_quote, &u, &mut exp_d);
+    track_enclosing_containers_into(&prev_quote, &items_quote, &u, &mut exp_e);
+
+    let mut got_d = vec![0u16; items_quote.len()];
+    let mut got_e = vec![0u8; items_quote.len()];
+    super::containers::track_depths_and_enclosing_into(
+        &prev_quote,
+        &items_quote,
+        &u,
+        &mut got_d,
+        &mut got_e,
+    );
+    assert_eq!(got_d, exp_d);
+    assert_eq!(got_e, exp_e);
+}

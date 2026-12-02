@@ -1612,6 +1612,42 @@ fn test_is_closing_delimiter_unicode() {
     assert!(rs.is_closing_delimiter("⟧"));
     assert!(rs.is_closing_delimiter("；"));
     assert!(rs.is_statement_terminator("；"));
+
+    // Multi-scalar / combining-mark / empty edge cases for single-grapheme
+    // matching
+    assert!(!rs.is_opening_delimiter(""));
+    assert!(!rs.is_closing_delimiter(""));
+    assert!(!rs.is_opening_delimiter("(foo"));
+    assert!(!rs.is_closing_delimiter(";foo"));
+    assert!(!rs.is_statement_terminator(";foo"));
+    assert!(rs.is_opening_delimiter("(\u{0301}"));
+    assert!(!rs.is_opening_delimiter("(\u{0301}x"));
+    assert!(rs.is_opening_delimiter("（\u{0301}"));
+    assert!(!rs.is_opening_delimiter("（x"));
+    assert!(rs.is_closing_delimiter("）\u{0301}"));
+    assert!(!rs.is_closing_delimiter("）x"));
+    assert!(rs.is_statement_terminator("；\u{0301}"));
+    assert!(!rs.is_statement_terminator("；x"));
+}
+
+#[test]
+fn test_sorted_keyword_slice_fast_reject_boundaries() {
+    let rs = lang_profile("rs").unwrap();
+    let md = lang_profile("md").unwrap();
+
+    // Empty slices (Rust has empty `literals`; Markdown has empty `keywords`).
+    assert!(!rs.is_literal("true"));
+    assert!(!md.is_keyword("fn"));
+
+    // Empty word, below-first byte, above-last byte, and in-range hit/miss.
+    assert!(!rs.is_keyword(""));
+    assert!(!rs.is_keyword("("));
+    assert!(!rs.is_keyword("Alpha"));
+    assert!(!rs.is_keyword("~"));
+    assert!(!rs.is_keyword("zzz"));
+    assert!(rs.is_keyword("Self"));
+    assert!(rs.is_keyword("fn"));
+    assert!(!rs.is_keyword("fn_custom"));
 }
 
 #[test]

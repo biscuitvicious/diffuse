@@ -195,10 +195,8 @@ pub fn align_lines_2d<'a>(
     let mut c_new = vec![0u8; nt.len()];
     let mut d_old = vec![0u16; ot.len()];
     let mut d_new = vec![0u16; nt.len()];
-    diffuse_algo::track_enclosing_containers_into(&[], &ot, &classifier, &mut c_old);
-    diffuse_algo::track_enclosing_containers_into(&[], &nt, &classifier, &mut c_new);
-    diffuse_algo::track_nesting_depths_into(&[], &ot, &classifier, &mut d_old);
-    diffuse_algo::track_nesting_depths_into(&[], &nt, &classifier, &mut d_new);
+    diffuse_algo::track_depths_and_enclosing_into(&[], &ot, &classifier, &mut d_old, &mut c_old);
+    diffuse_algo::track_depths_and_enclosing_into(&[], &nt, &classifier, &mut d_new, &mut c_new);
 
     // When the window contains at least one paired `Mod` slot (`slot_of_old`
     // and `slot_of_new` share a slot index), only hard-pin same-slot unique

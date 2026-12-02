@@ -402,15 +402,52 @@ pub fn tokenize_line<'a>(text: &'a str) -> LineTokenizer<'a> {
     }
 }
 
-/// Checks whether `t` contains whitespace (ASCII or Unicode whitespace
-/// characters).
-pub fn token_is_ws(t: &str) -> bool {
+#[cold]
+#[inline(never)]
+fn token_is_ws_unicode(t: &str) -> bool {
     t.chars().any(is_ws_char)
 }
 
+#[cold]
+#[inline(never)]
+fn token_is_alnum_unicode(t: &str) -> bool {
+    t.chars().any(char::is_alphanumeric)
+}
+
+#[cold]
+#[inline(never)]
+fn token_is_alpha_unicode(t: &str) -> bool {
+    t.chars().any(char::is_alphabetic)
+}
+
+/// Checks whether `t` contains whitespace (ASCII or Unicode whitespace
+/// characters).
+#[inline]
+pub fn token_is_ws(t: &str) -> bool {
+    for &b in t.as_bytes() {
+        if b >= 0x80 {
+            return token_is_ws_unicode(t);
+        }
+        // Match `char::is_whitespace` on ASCII (including 0x0b vertical tab).
+        if matches!(b, b' ' | 0x09..=0x0d) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The alphanumeric test — any Unicode alphanumeric char.
+#[inline]
 pub fn token_is_alnum(t: &str) -> bool {
-    t.chars().any(|c| c.is_alphanumeric())
+    for &b in t.as_bytes() {
+        if b >= 0x80 {
+            return token_is_alnum_unicode(t);
+        }
+        if b.is_ascii_alphanumeric() {
+            return true;
+        }
+    }
+    false
 }
 
 /// The salient test: alphanumeric, not a keyword or literal in `profile`.
@@ -426,10 +463,20 @@ pub const COMMON_KEYWORDS: &[&str] = &[
 /// (not a pure numeric literal), and not a keyword, literal, or builtin type in
 /// `profile`. Falls back to counting all alphabetic tokens as salient when no
 /// profile is available.
+#[inline]
 pub fn token_is_salient(t: &str, profile: Option<&LangProfile>) -> bool {
-    token_is_alnum(t)
-        && t.chars().any(char::is_alphabetic)
-        && !profile.is_some_and(|p| p.is_non_salient(t))
+    let mut has_alpha = false;
+    for &b in t.as_bytes() {
+        if b >= 0x80 {
+            has_alpha = token_is_alpha_unicode(t);
+            break;
+        }
+        if b.is_ascii_alphabetic() {
+            has_alpha = true;
+            break;
+        }
+    }
+    has_alpha && !profile.is_some_and(|p| p.is_non_salient(t))
 }
 
 /// Checks whether `text` contains at least one salient token.

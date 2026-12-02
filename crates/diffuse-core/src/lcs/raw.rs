@@ -287,28 +287,18 @@ fn raw_lcs_dp(
     let (depth_a, depth_b, container_a, container_b) = if let Some(s) = slots {
         s.depths_and_containers(n, m)
     } else {
-        diffuse_algo::track_nesting_depths_into(
+        diffuse_algo::track_depths_and_enclosing_into(
             prev_a,
             a,
             &diffuse_algo::UniversalDelimiterClassifier,
             &mut arena.depth_a[..n],
+            &mut arena.container_a[..n],
         );
-        diffuse_algo::track_nesting_depths_into(
+        diffuse_algo::track_depths_and_enclosing_into(
             prev_b,
             b,
             &diffuse_algo::UniversalDelimiterClassifier,
             &mut arena.depth_b[..m],
-        );
-        diffuse_algo::track_enclosing_containers_into(
-            prev_a,
-            a,
-            &diffuse_algo::UniversalDelimiterClassifier,
-            &mut arena.container_a[..n],
-        );
-        diffuse_algo::track_enclosing_containers_into(
-            prev_b,
-            b,
-            &diffuse_algo::UniversalDelimiterClassifier,
             &mut arena.container_b[..m],
         );
         (

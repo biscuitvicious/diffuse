@@ -38,26 +38,53 @@ where
     }
 }
 
+/// Lookup table for single ASCII byte delimiter classification.
+const ASCII_DELIM_TABLE: [Option<DelimiterCategory>; 128] = {
+    let mut table = [None; 128];
+    table[b'(' as usize] = Some(DelimiterCategory::Open(1));
+    table[b')' as usize] = Some(DelimiterCategory::Close(1));
+    table[b'[' as usize] = Some(DelimiterCategory::Open(2));
+    table[b']' as usize] = Some(DelimiterCategory::Close(2));
+    table[b'{' as usize] = Some(DelimiterCategory::Open(3));
+    table[b'}' as usize] = Some(DelimiterCategory::Close(3));
+    table[b'>' as usize] = Some(DelimiterCategory::LeadingCloser);
+    table[b'"' as usize] = Some(DelimiterCategory::Symmetric(10));
+    table[b'\'' as usize] = Some(DelimiterCategory::Symmetric(11));
+    table[b'`' as usize] = Some(DelimiterCategory::Symmetric(12));
+    table[b'\\' as usize] = Some(DelimiterCategory::Escape);
+    table[b'.' as usize] = Some(DelimiterCategory::Separator);
+    table[b',' as usize] = Some(DelimiterCategory::Separator);
+    table[b';' as usize] = Some(DelimiterCategory::Separator);
+    table[b':' as usize] = Some(DelimiterCategory::Separator);
+    // Match `char::is_whitespace` on ASCII (including 0x0b vertical tab).
+    table[0x09] = Some(DelimiterCategory::Whitespace);
+    table[0x0a] = Some(DelimiterCategory::Whitespace);
+    table[0x0b] = Some(DelimiterCategory::Whitespace);
+    table[0x0c] = Some(DelimiterCategory::Whitespace);
+    table[0x0d] = Some(DelimiterCategory::Whitespace);
+    table[b' ' as usize] = Some(DelimiterCategory::Whitespace);
+    table
+};
+
 /// Universal classifier for ASCII and Unicode structural delimiters, paired
 /// brackets, directional quotation marks, and statement terminators.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UniversalDelimiterClassifier;
 
 impl UniversalDelimiterClassifier {
-    /// Classifies a character into its delimiter category.
-    #[inline]
-    pub fn classify_char(&self, ch: char) -> Option<DelimiterCategory> {
+    #[cold]
+    #[inline(never)]
+    fn classify_unicode_char(&self, ch: char) -> Option<DelimiterCategory> {
         match ch {
-            // Parentheses / Round brackets (ASCII & CJK Fullwidth & Math White)
-            '(' | '（' | '⦅' => Some(DelimiterCategory::Open(1)),
-            ')' | '）' | '⦆' => Some(DelimiterCategory::Close(1)),
-            // Square brackets (ASCII & CJK Fullwidth)
-            '[' | '［' => Some(DelimiterCategory::Open(2)),
-            ']' | '］' => Some(DelimiterCategory::Close(2)),
-            // Curly braces (ASCII & CJK Fullwidth & Math White)
-            '{' | '｛' | '⦃' => Some(DelimiterCategory::Open(3)),
-            '}' | '｝' | '⦄' => Some(DelimiterCategory::Close(3)),
-            '>' => Some(DelimiterCategory::LeadingCloser),
+            // Parentheses / Round brackets (CJK Fullwidth & Math White)
+            '（' | '⦅' => Some(DelimiterCategory::Open(1)),
+            '）' | '⦆' => Some(DelimiterCategory::Close(1)),
+            // Square brackets (CJK Fullwidth)
+            '［' => Some(DelimiterCategory::Open(2)),
+            '］' => Some(DelimiterCategory::Close(2)),
+            // Curly braces (CJK Fullwidth & Math White)
+            '｛' | '⦃' => Some(DelimiterCategory::Open(3)),
+            '｝' | '⦄' => Some(DelimiterCategory::Close(3)),
             '〈' | '⟨' => Some(DelimiterCategory::Open(5)),
             '〉' | '⟩' => Some(DelimiterCategory::Close(5)),
             '《' | '⟪' => Some(DelimiterCategory::Open(6)),
@@ -91,14 +118,8 @@ impl UniversalDelimiterClassifier {
             '’' => Some(DelimiterCategory::Close(40)),
             '“' | '„' => Some(DelimiterCategory::Open(41)),
             '”' => Some(DelimiterCategory::Close(41)),
-            // Symmetric ASCII quotes
-            '"' => Some(DelimiterCategory::Symmetric(10)),
-            '\'' => Some(DelimiterCategory::Symmetric(11)),
-            '`' => Some(DelimiterCategory::Symmetric(12)),
-            // Escape character
-            '\\' => Some(DelimiterCategory::Escape),
             // Separators & Terminators
-            '.' | ',' | ';' | ':' | '，' | '、' | '；' | '؛' | ';' | '：' | '。' | '．' => {
+            '，' | '、' | '；' | '؛' | ';' | '：' | '。' | '．' => {
                 Some(DelimiterCategory::Separator)
             }
             c if c.is_whitespace() => Some(DelimiterCategory::Whitespace),
@@ -106,17 +127,56 @@ impl UniversalDelimiterClassifier {
         }
     }
 
-    /// Classifies a string slice into its delimiter category.
-    #[inline]
-    pub fn classify_str(&self, s: &str) -> Option<DelimiterCategory> {
+    #[cold]
+    #[inline(never)]
+    fn classify_unicode_str(&self, s: &str) -> Option<DelimiterCategory> {
         let mut chars = s.chars();
         if let (Some(first), None) = (chars.next(), chars.next()) {
-            return self.classify_char(first);
+            return self.classify_unicode_char(first);
         }
-        if s.chars().all(|c| c.is_whitespace()) {
+        if s.chars().all(char::is_whitespace) {
             return Some(DelimiterCategory::Whitespace);
         }
         None
+    }
+
+    /// Classifies a character into its delimiter category.
+    #[inline]
+    pub fn classify_char(&self, ch: char) -> Option<DelimiterCategory> {
+        if ch.is_ascii() {
+            return ASCII_DELIM_TABLE[ch as usize];
+        }
+        self.classify_unicode_char(ch)
+    }
+
+    /// Classifies a string slice into its delimiter category.
+    #[inline]
+    pub fn classify_str(&self, s: &str) -> Option<DelimiterCategory> {
+        let bytes = s.as_bytes();
+        match bytes.len() {
+            0 => Some(DelimiterCategory::Whitespace),
+            1 => ASCII_DELIM_TABLE[bytes[0] as usize],
+            _ => {
+                if bytes[0] < 0x80 {
+                    // A multi-byte string starting with an ASCII byte always
+                    // contains at least two scalars, so it can only classify
+                    // as whitespace when every character is whitespace.
+                    if !matches!(bytes[0], b' ' | 0x09..=0x0d) {
+                        return None;
+                    }
+                    for &b in &bytes[1..] {
+                        if b >= 0x80 {
+                            return self.classify_unicode_str(s);
+                        }
+                        if !matches!(b, b' ' | 0x09..=0x0d) {
+                            return None;
+                        }
+                    }
+                    return Some(DelimiterCategory::Whitespace);
+                }
+                self.classify_unicode_str(s)
+            }
+        }
     }
 }
 
