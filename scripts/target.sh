@@ -227,6 +227,14 @@ ensure_toolchain_and_target() {
         fi
     fi
 
+    # Prefer musl-gcc for C dependencies (e.g. mimalloc) when building native
+    # x86_64 musl static binaries, unless the caller pinned a compiler.
+    if [ "$target" = "x86_64-unknown-linux-musl" ] \
+        && [ -z "${CC_x86_64_unknown_linux_musl:-}" ] \
+        && command -v musl-gcc >/dev/null 2>&1; then
+        export CC_x86_64_unknown_linux_musl=musl-gcc
+    fi
+
     # 2. Nightly toolchain (for check.sh fmt)
     if [ "$need_nightly" = "true" ]; then
         if ! rustup toolchain list 2>/dev/null | grep -Fq "nightly"; then

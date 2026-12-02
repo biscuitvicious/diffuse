@@ -42,6 +42,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "registry"] }
 yansi = "1.0"
 notify = "8"
 libc = "0.2"
+mimalloc = { version = "0.1", default-features = false }
 
 [profile.dev]
 opt-level = 1
@@ -54,4 +55,7 @@ opt-level = 2
 debug = 0
 
 [profile.release]
-debug = 1
+debug = "line-tables-only"
+
+[profile.release.package."*"]
+debug = 0

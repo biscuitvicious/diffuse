@@ -49,3 +49,6 @@ libc = { workspace = true }
 rayon = { workspace = true }
 tempfile = { workspace = true }
 nix = { version = "0.31", features = ["term"] }
+
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { workspace = true }
