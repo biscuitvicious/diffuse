@@ -104,6 +104,3 @@ pub mod prelude {
     pub use diffuse_syntax::{TokenColor, profile::LangProfile, registry::lang_profile};
     pub use diffuse_tui::{run_interactive_tui, run_tui};
 }
-
-#[cfg(test)]
-mod tests;

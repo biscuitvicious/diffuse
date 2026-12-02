@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use diffuse_core::{PipelineOptions, pipeline::run_pipeline_full};
+use crate::{PipelineOptions, pipeline::run_pipeline_full};
 
 fn load_render_txt() -> Vec<String> {
     let path = concat!(

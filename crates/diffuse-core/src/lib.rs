@@ -37,3 +37,6 @@ pub mod tape;
 pub mod token;
 pub mod visible;
 pub mod wire;
+
+#[cfg(test)]
+mod big_hunk_perf_tests;

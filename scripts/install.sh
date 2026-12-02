@@ -40,8 +40,10 @@ fi
 
 # harvest is opt-in: the default install ships only the diffuse CLI.
 BIN_NAMES=(diffuse)
+FEATURE_ARGS=()
 if [ "${INSTALL_HARVEST:-}" = "1" ]; then
   BIN_NAMES+=(harvest)
+  FEATURE_ARGS=(--features harvest)
 fi
 
 BINS=()
@@ -50,7 +52,7 @@ for b in "${BIN_NAMES[@]}"; do
 done
 
 PROFILE="${PROFILE:-release}"
-CARGO_BUILD_ARGS=(build --quiet --locked --offline -p diffuse "${BINS[@]}")
+CARGO_BUILD_ARGS=(build --quiet --locked --offline -p diffuse "${FEATURE_ARGS[@]}" "${BINS[@]}")
 if [ -n "$TARGET" ]; then
     CARGO_BUILD_ARGS+=(--target "$TARGET")
 fi

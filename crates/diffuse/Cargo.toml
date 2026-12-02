@@ -5,9 +5,13 @@ edition.workspace = true
 license.workspace = true
 description = "diff-engine token-stream & terminal renderer"
 
+[features]
+harvest = ["dep:flate2"]
+
 [lib]
 name = "diffuse"
 path = "src/lib.rs"
+test = false
 
 [[bin]]
 name = "diffuse"
@@ -16,6 +20,12 @@ path = "src/main.rs"
 [[bin]]
 name = "harvest"
 path = "src/bin/harvest/main.rs"
+required-features = ["harvest"]
+
+[[test]]
+name = "harvest_benchmarks"
+path = "tests/harvest_benchmarks.rs"
+required-features = ["harvest"]
 
 [dependencies]
 diffuse-algo = { workspace = true }
@@ -28,7 +38,7 @@ clap = { workspace = true }
 clap_complete = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-flate2 = { workspace = true }
+flate2 = { workspace = true, optional = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 yansi = { workspace = true }
