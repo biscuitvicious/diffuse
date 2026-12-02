@@ -318,7 +318,7 @@ fn load_expected_file(path: &Path, desc: &str) -> Arc<String> {
     }
     if !path.exists() {
         panic!(
-            "Failed to read expected {desc} from {} (file not found). Use GEN_GOLDEN=1, UPDATE_RENDER=1, UPDATE_PAGER=1, or UPDATE_TUI=1 to create/update.",
+            "Failed to read expected {desc} from {} (file not found). Use GEN_GOLDEN=1, UPDATE_STRUCTURE=1, UPDATE_RENDER=1, UPDATE_PAGER=1, or UPDATE_TUI=1 to create/update.",
             path.display()
         );
     }
@@ -1589,6 +1589,82 @@ fn render_structure(output: &PipelineOutput) -> String {
     out
 }
 
+fn format_structure_diff(name: &str, actual: &str, expected: &str) -> String {
+    use std::fmt::Write as _;
+
+    let expected_lines: Vec<&str> = expected.lines().collect();
+    let actual_lines: Vec<&str> = actual.lines().collect();
+    let mut out = String::new();
+
+    let first_diff = expected_lines
+        .iter()
+        .zip(actual_lines.iter())
+        .position(|(e, a)| e != a)
+        .or_else(|| {
+            (expected_lines.len() != actual_lines.len())
+                .then(|| expected_lines.len().min(actual_lines.len()))
+        });
+
+    if let Some(idx) = first_diff {
+        let context_lines = if idx < expected_lines.len() {
+            &expected_lines[..=idx]
+        } else {
+            &expected_lines[..]
+        };
+        let enclosing_file = context_lines
+            .iter()
+            .rev()
+            .find(|l| l.starts_with("=== ") && l.ends_with(" ==="))
+            .copied();
+        let enclosing_hunk = context_lines
+            .iter()
+            .rev()
+            .take_while(|l| !(l.starts_with("=== ") && l.ends_with(" ===")))
+            .find(|l| l.starts_with("@@ "))
+            .copied();
+
+        let _ = writeln!(out, "\nFirst mismatch at line {}:", idx + 1);
+        if let Some(file_hdr) = enclosing_file {
+            let _ = writeln!(out, "  file: {file_hdr}");
+        }
+        if let Some(hunk_hdr) = enclosing_hunk {
+            let _ = writeln!(out, "  hunk: {hunk_hdr}");
+        }
+        let exp = expected_lines.get(idx).copied().unwrap_or("<EOF>");
+        let act = actual_lines.get(idx).copied().unwrap_or("<EOF>");
+        let _ = writeln!(out, "EXP: {exp}");
+        let _ = writeln!(out, "ACT: {act}\n");
+    }
+
+    const MAX_LINES: usize = 40;
+    let _ = writeln!(
+        out,
+        "----- STRUCTURE DIFF [{name}] (first {MAX_LINES} lines) -----"
+    );
+    let diff = difflib::unified_diff(
+        &expected_lines,
+        &actual_lines,
+        &format!("{name}/expect/structure.txt (expected)"),
+        &format!("{name}/expect/structure.txt (actual)"),
+        "",
+        "",
+        3,
+    );
+    for (i, line) in diff.into_iter().enumerate() {
+        if i >= MAX_LINES {
+            let _ = writeln!(out, "... [diff truncated at {MAX_LINES} lines] ...");
+            break;
+        }
+        let _ = writeln!(out, "{line}");
+    }
+    let _ = writeln!(out, "----- END STRUCTURE DIFF -----\n");
+    out
+}
+
+fn print_structure_diff(name: &str, actual: &str, expected: &str) {
+    eprint!("{}", format_structure_diff(name, actual, expected));
+}
+
 fn assert_structure_matches(output: &PipelineOutput, name: &str) {
     let actual = render_structure(output);
     let path = expected_structure_path(name);
@@ -1599,9 +1675,9 @@ fn assert_structure_matches(output: &PipelineOutput, name: &str) {
     }
     let expected = load_expected_file(&path, &format!("{name} structure"));
     if actual != *expected.as_ref() {
-        print_render_diff(&format!("{name}.structure"), &actual, expected.as_ref());
+        print_structure_diff(name, &actual, expected.as_ref());
         panic!(
-            "[{name}] structure output deviates from expected static golden ({}). See render diff above. Use GEN_GOLDEN=1 or UPDATE_STRUCTURE=1 to update.",
+            "[{name}] structure output deviates from expected static golden ({}). See structure diff above. Use GEN_GOLDEN=1 or UPDATE_STRUCTURE=1 to update (with UPDATE_WIRE=1 if wire JSONL also changed).",
             path.display()
         );
     }
@@ -1908,6 +1984,10 @@ fn run_lib_leg(name: &str, num_files: usize) -> (Arc<Fixture>, PipelineOutput) {
             opts,
         )
     };
+    // Validate structural output first for concise, readable failure diffs
+    // before checking the full wire JSONL (which additionally pins syntax
+    // colors, SGR modifiers, counts, fences, notes, and wire encoding).
+    assert_structure_matches(&output, name);
     assert_wire_json_matches(&output, name);
     walk_and_assert(&output, name, num_files);
     assert_diff_invariants(
@@ -2232,7 +2312,6 @@ fn run_acceptance_test_impl(is_inited: bool, name: &str, num_files: usize) -> bo
     assert_pager_render_matches(&output, name);
     assert_tui_render_matches(name, &fixture, &output);
     assert_markdown_matches(&output, name);
-    assert_structure_matches(&output, name);
     run_oracle_for_corpus(name, &fixture, &output);
     true
 }
@@ -3194,4 +3273,53 @@ fn bin_spawn_ignores_hostile_ambient_env() {
             raw_path.display()
         );
     }
+}
+
+#[test]
+fn test_format_structure_diff_reports_enclosing_file_and_hunk() {
+    let expected = "\
+=== src/a.rs ===
+@@ -1,3 +1,3 @@
+   1    1   │fn main() {
+   2    2  ~│    let [-x][+y] = 1;
+   3    3   │}
+";
+    let actual = "\
+=== src/a.rs ===
+@@ -1,3 +1,3 @@
+   1    1   │fn main() {
+   2       -│    let x = 1;
+        2  +│    let y = 1;
+   3    3   │}
+";
+    let diff = format_structure_diff("demo", actual, expected);
+    assert!(
+        diff.contains("=== src/a.rs ==="),
+        "must report enclosing file header:\n{diff}"
+    );
+    assert!(
+        diff.contains("@@ -1,3 +1,3 @@"),
+        "must report enclosing hunk header:\n{diff}"
+    );
+    assert!(
+        diff.contains("demo/expect/structure.txt (expected)")
+            && diff.contains("demo/expect/structure.txt (actual)"),
+        "must label diff with structure.txt paths:\n{diff}"
+    );
+    assert!(
+        diff.contains("EXP:    2    2  ~│    let [-x][+y] = 1;")
+            && diff.contains("ACT:    2       -│    let x = 1;"),
+        "must show first mismatch line:\n{diff}"
+    );
+
+    // Trailing-line mismatch when one side is a prefix of the other.
+    let shorter = "=== src/a.rs ===\n@@ -1,1 +1,1 @@\n   1    1   │ok\n";
+    let longer = "=== src/a.rs ===\n@@ -1,1 +1,1 @@\n   1    1   │ok\n   2    2   │extra\n";
+    let len_diff = format_structure_diff("demo", longer, shorter);
+    assert!(
+        len_diff.contains("First mismatch at line 4")
+            && len_diff.contains("EXP: <EOF>")
+            && len_diff.contains("ACT:    2    2   │extra"),
+        "must report EOF mismatch clearly:\n{len_diff}"
+    );
 }
