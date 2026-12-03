@@ -132,19 +132,69 @@ pub trait ColorExt {
     fn write_bg<W: Write>(&self, out: &mut W) -> fmt::Result;
 }
 
+/// Precomputed ASCII decimal strings for `0..=255`, avoiding both `std::fmt`
+/// integer formatting and runtime UTF-8 validation when writing SGR color
+/// codes.
+const U8_STR: [&str; 256] = [
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+    "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32",
+    "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48",
+    "49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64",
+    "65", "66", "67", "68", "69", "70", "71", "72", "73", "74", "75", "76", "77", "78", "79", "80",
+    "81", "82", "83", "84", "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96",
+    "97", "98", "99", "100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110",
+    "111", "112", "113", "114", "115", "116", "117", "118", "119", "120", "121", "122", "123",
+    "124", "125", "126", "127", "128", "129", "130", "131", "132", "133", "134", "135", "136",
+    "137", "138", "139", "140", "141", "142", "143", "144", "145", "146", "147", "148", "149",
+    "150", "151", "152", "153", "154", "155", "156", "157", "158", "159", "160", "161", "162",
+    "163", "164", "165", "166", "167", "168", "169", "170", "171", "172", "173", "174", "175",
+    "176", "177", "178", "179", "180", "181", "182", "183", "184", "185", "186", "187", "188",
+    "189", "190", "191", "192", "193", "194", "195", "196", "197", "198", "199", "200", "201",
+    "202", "203", "204", "205", "206", "207", "208", "209", "210", "211", "212", "213", "214",
+    "215", "216", "217", "218", "219", "220", "221", "222", "223", "224", "225", "226", "227",
+    "228", "229", "230", "231", "232", "233", "234", "235", "236", "237", "238", "239", "240",
+    "241", "242", "243", "244", "245", "246", "247", "248", "249", "250", "251", "252", "253",
+    "254", "255",
+];
+
+/// Write the bare SGR foreground parameter group (without leading `\x1b[` or
+/// trailing `m`) for `color`, falling back to `"39"` when `yansi` is disabled.
 #[inline]
-fn push_u8_ascii(buf: &mut [u8], pos: &mut usize, n: u8) {
-    if n >= 100 {
-        buf[*pos] = b'0' + (n / 100);
-        *pos += 1;
-        buf[*pos] = b'0' + ((n / 10) % 10);
-        *pos += 1;
-    } else if n >= 10 {
-        buf[*pos] = b'0' + (n / 10);
-        *pos += 1;
+pub(crate) fn write_sgr_fg_params<W: Write>(out: &mut W, color: Color) -> fmt::Result {
+    if !yansi::is_enabled() {
+        return out.write_str("39");
     }
-    buf[*pos] = b'0' + (n % 10);
-    *pos += 1;
+    match color {
+        Color::Primary => out.write_str("39"),
+        Color::Fixed(idx) => {
+            out.write_str("38;5;")?;
+            out.write_str(U8_STR[idx as usize])
+        }
+        Color::Rgb(r, g, b) => {
+            out.write_str("38;2;")?;
+            out.write_str(U8_STR[r as usize])?;
+            out.write_str(";")?;
+            out.write_str(U8_STR[g as usize])?;
+            out.write_str(";")?;
+            out.write_str(U8_STR[b as usize])
+        }
+        Color::Black => out.write_str("30"),
+        Color::Red => out.write_str("31"),
+        Color::Green => out.write_str("32"),
+        Color::Yellow => out.write_str("33"),
+        Color::Blue => out.write_str("34"),
+        Color::Magenta => out.write_str("35"),
+        Color::Cyan => out.write_str("36"),
+        Color::White => out.write_str("37"),
+        Color::BrightBlack => out.write_str("90"),
+        Color::BrightRed => out.write_str("91"),
+        Color::BrightGreen => out.write_str("92"),
+        Color::BrightYellow => out.write_str("93"),
+        Color::BrightBlue => out.write_str("94"),
+        Color::BrightMagenta => out.write_str("95"),
+        Color::BrightCyan => out.write_str("96"),
+        Color::BrightWhite => out.write_str("97"),
+    }
 }
 
 #[inline]
@@ -152,34 +202,20 @@ fn write_sgr_color<W: Write>(out: &mut W, color: Color, is_bg: bool) -> fmt::Res
     if !yansi::is_enabled() {
         return Ok(());
     }
-    let base = if is_bg { b'4' } else { b'3' };
     match color {
         Color::Fixed(idx) => {
-            let mut buf = [0u8; 16];
-            buf[..7].copy_from_slice(&[0x1b, b'[', base, b'8', b';', b'5', b';']);
-            let mut pos = 7;
-            push_u8_ascii(&mut buf, &mut pos, idx);
-            buf[pos] = b'm';
-            pos += 1;
-            // All bytes written into `buf[..pos]` are ASCII.
-            let s = std::str::from_utf8(&buf[..pos]).expect("ASCII SGR sequence");
-            out.write_str(s)
+            out.write_str(if is_bg { "\x1b[48;5;" } else { "\x1b[38;5;" })?;
+            out.write_str(U8_STR[idx as usize])?;
+            out.write_str("m")
         }
         Color::Rgb(r, g, b) => {
-            let mut buf = [0u8; 24];
-            buf[..7].copy_from_slice(&[0x1b, b'[', base, b'8', b';', b'2', b';']);
-            let mut pos = 7;
-            push_u8_ascii(&mut buf, &mut pos, r);
-            buf[pos] = b';';
-            pos += 1;
-            push_u8_ascii(&mut buf, &mut pos, g);
-            buf[pos] = b';';
-            pos += 1;
-            push_u8_ascii(&mut buf, &mut pos, b);
-            buf[pos] = b'm';
-            pos += 1;
-            let s = std::str::from_utf8(&buf[..pos]).expect("ASCII SGR sequence");
-            out.write_str(s)
+            out.write_str(if is_bg { "\x1b[48;2;" } else { "\x1b[38;2;" })?;
+            out.write_str(U8_STR[r as usize])?;
+            out.write_str(";")?;
+            out.write_str(U8_STR[g as usize])?;
+            out.write_str(";")?;
+            out.write_str(U8_STR[b as usize])?;
+            out.write_str("m")
         }
         Color::Primary => out.write_str(if is_bg { BG_RESET } else { FG_RESET }),
         other => {

@@ -1,10 +1,54 @@
 //! Redundant ANSI SGR escape sequence elimination and optimization.
 
-use smallvec::SmallVec;
 use std::{
     borrow::Cow,
     fmt::{self, Write},
 };
+
+/// Streaming byte parser for semicolon-separated decimal CSI SGR parameters
+/// (no intermediate `Vec`/`SmallVec` allocation). Empty body yields no items.
+struct CsiParams<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    done: bool,
+}
+
+impl<'a> CsiParams<'a> {
+    #[inline]
+    fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            pos: 0,
+            done: bytes.is_empty(),
+        }
+    }
+
+    #[inline]
+    fn next(&mut self) -> Result<Option<u32>, ()> {
+        if self.done {
+            return Ok(None);
+        }
+        let mut val: u32 = 0;
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            self.pos += 1;
+            if b == b';' {
+                return Ok(Some(val));
+            }
+            if b.is_ascii_digit() {
+                val = val
+                    .checked_mul(10)
+                    .ok_or(())?
+                    .checked_add(u32::from(b - b'0'))
+                    .ok_or(())?;
+            } else {
+                return Err(());
+            }
+        }
+        self.done = true;
+        Ok(Some(val))
+    }
+}
 
 /// A tracked SGR cell color: the `None` state of the holding `Option` is
 /// the default. Basic SGR colors (`31`, `103`, …) compare equal to their
@@ -29,20 +73,24 @@ struct SgrState {
 }
 
 impl SgrState {
-    /// Apply one SGR parameter list to the state. Returns `false` when a
-    /// parameter falls outside the model (private modes, colons, exotic
-    /// codes) — the caller must emit the sequence and stop trusting its
-    /// tracked state until a full reset.
-    fn apply_params(&mut self, params: &[u32]) -> bool {
-        let mut k = 0;
+    /// Parse and apply one CSI SGR parameter body (`ESC [ <body> m`) directly
+    /// from raw bytes in a single pass. Returns `false` when the body contains
+    /// unmodeled codes, colon-separated subparameters, or overflowing integers
+    /// — the caller must emit the sequence and stop trusting its tracked state
+    /// until a full reset.
+    #[inline]
+    fn apply_csi_bytes(&mut self, body: &[u8]) -> bool {
+        let mut params = CsiParams::new(body);
         // `ext_color(38|48)` consumes the mode + color words that follow.
-        let ext_color = |k: &mut usize, colored: &mut Option<SgrColor>| -> bool {
-            let mode = params.get(*k).copied();
-            *k += 1;
+        let ext_color = |params: &mut CsiParams<'_>, colored: &mut Option<SgrColor>| -> bool {
+            let Ok(mode) = params.next() else {
+                return false;
+            };
             match mode {
                 Some(5) => {
-                    let n = params.get(*k).copied().unwrap_or(999);
-                    *k += 1;
+                    let Ok(Some(n)) = params.next() else {
+                        return false;
+                    };
                     if n > 255 {
                         return false;
                     }
@@ -51,9 +99,10 @@ impl SgrState {
                 }
                 Some(2) => {
                     let mut rgb = [0u8; 3];
-                    for c in rgb.iter_mut() {
-                        let n = params.get(*k).copied().unwrap_or(999);
-                        *k += 1;
+                    for c in &mut rgb {
+                        let Ok(Some(n)) = params.next() else {
+                            return false;
+                        };
                         if n > 255 {
                             return false;
                         }
@@ -65,9 +114,12 @@ impl SgrState {
                 _ => false,
             }
         };
-        while k < params.len() {
-            let p = params[k];
-            k += 1;
+        loop {
+            let p = match params.next() {
+                Ok(Some(p)) => p,
+                Ok(None) => return true,
+                Err(()) => return false,
+            };
             match p {
                 0 => *self = SgrState::default(),
                 1 => self.bold = true,
@@ -89,19 +141,32 @@ impl SgrState {
                 49 => self.bg = None,
                 100..=107 => self.bg = Some(SgrColor::Fixed((p - 100 + 8) as u8)),
                 38 => {
-                    if !ext_color(&mut k, &mut self.fg) {
+                    if !ext_color(&mut params, &mut self.fg) {
                         return false;
                     }
                 }
                 48 => {
-                    if !ext_color(&mut k, &mut self.bg) {
+                    if !ext_color(&mut params, &mut self.bg) {
                         return false;
                     }
                 }
                 _ => return false,
             }
         }
-        true
+    }
+}
+
+/// Returns `true` when `body` parses cleanly and every parameter is `0`
+/// (including empty body `ESC[m`), indicating a full SGR reset.
+#[inline]
+fn is_csi_full_reset(body: &[u8]) -> bool {
+    let mut params = CsiParams::new(body);
+    loop {
+        match params.next() {
+            Ok(Some(0)) => {}
+            Ok(Some(_)) | Err(()) => return false,
+            Ok(None) => return true,
+        }
     }
 }
 
@@ -119,32 +184,6 @@ impl SgrState {
 /// intermediate string: this is the single implementation backing
 /// [`optimize_ansi_line`].
 pub fn write_optimized_ansi_line<W: Write>(out: &mut W, line: &str) -> fmt::Result {
-    // Parse one `ESC [ … m` body (digits/semicolons only) into a stack-backed
-    // parameter list without heap allocation for normal SGR sequences. Empty
-    // body (`ESC[m`) resets.
-    fn parse_params(body: &[u8]) -> Option<SmallVec<[u32; 16]>> {
-        let mut params = SmallVec::new();
-        if body.is_empty() {
-            return Some(params);
-        }
-        let mut val: u32 = 0;
-        let mut has_digits = false;
-        for &b in body {
-            if b == b';' {
-                params.push(if has_digits { val } else { 0 });
-                val = 0;
-                has_digits = false;
-            } else if b.is_ascii_digit() {
-                val = val.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
-                has_digits = true;
-            } else {
-                return None;
-            }
-        }
-        params.push(if has_digits { val } else { 0 });
-        Some(params)
-    }
-
     let bytes = line.as_bytes();
     let mut last_copied = 0;
     let mut state = SgrState::default();
@@ -179,17 +218,10 @@ pub fn write_optimized_ansi_line<W: Write>(out: &mut W, line: &str) -> fmt::Resu
                 last_copied = j + 1;
             };
         }
-        let Some(params) = parse_params(body) else {
-            // Colon-form or unparseable body: emit verbatim, poison tracking.
-            keep!();
-            known = false;
-            i = j + 1;
-            continue;
-        };
         if !known {
             // Conservatively emit; a full reset re-establishes knowledge.
             keep!();
-            if params.iter().all(|&p| p == 0) {
+            if is_csi_full_reset(body) {
                 known = true;
                 state = SgrState::default();
             }
@@ -197,7 +229,7 @@ pub fn write_optimized_ansi_line<W: Write>(out: &mut W, line: &str) -> fmt::Resu
             continue;
         }
         let mut sim = state;
-        if sim.apply_params(&params) {
+        if sim.apply_csi_bytes(body) {
             if sim == state {
                 // No-op: drop the sequence.
                 out.write_str(&line[last_copied..i])?;

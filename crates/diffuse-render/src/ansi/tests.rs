@@ -311,8 +311,22 @@ fn test_color_and_styled_color_write_parity_with_yansi() {
         Color::Fixed(255),
         Color::Rgb(0, 12, 255),
         Color::Rgb(100, 5, 42),
+        Color::Black,
         Color::Red,
+        Color::Green,
+        Color::Yellow,
+        Color::Blue,
+        Color::Magenta,
+        Color::Cyan,
+        Color::White,
+        Color::BrightBlack,
+        Color::BrightRed,
+        Color::BrightGreen,
+        Color::BrightYellow,
+        Color::BrightBlue,
+        Color::BrightMagenta,
         Color::BrightCyan,
+        Color::BrightWhite,
     ];
     for c in colors {
         let mut fg = String::new();
@@ -351,5 +365,9 @@ fn test_color_and_styled_color_write_parity_with_yansi() {
     Color::Fixed(120).write_bg(&mut bg_off).unwrap();
     assert!(fg_off.is_empty());
     assert!(bg_off.is_empty());
+    let sc_off = StyledColor::new(Color::Fixed(120)).with_bold(true);
+    let mut sc_buf = String::new();
+    sc_off.write_fg(&mut sc_buf).unwrap();
+    assert_eq!(sc_buf, "\x1b[1;39m");
     yansi::whenever(Condition::DEFAULT);
 }

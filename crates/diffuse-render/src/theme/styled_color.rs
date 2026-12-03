@@ -124,36 +124,6 @@ impl StyledColor {
         if !(self.bold || self.italic || self.dim || self.underline) {
             return self.color.write_fg(out);
         }
-        // Small stack-backed fmt::Write buffer to capture the color's raw SGR
-        // sequence without heap allocation (max length is
-        // `\x1b[38;2;255;255;255m` = 19 bytes).
-        struct StackBuf {
-            bytes: [u8; 32],
-            len: usize,
-        }
-        impl std::fmt::Write for StackBuf {
-            fn write_str(&mut self, s: &str) -> std::fmt::Result {
-                let b = s.as_bytes();
-                let end = self.len + b.len();
-                if end > self.bytes.len() {
-                    return Err(std::fmt::Error);
-                }
-                self.bytes[self.len..end].copy_from_slice(b);
-                self.len = end;
-                Ok(())
-            }
-        }
-        let mut fg_buf = StackBuf {
-            bytes: [0u8; 32],
-            len: 0,
-        };
-        let _ = self.color.write_fg(&mut fg_buf);
-        let fg = std::str::from_utf8(&fg_buf.bytes[..fg_buf.len]).expect("ASCII SGR sequence");
-        let params = fg
-            .strip_prefix("\x1b[")
-            .and_then(|p| p.strip_suffix('m'))
-            .unwrap_or("39");
-
         out.write_str("\x1b[")?;
         if self.bold {
             out.write_str("1;")?;
@@ -167,7 +137,7 @@ impl StyledColor {
         if self.underline {
             out.write_str("4;")?;
         }
-        out.write_str(params)?;
+        crate::ansi::color::write_sgr_fg_params(out, self.color)?;
         out.write_str("m")
     }
 
