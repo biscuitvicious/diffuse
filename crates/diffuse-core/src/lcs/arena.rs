@@ -48,20 +48,32 @@ impl Weights {
 }
 
 /// Reusable scratch memory arena for Gotoh 3-state affine gap dynamic
-/// programming matrices, eliminating repeated per-invocation heap allocations.
+/// programming, using two sliding score rows (`O(m)`) and a packed 1-byte
+/// traceback grid (`O(nm)`), plus reusable token interning buffers.
 #[derive(Default)]
 pub struct LcsScratchArena {
-    pub(crate) m_matrix: Vec<i32>,
-    pub(crate) x_matrix: Vec<i32>,
-    pub(crate) y_matrix: Vec<i32>,
-    pub(crate) run_len: Vec<u16>,
-    pub(crate) tb_m: Vec<u8>,
-    pub(crate) tb_x: Vec<u8>,
-    pub(crate) tb_y: Vec<u8>,
+    pub(crate) m_curr: Vec<i32>,
+    pub(crate) m_next: Vec<i32>,
+    pub(crate) x_curr: Vec<i32>,
+    pub(crate) x_next: Vec<i32>,
+    pub(crate) y_curr: Vec<i32>,
+    pub(crate) y_next: Vec<i32>,
+    pub(crate) rl_curr: Vec<u16>,
+    pub(crate) rl_next: Vec<u16>,
+    /// Packed 2-bit-per-state traceback matrix:
+    /// `tb[ij] = to_m | (to_x << 2) | (to_y << 4)`.
+    pub(crate) tb: Vec<u8>,
     pub(crate) depth_a: Vec<u16>,
     pub(crate) depth_b: Vec<u16>,
     pub(crate) container_a: Vec<u8>,
     pub(crate) container_b: Vec<u8>,
+    pub(crate) ids_a: Vec<u32>,
+    pub(crate) ids_b: Vec<u32>,
+    pub(crate) intern_slots: Vec<u32>,
+    pub(crate) intern_rep: Vec<u32>,
+    /// Precomputed per-`j` bitflags for `b` when `slots.is_none()`:
+    /// bit 0 = `lb`, bit 1 = `rb`, bit 2 = `b_next_subword`.
+    pub(crate) b_subword_flags: Vec<u8>,
 }
 
 impl LcsScratchArena {
@@ -70,18 +82,24 @@ impl LcsScratchArena {
         Self::default()
     }
 
-    /// Prepares backing matrices for a DP run of size `total_cells`.
-    /// Reallocates only if the existing capacity is insufficient, and
-    /// resets initial values without releasing allocated memory.
+    /// Prepares backing buffers for a DP run of size `(n + 1) * (m + 1)`.
+    /// Reallocates only if the existing capacity is insufficient, and avoids
+    /// `O(nm)` zeroing because every reachable traceback cell is written
+    /// during the forward/backward DP pass.
     pub fn prepare(&mut self, total_cells: usize, n: usize, m: usize) {
-        if self.m_matrix.len() < total_cells {
-            self.m_matrix.resize(total_cells, NEG_INF);
-            self.x_matrix.resize(total_cells, NEG_INF);
-            self.y_matrix.resize(total_cells, NEG_INF);
-            self.run_len.resize(total_cells, 0);
-            self.tb_m.resize(total_cells, 0);
-            self.tb_x.resize(total_cells, 0);
-            self.tb_y.resize(total_cells, 0);
+        let stride = m + 1;
+        if self.m_curr.len() < stride {
+            self.m_curr.resize(stride, NEG_INF);
+            self.m_next.resize(stride, NEG_INF);
+            self.x_curr.resize(stride, NEG_INF);
+            self.x_next.resize(stride, NEG_INF);
+            self.y_curr.resize(stride, NEG_INF);
+            self.y_next.resize(stride, NEG_INF);
+            self.rl_curr.resize(stride, 0);
+            self.rl_next.resize(stride, 0);
+        }
+        if self.tb.len() < total_cells {
+            self.tb.resize(total_cells, 0);
         }
         if self.depth_a.len() < n {
             self.depth_a.resize(n, 0);
@@ -95,13 +113,75 @@ impl LcsScratchArena {
         if self.container_b.len() < m {
             self.container_b.resize(m, 0);
         }
-        self.m_matrix[..total_cells].fill(NEG_INF);
-        self.x_matrix[..total_cells].fill(NEG_INF);
-        self.y_matrix[..total_cells].fill(NEG_INF);
-        self.run_len[..total_cells].fill(0);
-        self.tb_m[..total_cells].fill(0);
-        self.tb_x[..total_cells].fill(0);
-        self.tb_y[..total_cells].fill(0);
+        if self.b_subword_flags.len() < m {
+            self.b_subword_flags.resize(m, 0);
+        }
+    }
+
+    /// Interns token slices `a` and `b` into dense `u32` IDs in `O(n + m)`
+    /// using reusable open-addressed scratch storage (zero heap allocations on
+    /// steady-state calls and zero `unsafe`).
+    pub(crate) fn intern_pair(&mut self, a: &[&str], b: &[&str]) {
+        #[inline]
+        fn hash_tok(s: &str) -> usize {
+            let bytes = s.as_bytes();
+            let mut h = bytes.len() as u64;
+            for &byte in bytes {
+                h = (h.rotate_left(5) ^ (byte as u64)).wrapping_mul(0x517cc1b727220a95);
+            }
+            h as usize
+        }
+
+        let n = a.len();
+        let m = b.len();
+        let cap = ((n + m).max(1) * 2).next_power_of_two();
+        self.intern_slots.clear();
+        self.intern_slots.resize(cap, u32::MAX);
+        self.intern_rep.clear();
+        self.ids_a.clear();
+        self.ids_a.reserve(n);
+        self.ids_b.clear();
+        self.ids_b.reserve(m);
+
+        let mask = cap - 1;
+        for (i, &tok) in a.iter().enumerate() {
+            let mut slot = hash_tok(tok) & mask;
+            let id = loop {
+                let entry = self.intern_slots[slot];
+                if entry == u32::MAX {
+                    let new_id = self.intern_rep.len() as u32;
+                    self.intern_rep.push(i as u32);
+                    self.intern_slots[slot] = new_id;
+                    break new_id;
+                }
+                let r = self.intern_rep[entry as usize] as usize;
+                if a[r] == tok {
+                    break entry;
+                }
+                slot = (slot + 1) & mask;
+            };
+            self.ids_a.push(id);
+        }
+
+        for (j, &tok) in b.iter().enumerate() {
+            let mut slot = hash_tok(tok) & mask;
+            let id = loop {
+                let entry = self.intern_slots[slot];
+                if entry == u32::MAX {
+                    let new_id = self.intern_rep.len() as u32;
+                    self.intern_rep.push((n + j) as u32);
+                    self.intern_slots[slot] = new_id;
+                    break new_id;
+                }
+                let r = self.intern_rep[entry as usize] as usize;
+                let rep_str = if r < n { a[r] } else { b[r - n] };
+                if rep_str == tok {
+                    break entry;
+                }
+                slot = (slot + 1) & mask;
+            };
+            self.ids_b.push(id);
+        }
     }
 }
 

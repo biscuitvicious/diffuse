@@ -1,6 +1,7 @@
 //! Shannon self-information entropy and multi-token phrase landmark anchoring.
 
-use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+
 use smallvec::SmallVec;
 
 use diffuse_syntax::profile::LangProfile;
@@ -125,13 +126,111 @@ impl TokenDyckBuffers {
     }
 }
 
-fn build_position_index<'a>(tokens: &[&'a str]) -> FxHashMap<&'a str, SmallVec<[usize; 4]>> {
-    let mut pos: FxHashMap<&'a str, SmallVec<[usize; 4]>> =
-        FxHashMap::with_capacity_and_hasher(tokens.len(), Default::default());
-    for (idx, &tok) in tokens.iter().enumerate() {
-        pos.entry(tok).or_default().push(idx);
+/// Reusable thread-local scratch buffers for token interning and flat
+/// position-index construction in [`entropy_anchors`] and
+/// [`multi_token_phrase_anchors`].
+#[derive(Default)]
+struct EntropyScratch {
+    slots: Vec<u32>,
+    /// Representative combined index (`0..n` => `a[r]`, `n..n+m` => `b[r -
+    /// n]`).
+    rep: Vec<u32>,
+    ids_a: Vec<u32>,
+    ids_b: Vec<u32>,
+    pos_a: Vec<SmallVec<[usize; 4]>>,
+    pos_b: Vec<SmallVec<[usize; 4]>>,
+}
+
+impl EntropyScratch {
+    fn intern_and_index(&mut self, a: &[&str], b: &[&str]) -> usize {
+        #[inline]
+        fn hash_tok(s: &str) -> usize {
+            let bytes = s.as_bytes();
+            let mut h = bytes.len() as u64;
+            for &byte in bytes {
+                h = (h.rotate_left(5) ^ (byte as u64)).wrapping_mul(0x517cc1b727220a95);
+            }
+            h as usize
+        }
+
+        let n = a.len();
+        let m = b.len();
+        let cap = ((n + m).max(1) * 2).next_power_of_two();
+        self.slots.clear();
+        self.slots.resize(cap, u32::MAX);
+        self.rep.clear();
+        self.ids_a.clear();
+        self.ids_a.reserve(n);
+        self.ids_b.clear();
+        self.ids_b.reserve(m);
+
+        let mask = cap - 1;
+        for (i, &tok) in a.iter().enumerate() {
+            let mut slot = hash_tok(tok) & mask;
+            let id = loop {
+                let entry = self.slots[slot];
+                if entry == u32::MAX {
+                    let new_id = self.rep.len() as u32;
+                    self.rep.push(i as u32);
+                    self.slots[slot] = new_id;
+                    break new_id;
+                }
+                let r = self.rep[entry as usize] as usize;
+                if a[r] == tok {
+                    break entry;
+                }
+                slot = (slot + 1) & mask;
+            };
+            self.ids_a.push(id);
+        }
+
+        let unique_a = self.rep.len();
+
+        for (j, &tok) in b.iter().enumerate() {
+            let mut slot = hash_tok(tok) & mask;
+            let id = loop {
+                let entry = self.slots[slot];
+                if entry == u32::MAX {
+                    let new_id = self.rep.len() as u32;
+                    self.rep.push((n + j) as u32);
+                    self.slots[slot] = new_id;
+                    break new_id;
+                }
+                let r = self.rep[entry as usize] as usize;
+                let rep_str = if r < n { a[r] } else { b[r - n] };
+                if rep_str == tok {
+                    break entry;
+                }
+                slot = (slot + 1) & mask;
+            };
+            self.ids_b.push(id);
+        }
+
+        let num_ids = self.rep.len();
+        if self.pos_a.len() < num_ids {
+            self.pos_a.resize_with(num_ids, SmallVec::new);
+        }
+        if self.pos_b.len() < num_ids {
+            self.pos_b.resize_with(num_ids, SmallVec::new);
+        }
+        for v in &mut self.pos_a[..num_ids] {
+            v.clear();
+        }
+        for v in &mut self.pos_b[..num_ids] {
+            v.clear();
+        }
+        for (idx, &id) in self.ids_a.iter().enumerate() {
+            self.pos_a[id as usize].push(idx);
+        }
+        for (idx, &id) in self.ids_b.iter().enumerate() {
+            self.pos_b[id as usize].push(idx);
+        }
+        unique_a
     }
-    pos
+}
+
+thread_local! {
+    static ENTROPY_SCRATCH: RefCell<EntropyScratch> = RefCell::new(EntropyScratch::default());
 }
 
 /// Identifies maximal multi-token phrase landmarks ($k \ge 2$) shared between
@@ -148,32 +247,38 @@ pub fn multi_token_phrase_anchors(
 
     let a_dyck = TokenDyckBuffers::compute(a);
     let b_dyck = TokenDyckBuffers::compute(b);
-    let a_pos = build_position_index(a);
-    let b_pos = build_position_index(b);
-    multi_token_phrase_anchors_with_ctx(
-        a,
-        b,
-        profile,
-        a_dyck.depths(),
-        a_dyck.enclosing(),
-        b_dyck.depths(),
-        b_dyck.enclosing(),
-        &a_pos,
-        &b_pos,
-    )
+    ENTROPY_SCRATCH.with_borrow_mut(|scratch| {
+        scratch.intern_and_index(a, b);
+        let num_ids = scratch.rep.len();
+        multi_token_phrase_anchors_with_ctx(
+            a,
+            b,
+            profile,
+            a_dyck.depths(),
+            a_dyck.enclosing(),
+            b_dyck.depths(),
+            b_dyck.enclosing(),
+            &scratch.ids_a,
+            &scratch.ids_b,
+            &scratch.pos_a[..num_ids],
+            &scratch.pos_b[..num_ids],
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
-fn multi_token_phrase_anchors_with_ctx<'a>(
-    a: &[&'a str],
-    b: &[&'a str],
+fn multi_token_phrase_anchors_with_ctx(
+    a: &[&str],
+    b: &[&str],
     profile: Option<&LangProfile>,
     a_depths: &[u16],
     a_enc: &[u8],
     b_depths: &[u16],
     b_enc: &[u8],
-    a_pos: &FxHashMap<&'a str, SmallVec<[usize; 4]>>,
-    b_pos: &FxHashMap<&'a str, SmallVec<[usize; 4]>>,
+    ids_a: &[u32],
+    ids_b: &[u32],
+    pos_a: &[SmallVec<[usize; 4]>],
+    pos_b: &[SmallVec<[usize; 4]>],
 ) -> Vec<(usize, usize)> {
     if a.len() < 2 || b.len() < 2 {
         return Vec::new();
@@ -190,19 +295,20 @@ fn multi_token_phrase_anchors_with_ctx<'a>(
     let mut candidates = Vec::new();
 
     for i in 0..a.len() {
-        let tok = a[i];
-        let Some(matching_js) = b_pos.get(tok) else {
+        let tok_id = ids_a[i] as usize;
+        let matching_js = &pos_b[tok_id];
+        if matching_js.is_empty() {
             continue;
-        };
+        }
 
         for &j in matching_js {
             // Only inspect left-maximal matches
-            if i > 0 && j > 0 && a[i - 1] == b[j - 1] {
+            if i > 0 && j > 0 && ids_a[i - 1] == ids_b[j - 1] {
                 continue;
             }
 
-            let mut len = 0;
-            while i + len < a.len() && j + len < b.len() && a[i + len] == b[j + len] {
+            let mut len = 1;
+            while i + len < a.len() && j + len < b.len() && ids_a[i + len] == ids_b[j + len] {
                 len += 1;
             }
 
@@ -280,16 +386,16 @@ fn multi_token_phrase_anchors_with_ctx<'a>(
                 continue;
             }
             let phrase_slice = &a[a_start..a_start + trimmed_len];
+            let phrase_ids = &ids_a[a_start..a_start + trimmed_len];
 
             // Verify unique occurrence in both token slices.
             // A phrase cannot occur at any window where its least frequent
             // token is not present.
             let min_a_idx = (0..trimmed_len)
-                .min_by_key(|&idx| a_pos.get(phrase_slice[idx]).map_or(0, |p| p.len()))
+                .min_by_key(|&idx| pos_a[phrase_ids[idx] as usize].len())
                 .unwrap_or(0);
             let count_a = {
-                let tok = phrase_slice[min_a_idx];
-                let positions = &a_pos[tok];
+                let positions = &pos_a[phrase_ids[min_a_idx] as usize];
                 if positions.len() == 1 {
                     1
                 } else {
@@ -297,7 +403,7 @@ fn multi_token_phrase_anchors_with_ctx<'a>(
                     for &pos in positions {
                         if pos >= min_a_idx && pos + trimmed_len - min_a_idx <= a.len() {
                             let start = pos - min_a_idx;
-                            if &a[start..start + trimmed_len] == phrase_slice {
+                            if &ids_a[start..start + trimmed_len] == phrase_ids {
                                 c += 1;
                                 if c > 1 {
                                     break;
@@ -313,17 +419,16 @@ fn multi_token_phrase_anchors_with_ctx<'a>(
             }
 
             let min_b_idx = (0..trimmed_len)
-                .min_by_key(|&idx| b_pos.get(phrase_slice[idx]).map_or(0, |p| p.len()))
+                .min_by_key(|&idx| pos_b[phrase_ids[idx] as usize].len())
                 .unwrap_or(0);
             let (total_b, depth_b) = {
-                let tok = phrase_slice[min_b_idx];
-                let positions = &b_pos[tok];
+                let positions = &pos_b[phrase_ids[min_b_idx] as usize];
                 let mut total = 0;
                 let mut depth_count = 0;
                 for &pos in positions {
                     if pos >= min_b_idx && pos + trimmed_len - min_b_idx <= b.len() {
                         let start = pos - min_b_idx;
-                        if &b[start..start + trimmed_len] == phrase_slice {
+                        if &ids_b[start..start + trimmed_len] == phrase_ids {
                             total += 1;
                             if b_depths[start] == a_depths[a_start] {
                                 depth_count += 1;
@@ -356,17 +461,19 @@ fn multi_token_phrase_anchors_with_ctx<'a>(
                     && a_depths[a_start] >= 1
                     && b_depths[b_start] >= 1
                     && get_enclosing_caller(a, a_start) != get_enclosing_caller(b, b_start);
-                let left_supported = a[..a_start].iter().any(|&x| {
+                let left_supported = (0..a_start).any(|k| {
+                    let x = a[k];
                     !token_is_ws(x)
                         && token_is_alnum(x)
                         && !is_function_word(x)
-                        && b[..b_start].contains(&x)
+                        && ids_b[..b_start].contains(&ids_a[k])
                 });
-                let right_supported = a[a_end..].iter().any(|&x| {
+                let right_supported = (a_end..a.len()).any(|k| {
+                    let x = a[k];
                     !token_is_ws(x)
                         && token_is_alnum(x)
                         && !is_function_word(x)
-                        && b[b_end..].contains(&x)
+                        && ids_b[b_end..].contains(&ids_a[k])
                 });
                 if depth_discordant && !left_supported && !right_supported {
                     continue;
@@ -424,167 +531,197 @@ pub fn entropy_anchors(
 
     let a_dyck = TokenDyckBuffers::compute(a);
     let b_dyck = TokenDyckBuffers::compute(b);
-    let a_depths = a_dyck.depths();
-    let a_enc = a_dyck.enclosing();
-    let b_depths = b_dyck.depths();
-    let b_enc = b_dyck.enclosing();
+    entropy_anchors_with_dyck(
+        a,
+        b,
+        profile,
+        a_dyck.depths(),
+        a_dyck.enclosing(),
+        b_dyck.depths(),
+        b_dyck.enclosing(),
+    )
+}
 
-    let a_pos = build_position_index(a);
-    let b_pos = build_position_index(b);
-
-    let phrase_anchors = multi_token_phrase_anchors_with_ctx(
-        a, b, profile, a_depths, a_enc, b_depths, b_enc, &a_pos, &b_pos,
-    );
-
-    let is_compatible_with_phrases = |cand_a: usize, cand_b: usize| -> bool {
-        for &(pa, pb) in &phrase_anchors {
-            if cand_a == pa || cand_b == pb {
-                return false;
-            }
-            if (cand_a < pa && cand_b > pb) || (cand_a > pa && cand_b < pb) {
-                return false;
-            }
-        }
-        true
-    };
-
-    let mut candidates = Vec::with_capacity(phrase_anchors.len() + 16);
-    candidates.extend_from_slice(&phrase_anchors);
-
-    for (&t, positions_a) in &a_pos {
-        if positions_a.len() == 1
-            && !token_is_ws(t)
-            && !is_delim(t)
-            && let Some(positions_b) = b_pos.get(t)
-            && positions_b.len() == 1
-        {
-            let idx_a = positions_a[0];
-            let idx_b = positions_b[0];
-            let is_op = profile.is_some_and(|p| p.is_operator_anchor(t));
-            let is_alnum = token_is_alnum(t);
-            if (is_alnum || is_op)
-                && !is_function_word(t)
-                && is_compatible_with_phrases(idx_a, idx_b)
-                && ContainerKind::is_compatible_with(
-                    ContainerKind::from_id(a_enc[idx_a]),
-                    ContainerKind::from_id(b_enc[idx_b]),
-                )
-            {
-                // Information symmetry / bilateral ungroundedness & depth
-                // concordance check: An isolated single token flanked by edits
-                // on both sides must share context with at least one side.
-                let mut left_bound_a = idx_a;
-                while left_bound_a > 0
-                    && (is_subword_token(a[left_bound_a - 1]) || a[left_bound_a - 1] == "::")
-                {
-                    left_bound_a -= 1;
-                }
-                let mut left_bound_b = idx_b;
-                while left_bound_b > 0
-                    && (is_subword_token(b[left_bound_b - 1]) || b[left_bound_b - 1] == "::")
-                {
-                    left_bound_b -= 1;
-                }
-
-                let mut right_bound_a = idx_a + 1;
-                while right_bound_a < a.len()
-                    && (is_subword_token(a[right_bound_a]) || a[right_bound_a] == "::")
-                {
-                    right_bound_a += 1;
-                }
-                let mut right_bound_b = idx_b + 1;
-                while right_bound_b < b.len()
-                    && (is_subword_token(b[right_bound_b]) || b[right_bound_b] == "::")
-                {
-                    right_bound_b += 1;
-                }
-
-                let left_content_a = a[..left_bound_a].iter().any(|&x| !token_is_ws(x));
-                let left_content_b = b[..left_bound_b].iter().any(|&x| !token_is_ws(x));
-                let right_content_a = a[right_bound_a..].iter().any(|&x| !token_is_ws(x));
-                let right_content_b = b[right_bound_b..].iter().any(|&x| !token_is_ws(x));
-
-                if left_content_a && left_content_b && right_content_a && right_content_b {
-                    let depth_discordant = a_depths[idx_a] != b_depths[idx_b]
-                        && a_depths[idx_a] >= 1
-                        && b_depths[idx_b] >= 1
-                        && get_enclosing_caller(a, idx_a) != get_enclosing_caller(b, idx_b);
-
-                    let is_support_token = |tok: &str| {
-                        !token_is_ws(tok)
-                            && !is_delim(tok)
-                            && (token_is_alnum(tok)
-                                || profile.is_some_and(|p| p.is_operator_anchor(tok)))
-                            && !is_function_word(tok)
-                    };
-                    let left_supported = a[..left_bound_a]
-                        .iter()
-                        .any(|&x| is_support_token(x) && b[..left_bound_b].contains(&x));
-                    let right_supported = a[right_bound_a..]
-                        .iter()
-                        .any(|&x| is_support_token(x) && b[right_bound_b..].contains(&x));
-
-                    if depth_discordant && !left_supported && !right_supported {
-                        continue;
-                    }
-                    if profile.is_none() && !left_supported && !right_supported {
-                        continue;
-                    }
-                }
-
-                if is_alnum {
-                    let left_sub_a = idx_a > 0 && is_subword_token(a[idx_a - 1]);
-                    let left_sub_b = idx_b > 0 && is_subword_token(b[idx_b - 1]);
-                    let right_sub_a = idx_a + 1 < a.len() && is_subword_token(a[idx_a + 1]);
-                    let right_sub_b = idx_b + 1 < b.len() && is_subword_token(b[idx_b + 1]);
-                    if left_sub_a || left_sub_b || right_sub_a || right_sub_b {
-                        continue;
-                    }
-                }
-                if tokens_can_match(a, b, &[], &[], None, None, idx_a, idx_b) {
-                    let info = token_self_information(t, profile);
-                    if info >= MIN_SINGLE_TOKEN_ENTROPY || is_op {
-                        candidates.push((idx_a, idx_b));
-                    }
-                }
-            }
-        }
-    }
-
-    if candidates.is_empty() {
+/// Computes entropy-weighted anchors reusing precomputed Dyck depth and
+/// enclosing container slices for both sides.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn entropy_anchors_with_dyck(
+    a: &[&str],
+    b: &[&str],
+    profile: Option<&LangProfile>,
+    a_depths: &[u16],
+    a_enc: &[u8],
+    b_depths: &[u16],
+    b_enc: &[u8],
+) -> Vec<(usize, usize)> {
+    if a.is_empty() || b.is_empty() {
         return Vec::new();
     }
 
-    candidates.sort_by_key(|&(ai, _)| ai);
+    ENTROPY_SCRATCH.with_borrow_mut(|scratch| {
+        let unique_a = scratch.intern_and_index(a, b);
+        let num_ids = scratch.rep.len();
+        let ids_a = &scratch.ids_a[..a.len()];
+        let ids_b = &scratch.ids_b[..b.len()];
+        let pos_a = &scratch.pos_a[..num_ids];
+        let pos_b = &scratch.pos_b[..num_ids];
 
-    // Compute Longest Increasing Subsequence of b indices
-    let mut piles: Vec<usize> = Vec::new();
-    let mut pile_indices: Vec<usize> = Vec::new();
-    let mut parent = vec![None; candidates.len()];
+        let phrase_anchors = multi_token_phrase_anchors_with_ctx(
+            a, b, profile, a_depths, a_enc, b_depths, b_enc, ids_a, ids_b, pos_a, pos_b,
+        );
 
-    for (idx, &(_, b_idx)) in candidates.iter().enumerate() {
-        let p = piles.partition_point(|&x| x < b_idx);
-        if p == piles.len() {
-            piles.push(b_idx);
-            pile_indices.push(idx);
-        } else {
-            piles[p] = b_idx;
-            pile_indices[p] = idx;
-        }
-        if p > 0 {
-            parent[idx] = Some(pile_indices[p - 1]);
-        }
-    }
+        let is_compatible_with_phrases = |cand_a: usize, cand_b: usize| -> bool {
+            for &(pa, pb) in &phrase_anchors {
+                if cand_a == pa || cand_b == pb {
+                    return false;
+                }
+                if (cand_a < pa && cand_b > pb) || (cand_a > pa && cand_b < pb) {
+                    return false;
+                }
+            }
+            true
+        };
 
-    let mut lis = Vec::new();
-    let mut curr = *pile_indices.last().unwrap();
-    loop {
-        lis.push(candidates[curr]);
-        match parent[curr] {
-            Some(prev) => curr = prev,
-            None => break,
+        let mut candidates = Vec::with_capacity(phrase_anchors.len() + 16);
+        candidates.extend_from_slice(&phrase_anchors);
+
+        for tok_id in 0..unique_a {
+            let positions_a = &pos_a[tok_id];
+            let positions_b = &pos_b[tok_id];
+            if positions_a.len() != 1 || positions_b.len() != 1 {
+                continue;
+            }
+            let idx_a = positions_a[0];
+            let idx_b = positions_b[0];
+            let t = a[idx_a];
+            if !token_is_ws(t) && !is_delim(t) {
+                let is_op = profile.is_some_and(|p| p.is_operator_anchor(t));
+                let is_alnum = token_is_alnum(t);
+                if (is_alnum || is_op)
+                    && !is_function_word(t)
+                    && is_compatible_with_phrases(idx_a, idx_b)
+                    && ContainerKind::is_compatible_with(
+                        ContainerKind::from_id(a_enc[idx_a]),
+                        ContainerKind::from_id(b_enc[idx_b]),
+                    )
+                {
+                    // Information symmetry / bilateral ungroundedness & depth
+                    // concordance check: An isolated single token flanked by
+                    // edits on both sides must share context with at least one
+                    // side.
+                    let mut left_bound_a = idx_a;
+                    while left_bound_a > 0
+                        && (is_subword_token(a[left_bound_a - 1]) || a[left_bound_a - 1] == "::")
+                    {
+                        left_bound_a -= 1;
+                    }
+                    let mut left_bound_b = idx_b;
+                    while left_bound_b > 0
+                        && (is_subword_token(b[left_bound_b - 1]) || b[left_bound_b - 1] == "::")
+                    {
+                        left_bound_b -= 1;
+                    }
+
+                    let mut right_bound_a = idx_a + 1;
+                    while right_bound_a < a.len()
+                        && (is_subword_token(a[right_bound_a]) || a[right_bound_a] == "::")
+                    {
+                        right_bound_a += 1;
+                    }
+                    let mut right_bound_b = idx_b + 1;
+                    while right_bound_b < b.len()
+                        && (is_subword_token(b[right_bound_b]) || b[right_bound_b] == "::")
+                    {
+                        right_bound_b += 1;
+                    }
+
+                    let left_content_a = a[..left_bound_a].iter().any(|&x| !token_is_ws(x));
+                    let left_content_b = b[..left_bound_b].iter().any(|&x| !token_is_ws(x));
+                    let right_content_a = a[right_bound_a..].iter().any(|&x| !token_is_ws(x));
+                    let right_content_b = b[right_bound_b..].iter().any(|&x| !token_is_ws(x));
+
+                    if left_content_a && left_content_b && right_content_a && right_content_b {
+                        let depth_discordant = a_depths[idx_a] != b_depths[idx_b]
+                            && a_depths[idx_a] >= 1
+                            && b_depths[idx_b] >= 1
+                            && get_enclosing_caller(a, idx_a) != get_enclosing_caller(b, idx_b);
+
+                        let is_support_token = |tok: &str| {
+                            !token_is_ws(tok)
+                                && !is_delim(tok)
+                                && (token_is_alnum(tok)
+                                    || profile.is_some_and(|p| p.is_operator_anchor(tok)))
+                                && !is_function_word(tok)
+                        };
+                        let left_supported = (0..left_bound_a).any(|k| {
+                            is_support_token(a[k]) && ids_b[..left_bound_b].contains(&ids_a[k])
+                        });
+                        let right_supported = (right_bound_a..a.len()).any(|k| {
+                            is_support_token(a[k]) && ids_b[right_bound_b..].contains(&ids_a[k])
+                        });
+
+                        if depth_discordant && !left_supported && !right_supported {
+                            continue;
+                        }
+                        if profile.is_none() && !left_supported && !right_supported {
+                            continue;
+                        }
+                    }
+
+                    if is_alnum {
+                        let left_sub_a = idx_a > 0 && is_subword_token(a[idx_a - 1]);
+                        let left_sub_b = idx_b > 0 && is_subword_token(b[idx_b - 1]);
+                        let right_sub_a = idx_a + 1 < a.len() && is_subword_token(a[idx_a + 1]);
+                        let right_sub_b = idx_b + 1 < b.len() && is_subword_token(b[idx_b + 1]);
+                        if left_sub_a || left_sub_b || right_sub_a || right_sub_b {
+                            continue;
+                        }
+                    }
+                    if tokens_can_match(a, b, &[], &[], None, None, idx_a, idx_b) {
+                        let info = token_self_information(t, profile);
+                        if info >= MIN_SINGLE_TOKEN_ENTROPY || is_op {
+                            candidates.push((idx_a, idx_b));
+                        }
+                    }
+                }
+            }
         }
-    }
-    lis.reverse();
-    lis
+
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+
+        candidates.sort_by_key(|&(ai, _)| ai);
+
+        // Compute Longest Increasing Subsequence of b indices
+        let mut piles: Vec<usize> = Vec::new();
+        let mut pile_indices: Vec<usize> = Vec::new();
+        let mut parent = vec![None; candidates.len()];
+
+        for (idx, &(_, b_idx)) in candidates.iter().enumerate() {
+            let p = piles.partition_point(|&x| x < b_idx);
+            if p == piles.len() {
+                piles.push(b_idx);
+                pile_indices.push(idx);
+            } else {
+                piles[p] = b_idx;
+                pile_indices[p] = idx;
+            }
+            if p > 0 {
+                parent[idx] = Some(pile_indices[p - 1]);
+            }
+        }
+
+        let mut lis = Vec::new();
+        let mut curr = *pile_indices.last().unwrap();
+        loop {
+            lis.push(candidates[curr]);
+            match parent[curr] {
+                Some(prev) => curr = prev,
+                None => break,
+            }
+        }
+        lis.reverse();
+        lis
+    })
 }

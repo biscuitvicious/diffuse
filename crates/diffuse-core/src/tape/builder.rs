@@ -6,11 +6,11 @@ use diffuse_syntax::profile::LangProfile;
 use crate::{
     lcs::{
         TokenContainerContext, char_len, char_slice, filter_container_and_subword_pairs,
-        lcs_pairs_anchored, raw_lcs_pairs, token_is_ws, token_product_cap, tokenize_line,
-        unique_token_anchors,
+        lcs_pairs_anchored_vec_with_dyck, raw_lcs_pairs_into_with_dyck, token_is_ws,
+        token_product_cap, tokenize_line,
     },
     tape::{AlignmentTape, TapeChunk},
-    token::classify_whitespace,
+    token::{classify_whitespace, entropy_anchors_with_dyck},
 };
 
 #[inline]
@@ -130,6 +130,62 @@ impl<'a> AlignmentTape<'a> {
         // common path.
         let mut anchors: Option<Vec<(usize, usize)>> = None;
 
+        // Compute Dyck depth & enclosing container once per line (stack-backed
+        // for the common <= 64-token case) and share across anchor detection,
+        // Gotoh DP, and Level-B container filtering.
+        let classifier = diffuse_algo::UniversalDelimiterClassifier;
+        let mut d_old_stack = [0u16; 64];
+        let mut c_old_stack = [0u8; 64];
+        let mut d_old_vec = Vec::new();
+        let mut c_old_vec = Vec::new();
+        let (d_old, c_old): (&[u16], &[u8]) = if ot.len() <= 64 {
+            diffuse_algo::track_depths_and_enclosing_into(
+                &[],
+                &ot,
+                &classifier,
+                &mut d_old_stack[..ot.len()],
+                &mut c_old_stack[..ot.len()],
+            );
+            (&d_old_stack[..ot.len()], &c_old_stack[..ot.len()])
+        } else {
+            d_old_vec.resize(ot.len(), 0);
+            c_old_vec.resize(ot.len(), 0);
+            diffuse_algo::track_depths_and_enclosing_into(
+                &[],
+                &ot,
+                &classifier,
+                &mut d_old_vec,
+                &mut c_old_vec,
+            );
+            (&d_old_vec, &c_old_vec)
+        };
+
+        let mut d_new_stack = [0u16; 64];
+        let mut c_new_stack = [0u8; 64];
+        let mut d_new_vec = Vec::new();
+        let mut c_new_vec = Vec::new();
+        let (d_new, c_new): (&[u16], &[u8]) = if nt.len() <= 64 {
+            diffuse_algo::track_depths_and_enclosing_into(
+                &[],
+                &nt,
+                &classifier,
+                &mut d_new_stack[..nt.len()],
+                &mut c_new_stack[..nt.len()],
+            );
+            (&d_new_stack[..nt.len()], &c_new_stack[..nt.len()])
+        } else {
+            d_new_vec.resize(nt.len(), 0);
+            c_new_vec.resize(nt.len(), 0);
+            diffuse_algo::track_depths_and_enclosing_into(
+                &[],
+                &nt,
+                &classifier,
+                &mut d_new_vec,
+                &mut c_new_vec,
+            );
+            (&d_new_vec, &c_new_vec)
+        };
+
         let span = tracing::Span::current();
         let mut sorted_pairs = if is_unambiguous_prefix {
             span.record("strategy", "pure_prefix");
@@ -146,19 +202,35 @@ impl<'a> AlignmentTape<'a> {
             }
             pairs
         } else {
-            let computed = unique_token_anchors(&ot, &nt, profile);
+            let computed = entropy_anchors_with_dyck(&ot, &nt, profile, d_old, c_old, d_new, c_new);
             let has_anchors = !computed.is_empty();
-            let p_map = if has_anchors {
+            let pairs = if has_anchors {
                 span.record("anchors", tracing::field::debug(&computed));
                 span.record("strategy", "anchored");
-                lcs_pairs_anchored(&ot, &nt, &computed)
+                lcs_pairs_anchored_vec_with_dyck(
+                    &ot,
+                    &nt,
+                    &computed,
+                    Some((d_old, d_new, c_old, c_new)),
+                )
             } else {
                 span.record("strategy", "raw");
-                raw_lcs_pairs(&ot, &nt)
+                let mut v = Vec::with_capacity(ot.len().min(nt.len()));
+                raw_lcs_pairs_into_with_dyck(
+                    &ot,
+                    &nt,
+                    &[],
+                    &[],
+                    None,
+                    None,
+                    Some((d_old, d_new, c_old, c_new)),
+                    0,
+                    0,
+                    &mut v,
+                );
+                v
             };
             anchors = Some(computed);
-            let mut pairs: Vec<(usize, usize)> = p_map.into_iter().collect();
-            pairs.sort_by_key(|&(o, _)| o);
             pairs
         };
 
@@ -168,38 +240,18 @@ impl<'a> AlignmentTape<'a> {
         // `()`). Also purge any subword match with discordant boundary context
         // across differing container depths or enclosing containers, which
         // would slice compound identifiers open across container boundaries.
-        let classifier = diffuse_algo::UniversalDelimiterClassifier;
-        let mut c_old = vec![0u8; ot.len()];
-        let mut c_new = vec![0u8; nt.len()];
-        let mut d_old = vec![0u16; ot.len()];
-        let mut d_new = vec![0u16; nt.len()];
-        diffuse_algo::track_depths_and_enclosing_into(
-            &[],
-            &ot,
-            &classifier,
-            &mut d_old,
-            &mut c_old,
-        );
-        diffuse_algo::track_depths_and_enclosing_into(
-            &[],
-            &nt,
-            &classifier,
-            &mut d_new,
-            &mut c_new,
-        );
-
         filter_container_and_subword_pairs(
             &mut sorted_pairs,
             &TokenContainerContext {
                 tokens: &ot,
-                containers: &c_old,
-                depths: &d_old,
+                containers: c_old,
+                depths: d_old,
                 lines: None,
             },
             &TokenContainerContext {
                 tokens: &nt,
-                containers: &c_new,
-                depths: &d_new,
+                containers: c_new,
+                depths: d_new,
                 lines: None,
             },
         );
@@ -418,7 +470,8 @@ impl<'a> AlignmentTape<'a> {
             // `has_anchors` (reordered short-circuit, identical outcome).
             let has_anchors = match anchors {
                 Some(ref computed) => !computed.is_empty(),
-                None => !unique_token_anchors(&ot, &nt, profile).is_empty(),
+                None => !entropy_anchors_with_dyck(&ot, &nt, profile, d_old, c_old, d_new, c_new)
+                    .is_empty(),
             };
             if !has_anchors {
                 tracing::debug!(

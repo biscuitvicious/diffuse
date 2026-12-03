@@ -13,6 +13,7 @@ pub(crate) use class::is_function_word;
 pub use class::{TokenClass, classify_token, is_anchor_content_token};
 pub(crate) use container::get_enclosing_caller;
 pub use container::{ContainerKind, compute_parenthesis_depth, compute_token_containers};
+pub(crate) use entropy::entropy_anchors_with_dyck;
 pub use entropy::{
     MIN_PHRASE_ENTROPY, MIN_SINGLE_TOKEN_ENTROPY, entropy_anchors, multi_token_phrase_anchors,
     token_self_information,
