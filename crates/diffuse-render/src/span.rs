@@ -6,13 +6,14 @@
 
 use std::fmt::{self, Write};
 
+use smallvec::SmallVec;
 use unicode_segmentation::UnicodeSegmentation;
 use yansi::{Color, Style};
 
 use crate::{
     ansi::{ColorExt, FG_RESET, STRIKE_OFF, STRIKE_ON, sgr_off, sgr_on_str},
     row::slice_by_visual_width,
-    width::grapheme_width,
+    width::{grapheme_width, is_printable_ascii},
 };
 
 /// Modifier flags decoded from a wire SGR id. The mapping mirrors
@@ -248,8 +249,8 @@ impl StyledSpan {
     }
 
     /// Modifier flags set on this span, in canonical emission order.
-    fn flags(&self) -> Vec<Flag> {
-        let mut out = Vec::with_capacity(5);
+    fn flags(&self) -> SmallVec<[Flag; 5]> {
+        let mut out = SmallVec::new();
         if self.bold {
             out.push(Flag::Bold);
         }
@@ -375,7 +376,12 @@ pub fn slice_spans(spans: &[StyledSpan], start: usize, width: usize) -> Vec<Styl
     let mut out = Vec::new();
     let mut col = 0usize;
     for span in spans {
-        let span_width: usize = span.text.graphemes(true).map(grapheme_width).sum();
+        let ascii = is_printable_ascii(&span.text);
+        let span_width: usize = if ascii {
+            span.text.len()
+        } else {
+            span.text.graphemes(true).map(grapheme_width).sum()
+        };
         let span_start = col;
         col += span_width;
         if col <= start || span_start >= end {
@@ -383,7 +389,11 @@ pub fn slice_spans(spans: &[StyledSpan], start: usize, width: usize) -> Vec<Styl
         }
         let from = start.max(span_start);
         let to = end.min(col);
-        let piece = slice_by_visual_width(&span.text, from - span_start, to - from);
+        let piece = if ascii {
+            span.text[from - span_start..to - span_start].to_string()
+        } else {
+            slice_by_visual_width(&span.text, from - span_start, to - from)
+        };
         if piece.is_empty() {
             continue;
         }
@@ -402,6 +412,44 @@ pub fn spans_width(spans: &[StyledSpan]) -> usize {
         .iter()
         .map(|span| crate::width::display_width(&span.text))
         .sum()
+}
+
+/// Write a borrowed text slice with single-SGR or strikethrough styling and
+/// optional foreground color directly to `out`, matching [`write_span_token`]
+/// byte-for-byte without allocating a [`StyledSpan`].
+#[inline]
+pub(crate) fn write_styled_slice<W: Write>(
+    out: &mut W,
+    text: &str,
+    fg: Option<Color>,
+    strikethrough: bool,
+    sgr: Option<u32>,
+) -> fmt::Result {
+    if let Some(id) = sgr {
+        if let Some(on) = sgr_on_str(id) {
+            out.write_str(on)?;
+        } else {
+            write!(out, "\x1b[{id}m")?;
+        }
+    } else if strikethrough {
+        out.write_str(STRIKE_ON)?;
+    }
+    let fg = fg.filter(|color| *color != Color::Primary);
+    if let Some(color) = fg {
+        color.write_fg(out)?;
+    }
+    out.write_str(text)?;
+    if fg.is_some() {
+        out.write_str(FG_RESET)?;
+    }
+    if let Some(id) = sgr {
+        if let Some(off) = sgr_off(id) {
+            out.write_str(off)?;
+        }
+    } else if strikethrough {
+        out.write_str(STRIKE_OFF)?;
+    }
+    Ok(())
 }
 
 /// Write one span as styled ANSI text: the span's SGR on-sequence, its

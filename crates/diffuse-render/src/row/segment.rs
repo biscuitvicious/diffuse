@@ -16,65 +16,103 @@ use crate::{
         parse::{RowKind, Spans},
         wire::{ModSide, MovSide, OutputRow, OutputRun},
     },
-    span::{StyledSpan, pad_spans, spans_width, write_span_token},
+    span::{StyledSpan, pad_spans, spans_width, write_span_token, write_styled_slice},
     theme::{Cursor, DiffKind, DiffuseTheme},
     width::{display_width, grapheme_width, is_printable_ascii},
 };
 
-/// Write the background escape for an optional line color directly into `out`
-/// without allocating: [`None`] and [`Color::Primary`] inherit (no escape),
-/// matching the ANSI path where a primary background resolves to an empty code.
+/// Write a background escape, optionally skipping emission when `dedup_bg` is
+/// enabled and the effective background already matches `cur_bg`.
 #[inline]
-fn write_opt_bg<W: Write>(out: &mut W, bg: Option<Color>) -> fmt::Result {
-    if let Some(color) = bg.filter(|color| *color != Color::Primary) {
-        color.write_bg(out)?;
+fn write_opt_bg_tracked<W: Write>(
+    out: &mut W,
+    bg: Option<Color>,
+    dedup_bg: bool,
+    cur_bg: &mut Option<Color>,
+) -> fmt::Result {
+    let Some(color) = bg.filter(|color| *color != Color::Primary) else {
+        return Ok(());
+    };
+    if dedup_bg && *cur_bg == Some(color) {
+        return Ok(());
     }
+    color.write_bg(out)?;
+    *cur_bg = Some(color);
     Ok(())
+}
+
+/// Incremental visual-width accumulator over an emitted sequence of text
+/// slices, matching `display_width(&expand_tabs(&strip_ansi(..), 4))` with a
+/// zero-allocation fast path when no tabs, embedded escapes, or cross-slice
+/// non-ASCII boundaries occur.
+struct StreamWidth {
+    width: usize,
+    prev_ended_non_ascii: bool,
+    needs_concat: bool,
+}
+
+impl StreamWidth {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            width: 0,
+            prev_ended_non_ascii: false,
+            needs_concat: false,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, text: &str) {
+        if self.needs_concat {
+            return;
+        }
+        let bytes = text.as_bytes();
+        if bytes.is_empty() {
+            return;
+        }
+        if bytes.iter().all(|&b| (0x20..0x7f).contains(&b)) {
+            self.width += bytes.len();
+            self.prev_ended_non_ascii = false;
+            return;
+        }
+        let starts_non_ascii = bytes[0] >= 0x80;
+        if (self.prev_ended_non_ascii && starts_non_ascii)
+            || bytes.contains(&b'\t')
+            || bytes.contains(&0x1b)
+        {
+            self.needs_concat = true;
+            return;
+        }
+        self.width += display_width(text);
+        self.prev_ended_non_ascii = bytes[bytes.len() - 1] >= 0x80;
+    }
+
+    fn finish<'a>(self, parts: impl Iterator<Item = &'a str>) -> usize {
+        if !self.needs_concat {
+            return self.width;
+        }
+        let mut plain = String::new();
+        for text in parts {
+            if text.contains('\x1b') {
+                plain.push_str(&crate::ansi::strip_ansi(text));
+            } else {
+                plain.push_str(text);
+            }
+        }
+        let exp = expand_tabs(&plain, 4);
+        display_width(&exp)
+    }
 }
 
 /// Computes the exact visual column width of the concatenated plain text of
 /// `prefix` and `body`, matching `display_width(&expand_tabs(&strip_ansi(..),
 /// 4))`.
 fn emitted_spans_visual_width(prefix: &[StyledSpan], body: &[StyledSpan]) -> usize {
-    let mut width = 0usize;
-    let mut prev_ended_non_ascii = false;
-    let mut needs_concat = false;
+    let mut acc = StreamWidth::new();
     for span in prefix.iter().chain(body.iter()) {
-        let bytes = span.text.as_bytes();
-        if bytes.is_empty() {
-            continue;
-        }
-        if bytes.iter().all(|&b| (0x20..0x7f).contains(&b)) {
-            width += bytes.len();
-            prev_ended_non_ascii = false;
-            continue;
-        }
-        let starts_non_ascii = bytes[0] >= 0x80;
-        if (prev_ended_non_ascii && starts_non_ascii)
-            || bytes.contains(&b'\t')
-            || bytes.contains(&0x1b)
-        {
-            needs_concat = true;
-            break;
-        }
-        width += display_width(&span.text);
-        prev_ended_non_ascii = bytes[bytes.len() - 1] >= 0x80;
+        acc.push(&span.text);
     }
-    if !needs_concat {
-        return width;
-    }
-
-    let total_bytes: usize = prefix.iter().chain(body.iter()).map(|s| s.text.len()).sum();
-    let mut plain = String::with_capacity(total_bytes);
-    for span in prefix.iter().chain(body.iter()) {
-        if span.text.contains('\x1b') {
-            plain.push_str(&crate::ansi::strip_ansi(&span.text));
-        } else {
-            plain.push_str(&span.text);
-        }
-    }
-    let exp = expand_tabs(&plain, 4);
-    display_width(&exp)
+    acc.finish(prefix.iter().chain(body.iter()).map(|s| s.text.as_str()))
 }
 
 /// Check whether a row consists solely of common/context runs.
@@ -155,12 +193,15 @@ pub fn write_row_segment<W: Write>(
         word_diff,
         syntax_on,
         theme,
+        false,
     )
     .map(|_| ())
 }
 
 /// Same as [`write_row_segment`], returning the rendered visual column width so
 /// callers can right-pad without stripping ANSI escapes from the emitted line.
+/// When `dedup_bg` is `true`, redundant consecutive background escapes are
+/// omitted on the fly (producing identical output after `optimize_ansi`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_row_segment_with_width<W: Write>(
     out: &mut W,
@@ -180,7 +221,223 @@ pub(crate) fn write_row_segment_with_width<W: Write>(
     word_diff: bool,
     syntax_on: bool,
     theme: &DiffuseTheme,
+    dedup_bg: bool,
 ) -> Result<usize, fmt::Error> {
+    let ctx_tinted = theme.palette[Cursor::Rest][DiffKind::Ctx].surface.bg != Color::Primary;
+    // Mirrors the old `prefix.starts_with("\\x1b")` probe: a prefix with
+    // no foreground color carries no escapes.
+    let has_styled_prefix = prefix
+        .iter()
+        .any(|span| span.fg.is_some_and(|color| color != Color::Primary))
+        || selected
+        || band
+        || ctx_tinted;
+    let is_ctx = matches!(kind, RowKind::Ctx) || is_common_only_row(kind, runs);
+    let has_trail_bg = selected || band || !is_ctx || ctx_tinted;
+    let is_mov_src = mov_side == Some(MovSide::Src);
+    let is_del_num = kind == RowKind::Del || is_mov_src || mod_side == Some(ModSide::Del);
+    let mid_italic_off = is_del_num && !is_continuation;
+    let mut cur_bg: Option<Color> = None;
+
+    // Zero-allocation fast path for full (unwrapped, un-offset) rows: streams
+    // prefix + runs directly into `out` without allocating `Vec<StyledSpan>` or
+    // copying run strings.
+    let is_full_row = seg_start == 0 && seg_end == usize::MAX && col_offset == 0;
+    if is_full_row {
+        let is_mov_tgt = mov_side == Some(MovSide::Tgt);
+        let is_del_row = kind == RowKind::Del || mod_side == Some(ModSide::Del);
+        let is_mod_row = kind == RowKind::Mod && mod_side.is_none();
+
+        let band_bg = theme.palette[Cursor::Row].band.bg;
+        let ctx_cursor_bg = theme.palette[Cursor::Row][DiffKind::Ctx].surface.bg;
+        let ctx_tint_bg = theme.palette[Cursor::Rest][DiffKind::Ctx].surface.bg;
+
+        let s_mod = theme.row_style(RowKind::Mod);
+        let s_del = theme.row_style(RowKind::Del);
+        let s_add = theme.row_style(RowKind::Add);
+        let s_movsrc = theme.row_style_for_diff(DiffKind::MovSrc);
+        let s_movtgt = theme.row_style_for_diff(DiffKind::MovTgt);
+
+        let line_bg = if is_ctx {
+            if selected {
+                Some(ctx_cursor_bg)
+            } else if band {
+                Some(band_bg)
+            } else {
+                Some(ctx_tint_bg)
+            }
+        } else if is_mod_row {
+            if selected {
+                Some(s_mod.cursor_bg)
+            } else if band {
+                Some(band_bg)
+            } else {
+                Some(s_mod.tint_bg)
+            }
+        } else if is_mov_src {
+            if selected {
+                Some(s_movsrc.cursor_bg)
+            } else if band {
+                Some(band_bg)
+            } else {
+                Some(s_movsrc.tint_bg)
+            }
+        } else if is_mov_tgt {
+            if selected {
+                Some(s_movtgt.cursor_bg)
+            } else if band {
+                Some(band_bg)
+            } else {
+                Some(s_movtgt.tint_bg)
+            }
+        } else if is_del_row {
+            if selected {
+                Some(s_del.cursor_bg)
+            } else if band {
+                Some(band_bg)
+            } else {
+                Some(s_del.tint_bg)
+            }
+        } else if selected {
+            Some(s_add.cursor_bg)
+        } else if band {
+            Some(band_bg)
+        } else {
+            Some(s_add.tint_bg)
+        };
+
+        let word_bg = if selected {
+            s_mod.fill_cursor_bg
+        } else {
+            s_mod.fill_bg
+        };
+        let del_bg = s_del.fill_bg;
+        let del_fg = s_del.fg;
+        let movsrc_bg = s_movsrc.fill_bg;
+        let movsrc_fg = s_movsrc.fg;
+
+        let has_subwords = runs.iter().any(|t| t.kind == RunKind::Add)
+            && runs.iter().any(|t| t.kind != RunKind::Add);
+        let is_expansion_add = kind == RowKind::Add && is_peer_row;
+
+        let run_included = |tok_kind: RunKind| -> bool {
+            match (mov_side, mod_side) {
+                (Some(MovSide::Src), _) | (_, Some(ModSide::Del)) => !tok_kind.is_add_like(),
+                (Some(MovSide::Tgt), _) | (_, Some(ModSide::Add)) => !tok_kind.is_del_like(),
+                _ => true,
+            }
+        };
+
+        if has_styled_prefix {
+            write_opt_bg_tracked(out, line_bg, dedup_bg, &mut cur_bg)?;
+        }
+        write_gutter_prefix(out, prefix, mid_italic_off, !is_continuation)?;
+
+        let mut width_acc = StreamWidth::new();
+        for p in prefix {
+            if p.text.contains('\x1b') {
+                cur_bg = None;
+            }
+            width_acc.push(&p.text);
+        }
+
+        let is_plain_del = is_plain_old_side(kind, mov_side, mod_side, runs);
+        let filtered_empty = !runs.iter().any(|r| run_included(r.kind));
+
+        if is_plain_del || filtered_empty {
+            let fg = if is_plain_del {
+                Some(if is_mov_src { movsrc_fg } else { del_fg })
+            } else {
+                None
+            };
+            write_opt_bg_tracked(out, line_bg, dedup_bg, &mut cur_bg)?;
+            write_styled_slice(out, text, fg, false, None)?;
+            if text.contains('\x1b') {
+                cur_bg = None;
+            }
+            if !is_plain_del && !runs.is_empty() {
+                write_opt_bg_tracked(out, line_bg, dedup_bg, &mut cur_bg)?;
+            }
+            width_acc.push(text);
+            if has_trail_bg {
+                write_opt_bg_tracked(out, line_bg, dedup_bg, &mut cur_bg)?;
+            }
+            return Ok(width_acc.finish(
+                prefix
+                    .iter()
+                    .map(|p| p.text.as_str())
+                    .chain(std::iter::once(text)),
+            ));
+        }
+
+        for tok in runs {
+            if !run_included(tok.kind) || tok.text.is_empty() {
+                continue;
+            }
+            let bg = match tok.kind {
+                RunKind::Del if kind != RowKind::Del => del_bg,
+                RunKind::MovedSrc if !is_mov_src => movsrc_bg,
+                RunKind::Add
+                    if is_mod_row
+                        || has_subwords
+                        || is_expansion_add
+                        || mod_side == Some(ModSide::Add) =>
+                {
+                    word_bg
+                }
+                _ => line_bg,
+            };
+            let is_struck = match tok.kind {
+                RunKind::Del => kind != RowKind::Del,
+                RunKind::MovedSrc => !is_mov_src,
+                _ => false,
+            };
+            let (fg, strikethrough, sgr) = if is_struck {
+                let struck_fg = if tok.kind == RunKind::MovedSrc {
+                    movsrc_fg
+                } else {
+                    del_fg
+                };
+                (Some(struck_fg), true, None)
+            } else if kind == RowKind::Del && tok.kind == RunKind::Del {
+                (Some(del_fg), false, None)
+            } else if is_mov_src && tok.kind != RunKind::Add {
+                (Some(movsrc_fg), false, None)
+            } else if !syntax_on {
+                (None, false, None)
+            } else if is_mov_tgt && (!has_subwords || tok.kind != RunKind::Add) {
+                (
+                    theme.token_fg_for_diff(tok.color, DiffKind::MovTgt),
+                    false,
+                    tok.sgr,
+                )
+            } else {
+                (theme.token_fg(tok.color, kind, tok.kind), false, tok.sgr)
+            };
+
+            write_opt_bg_tracked(out, bg, dedup_bg, &mut cur_bg)?;
+            write_styled_slice(out, &tok.text, fg, strikethrough, sgr)?;
+            if tok.text.contains('\x1b') {
+                cur_bg = None;
+            }
+            if sgr.is_some() || !strikethrough {
+                write_opt_bg_tracked(out, bg, dedup_bg, &mut cur_bg)?;
+            }
+            width_acc.push(&tok.text);
+        }
+
+        if has_trail_bg {
+            write_opt_bg_tracked(out, line_bg, dedup_bg, &mut cur_bg)?;
+        }
+        return Ok(width_acc.finish(
+            prefix.iter().map(|p| p.text.as_str()).chain(
+                runs.iter()
+                    .filter(|t| run_included(t.kind) && !t.text.is_empty())
+                    .map(|t| t.text.as_ref()),
+            ),
+        ));
+    }
+
     let row = row_segment_spans(
         text,
         is_peer_row,
@@ -198,24 +455,15 @@ pub(crate) fn write_row_segment_with_width<W: Write>(
         syntax_on,
         theme,
     );
-    let ctx_tinted = theme.palette[Cursor::Rest][DiffKind::Ctx].surface.bg != Color::Primary;
-    // Mirrors the old `prefix.starts_with("\\x1b")` probe: a prefix with
-    // no foreground color carries no escapes.
-    let has_styled_prefix = prefix
-        .iter()
-        .any(|span| span.fg.is_some_and(|color| color != Color::Primary))
-        || selected
-        || band
-        || ctx_tinted;
-    let is_ctx = matches!(kind, RowKind::Ctx) || is_common_only_row(kind, runs);
-    let has_trail_bg = selected || band || !is_ctx || ctx_tinted;
     if has_styled_prefix {
-        write_opt_bg(out, row.line_bg)?;
+        write_opt_bg_tracked(out, row.line_bg, dedup_bg, &mut cur_bg)?;
     }
-    let is_mov_src = mov_side == Some(MovSide::Src);
-    let is_del_num = kind == RowKind::Del || is_mov_src || mod_side == Some(ModSide::Del);
-    let mid_italic_off = is_del_num && !is_continuation;
     write_gutter_prefix(out, prefix, mid_italic_off, !is_continuation)?;
+    for p in prefix {
+        if p.text.contains('\x1b') {
+            cur_bg = None;
+        }
+    }
     let body = &row.spans[prefix.len()..];
     // Fast-path conditions mirror `row_segment_spans`: plain old-side rows and
     // run-less rows render one body span with no trailing background.
@@ -223,26 +471,32 @@ pub(crate) fn write_row_segment_with_width<W: Write>(
     let body_empty = runs.is_empty();
     let emitted_body = if is_plain_del || body_empty {
         if let Some(span) = body.first() {
-            write_opt_bg(out, span.bg)?;
+            write_opt_bg_tracked(out, span.bg, dedup_bg, &mut cur_bg)?;
             write_span_token(out, span)?;
+            if span.text.contains('\x1b') {
+                cur_bg = None;
+            }
             &body[..1]
         } else {
             &body[..0]
         }
     } else {
         for span in body {
-            write_opt_bg(out, span.bg)?;
+            write_opt_bg_tracked(out, span.bg, dedup_bg, &mut cur_bg)?;
             write_span_token(out, span)?;
+            if span.text.contains('\x1b') {
+                cur_bg = None;
+            }
             // Deletion-run spans close without a trailing background, as
             // on the ANSI path; every other run repaints its background.
             if span.sgrs.is_some() || !span.strikethrough {
-                write_opt_bg(out, span.bg)?;
+                write_opt_bg_tracked(out, span.bg, dedup_bg, &mut cur_bg)?;
             }
         }
         body
     };
     if has_trail_bg {
-        write_opt_bg(out, row.line_bg)?;
+        write_opt_bg_tracked(out, row.line_bg, dedup_bg, &mut cur_bg)?;
     }
     Ok(emitted_spans_visual_width(prefix, emitted_body))
 }

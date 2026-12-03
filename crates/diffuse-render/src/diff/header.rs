@@ -17,7 +17,7 @@ use crate::{
     counts::{count_cells, format_counts_plain},
     span::{StyledSpan, slice_spans},
     theme::{Cursor, DiffuseTheme, SurfaceColors, UiPalette},
-    width::{display_width, grapheme_width},
+    width::{display_width, grapheme_width, is_printable_ascii},
 };
 
 /// Which banner a caller draws: its position badge (absent while streaming),
@@ -332,7 +332,11 @@ fn underline_range(
     let mut out = Vec::with_capacity(spans.len() + 2);
     let mut col = 0usize;
     for span in spans {
-        let span_width: usize = span.text.graphemes(true).map(grapheme_width).sum();
+        let span_width: usize = if is_printable_ascii(&span.text) {
+            span.text.len()
+        } else {
+            span.text.graphemes(true).map(grapheme_width).sum()
+        };
         let span_start = col;
         col += span_width;
         if col <= start || span_start >= end || span.text.is_empty() {

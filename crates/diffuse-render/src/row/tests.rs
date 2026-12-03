@@ -4178,9 +4178,39 @@ fn test_write_row_segment_with_width_matches_strip_ansi_width() {
             true,
             true,
             &theme,
+            false,
         )
         .unwrap();
         let expected = display_width(expand_tabs(&strip_ansi(&out), 4));
         assert_eq!(vis_w, expected, "width mismatch for {text:?}");
+
+        let mut dedup_out = String::new();
+        let dedup_w = super::segment::write_row_segment_with_width(
+            &mut dedup_out,
+            text,
+            false,
+            RowKind::Mod,
+            None,
+            None,
+            runs,
+            0,
+            usize::MAX,
+            &pfx,
+            false,
+            false,
+            false,
+            0,
+            true,
+            true,
+            &theme,
+            true,
+        )
+        .unwrap();
+        assert_eq!(dedup_w, expected, "dedup width mismatch for {text:?}");
+        assert_eq!(
+            crate::ansi::optimize_ansi_line(&dedup_out).as_ref(),
+            crate::ansi::optimize_ansi_line(&out).as_ref(),
+            "dedup_bg must match post-optimize_ansi output for {text:?}"
+        );
     }
 }

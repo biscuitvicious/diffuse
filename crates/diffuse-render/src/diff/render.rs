@@ -293,6 +293,7 @@ pub fn render_file_diff_with_all_options(
                 item.mod_side,
                 item.group_glyph,
                 ln_w,
+                true,
             );
             if item.mod_side != Some(ModSide::Del)
                 && let Some(notes) = row_notes.get(&(start_idx + item.row_idx))

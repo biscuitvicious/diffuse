@@ -2,7 +2,12 @@
 
 use crate::{
     ansi::SGR_RESET,
-    core::{GroupGlyph, ModSide, wire::OutputRow},
+    core::{
+        GroupGlyph, ModSide,
+        merge::RunKind,
+        parse::RowKind,
+        wire::{OutputRow, OutputRun},
+    },
     row::{
         continuation_prefix_plain_with_group_glyph_and_width,
         continuation_prefix_spans_with_group_glyph_and_width, display_text, expand_tabs,
@@ -11,13 +16,56 @@ use crate::{
         styled_split_left_continuation_prefix_spans_with_group_glyph,
         styled_split_left_prefix_spans_with_group_glyph,
         styled_split_right_continuation_prefix_spans_with_group_glyph,
-        styled_split_right_prefix_spans_with_group_glyph, write_row_segment,
-        write_row_segment_with_width,
+        styled_split_right_prefix_spans_with_group_glyph, write_row_segment_with_width,
     },
     span::StyledSpan,
     theme::DiffuseTheme,
-    width::display_width,
+    width::{display_width, is_printable_ascii},
 };
+
+/// Compute the visual width of a row's display text without allocating a joined
+/// `String` on the printable-ASCII fast path.
+#[inline]
+fn display_text_visual_width(
+    text: &str,
+    is_peer_row: bool,
+    kind: RowKind,
+    mod_side: Option<ModSide>,
+    runs: &[OutputRun],
+) -> usize {
+    if mod_side.is_some() {
+        if is_printable_ascii(text) {
+            return text.len();
+        }
+        let exp = expand_tabs(text, 4);
+        return display_width(&exp);
+    }
+    let use_merged = (kind == RowKind::Mod
+        || kind == RowKind::Mov
+        || (kind == RowKind::Add && is_peer_row)
+        || (kind == RowKind::Ctx && runs.iter().any(|r| r.kind != RunKind::Ctx)))
+        && !runs.is_empty();
+    if use_merged {
+        let mut total = 0usize;
+        let mut all_ascii = true;
+        for r in runs {
+            if is_printable_ascii(&r.text) {
+                total += r.text.len();
+            } else {
+                all_ascii = false;
+                break;
+            }
+        }
+        if all_ascii {
+            return total;
+        }
+    } else if is_printable_ascii(text) {
+        return text.len();
+    }
+    let disp = display_text(text, is_peer_row, kind, runs, 0, true);
+    let exp = expand_tabs(&disp, 4);
+    display_width(&exp)
+}
 
 #[inline]
 fn push_spaces(out: &mut String, mut count: usize) {
@@ -100,6 +148,7 @@ pub(crate) fn render_row_line(
     mod_side: Option<ModSide>,
     group_glyph: Option<GroupGlyph>,
     line_num_width: usize,
+    dedup_bg: bool,
 ) {
     let text = match mod_side {
         Some(ModSide::Del) => r.old_text(),
@@ -116,7 +165,7 @@ pub(crate) fn render_row_line(
             theme,
             line_num_width,
         );
-        let _ = write_row_segment(
+        let _ = write_row_segment_with_width(
             out,
             &text,
             r.is_peer(),
@@ -134,6 +183,7 @@ pub(crate) fn render_row_line(
             true,
             true,
             theme,
+            dedup_bg,
         );
         out.push_str(SGR_RESET);
         out.push('\n');
@@ -142,13 +192,7 @@ pub(crate) fn render_row_line(
 
     let gutter_w = gutter_width(line_num_width);
     let text_cols = width.saturating_sub(gutter_w).max(1);
-    let disp = if mod_side.is_some() {
-        text.clone()
-    } else {
-        display_text(&text, r.is_peer(), r.kind, &r.runs, 0, true)
-    };
-    let exp = expand_tabs(&disp, 4);
-    let len = display_width(&exp);
+    let len = display_text_visual_width(&text, r.is_peer(), r.kind, mod_side, &r.runs);
     let seg_count = if len == 0 { 1 } else { len.div_ceil(text_cols) };
 
     if seg_count == 1 {
@@ -178,6 +222,7 @@ pub(crate) fn render_row_line(
             true,
             true,
             theme,
+            dedup_bg,
         )
         .unwrap_or(0);
         if vis_w < width {
@@ -235,6 +280,7 @@ pub(crate) fn render_row_line(
             true,
             true,
             theme,
+            dedup_bg,
         )
         .unwrap_or(0);
         if vis_w < width {
@@ -359,6 +405,7 @@ pub fn render_source_rows(
             None,
             group_glyph,
             crate::row::DEFAULT_PAGER_LINE_NUM_WIDTH,
+            false,
         );
     }
     out.trim_end_matches('\n')

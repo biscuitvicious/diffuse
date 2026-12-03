@@ -312,6 +312,31 @@ impl DiffuseTheme {
         span.with_sgrs(sgrs)
     }
 
+    /// Resolve the foreground color for a syntax/markdown token without
+    /// allocating a [`StyledSpan`].
+    #[inline]
+    pub(crate) fn token_fg(
+        &self,
+        color: TokenColor,
+        kind: RowKind,
+        tok_kind: RunKind,
+    ) -> Option<Color> {
+        self.token_color(color, token_channel(kind, tok_kind))
+    }
+
+    /// Resolve the foreground color for a syntax/markdown token using an
+    /// explicit [`DiffKind`] channel without allocating a [`StyledSpan`].
+    #[inline]
+    pub(crate) fn token_fg_for_diff(
+        &self,
+        color: TokenColor,
+        diff_kind: DiffKind,
+    ) -> Option<Color> {
+        self.palette[Cursor::Rest][diff_kind]
+            .syntax
+            .token_color(color)
+    }
+
     /// Render a syntax/markdown token as a renderer-agnostic
     /// [`StyledSpan`]: the span-native twin of [`Self::write_token`].
     /// Colors resolve through the same [`token_channel`], so both paths
