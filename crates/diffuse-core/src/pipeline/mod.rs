@@ -86,6 +86,12 @@ pub struct PipelineOptions {
     pub show_resolved: bool,
     pub include_raw_hunks: bool,
     pub flat_rows_mode: FlatRowsMode,
+    /// Whether to retain full `new_content`/`old_content` line vectors and
+    /// `raw_source` reload descriptors on [`OutputFile`]. Interactive TUI
+    /// sessions require `true` (the default); one-shot CLI modes (`--json`,
+    /// `--jsonl`, `--color`, `--markdown`, `--raw`) set `false` to avoid
+    /// allocating per-line `String` snapshots that are never read.
+    pub retain_content: bool,
 }
 
 impl Default for PipelineOptions {
@@ -102,6 +108,7 @@ impl Default for PipelineOptions {
             show_resolved: false,
             include_raw_hunks: true,
             flat_rows_mode: FlatRowsMode::Always,
+            retain_content: true,
         }
     }
 }
@@ -170,6 +177,11 @@ impl PipelineOptions {
 
     pub fn with_flat_rows_mode(mut self, flat_rows_mode: FlatRowsMode) -> Self {
         self.flat_rows_mode = flat_rows_mode;
+        self
+    }
+
+    pub fn with_retain_content(mut self, retain_content: bool) -> Self {
+        self.retain_content = retain_content;
         self
     }
 }

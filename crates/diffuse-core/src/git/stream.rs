@@ -66,11 +66,12 @@ pub fn stream_git_repo_to_producer(
         staged,
     );
     let mut file_idx = 0;
-    let summary = match diffuse_git::stream_repository_diffs(
+    let summary = match diffuse_git::stream_repository_diffs_with_options(
         &git_repo,
         &target,
         context as u32,
         diffuse_git::WhitespaceMode::Exact,
+        false,
         |item| {
             seen_paths.insert(item.file.path.clone());
             producer.push(crate::streaming::FileJob {

@@ -247,6 +247,7 @@ dependencies = [
  "itoa",
  "rustversion",
  "ryu",
+ "serde",
  "static_assertions",
 ]
 
@@ -490,6 +491,7 @@ dependencies = [
 name = "diffuse-core"
 version = "0.1.0"
 dependencies = [
+ "compact_str",
  "diffuse-algo",
  "diffuse-git",
  "diffuse-parse",

@@ -22,6 +22,35 @@ pub fn synthesize_note_context_hunks(
     rev_key: Option<&str>,
     visual_context: usize,
 ) {
+    let old_content = std::mem::take(&mut f.old_content);
+    let new_content = std::mem::take(&mut f.new_content);
+    synthesize_note_context_hunks_with_lines(
+        f,
+        notes_db,
+        repo_key,
+        rev_key,
+        visual_context,
+        &old_content,
+        &new_content,
+        true,
+    );
+    f.old_content = old_content;
+    f.new_content = new_content;
+}
+
+/// Like [`synthesize_note_context_hunks`], reading borrowed line slices
+/// directly instead of `f.old_content`/`f.new_content`.
+#[allow(clippy::too_many_arguments)]
+pub fn synthesize_note_context_hunks_with_lines<S: AsRef<str>>(
+    f: &mut DiffFile,
+    notes_db: &NotesDB,
+    repo_key: Option<&str>,
+    rev_key: Option<&str>,
+    visual_context: usize,
+    old_content: &[S],
+    new_content: &[S],
+    include_raw_hunks: bool,
+) {
     if f.is_binary || f.status == crate::parse::FileStatus::Deleted {
         return;
     }
@@ -41,8 +70,8 @@ pub fn synthesize_note_context_hunks(
         .filter_map(|note| {
             let (side, start, end) = crate::notes::note_line_span(&note.location)?;
             let content_lines = match side {
-                VisibleSide::New => &f.new_content,
-                VisibleSide::Old => &f.old_content,
+                VisibleSide::New => new_content,
+                VisibleSide::Old => old_content,
             };
             if !crate::notes::note_anchors_in_context_lines(note, content_lines) {
                 return None;
@@ -143,7 +172,7 @@ pub fn synthesize_note_context_hunks(
     let total_new_lines = if f.new_line_count > 0 {
         f.new_line_count as u32
     } else {
-        f.new_content.len() as u32
+        new_content.len() as u32
     };
 
     let mut synthetic_hunks: Vec<Hunk> = Vec::new();
@@ -219,10 +248,10 @@ pub fn synthesize_note_context_hunks(
             for i in 0..count {
                 let nl = synth_new_start + i;
                 let ol = synth_old_start + i;
-                let text = if let Some(line) = f.new_content.get((nl as usize).saturating_sub(1)) {
-                    line.clone()
-                } else if let Some(line) = f.old_content.get((ol as usize).saturating_sub(1)) {
-                    line.clone()
+                let text = if let Some(line) = new_content.get((nl as usize).saturating_sub(1)) {
+                    line.as_ref().to_string()
+                } else if let Some(line) = old_content.get((ol as usize).saturating_sub(1)) {
+                    line.as_ref().to_string()
                 } else {
                     String::new()
                 };
@@ -244,13 +273,19 @@ pub fn synthesize_note_context_hunks(
     }
 
     if !synthetic_hunks.is_empty() {
-        f.hunks.extend(synthetic_hunks.clone());
-        f.hunks.sort_by_key(|h| (h.old_start, h.new_start));
-        crate::shift::merge_adjacent_hunks(f, visual_context);
+        if include_raw_hunks {
+            f.hunks.extend(synthetic_hunks.clone());
+            f.hunks.sort_by_key(|h| (h.old_start, h.new_start));
+            crate::shift::merge_adjacent_hunks(f, visual_context);
 
-        f.raw_hunks.extend(synthetic_hunks);
-        f.raw_hunks.sort_by_key(|h| (h.old_start, h.new_start));
-        crate::shift::merge_adjacent_hunks_list(&mut f.raw_hunks);
+            f.raw_hunks.extend(synthetic_hunks);
+            f.raw_hunks.sort_by_key(|h| (h.old_start, h.new_start));
+            crate::shift::merge_adjacent_hunks_list(&mut f.raw_hunks);
+        } else {
+            f.hunks.extend(synthetic_hunks);
+            f.hunks.sort_by_key(|h| (h.old_start, h.new_start));
+            crate::shift::merge_adjacent_hunks(f, visual_context);
+        }
     }
 }
 

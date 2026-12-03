@@ -17,47 +17,14 @@ use diffuse_syntax::{
 use crate::{
     merge::{RunKind, is_wholesale_mod, merged_runs_with_profile},
     parse::{Row, RowKind},
-    wire::{MovSide, OutputRow, OutputRun},
+    wire::{CompactString, MovSide, OutputRow, OutputRun},
 };
 
+/// Convert a token slice into a [`CompactString`], storing strings up to 24
+/// bytes inline without heap allocation.
 #[inline]
-pub fn token_cow(s: &str) -> Cow<'static, str> {
-    match s {
-        " " => Cow::Borrowed(" "),
-        "  " => Cow::Borrowed("  "),
-        "   " => Cow::Borrowed("   "),
-        "    " => Cow::Borrowed("    "),
-        "        " => Cow::Borrowed("        "),
-        "(" => Cow::Borrowed("("),
-        ")" => Cow::Borrowed(")"),
-        "{" => Cow::Borrowed("{"),
-        "}" => Cow::Borrowed("}"),
-        "[" => Cow::Borrowed("["),
-        "]" => Cow::Borrowed("]"),
-        ";" => Cow::Borrowed(";"),
-        "," => Cow::Borrowed(","),
-        ":" => Cow::Borrowed(":"),
-        "::" => Cow::Borrowed("::"),
-        "." => Cow::Borrowed("."),
-        "=" => Cow::Borrowed("="),
-        "==" => Cow::Borrowed("=="),
-        "!=" => Cow::Borrowed("!="),
-        "<" => Cow::Borrowed("<"),
-        ">" => Cow::Borrowed(">"),
-        "+" => Cow::Borrowed("+"),
-        "-" => Cow::Borrowed("-"),
-        "*" => Cow::Borrowed("*"),
-        "/" => Cow::Borrowed("/"),
-        "&" => Cow::Borrowed("&"),
-        "|" => Cow::Borrowed("|"),
-        "!" => Cow::Borrowed("!"),
-        "?" => Cow::Borrowed("?"),
-        "->" => Cow::Borrowed("->"),
-        "=>" => Cow::Borrowed("=>"),
-        "\n" => Cow::Borrowed("\n"),
-        "" => Cow::Borrowed(""),
-        _ => Cow::Owned(s.to_string()),
-    }
+pub fn token_cow(s: &str) -> CompactString {
+    CompactString::new(s)
 }
 
 /// The merged runs with the semantic syntax colors on the common/add runs.
@@ -245,7 +212,7 @@ fn push_output_run(out: &mut Vec<OutputRun>, run: OutputRun) {
         && last.color == run.color
         && last.sgr == run.sgr
     {
-        last.text.to_mut().push_str(&run.text);
+        last.text.push_str(&run.text);
         return;
     }
     out.push(run);
@@ -361,7 +328,7 @@ pub fn context_line_runs(line_text: &str, line_num: Option<u32>, ext: &str) -> V
                 kind: crate::merge::RunKind::Ctx,
                 color: tk.color,
                 sgr: tk.sgr,
-                text: tk.text.to_string().into(),
+                text: CompactString::new(tk.text),
             });
         }
     });

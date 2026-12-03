@@ -103,7 +103,7 @@ pub fn render_markdown_lines_with_width(
                 kind: crate::core::merge::RunKind::Ctx,
                 color: t.color,
                 sgr: t.sgr,
-                text: std::borrow::Cow::Owned(t.text.to_string()),
+                text: crate::core::wire::CompactString::new(t.text),
             })
             .collect();
 

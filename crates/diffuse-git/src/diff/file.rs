@@ -119,6 +119,16 @@ pub fn generate_file_diff(params: FileDiffParams<'_>) -> FileDiffResult {
 /// Generate only the structured [`DiffFile`] AST for a single file without
 /// formatting unified diff patch text.
 pub fn generate_file_diff_ast(params: FileDiffParams<'_>) -> DiffFile {
+    generate_file_diff_ast_with_options(params, true)
+}
+
+/// Generate only the structured [`DiffFile`] AST for a single file without
+/// formatting unified diff patch text, optionally skipping `raw_hunks`
+/// duplication.
+pub fn generate_file_diff_ast_with_options(
+    params: FileDiffParams<'_>,
+    include_raw_hunks: bool,
+) -> DiffFile {
     let mut file = DiffFile::new(params.path);
     file.old_path = params.old_path.map(ToString::to_string);
     file.status = params.status;
@@ -143,7 +153,9 @@ pub fn generate_file_diff_ast(params: FileDiffParams<'_>) -> DiffFile {
     };
 
     let hunks = diff_buffers_ast(old_buf, new_buf, params.context, params.mode);
-    file.raw_hunks = hunks.clone();
+    if include_raw_hunks {
+        file.raw_hunks = hunks.clone();
+    }
     file.hunks = hunks;
     file
 }

@@ -12,7 +12,8 @@ pub mod types;
 pub use diff::{
     FileDiffParams, FileDiffResult, RepoDiffResult, StreamedFileDiff, StreamedRepoSummary,
     WhitespaceMode, diff_buffers, diff_buffers_ast, diff_paths, diff_repository, diff_text,
-    generate_file_diff, generate_file_diff_ast, stream_repository_diffs,
+    generate_file_diff, generate_file_diff_ast, generate_file_diff_ast_with_options,
+    stream_repository_diffs, stream_repository_diffs_with_options,
 };
 pub use mutation::{
     apply_hunk_to_buffer, create_stash_checkpoint, discard_file, discard_hunk, stage_file,

@@ -865,7 +865,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                 // no color (the strike is the renderer's), common/add do.
                 // The display text derives from the row's language profile —
                 // the same one the pipeline used to build the row's spans.
-                let concat: String = r.runs.iter().map(|x| x.text.as_ref()).collect();
+                let concat: String = r.runs.iter().map(|x| x.text.as_str()).collect();
                 let expected = display_text_with_profile(&Row::from(r), row_lang_profile(f));
                 check!(
                     concat == expected,
@@ -886,7 +886,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                         .runs
                         .iter()
                         .filter(|x| !x.kind.is_del_like())
-                        .map(|x| x.text.as_ref())
+                        .map(|x| x.text.as_str())
                         .collect();
                     check!(
                         kept == r.new_text(),
@@ -900,7 +900,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                         .runs
                         .iter()
                         .filter(|x| !x.kind.is_add_like())
-                        .map(|x| x.text.as_ref())
+                        .map(|x| x.text.as_str())
                         .collect();
                     let old_text = r.old_text();
                     check!(
@@ -1106,7 +1106,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                         ri
                     );
                     if !r.has_edit_runs() {
-                        let concat: String = r.runs.iter().map(|x| x.text.as_ref()).collect();
+                        let concat: String = r.runs.iter().map(|x| x.text.as_str()).collect();
                         check!(
                             concat == r.new_text(),
                             "{}: visible ctx row {} runs concat {:?} != text {:?}",

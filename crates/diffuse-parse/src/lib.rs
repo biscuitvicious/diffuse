@@ -9,7 +9,8 @@ pub mod hunk;
 pub mod row;
 
 pub use diff::{
-    parse_diff, parse_diff_for_each, parse_diff_from_reader, parse_diff_lines,
+    ParseDiffOptions, parse_diff, parse_diff_for_each, parse_diff_from_reader,
+    parse_diff_from_reader_with_options, parse_diff_lines, parse_diff_lines_with_options,
     parse_diff_lines_with_raw, parse_diff_with_raw_from_reader, zero_hunk_section,
 };
 pub use error::{HunkCountMismatch, check_hunk, check_hunk_counts};

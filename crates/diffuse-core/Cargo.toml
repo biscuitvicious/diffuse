@@ -10,6 +10,7 @@ diffuse-algo = { workspace = true }
 diffuse-syntax = { workspace = true }
 diffuse-parse = { workspace = true }
 diffuse-git = { workspace = true }
+compact_str = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 smallvec = { workspace = true }

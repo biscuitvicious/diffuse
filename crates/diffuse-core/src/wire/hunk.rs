@@ -464,7 +464,7 @@ impl OutputHunk {
                     .runs
                     .iter()
                     .filter(|x| !x.kind.is_del_like())
-                    .map(|x| x.text.as_ref())
+                    .map(|x| x.text.as_str())
                     .collect();
                 if kept != r.new_text() {
                     return Err(format!(
@@ -479,7 +479,7 @@ impl OutputHunk {
                     .runs
                     .iter()
                     .filter(|x| !x.kind.is_add_like())
-                    .map(|x| x.text.as_ref())
+                    .map(|x| x.text.as_str())
                     .collect();
                 let old_text = r.old_text();
                 if rev != old_text {

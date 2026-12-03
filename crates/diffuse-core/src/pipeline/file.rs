@@ -1,7 +1,7 @@
 //! Single-file transformation pipeline, move relocation, and stage timing.
 
 use std::{
-    fs, mem,
+    fs,
     path::Path,
     sync::{
         Arc,
@@ -21,8 +21,9 @@ use crate::{
     lcs::word_spans_and_runs_with_profile,
     merge::{RunKind, is_wholesale_replacement},
     moves::{
-        absorb_mov_tails, collapse_touching_moves, mark_cross_cluster_moves_with_profile,
-        mark_moves_with_profile, relocate_tail_orphans, resolve_mov_pairs_by_line,
+        absorb_mov_tails_with_lines, collapse_touching_moves,
+        mark_cross_cluster_moves_with_profile, mark_moves_with_profile, relocate_tail_orphans,
+        resolve_mov_pairs_by_line,
     },
     notes::{NoteStatus, query_notes_for_file},
     parse::{DiffFile, Row, RowKind},
@@ -34,7 +35,7 @@ use super::{
     FlatRowsMode, PipelineOptions,
     classify::{build_hunk_output_row, for_each_ctx_line_token, token_cow},
     context::{
-        note_runs, render_plain_common_context, synthesize_note_context_hunks,
+        note_runs, render_plain_common_context, synthesize_note_context_hunks_with_lines,
         synthesize_plain_common_context_hunk,
     },
     split_content_lines,
@@ -47,7 +48,8 @@ pub fn is_initially_collapsed(f: &DiffFile) -> bool {
         || f.status == crate::parse::FileStatus::Deleted
         || ((f.status == crate::parse::FileStatus::Renamed
             || f.status == crate::parse::FileStatus::ModeChanged)
-            && f.raw_hunks.is_empty())
+            && f.raw_hunks.is_empty()
+            && f.hunks.is_empty())
 }
 
 pub static T_STAGE: [AtomicU64; 6] = [
@@ -98,7 +100,9 @@ pub fn process_single_diff_file(
     // (sync fallback included). Gating this on lazy stubs would leave
     // user-collapsed files unloadable — the `Git` descriptor is ~100 bytes,
     // and for non-git inputs the embedded `Raw` diff is the only reload path.
-    let raw_source = if let Some(ref fb) = diff_fallback {
+    let raw_source = if !opts.retain_content && !opts.lazy_collapsed {
+        None
+    } else if let Some(ref fb) = diff_fallback {
         Some(crate::wire::RawFileSource::Raw {
             path: f.path.clone(),
             diff: Arc::clone(fb),
@@ -163,41 +167,62 @@ pub fn process_single_diff_file(
     }
     let ext = f.path.rsplit('.').next().unwrap_or("");
     let profile = lang_profile(ext);
-    f.new_content = if let Some(c) = new_content
+    let source_hunks = if !f.raw_hunks.is_empty() {
+        &f.raw_hunks
+    } else {
+        &f.hunks
+    };
+
+    // Borrow snapshot lines zero-copy from `new_content`/`old_content` when
+    // available; only materialize owned `Vec<String>` when reconstructing from
+    // hunks or when `opts.retain_content` requests retention on `OutputFile`.
+    let new_fallback_owned: Vec<String> = if let Some(c) = new_content
+        && !c.is_empty()
+    {
+        Vec::new()
+    } else {
+        crate::old_content::new_content_from_hunks(source_hunks)
+    };
+    let new_lines: Vec<&str> = if let Some(c) = new_content
         && !c.is_empty()
     {
         split_content_lines(c)
-            .into_iter()
-            .map(str::to_string)
-            .collect()
     } else {
-        crate::old_content::new_content_from_hunks(&f.raw_hunks)
+        new_fallback_owned.iter().map(String::as_str).collect()
     };
-    f.new_line_count = f.new_content.len();
+    f.new_line_count = new_lines.len();
 
-    f.old_content = if let Some(oc) = old_content
+    let old_fallback_owned: Vec<String> = if let Some(oc) = old_content
+        && !oc.is_empty()
+    {
+        Vec::new()
+    } else {
+        crate::old_content::old_content_from_hunks(source_hunks)
+    };
+    let old_lines: Vec<&str> = if let Some(oc) = old_content
         && !oc.is_empty()
     {
         split_content_lines(oc)
-            .into_iter()
-            .map(str::to_string)
-            .collect()
     } else {
-        crate::old_content::old_content_from_hunks(&f.raw_hunks)
+        old_fallback_owned.iter().map(String::as_str).collect()
     };
-    f.old_line_count = f.old_content.len();
+    f.old_line_count = old_lines.len();
+
+    // Ensure `raw_hunks` is populated before mutation when the caller asked for
+    // raw hunks, even if the parser skipped eager duplication.
+    if opts.include_raw_hunks && f.raw_hunks.is_empty() && !f.hunks.is_empty() {
+        f.raw_hunks = f.hunks.clone();
+    }
 
     // Surface whitespace-suppressed changes (see `resurface`): requires both
     // content snapshots and is a strict no-op on default-generated tapes.
     if old_content.is_some_and(|c| !c.is_empty())
         && new_content.is_some_and(|c| !c.is_empty())
         && !f.is_binary
+        && crate::resurface::resurface_hunks(&mut f.hunks, &old_lines, &new_lines)
+        && opts.include_raw_hunks
     {
-        let old_refs: Vec<&str> = f.old_content.iter().map(String::as_str).collect();
-        let new_refs: Vec<&str> = f.new_content.iter().map(String::as_str).collect();
-        if crate::resurface::resurface_hunks(&mut f.hunks, &old_refs, &new_refs) {
-            f.raw_hunks = f.hunks.clone();
-        }
+        f.raw_hunks = f.hunks.clone();
     }
 
     let new_bytes: Option<usize> = if f.status == crate::parse::FileStatus::Deleted {
@@ -257,13 +282,12 @@ pub fn process_single_diff_file(
     // yet: keep collapse input stable and create no orphans for it.
     // Absorbed line pairs join the snapshot: the shield's own extensions
     // are Mov rows too, and the post-collapse pass must see their pairs.
-    let pre_absorbed = absorb_mov_tails(&mut f, &pre_locked, profile, false);
+    let pre_absorbed =
+        absorb_mov_tails_with_lines(&mut f, &pre_locked, profile, false, &old_lines, &new_lines);
     pre_lines.extend(pre_absorbed.absorbed);
 
     // Collapse runs first on pre-move rows (source dels survive the collapse).
     {
-        let old_lines: Vec<&str> = f.old_content.iter().map(String::as_str).collect();
-        let new_lines: Vec<&str> = f.new_content.iter().map(String::as_str).collect();
         let collapse_hunk = |h: &mut crate::parse::Hunk| {
             h.rows = collapse_hunk_rows(
                 h,
@@ -304,7 +328,8 @@ pub fn process_single_diff_file(
     // already-moved rows, so without this they would never be extended.
     let mut seeded = resolve_mov_pairs_by_line(&f, &pre_lines);
     seeded.extend(main_locked);
-    let absorption = absorb_mov_tails(&mut f, &seeded, profile, true);
+    let absorption =
+        absorb_mov_tails_with_lines(&mut f, &seeded, profile, true, &old_lines, &new_lines);
 
     // Ctx breaking emits orphans inline amid the move runs, shredding the
     // del/add runs into single-row micro-clusters. Relocate them to the
@@ -381,21 +406,21 @@ pub fn process_single_diff_file(
     );
 
     // Final step: normalize the carried context to the requested visual width.
-    crate::shift::normalize_context(&mut f, opts.visual_context);
+    crate::shift::normalize_context_with_lines(&mut f, opts.visual_context, &old_lines, &new_lines);
 
     let has_snapshots = new_content.is_some() || old_content.is_some();
     if has_snapshots && let Some(db) = &opts.notes_db {
-        synthesize_note_context_hunks(
+        synthesize_note_context_hunks_with_lines(
             &mut f,
             db,
             opts.target_repo_key.as_deref(),
             opts.target_rev_key.as_deref(),
             opts.visual_context,
+            &old_lines,
+            &new_lines,
+            opts.include_raw_hunks,
         );
     }
-
-    let new_lines: Vec<&str> = f.new_content.iter().map(String::as_str).collect();
-    let old_lines: Vec<&str> = f.old_content.iter().map(String::as_str).collect();
 
     let is_plain_common_context = !f.is_binary
         && (f.status == crate::parse::FileStatus::Renamed
@@ -406,8 +431,10 @@ pub fn process_single_diff_file(
 
     if is_plain_common_context {
         let hunk = synthesize_plain_common_context_hunk(&new_lines);
-        f.hunks = vec![hunk.clone()];
-        f.raw_hunks = vec![hunk];
+        if opts.include_raw_hunks {
+            f.raw_hunks = vec![hunk.clone()];
+        }
+        f.hunks = vec![hunk];
     } else if !f.is_binary
         && f.status == crate::parse::FileStatus::Deleted
         && f.hunks.is_empty()
@@ -431,8 +458,10 @@ pub fn process_single_diff_file(
             above_ctx: 0,
             below_ctx: 0,
         };
-        f.hunks = vec![hunk.clone()];
-        f.raw_hunks = vec![hunk];
+        if opts.include_raw_hunks {
+            f.raw_hunks = vec![hunk.clone()];
+        }
+        f.hunks = vec![hunk];
     }
 
     let mut counts = file_counts(&f);
@@ -720,6 +749,29 @@ pub fn process_single_diff_file(
     counts.in_progress_notes = in_progress_notes;
     counts.resolved_notes = resolved_notes;
 
+    let out_new_content = if opts.retain_content {
+        if let Some(c) = new_content
+            && !c.is_empty()
+        {
+            new_lines.iter().map(|s| (*s).to_string()).collect()
+        } else {
+            new_fallback_owned
+        }
+    } else {
+        Vec::new()
+    };
+    let out_old_content = if opts.retain_content {
+        if let Some(oc) = old_content
+            && !oc.is_empty()
+        {
+            old_lines.iter().map(|s| (*s).to_string()).collect()
+        } else {
+            old_fallback_owned
+        }
+    } else {
+        Vec::new()
+    };
+
     let res = OutputFile {
         path: f.path.clone(),
         old_path: f.old_path.clone(),
@@ -731,8 +783,8 @@ pub fn process_single_diff_file(
         new_bytes: f.new_bytes,
         new_line_count: f.new_line_count,
         old_line_count: f.old_line_count,
-        new_content: mem::take(&mut f.new_content),
-        old_content: mem::take(&mut f.old_content),
+        new_content: out_new_content,
+        old_content: out_old_content,
         hunks: hunks_out,
         raw_hunks: raw_hunks_out,
         counts,

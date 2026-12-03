@@ -421,35 +421,48 @@ pub fn stream_diff_reader<R: std::io::BufRead + Send + 'static>(
     StreamingConsumer,
     Receiver<Result<(), crate::parse::HunkCountMismatch>>,
 ) {
+    let parse_opts = diffuse_parse::ParseDiffOptions {
+        include_raw_hunks: opts.include_raw_hunks,
+        include_raw_text: opts.retain_content || opts.lazy_collapsed,
+    };
     let (producer, consumer) = spawn_streaming_pipeline(worker_count, opts);
     let (err_tx, err_rx) = channel();
 
     std::thread::spawn(move || {
         let mut idx = 0;
-        let outcome = diffuse_parse::parse_diff_with_raw_from_reader(reader, |mut f, raw_diff| {
-            let new_content = new_dir.as_ref().and_then(|dir| {
-                std::fs::read_to_string(dir.join(&f.path))
-                    .ok()
-                    .map(Arc::new)
-            });
-            let old_lookup = f.old_path.as_deref().unwrap_or(&f.path);
-            let old_content = old_dir.as_ref().and_then(|dir| {
-                std::fs::read_to_string(dir.join(old_lookup))
-                    .ok()
-                    .map(Arc::new)
-            });
-            if new_content.is_none() && old_content.is_none() {
-                f.no_content = true;
-            }
-            producer.push(FileJob {
-                idx,
-                file: f,
-                new_content,
-                old_content,
-                diff_fallback: Some(Arc::new(raw_diff)),
-            });
-            idx += 1;
-        });
+        let outcome = diffuse_parse::parse_diff_from_reader_with_options(
+            reader,
+            parse_opts,
+            |mut f, raw_diff| {
+                let new_content = new_dir.as_ref().and_then(|dir| {
+                    std::fs::read_to_string(dir.join(&f.path))
+                        .ok()
+                        .map(Arc::new)
+                });
+                let old_lookup = f.old_path.as_deref().unwrap_or(&f.path);
+                let old_content = old_dir.as_ref().and_then(|dir| {
+                    std::fs::read_to_string(dir.join(old_lookup))
+                        .ok()
+                        .map(Arc::new)
+                });
+                if new_content.is_none() && old_content.is_none() {
+                    f.no_content = true;
+                }
+                let diff_fallback = if parse_opts.include_raw_text {
+                    Some(Arc::new(raw_diff))
+                } else {
+                    None
+                };
+                producer.push(FileJob {
+                    idx,
+                    file: f,
+                    new_content,
+                    old_content,
+                    diff_fallback,
+                });
+                idx += 1;
+            },
+        );
         producer.finish();
         let _ = err_tx.send(outcome);
     });

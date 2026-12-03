@@ -20,7 +20,7 @@ use crate::{
 };
 
 use super::{
-    file::{FileDiffParams, generate_file_diff, generate_file_diff_ast},
+    file::{FileDiffParams, generate_file_diff, generate_file_diff_ast_with_options},
     line::WhitespaceMode,
 };
 
@@ -71,6 +71,7 @@ fn diff_single_status(
     context: u32,
     mode: WhitespaceMode,
     include_patch: bool,
+    include_raw_hunks: bool,
     s: &GitFileStatus,
 ) -> Option<WorkerDiffItem> {
     let old_lookup = s.old_path.as_deref().unwrap_or(&s.path);
@@ -130,7 +131,10 @@ fn diff_single_status(
         let res = generate_file_diff(params);
         (res.file, res.patch)
     } else {
-        (generate_file_diff_ast(params), String::new())
+        (
+            generate_file_diff_ast_with_options(params, include_raw_hunks),
+            String::new(),
+        )
     };
 
     let mode_changed = match (s.old_mode.as_deref(), s.new_mode.as_deref()) {
@@ -172,6 +176,7 @@ fn run_repository_diff_stream<F>(
     context: u32,
     mode: WhitespaceMode,
     include_patch: bool,
+    include_raw_hunks: bool,
     mut on_item: F,
 ) -> Result<StreamedRepoSummary, crate::GitError>
 where
@@ -243,6 +248,7 @@ where
                 context,
                 mode,
                 include_patch,
+                include_raw_hunks,
                 s,
             ) {
                 on_item(item);
@@ -286,6 +292,7 @@ where
                             context,
                             mode,
                             include_patch,
+                            include_raw_hunks,
                             &statuses_ref[idx],
                         );
                         if worker_tx.send((idx, res)).is_err() {
@@ -346,7 +353,10 @@ where
                 let res = generate_file_diff(params);
                 (res.file, res.patch)
             } else {
-                (generate_file_diff_ast(params), String::new())
+                (
+                    generate_file_diff_ast_with_options(params, include_raw_hunks),
+                    String::new(),
+                )
             };
 
             let new_content = if is_binary {
@@ -379,18 +389,42 @@ pub fn stream_repository_diffs<F>(
     target: &crate::ReviewTarget,
     context: u32,
     mode: WhitespaceMode,
+    on_file: F,
+) -> Result<StreamedRepoSummary, crate::GitError>
+where
+    F: FnMut(StreamedFileDiff),
+{
+    stream_repository_diffs_with_options(repo, target, context, mode, true, on_file)
+}
+
+/// Stream structured file diffs for a repository with explicit control over
+/// whether `DiffFile::raw_hunks` is populated alongside `DiffFile::hunks`.
+pub fn stream_repository_diffs_with_options<F>(
+    repo: &crate::Repository,
+    target: &crate::ReviewTarget,
+    context: u32,
+    mode: WhitespaceMode,
+    include_raw_hunks: bool,
     mut on_file: F,
 ) -> Result<StreamedRepoSummary, crate::GitError>
 where
     F: FnMut(StreamedFileDiff),
 {
-    run_repository_diff_stream(repo, target, context, mode, false, |item| {
-        on_file(StreamedFileDiff {
-            file: item.file,
-            old_content: item.old_content,
-            new_content: item.new_content,
-        });
-    })
+    run_repository_diff_stream(
+        repo,
+        target,
+        context,
+        mode,
+        false,
+        include_raw_hunks,
+        |item| {
+            on_file(StreamedFileDiff {
+                file: item.file,
+                old_content: item.old_content,
+                new_content: item.new_content,
+            });
+        },
+    )
 }
 
 /// Compute unified diff for a repository against a review target natively.
@@ -405,7 +439,7 @@ pub fn diff_repository(
     let mut new_content_map = HashMap::new();
     let mut old_content_map = HashMap::new();
 
-    let summary = run_repository_diff_stream(repo, target, context, mode, true, |item| {
+    let summary = run_repository_diff_stream(repo, target, context, mode, true, true, |item| {
         if !diff.is_empty() && !diff.ends_with('\n') {
             diff.push('\n');
         }

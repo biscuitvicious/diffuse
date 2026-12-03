@@ -1926,7 +1926,7 @@ fn test_scrollbar_grab_drag_closure_param_moved_with_trailing_space() {
         .runs
         .iter()
         .filter(|r| r.kind == diffuse_core::merge::RunKind::MovedTgt)
-        .map(|r| r.text.as_ref())
+        .map(|r| r.text.as_str())
         .collect();
     assert_eq!(
         moved_tgt_text, "|pat: &str| ",
@@ -2587,7 +2587,7 @@ fn test_theme_scrollbar_palette_agents_md_moved_tgt_renders_as_context() {
         .runs
         .iter()
         .filter(|r| r.kind == diffuse_core::merge::RunKind::MovedTgt)
-        .map(|r| r.text.as_ref())
+        .map(|r| r.text.as_str())
         .collect();
     assert!(
         moved_tgt_text.contains("the pi review extension"),
@@ -2605,7 +2605,7 @@ fn test_theme_scrollbar_palette_agents_md_moved_tgt_renders_as_context() {
         .runs
         .iter()
         .filter(|r| r.kind == diffuse_core::merge::RunKind::MovedSrc)
-        .map(|r| r.text.as_ref())
+        .map(|r| r.text.as_str())
         .collect();
     assert!(
         moved_src_text.contains("the pi review extension"),

@@ -552,6 +552,31 @@ pub fn absorb_mov_tails(
     profile: Option<&diffuse_syntax::profile::LangProfile>,
     allow_ctx_break: bool,
 ) -> TailAbsorption {
+    let old_content = std::mem::take(&mut f.old_content);
+    let new_content = std::mem::take(&mut f.new_content);
+    let res = absorb_mov_tails_with_lines(
+        f,
+        locked,
+        profile,
+        allow_ctx_break,
+        &old_content,
+        &new_content,
+    );
+    f.old_content = old_content;
+    f.new_content = new_content;
+    res
+}
+
+/// Like [`absorb_mov_tails`], reading borrowed line slices directly instead of
+/// `f.old_content`/`f.new_content`.
+pub fn absorb_mov_tails_with_lines<S: AsRef<str>>(
+    f: &mut DiffFile,
+    locked: &[MovePair],
+    profile: Option<&diffuse_syntax::profile::LangProfile>,
+    allow_ctx_break: bool,
+    old_content: &[S],
+    new_content: &[S],
+) -> TailAbsorption {
     use rustc_hash::{FxHashMap, FxHashSet};
 
     // Validate locked pairs against current rows: only pairs that still
@@ -601,6 +626,8 @@ pub fn absorb_mov_tails(
                     &tgt_of,
                     profile,
                     allow_ctx_break,
+                    old_content,
+                    new_content,
                     &mut plan,
                 );
             }
@@ -1184,8 +1211,8 @@ fn step_dyck_line(
 /// Finds the 1-indexed line number of the opening delimiter matching the first
 /// unmatched closing delimiter `close_id` on `line_1idx` by walking backward
 /// through `content`.
-fn matching_opener_line(
-    content: &[String],
+fn matching_opener_line<S: AsRef<str>>(
+    content: &[S],
     line_1idx: u32,
     close_id: u8,
     profile: Option<&diffuse_syntax::profile::LangProfile>,
@@ -1197,7 +1224,7 @@ fn matching_opener_line(
     let mut need: SmallStack<u8, 32> = SmallStack::new();
     need.push(close_id);
     for prev_idx in (0..idx - 1).rev() {
-        for ev in line_delim_events(&content[prev_idx], profile)
+        for ev in line_delim_events(content[prev_idx].as_ref(), profile)
             .into_iter()
             .rev()
         {
@@ -1272,16 +1299,18 @@ fn lines_are_paired(f: &DiffFile, old_line: u32, new_line: u32) -> bool {
 /// old and new sides are already paired (`Ctx`, `Mod`, or matching unchanged
 /// gap), certifying `ctx` as a tree-homomorphic identity that must not be
 /// broken by tail absorption.
-fn ctx_has_paired_opener(
+fn ctx_has_paired_opener<S: AsRef<str>>(
     f: &DiffFile,
     ctx: &CtxLine,
     close_id: u8,
     profile: Option<&diffuse_syntax::profile::LangProfile>,
+    old_content: &[S],
+    new_content: &[S],
 ) -> bool {
-    let Some(old_op) = matching_opener_line(&f.old_content, ctx.old_pos, close_id, profile) else {
+    let Some(old_op) = matching_opener_line(old_content, ctx.old_pos, close_id, profile) else {
         return false;
     };
-    let Some(new_op) = matching_opener_line(&f.new_content, ctx.new_pos, close_id, profile) else {
+    let Some(new_op) = matching_opener_line(new_content, ctx.new_pos, close_id, profile) else {
         return false;
     };
     lines_are_paired(f, old_op, new_op)
@@ -1301,7 +1330,7 @@ struct TailCandidate {
 /// Plans tail absorption for one maximal `MovSrc` run `[start, end)` in
 /// hunk `hi`, recording actions into `plan`.
 #[allow(clippy::too_many_arguments)]
-fn absorb_run_tail(
+fn absorb_run_tail<S: AsRef<str>>(
     f: &DiffFile,
     hi: usize,
     start: usize,
@@ -1309,6 +1338,8 @@ fn absorb_run_tail(
     tgt_of: &rustc_hash::FxHashMap<(usize, usize), (usize, usize)>,
     profile: Option<&diffuse_syntax::profile::LangProfile>,
     allow_ctx_break: bool,
+    old_content: &[S],
+    new_content: &[S],
     plan: &mut PlanState,
 ) {
     // Resolve the target run: every member must map to a MovTgt row, all
@@ -1412,12 +1443,12 @@ fn absorb_run_tail(
             && !dyck.closed_internal
         {
             if let Row::Ctx { line, .. } = o_row
-                && ctx_has_paired_opener(f, line, close_id, profile)
+                && ctx_has_paired_opener(f, line, close_id, profile, old_content, new_content)
             {
                 break;
             }
             if let Row::Ctx { line, .. } = n_row
-                && ctx_has_paired_opener(f, line, close_id, profile)
+                && ctx_has_paired_opener(f, line, close_id, profile, old_content, new_content)
             {
                 break;
             }

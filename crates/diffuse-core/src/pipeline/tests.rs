@@ -189,7 +189,7 @@ fn test_run_pipeline_full_with_old_contents() {
     );
     let runs = &mod_row.unwrap().runs;
     let del_run = runs.iter().find(|r| r.kind == RunKind::Del);
-    assert_eq!(del_run.map(|r| r.text.as_ref()), Some("resolved_"));
+    assert_eq!(del_run.map(|r| r.text.as_str()), Some("resolved_"));
 }
 
 #[test]
@@ -439,7 +439,7 @@ index 1111111..2222222 100644
                     continue;
                 }
                 checked += 1;
-                let concat: String = r.runs.iter().map(|x| x.text.as_ref()).collect();
+                let concat: String = r.runs.iter().map(|x| x.text.as_str()).collect();
                 assert_eq!(
                     concat,
                     display_text(&Row::from(r)),
@@ -449,7 +449,7 @@ index 1111111..2222222 100644
                     .runs
                     .iter()
                     .filter(|x| x.kind != RunKind::Del)
-                    .map(|x| x.text.as_ref())
+                    .map(|x| x.text.as_str())
                     .collect();
                 assert_eq!(kept, r.text(), "strike-removed runs must be the new line");
             }
@@ -1547,7 +1547,7 @@ fn test_markdown_and_doc_comment_table_pipeline() {
     let header_runs = &md_rows[0].runs;
     let pipe_runs: Vec<_> = header_runs
         .iter()
-        .filter(|r| r.text.as_ref() == "|")
+        .filter(|r| r.text.as_str() == "|")
         .collect();
     assert_eq!(pipe_runs.len(), 3);
     for p in pipe_runs {
@@ -1570,7 +1570,7 @@ fn test_markdown_and_doc_comment_table_pipeline() {
     let body_runs = &md_rows[2].runs;
     let body_pipes: Vec<_> = body_runs
         .iter()
-        .filter(|r| r.text.as_ref() == "|")
+        .filter(|r| r.text.as_str() == "|")
         .collect();
     assert_eq!(body_pipes.len(), 3);
     for p in body_pipes {
@@ -1586,10 +1586,10 @@ fn test_markdown_and_doc_comment_table_pipeline() {
     // headers table_header with SGR 14
     let rs_header_runs = &rs_rows[0].runs;
     assert_eq!(rs_header_runs[0].color, TokenColor::Comment);
-    assert_eq!(rs_header_runs[0].text.as_ref(), "/// ");
+    assert_eq!(rs_header_runs[0].text.as_str(), "/// ");
     let rs_pipe_runs: Vec<_> = rs_header_runs
         .iter()
-        .filter(|r| r.text.as_ref() == "|")
+        .filter(|r| r.text.as_str() == "|")
         .collect();
     assert_eq!(rs_pipe_runs.len(), 3);
     for p in rs_pipe_runs {
@@ -1606,7 +1606,7 @@ fn test_markdown_and_doc_comment_table_pipeline() {
     // dashes table borders
     let rs_align_runs = &rs_rows[1].runs;
     assert_eq!(rs_align_runs[0].color, TokenColor::Comment);
-    assert_eq!(rs_align_runs[0].text.as_ref(), "/// ");
+    assert_eq!(rs_align_runs[0].text.as_str(), "/// ");
     for r in &rs_align_runs[1..] {
         assert_eq!(r.color, TokenColor::TableBorder);
     }
@@ -1616,7 +1616,7 @@ fn test_markdown_and_doc_comment_table_pipeline() {
     assert_eq!(rs_body_runs[0].color, TokenColor::Comment);
     let rs_body_pipes: Vec<_> = rs_body_runs
         .iter()
-        .filter(|r| r.text.as_ref() == "|")
+        .filter(|r| r.text.as_str() == "|")
         .collect();
     assert_eq!(rs_body_pipes.len(), 3);
     for p in rs_body_pipes {
@@ -1662,7 +1662,7 @@ fn test_mod_row_in_table_structure_with_adds_and_dels() {
     let row0_pipes: Vec<_> = row0
         .runs
         .iter()
-        .filter(|r| r.text.as_ref() == "|")
+        .filter(|r| r.text.as_str() == "|")
         .collect();
     assert_eq!(row0_pipes.len(), 3);
     for p in row0_pipes {
@@ -1709,7 +1709,7 @@ fn test_mod_row_in_table_structure_with_adds_and_dels() {
     let row3_pipes: Vec<_> = row3
         .runs
         .iter()
-        .filter(|r| r.text.as_ref() == "|")
+        .filter(|r| r.text.as_str() == "|")
         .collect();
     assert_eq!(row3_pipes.len(), 3);
     for p in row3_pipes {
@@ -2276,7 +2276,7 @@ fn test_expand_anchor_marks_moved_source() {
         .runs
         .iter()
         .filter(|r| r.kind == crate::merge::RunKind::MovedSrc)
-        .map(|r| r.text.as_ref())
+        .map(|r| r.text.as_str())
         .collect();
     assert!(
         moved_text.contains("assert_eq!(") && moved_text.contains("DiffuseTheme::light()"),
@@ -2339,7 +2339,7 @@ fn test_expand_aux_marks_moved_target() {
         .runs
         .iter()
         .filter(|r| r.kind == crate::merge::RunKind::MovedTgt)
-        .map(|r| r.text.as_ref())
+        .map(|r| r.text.as_str())
         .collect();
     assert!(
         moved_text.contains("DiffuseTheme"),
@@ -2458,7 +2458,7 @@ fn test_reflow_upward_expansion_anchors_and_groups() {
     );
 
     assert_eq!(
-        aux.runs.first().map(|r| (r.kind, r.text.as_ref())),
+        aux.runs.first().map(|r| (r.kind, r.text.as_str())),
         Some((crate::merge::RunKind::Add, "            ")),
         "aux add leading indentation: {:?}",
         aux.runs
@@ -3645,4 +3645,91 @@ diff --git a/a.rs b/a.rs
     );
     assert_eq!(out_del_only.files[0].rows.len(), 3);
     assert_eq!(out_del_only.files[0].rows[0].new_line, None);
+}
+
+#[test]
+fn test_retain_content_false_and_lazy_raw_hunks_parity() {
+    use std::collections::HashMap;
+
+    assert_eq!(
+        std::mem::size_of::<crate::wire::CompactString>(),
+        std::mem::size_of::<std::borrow::Cow<'static, str>>(),
+        "CompactString must not exceed Cow<'static, str> in size"
+    );
+
+    let old_src = "fn f() {\n    let x = 1;\n    println!(\"{x}\");\n}\n";
+    let new_src = "fn f() {\n    let x = 2;\n    println!(\"{x}\");\n}\n";
+    let diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ a/a.rs
+@@ -1,4 +1,4 @@
+ fn f() {
+-    let x = 1;
++    let x = 2;
+     println!(\"{x}\");
+ }
+";
+
+    let mut old_map = HashMap::new();
+    old_map.insert("a.rs".to_string(), old_src.to_string());
+    let mut new_map = HashMap::new();
+    new_map.insert("a.rs".to_string(), new_src.to_string());
+
+    let retained = run_pipeline_full(
+        diff,
+        Some(new_map.clone()),
+        Some(old_map.clone()),
+        PipelineOptions::default(),
+    );
+    let lean = run_pipeline_full(
+        diff,
+        Some(new_map),
+        Some(old_map),
+        PipelineOptions::default()
+            .with_include_raw_hunks(false)
+            .with_flat_rows_mode(FlatRowsMode::Never)
+            .with_retain_content(false),
+    );
+
+    assert_eq!(lean.files[0].hunks, retained.files[0].hunks);
+    assert_eq!(lean.files[0].counts, retained.files[0].counts);
+    assert_eq!(
+        lean.files[0].old_line_count,
+        retained.files[0].old_line_count
+    );
+    assert_eq!(
+        lean.files[0].new_line_count,
+        retained.files[0].new_line_count
+    );
+    assert!(lean.files[0].new_content.is_empty());
+    assert!(lean.files[0].old_content.is_empty());
+    assert!(lean.files[0].raw_hunks.is_empty());
+    assert!(lean.files[0].raw_source.is_none());
+
+    // Reader parser with lazy raw_hunks skips eager cloning, while
+    // `process_single_diff_file` still materializes `raw_hunks` if requested.
+    let mut parsed = Vec::new();
+    diffuse_parse::parse_diff_from_reader_with_options(
+        std::io::Cursor::new(diff.as_bytes()),
+        diffuse_parse::ParseDiffOptions {
+            include_raw_hunks: false,
+            include_raw_text: false,
+        },
+        |f, raw| {
+            assert!(f.raw_hunks.is_empty());
+            assert!(raw.is_empty());
+            parsed.push(f);
+        },
+    )
+    .unwrap();
+    assert_eq!(parsed.len(), 1);
+    let out_with_raw = process_single_diff_file(
+        parsed.pop().unwrap(),
+        Some(new_src),
+        Some(old_src),
+        None,
+        &PipelineOptions::default().with_include_raw_hunks(true),
+    );
+    assert_eq!(out_with_raw.raw_hunks, retained.files[0].raw_hunks);
 }

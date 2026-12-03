@@ -31,7 +31,7 @@ pub fn display_text(
     // and renders struck through on its source row (same-slot text is `Ctx`),
     // so all merged runs contribute to visual width and wrapping geometry.
     let full_text = if use_merged {
-        runs.iter().map(|r| r.text.as_ref()).collect::<String>()
+        runs.iter().map(|r| r.text.as_str()).collect::<String>()
     } else {
         text.to_string()
     };

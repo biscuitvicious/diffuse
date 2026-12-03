@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use diffuse_syntax::color::TokenColor;
 
 use super::*;
@@ -22,7 +20,7 @@ fn make_run(kind: RunKind, text: &str) -> OutputRun {
         kind,
         color: TokenColor::Default,
         sgr: None,
-        text: Cow::Owned(text.to_string()),
+        text: CompactString::new(text),
     }
 }
 

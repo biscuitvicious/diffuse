@@ -3622,7 +3622,7 @@ fn test_side_by_side_row_segment_spans_and_ansi_serialization() {
         new_line: Some(10),
         old_line: Some(10),
         runs: vec![OutputRun {
-            text: std::borrow::Cow::Borrowed("fn calculate() -> i32 { 42 }"),
+            text: crate::core::wire::CompactString::const_new("fn calculate() -> i32 { 42 }"),
             kind: RunKind::Ctx,
             color: TokenColor::Default,
             sgr: None,
@@ -3664,19 +3664,19 @@ fn test_side_by_side_row_segment_spans_and_ansi_serialization() {
         new_line: Some(42),
         runs: vec![
             OutputRun {
-                text: std::borrow::Cow::Borrowed("let val = "),
+                text: crate::core::wire::CompactString::const_new("let val = "),
                 kind: RunKind::Ctx,
                 color: TokenColor::Default,
                 sgr: None,
             },
             OutputRun {
-                text: std::borrow::Cow::Borrowed("old_calc();"),
+                text: crate::core::wire::CompactString::const_new("old_calc();"),
                 kind: RunKind::Del,
                 color: TokenColor::Default,
                 sgr: None,
             },
             OutputRun {
-                text: std::borrow::Cow::Borrowed("new_calc();"),
+                text: crate::core::wire::CompactString::const_new("new_calc();"),
                 kind: RunKind::Add,
                 color: TokenColor::Default,
                 sgr: None,
@@ -3723,7 +3723,7 @@ fn test_side_by_side_row_segment_spans_and_ansi_serialization() {
         old_line: Some(5),
         new_line: None,
         runs: vec![OutputRun {
-            text: std::borrow::Cow::Borrowed("del_fn();"),
+            text: crate::core::wire::CompactString::const_new("del_fn();"),
             kind: RunKind::Del,
             color: TokenColor::Default,
             sgr: None,
@@ -3762,7 +3762,7 @@ fn test_side_by_side_row_segment_spans_and_ansi_serialization() {
         old_line: None,
         new_line: Some(6),
         runs: vec![OutputRun {
-            text: std::borrow::Cow::Borrowed("add_fn();"),
+            text: crate::core::wire::CompactString::const_new("add_fn();"),
             kind: RunKind::Add,
             color: TokenColor::Default,
             sgr: None,
@@ -3829,7 +3829,7 @@ fn test_side_by_side_row_segment_spans_and_ansi_serialization() {
         old_line: Some(15),
         new_line: None,
         runs: vec![OutputRun {
-            text: std::borrow::Cow::Borrowed("moved_src();"),
+            text: crate::core::wire::CompactString::const_new("moved_src();"),
             kind: RunKind::MovedSrc,
             color: TokenColor::Default,
             sgr: None,
@@ -3894,7 +3894,7 @@ fn test_side_by_side_row_segment_spans_and_ansi_serialization() {
         old_line: None,
         new_line: Some(25),
         runs: vec![OutputRun {
-            text: std::borrow::Cow::Borrowed("moved_tgt();"),
+            text: crate::core::wire::CompactString::const_new("moved_tgt();"),
             kind: RunKind::MovedTgt,
             color: TokenColor::Default,
             sgr: None,
@@ -3961,13 +3961,13 @@ fn test_side_by_side_row_segment_spans_and_ansi_serialization() {
         new_line: Some(1),
         runs: vec![
             OutputRun {
-                text: std::borrow::Cow::Borrowed("short;"),
+                text: crate::core::wire::CompactString::const_new("short;"),
                 kind: RunKind::Del,
                 color: TokenColor::Default,
                 sgr: None,
             },
             OutputRun {
-                text: std::borrow::Cow::Borrowed(
+                text: crate::core::wire::CompactString::const_new(
                     "this is a very long new text line that definitely wraps across multiple segments in forty columns",
                 ),
                 kind: RunKind::Add,

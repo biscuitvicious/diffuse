@@ -94,6 +94,28 @@ pub fn normalize_context(file: &mut DiffFile, visual: usize) {
     merge_adjacent_hunks(file, visual);
 }
 
+/// Like [`normalize_context`], but reads borrowed line slices instead of
+/// `file.old_content`/`file.new_content` so callers that do not retain
+/// `Vec<String>` snapshots avoid per-line heap allocations.
+pub fn normalize_context_with_lines<S: AsRef<str>>(
+    file: &mut DiffFile,
+    visual: usize,
+    old_content: &[S],
+    new_content: &[S],
+) {
+    if file.hunks.is_empty() {
+        return;
+    }
+    for h in &mut file.hunks {
+        let (above, below) = count_carried_ctx(h);
+        h.above_ctx = above;
+        h.below_ctx = below;
+    }
+    trim_context(file, visual);
+    normalize_file_context_budget_with_lines(file, visual, old_content, new_content);
+    merge_adjacent_hunks(file, visual);
+}
+
 /// Counts leading and trailing `Ctx` rows carried on a hunk (interior context
 /// between change rows is neither).
 fn count_carried_ctx(h: &Hunk) -> (u32, u32) {
@@ -236,15 +258,19 @@ pub fn merge_adjacent_hunks_list(hunks: &mut Vec<Hunk>) {
 /// unknown-line sentinel — a genuinely empty side cannot disagree at a
 /// padding position on a valid tape (the pair would be a hunk-covered
 /// change), so empty means unknown, not disagreement.
-fn ctx_pair_agrees(
-    old_content: &[String],
-    new_content: &[String],
+fn ctx_pair_agrees<S: AsRef<str>>(
+    old_content: &[S],
+    new_content: &[S],
     old_ln: u32,
     new_ln: u32,
 ) -> bool {
     match (
-        old_content.get((old_ln as usize).saturating_sub(1)),
-        new_content.get((new_ln as usize).saturating_sub(1)),
+        old_content
+            .get((old_ln as usize).saturating_sub(1))
+            .map(AsRef::as_ref),
+        new_content
+            .get((new_ln as usize).saturating_sub(1))
+            .map(AsRef::as_ref),
     ) {
         (Some(o), Some(n)) => o == n || o.is_empty() || n.is_empty(),
         (None, _) | (_, None) => true,
@@ -254,8 +280,21 @@ fn ctx_pair_agrees(
 /// Normalizes leading and trailing context lines for all hunks in a `DiffFile`
 /// to the target `budget` (e.g. standard $N=6$).
 pub fn normalize_file_context_budget(file: &mut DiffFile, budget: usize) {
-    let old_content: &[String] = &file.old_content;
-    let new_content: &[String] = &file.new_content;
+    let old_content = mem::take(&mut file.old_content);
+    let new_content = mem::take(&mut file.new_content);
+    normalize_file_context_budget_with_lines(file, budget, &old_content, &new_content);
+    file.old_content = old_content;
+    file.new_content = new_content;
+}
+
+/// Like [`normalize_file_context_budget`], reading borrowed line slices
+/// directly instead of `file.old_content`/`file.new_content`.
+pub fn normalize_file_context_budget_with_lines<S: AsRef<str>>(
+    file: &mut DiffFile,
+    budget: usize,
+    old_content: &[S],
+    new_content: &[S],
+) {
     for h in &mut file.hunks {
         let new_side = h
             .rows
@@ -284,12 +323,12 @@ pub fn normalize_file_context_budget(file: &mut DiffFile, budget: usize) {
                     let text = if new_side {
                         new_content
                             .get((new_ln as usize).saturating_sub(1))
-                            .cloned()
+                            .map(|s| s.as_ref().to_string())
                             .unwrap_or_default()
                     } else {
                         old_content
                             .get((old_ln as usize).saturating_sub(1))
-                            .cloned()
+                            .map(|s| s.as_ref().to_string())
                             .unwrap_or_default()
                     };
                     leading.push(Row::ctx(CtxLine::new(old_ln, new_ln, text)));
@@ -335,12 +374,12 @@ pub fn normalize_file_context_budget(file: &mut DiffFile, budget: usize) {
                 let text = if new_side {
                     new_content
                         .get((new_ln as usize).saturating_sub(1))
-                        .cloned()
+                        .map(|s| s.as_ref().to_string())
                         .unwrap_or_default()
                 } else {
                     old_content
                         .get((old_ln as usize).saturating_sub(1))
-                        .cloned()
+                        .map(|s| s.as_ref().to_string())
                         .unwrap_or_default()
                 };
                 h.rows.push(Row::ctx(CtxLine::new(old_ln, new_ln, text)));

@@ -306,7 +306,8 @@ fn dispatch_path_diff(
         .with_token_product_cap(args.token_product_cap)
         .with_cluster_product_cap(args.cluster_budget)
         .with_include_raw_hunks(include_raw_hunks)
-        .with_flat_rows_mode(flat_rows_mode);
+        .with_flat_rows_mode(flat_rows_mode)
+        .with_retain_content(is_tui);
 
     let consumer = stream_parsed_files(
         res.files,
@@ -407,7 +408,8 @@ fn dispatch_diff_stream(
         .with_token_product_cap(args.token_product_cap)
         .with_cluster_product_cap(args.cluster_budget)
         .with_include_raw_hunks(include_raw_hunks)
-        .with_flat_rows_mode(flat_rows_mode);
+        .with_flat_rows_mode(flat_rows_mode)
+        .with_retain_content(is_tui);
 
     let (consumer, parse_outcome) = if let Some(path) = diff_opt {
         let file = fs::File::open(path)?;
@@ -540,7 +542,8 @@ fn dispatch_git_review(
         .with_token_product_cap(args.token_product_cap)
         .with_cluster_product_cap(args.cluster_budget)
         .with_include_raw_hunks(include_raw_hunks)
-        .with_flat_rows_mode(flat_rows_mode);
+        .with_flat_rows_mode(flat_rows_mode)
+        .with_retain_content(is_tui);
 
     let staged = args.staged;
 

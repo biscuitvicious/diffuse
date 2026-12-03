@@ -7,6 +7,7 @@
 
 use std::{borrow::Cow, fmt};
 
+pub use compact_str::CompactString;
 pub use diffuse_syntax::color::TokenColor;
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
@@ -34,12 +35,12 @@ pub struct OutputRun {
     /// The SGR attribute (the markdown emphasis — bold/italic/strike/
     /// underline) the renderer applies with the color.
     pub sgr: Option<u32>,
-    pub text: Cow<'static, str>,
+    pub text: CompactString,
 }
 
 impl OutputRun {
     #[inline]
-    pub fn new(kind: RunKind, text: impl Into<Cow<'static, str>>) -> Self {
+    pub fn new(kind: RunKind, text: impl Into<CompactString>) -> Self {
         Self {
             kind,
             color: TokenColor::Default,
@@ -67,7 +68,7 @@ where
 {
     runs.into_iter()
         .filter(|r| !r.kind.is_del_like())
-        .map(|r| r.text.as_ref())
+        .map(|r| r.text.as_str())
         .collect()
 }
 
@@ -79,7 +80,7 @@ where
 {
     runs.into_iter()
         .filter(|r| !r.kind.is_add_like())
-        .map(|r| r.text.as_ref())
+        .map(|r| r.text.as_str())
         .collect()
 }
 
@@ -349,8 +350,8 @@ pub fn canonicalize_runs_owned(mut runs: Vec<OutputRun>) -> Vec<OutputRun> {
             let last_idx = write - 1;
             // Rule 1: Coalesce adjacent runs with identical color and SGR.
             if runs[last_idx].color == runs[read].color && runs[last_idx].sgr == runs[read].sgr {
-                let text = std::mem::take(&mut runs[read].text);
-                runs[last_idx].text.to_mut().push_str(&text);
+                let (left, right) = runs.split_at_mut(read);
+                left[last_idx].text.push_str(&right[0].text);
                 continue;
             }
             // Rule 2: Absorb trailing whitespace into preceding run if neither
@@ -361,8 +362,8 @@ pub fn canonicalize_runs_owned(mut runs: Vec<OutputRun>) -> Vec<OutputRun> {
                 && runs[last_idx].color.allows_trailing_whitespace()
                 && is_all_whitespace(&runs[read].text)
             {
-                let text = std::mem::take(&mut runs[read].text);
-                runs[last_idx].text.to_mut().push_str(&text);
+                let (left, right) = runs.split_at_mut(read);
+                left[last_idx].text.push_str(&right[0].text);
                 continue;
             }
         }
@@ -377,12 +378,12 @@ pub fn canonicalize_runs_owned(mut runs: Vec<OutputRun>) -> Vec<OutputRun> {
             && runs[read].color.allows_leading_whitespace()
             && is_all_whitespace(&runs[batch_start].text)
         {
-            let text = std::mem::take(&mut runs[read].text);
             let color = runs[read].color;
             let sgr = runs[read].sgr;
-            runs[batch_start].text.to_mut().push_str(&text);
-            runs[batch_start].color = color;
-            runs[batch_start].sgr = sgr;
+            let (left, right) = runs.split_at_mut(read);
+            left[batch_start].text.push_str(&right[0].text);
+            left[batch_start].color = color;
+            left[batch_start].sgr = sgr;
             continue;
         }
 
@@ -408,7 +409,7 @@ pub fn canonicalize_runs(runs: &[OutputRun]) -> Vec<OutputRun> {
                     kind,
                     color: sr.color,
                     sgr: sr.sgr,
-                    text: Cow::Owned(sr.text.into_owned()),
+                    text: CompactString::from(sr.text.as_ref()),
                 });
             }
             Ok(())
@@ -450,7 +451,7 @@ pub struct BatchedRuns(pub Vec<OutputRun>);
 struct SyntaxRunVisitor;
 
 impl<'de> serde::de::Visitor<'de> for SyntaxRunVisitor {
-    type Value = (String, TokenColor, Option<u32>);
+    type Value = (CompactString, TokenColor, Option<u32>);
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str("a syntax run string or array [text, color?, sgr?]")
@@ -460,14 +461,14 @@ impl<'de> serde::de::Visitor<'de> for SyntaxRunVisitor {
     where
         E: serde::de::Error,
     {
-        Ok((v.to_string(), TokenColor::Default, None))
+        Ok((CompactString::new(v), TokenColor::Default, None))
     }
 
     fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
     where
         A: serde::de::SeqAccess<'de>,
     {
-        let text: String = seq
+        let text: CompactString = seq
             .next_element()?
             .ok_or_else(|| serde::de::Error::custom("missing syntax run text"))?;
         let color: Option<TokenColor> = seq.next_element()?;
@@ -489,7 +490,7 @@ impl<'de> serde::de::Visitor<'de> for BatchVisitor {
     where
         A: serde::de::SeqAccess<'de>,
     {
-        let Some(sign_str) = seq.next_element::<String>()? else {
+        let Some(sign_str) = seq.next_element::<CompactString>()? else {
             return Ok(Vec::new());
         };
         let sign_char = sign_str
@@ -502,7 +503,7 @@ impl<'de> serde::de::Visitor<'de> for BatchVisitor {
         let mut runs = Vec::new();
         struct SyntaxRunSeed;
         impl<'de> serde::de::DeserializeSeed<'de> for SyntaxRunSeed {
-            type Value = (String, TokenColor, Option<u32>);
+            type Value = (CompactString, TokenColor, Option<u32>);
             fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
             where
                 D: serde::Deserializer<'de>,
@@ -517,7 +518,7 @@ impl<'de> serde::de::Visitor<'de> for BatchVisitor {
                     kind,
                     color,
                     sgr,
-                    text: Cow::Owned(text),
+                    text,
                 });
             }
         }
