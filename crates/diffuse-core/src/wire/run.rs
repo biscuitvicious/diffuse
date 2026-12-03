@@ -320,6 +320,82 @@ pub fn compress_and_batch_runs(runs: &[OutputRun]) -> Vec<Batch> {
     batches
 }
 
+/// Canonicalizes an owned `Vec<OutputRun>` in place by applying the same
+/// batching compression as [`canonicalize_runs`]: dropping empty runs,
+/// coalescing adjacent runs with identical styling, and absorbing delimiter
+/// whitespace — without reallocating the vector or copying unmerged run
+/// strings.
+pub fn canonicalize_runs_owned(mut runs: Vec<OutputRun>) -> Vec<OutputRun> {
+    let len = runs.len();
+    let mut write = 0usize;
+    let mut batch_start = 0usize;
+    let mut batch_idx = 0usize;
+    let mut cur_kind: Option<RunKind> = None;
+
+    for read in 0..len {
+        if runs[read].text.is_empty() {
+            continue;
+        }
+        let kind = runs[read].kind;
+        if cur_kind != Some(kind) {
+            cur_kind = Some(kind);
+            batch_start = write;
+            batch_idx += 1;
+        }
+        let is_first_batch = batch_idx == 1;
+        let batch_len = write - batch_start;
+
+        if batch_len > 0 {
+            let last_idx = write - 1;
+            // Rule 1: Coalesce adjacent runs with identical color and SGR.
+            if runs[last_idx].color == runs[read].color && runs[last_idx].sgr == runs[read].sgr {
+                let text = std::mem::take(&mut runs[read].text);
+                runs[last_idx].text.to_mut().push_str(&text);
+                continue;
+            }
+            // Rule 2: Absorb trailing whitespace into preceding run if neither
+            // has SGR and the preceding run's syntax color allows whitespace
+            // absorption.
+            if runs[read].sgr.is_none()
+                && runs[last_idx].sgr.is_none()
+                && runs[last_idx].color.allows_trailing_whitespace()
+                && is_all_whitespace(&runs[read].text)
+            {
+                let text = std::mem::take(&mut runs[read].text);
+                runs[last_idx].text.to_mut().push_str(&text);
+                continue;
+            }
+        }
+
+        // Rule 3: If this run has no SGR and allows leading whitespace, and
+        // the preceding run in this batch was whitespace-only (and not line
+        // indentation), absorb the leading whitespace.
+        if batch_len == 1
+            && !is_first_batch
+            && runs[read].sgr.is_none()
+            && runs[batch_start].sgr.is_none()
+            && runs[read].color.allows_leading_whitespace()
+            && is_all_whitespace(&runs[batch_start].text)
+        {
+            let text = std::mem::take(&mut runs[read].text);
+            let color = runs[read].color;
+            let sgr = runs[read].sgr;
+            runs[batch_start].text.to_mut().push_str(&text);
+            runs[batch_start].color = color;
+            runs[batch_start].sgr = sgr;
+            continue;
+        }
+
+        if write != read {
+            runs.swap(write, read);
+        }
+        write += 1;
+    }
+
+    runs.truncate(write);
+    runs
+}
+
 /// Canonicalizes a slice of runs by applying batching compression: dropping
 /// empty runs, coalescing adjacent runs with identical styling, and absorbing
 /// delimiter whitespace.

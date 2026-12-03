@@ -365,7 +365,7 @@ pub fn context_line_runs(line_text: &str, line_num: Option<u32>, ext: &str) -> V
             });
         }
     });
-    crate::wire::run::canonicalize_runs(&runs)
+    crate::wire::run::canonicalize_runs_owned(runs)
 }
 
 pub fn build_hunk_output_row(
@@ -379,7 +379,7 @@ pub fn build_hunk_output_row(
         Row::MovTgt { line, .. } => (RowKind::Mov, Some(MovSide::Tgt), Some(line.num), None),
         _ => (r.kind(), None, r.new_line(), r.old_line()),
     };
-    let runs = crate::wire::run::canonicalize_runs(&colored_runs_with_next(
+    let runs = crate::wire::run::canonicalize_runs_owned(colored_runs_with_next(
         r, next_line, profile, regions,
     ));
     let indent_only_mod = matches!(r, Row::Mod { .. }) && OutputRow::is_indent_only_runs(&runs);

@@ -962,7 +962,8 @@ fn test_compact_wire_run_and_row_serialization() {
 #[test]
 fn test_batched_runs_streaming_edge_cases_and_canonicalize() {
     use crate::wire::run::{
-        BatchedRuns, BatchedRunsRef, canonicalize_runs, compress_and_batch_runs,
+        BatchedRuns, BatchedRunsRef, canonicalize_runs, canonicalize_runs_owned,
+        compress_and_batch_runs,
     };
 
     // 1. Interleaved empty run between same-kind runs must not split the batch.
@@ -977,6 +978,10 @@ fn test_batched_runs_streaming_edge_cases_and_canonicalize() {
     );
     assert_eq!(compress_and_batch_runs(&interleaved).len(), 1);
     assert_eq!(canonicalize_runs(&interleaved).len(), 1);
+    assert_eq!(
+        canonicalize_runs_owned(interleaved.clone()),
+        canonicalize_runs(&interleaved)
+    );
 
     // 2. Trailing Unicode whitespace absorption (Rule 2) and non-first-batch
     // leading whitespace absorption (Rule 3) vs first-batch indentation kept.
@@ -1007,6 +1012,10 @@ fn test_batched_runs_streaming_edge_cases_and_canonicalize() {
     assert_eq!(serialized, expected);
     let roundtrip: BatchedRuns = serde_json::from_str(&serialized).unwrap();
     assert_eq!(roundtrip.0, canonicalize_runs(&ws_cases));
+    assert_eq!(
+        canonicalize_runs_owned(ws_cases.clone()),
+        canonicalize_runs(&ws_cases)
+    );
 
     // 3. More than 16 distinct runs in one batch spills SmallVec cleanly.
     let colors = [TokenColor::Keyword, TokenColor::Operator];
@@ -1022,6 +1031,10 @@ fn test_batched_runs_streaming_edge_cases_and_canonicalize() {
     let many_rt: BatchedRuns = serde_json::from_str(&many_json).unwrap();
     assert_eq!(many_rt.0.len(), 20);
     assert_eq!(many_rt.0, canonicalize_runs(&many));
+    assert_eq!(
+        canonicalize_runs_owned(many.clone()),
+        canonicalize_runs(&many)
+    );
 }
 
 #[test]

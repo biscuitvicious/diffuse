@@ -3588,3 +3588,61 @@ diff --git a/demo.rs b/demo.rs
     assert_eq!(row_b.new_text(), "    let b = 2;");
     assert!(row_b.has_edit_runs());
 }
+
+#[test]
+fn test_pipeline_options_raw_hunks_and_flat_rows_modes() {
+    use crate::pipeline::{FlatRowsMode, PipelineOptions, run_pipeline_full};
+
+    let mod_diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ a/a.rs
+@@ -1,3 +1,3 @@
+ fn f() {
+-    let x = 1;
++    let x = 2;
+ }
+";
+    // `include_raw_hunks = false` and `FlatRowsMode::Never` leave both caches
+    // empty.
+    let out_never = run_pipeline_full(
+        mod_diff,
+        None,
+        None,
+        PipelineOptions::default()
+            .with_include_raw_hunks(false)
+            .with_flat_rows_mode(FlatRowsMode::Never),
+    );
+    assert!(out_never.files[0].raw_hunks.is_empty());
+    assert!(out_never.files[0].rows.is_empty());
+    assert_eq!(out_never.files[0].hunks.len(), 1);
+
+    // `OnlyWhenOverridden` skips cloning `rows` on normal hunks with
+    // adds/mods...
+    let out_mod_only = run_pipeline_full(
+        mod_diff,
+        None,
+        None,
+        PipelineOptions::default().with_flat_rows_mode(FlatRowsMode::OnlyWhenOverridden),
+    );
+    assert!(out_mod_only.files[0].rows.is_empty());
+
+    // ...and populates `rows` on pure-deletion hunks with context rows.
+    let pure_del_diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ a/a.rs
+@@ -1,3 +1,2 @@
+ fn f() {
+-    let x = 1;
+ }
+";
+    let out_del_only = run_pipeline_full(
+        pure_del_diff,
+        None,
+        None,
+        PipelineOptions::default().with_flat_rows_mode(FlatRowsMode::OnlyWhenOverridden),
+    );
+    assert_eq!(out_del_only.files[0].rows.len(), 3);
+    assert_eq!(out_del_only.files[0].rows[0].new_line, None);
+}

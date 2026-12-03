@@ -31,7 +31,7 @@ use crate::{
 };
 
 use super::{
-    PipelineOptions,
+    FlatRowsMode, PipelineOptions,
     classify::{build_hunk_output_row, for_each_ctx_line_token, token_cow},
     context::{
         note_runs, render_plain_common_context, synthesize_note_context_hunks,
@@ -163,42 +163,41 @@ pub fn process_single_diff_file(
     }
     let ext = f.path.rsplit('.').next().unwrap_or("");
     let profile = lang_profile(ext);
-    let new_lines_fallback: Vec<String>;
-    let new_lines: Vec<&str> = if let Some(c) = new_content
+    f.new_content = if let Some(c) = new_content
         && !c.is_empty()
     {
-        let lines = split_content_lines(c);
-        f.new_line_count = lines.len();
-        lines
+        split_content_lines(c)
+            .into_iter()
+            .map(str::to_string)
+            .collect()
     } else {
-        new_lines_fallback = crate::old_content::new_content_from_hunks(&f.raw_hunks);
-        f.new_line_count = new_lines_fallback.len();
-        new_lines_fallback.iter().map(|s| s.as_str()).collect()
+        crate::old_content::new_content_from_hunks(&f.raw_hunks)
     };
-    f.new_content = new_lines.iter().map(|s| s.to_string()).collect();
+    f.new_line_count = f.new_content.len();
 
-    let old_lines_fallback: Vec<String>;
-    let old_lines: Vec<&str> = if let Some(oc) = old_content
+    f.old_content = if let Some(oc) = old_content
         && !oc.is_empty()
     {
-        let lines = split_content_lines(oc);
-        f.old_line_count = lines.len();
-        lines
+        split_content_lines(oc)
+            .into_iter()
+            .map(str::to_string)
+            .collect()
     } else {
-        old_lines_fallback = crate::old_content::old_content_from_hunks(&f.raw_hunks);
-        f.old_line_count = old_lines_fallback.len();
-        old_lines_fallback.iter().map(|s| s.as_str()).collect()
+        crate::old_content::old_content_from_hunks(&f.raw_hunks)
     };
-    f.old_content = old_lines.iter().map(|s| s.to_string()).collect();
+    f.old_line_count = f.old_content.len();
 
     // Surface whitespace-suppressed changes (see `resurface`): requires both
     // content snapshots and is a strict no-op on default-generated tapes.
     if old_content.is_some_and(|c| !c.is_empty())
         && new_content.is_some_and(|c| !c.is_empty())
         && !f.is_binary
-        && crate::resurface::resurface_hunks(&mut f.hunks, &old_lines, &new_lines)
     {
-        f.raw_hunks = f.hunks.clone();
+        let old_refs: Vec<&str> = f.old_content.iter().map(String::as_str).collect();
+        let new_refs: Vec<&str> = f.new_content.iter().map(String::as_str).collect();
+        if crate::resurface::resurface_hunks(&mut f.hunks, &old_refs, &new_refs) {
+            f.raw_hunks = f.hunks.clone();
+        }
     }
 
     let new_bytes: Option<usize> = if f.status == crate::parse::FileStatus::Deleted {
@@ -262,18 +261,22 @@ pub fn process_single_diff_file(
     pre_lines.extend(pre_absorbed.absorbed);
 
     // Collapse runs first on pre-move rows (source dels survive the collapse).
-    let collapse_hunk = |h: &mut crate::parse::Hunk| {
-        h.rows = collapse_hunk_rows(
-            h,
-            Some(old_lines.as_slice()),
-            Some(new_lines.as_slice()),
-            profile,
-        );
-    };
-    if f.hunks.len() > 1 {
-        f.hunks.par_iter_mut().for_each(collapse_hunk);
-    } else {
-        f.hunks.iter_mut().for_each(collapse_hunk);
+    {
+        let old_lines: Vec<&str> = f.old_content.iter().map(String::as_str).collect();
+        let new_lines: Vec<&str> = f.new_content.iter().map(String::as_str).collect();
+        let collapse_hunk = |h: &mut crate::parse::Hunk| {
+            h.rows = collapse_hunk_rows(
+                h,
+                Some(old_lines.as_slice()),
+                Some(new_lines.as_slice()),
+                profile,
+            );
+        };
+        if f.hunks.len() > 1 {
+            f.hunks.par_iter_mut().for_each(collapse_hunk);
+        } else {
+            f.hunks.iter_mut().for_each(collapse_hunk);
+        }
     }
     let t2 = Instant::now();
     T_STAGE[1].fetch_add(
@@ -390,6 +393,9 @@ pub fn process_single_diff_file(
             opts.visual_context,
         );
     }
+
+    let new_lines: Vec<&str> = f.new_content.iter().map(String::as_str).collect();
+    let old_lines: Vec<&str> = f.old_content.iter().map(String::as_str).collect();
 
     let is_plain_common_context = !f.is_binary
         && (f.status == crate::parse::FileStatus::Renamed
@@ -508,41 +514,66 @@ pub fn process_single_diff_file(
             .count();
     }
 
-    let mut raw_hunks_out = Vec::new();
-    for h in &f.raw_hunks {
-        let mut rows_out = Vec::new();
-        for r in &h.rows {
-            let runs = match r.kind() {
-                RowKind::Ctx => vec![OutputRun::new(RunKind::Ctx, r.text().to_string())],
-                RowKind::Add => vec![OutputRun::new(RunKind::Add, r.text().to_string())],
-                RowKind::Del => vec![OutputRun::new(RunKind::Del, r.text().to_string())],
-                RowKind::Mod => {
-                    let mut runs = Vec::new();
-                    if let Some(del) = r.old_text() {
-                        runs.push(OutputRun::new(RunKind::Del, del.to_string()));
+    let mut raw_hunks_out = if opts.include_raw_hunks {
+        Vec::with_capacity(f.raw_hunks.len())
+    } else {
+        Vec::new()
+    };
+    if opts.include_raw_hunks {
+        for h in &f.raw_hunks {
+            let mut rows_out = Vec::with_capacity(h.rows.len());
+            for r in &h.rows {
+                let mut runs = Vec::new();
+                match r.kind() {
+                    RowKind::Ctx => {
+                        let t = r.text();
+                        if !t.is_empty() {
+                            runs.push(OutputRun::new(RunKind::Ctx, t.to_string()));
+                        }
                     }
-                    runs.push(OutputRun::new(RunKind::Add, r.text().to_string()));
-                    runs
+                    RowKind::Add => {
+                        let t = r.text();
+                        if !t.is_empty() {
+                            runs.push(OutputRun::new(RunKind::Add, t.to_string()));
+                        }
+                    }
+                    RowKind::Del => {
+                        let t = r.text();
+                        if !t.is_empty() {
+                            runs.push(OutputRun::new(RunKind::Del, t.to_string()));
+                        }
+                    }
+                    RowKind::Mod => {
+                        if let Some(del) = r.old_text()
+                            && !del.is_empty()
+                        {
+                            runs.push(OutputRun::new(RunKind::Del, del.to_string()));
+                        }
+                        let t = r.text();
+                        if !t.is_empty() {
+                            runs.push(OutputRun::new(RunKind::Add, t.to_string()));
+                        }
+                    }
+                    _ => {}
                 }
-                _ => Vec::new(),
-            };
-            rows_out.push(OutputRow {
-                kind: r.kind(),
-                mov_side: None,
-                new_line: r.new_line(),
-                old_line: r.old_line(),
-                runs: crate::wire::run::canonicalize_runs(&runs),
-                wholesale: false,
-                group: r.group(),
+                rows_out.push(OutputRow {
+                    kind: r.kind(),
+                    mov_side: None,
+                    new_line: r.new_line(),
+                    old_line: r.old_line(),
+                    runs,
+                    wholesale: false,
+                    group: r.group(),
+                });
+            }
+            raw_hunks_out.push(OutputHunk {
+                old_start: h.old_start,
+                old_count: h.old_count,
+                new_start: h.new_start,
+                new_count: h.new_count,
+                rows: rows_out,
             });
         }
-        raw_hunks_out.push(OutputHunk {
-            old_start: h.old_start,
-            old_count: h.old_count,
-            new_start: h.new_start,
-            new_count: h.new_count,
-            rows: rows_out,
-        });
     }
 
     let raw_notes = match &opts.notes_db {
@@ -585,7 +616,25 @@ pub fn process_single_diff_file(
     let status = f.status;
 
     let t_rows_start = Instant::now();
-    let rows: Vec<OutputRow> = if is_plain_common_context {
+    let should_build_flat_rows = match opts.flat_rows_mode {
+        FlatRowsMode::Always => true,
+        FlatRowsMode::Never => false,
+        FlatRowsMode::OnlyWhenOverridden => {
+            !is_plain_common_context
+                && f.hunks.iter().any(|h| {
+                    let hunk_has_dels = h
+                        .rows
+                        .iter()
+                        .any(|r| matches!(r, Row::Del { .. } | Row::MovSrc { .. }));
+                    hunk_has_dels
+                        && !crate::visible::hunk_has_adds(h)
+                        && h.rows.iter().any(|r| matches!(r, Row::Ctx { .. }))
+                })
+        }
+    };
+    let rows: Vec<OutputRow> = if !should_build_flat_rows {
+        Vec::new()
+    } else if is_plain_common_context {
         hunks_out[0].rows.clone()
     } else {
         let total_rows_count: usize = hunks_out.iter().map(|h| h.rows.len()).sum();
@@ -717,7 +766,8 @@ pub fn process_single_diff_file(
 
     crate::ensure!(!res.path.is_empty(), "OutputFile path must not be empty");
     crate::ensure!(
-        !res.raw_hunks.is_empty()
+        !opts.include_raw_hunks
+            || !res.raw_hunks.is_empty()
             || res.status == "renamed"
             || res.status == "untracked"
             || res.status == "deleted"

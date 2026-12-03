@@ -284,6 +284,16 @@ fn dispatch_path_diff(
     let target = ReviewTarget::from_repo(Repo::from_key(display_title))
         .with_rev_key_opt(args.rev_key.clone());
 
+    let is_tui = !no_tui && stdout_tty && is_terminal_interactive(stdin_tty);
+    let include_raw_hunks = is_tui || is_raw || is_markdown;
+    let flat_rows_mode = if is_tui {
+        FlatRowsMode::Always
+    } else if is_json || is_jsonl || is_markdown || is_raw {
+        FlatRowsMode::Never
+    } else {
+        FlatRowsMode::OnlyWhenOverridden
+    };
+
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
             Some(loaded_db),
@@ -294,7 +304,9 @@ fn dispatch_path_diff(
         .with_visual_context(args.context)
         .with_expand_lines(args.expand_lines)
         .with_token_product_cap(args.token_product_cap)
-        .with_cluster_product_cap(args.cluster_budget);
+        .with_cluster_product_cap(args.cluster_budget)
+        .with_include_raw_hunks(include_raw_hunks)
+        .with_flat_rows_mode(flat_rows_mode);
 
     let consumer = stream_parsed_files(
         res.files,
@@ -373,6 +385,16 @@ fn dispatch_diff_stream(
     let target = ReviewTarget::from_repo(Repo::from_key(display_title))
         .with_rev_key_opt(args.rev_key.clone());
 
+    let is_tui = !no_tui && stdout_tty && is_terminal_interactive(stdin_tty);
+    let include_raw_hunks = is_tui || is_raw || is_markdown;
+    let flat_rows_mode = if is_tui {
+        FlatRowsMode::Always
+    } else if is_json || is_jsonl || is_markdown || is_raw {
+        FlatRowsMode::Never
+    } else {
+        FlatRowsMode::OnlyWhenOverridden
+    };
+
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
             Some(loaded_db),
@@ -383,7 +405,9 @@ fn dispatch_diff_stream(
         .with_visual_context(args.context)
         .with_expand_lines(args.expand_lines)
         .with_token_product_cap(args.token_product_cap)
-        .with_cluster_product_cap(args.cluster_budget);
+        .with_cluster_product_cap(args.cluster_budget)
+        .with_include_raw_hunks(include_raw_hunks)
+        .with_flat_rows_mode(flat_rows_mode);
 
     let (consumer, parse_outcome) = if let Some(path) = diff_opt {
         let file = fs::File::open(path)?;
@@ -494,6 +518,16 @@ fn dispatch_git_review(
     )
     .with_rev_key_opt(args.rev_key.clone());
 
+    let is_tui = !no_tui && stdout_tty && is_terminal_interactive(stdin_tty);
+    let include_raw_hunks = is_tui || is_raw || is_markdown;
+    let flat_rows_mode = if is_tui {
+        FlatRowsMode::Always
+    } else if is_json || is_jsonl || is_markdown || is_raw {
+        FlatRowsMode::Never
+    } else {
+        FlatRowsMode::OnlyWhenOverridden
+    };
+
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
             Some(loaded_db),
@@ -504,7 +538,9 @@ fn dispatch_git_review(
         .with_visual_context(args.context)
         .with_expand_lines(args.expand_lines)
         .with_token_product_cap(args.token_product_cap)
-        .with_cluster_product_cap(args.cluster_budget);
+        .with_cluster_product_cap(args.cluster_budget)
+        .with_include_raw_hunks(include_raw_hunks)
+        .with_flat_rows_mode(flat_rows_mode);
 
     let staged = args.staged;
 
