@@ -84,3 +84,82 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_non_salient_matches_four_way_disjunction_for_all_profiles() {
+        let extra_probes = [
+            "", "foo", "bar", "HashMap", "let_x", "true_val", "u32_max", "as_ref",
+        ];
+
+        for profile in all_registered_profiles() {
+            let expected = |w: &str| {
+                profile.is_keyword(w)
+                    || profile.is_literal(w)
+                    || profile.is_builtin_type(w)
+                    || profile.is_operator_keyword(w)
+            };
+
+            for table in [
+                profile.keywords,
+                profile.literals,
+                profile.builtin_types,
+                profile.operator_keywords,
+                profile.control_flow_keywords,
+                profile.declaration_keywords,
+                profile.operators,
+            ] {
+                for &w in table {
+                    assert_eq!(
+                        profile.is_non_salient(w),
+                        expected(w),
+                        "profile={} word={w:?}",
+                        profile.name
+                    );
+                    if w.len() > 1 && w.is_char_boundary(w.len() - 1) {
+                        let prefix = &w[..w.len() - 1];
+                        assert_eq!(
+                            profile.is_non_salient(prefix),
+                            expected(prefix),
+                            "profile={} prefix={prefix:?}",
+                            profile.name
+                        );
+                    }
+                    let suffix_us = format!("{w}_");
+                    assert_eq!(
+                        profile.is_non_salient(&suffix_us),
+                        expected(&suffix_us),
+                        "profile={} suffix={suffix_us:?}",
+                        profile.name
+                    );
+                    let prefix_us = format!("_{w}");
+                    assert_eq!(
+                        profile.is_non_salient(&prefix_us),
+                        expected(&prefix_us),
+                        "profile={} prefix_us={prefix_us:?}",
+                        profile.name
+                    );
+                    let upper = w.to_ascii_uppercase();
+                    assert_eq!(
+                        profile.is_non_salient(&upper),
+                        expected(&upper),
+                        "profile={} upper={upper:?}",
+                        profile.name
+                    );
+                }
+            }
+
+            for probe in extra_probes {
+                assert_eq!(
+                    profile.is_non_salient(probe),
+                    expected(probe),
+                    "profile={} probe={probe:?}",
+                    profile.name
+                );
+            }
+        }
+    }
+}

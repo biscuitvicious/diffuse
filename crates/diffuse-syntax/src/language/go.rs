@@ -123,5 +123,7 @@ pub fn profile() -> LangProfile {
         import_prefixes: &["import "],
         section_headers: false,
         single_quote: crate::profile::SingleQuoteKind::Char(crate::profile::CharLiteralProfile::GO),
+        non_salient: Default::default(),
     }
+    .finalize_non_salient()
 }

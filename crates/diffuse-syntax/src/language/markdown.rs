@@ -42,5 +42,7 @@ pub fn profile() -> LangProfile {
         import_prefixes: &[],
         section_headers: false,
         single_quote: crate::profile::SingleQuoteKind::String,
+        non_salient: Default::default(),
     }
+    .finalize_non_salient()
 }

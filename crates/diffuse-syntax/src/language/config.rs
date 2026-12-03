@@ -43,7 +43,9 @@ pub fn toml_profile() -> LangProfile {
         import_prefixes: &[],
         section_headers: true,
         single_quote: crate::profile::SingleQuoteKind::String,
+        non_salient: Default::default(),
     }
+    .finalize_non_salient()
 }
 
 /// YAML — hash comments, colon-indented blocks, significant indentation.
@@ -82,7 +84,9 @@ pub fn yaml_profile() -> LangProfile {
         import_prefixes: &[],
         section_headers: false,
         single_quote: crate::profile::SingleQuoteKind::String,
+        non_salient: Default::default(),
     }
+    .finalize_non_salient()
 }
 
 /// Backward-compatible profile constructor for toml/yaml.
@@ -128,5 +132,7 @@ pub fn json_profile() -> LangProfile {
         import_prefixes: &[],
         section_headers: false,
         single_quote: crate::profile::SingleQuoteKind::None,
+        non_salient: Default::default(),
     }
+    .finalize_non_salient()
 }

@@ -1,6 +1,7 @@
 //! Language profile data model and syntactic queries.
 
 use regex::Regex;
+use rustc_hash::FxHashSet;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
@@ -121,6 +122,10 @@ pub struct LangProfile {
     pub section_headers: bool,
     /// Single-quote parsing mode (strings, char literals, or none).
     pub single_quote: SingleQuoteKind,
+    /// Precomputed single-probe union of `keywords`, `literals`,
+    /// `builtin_types`, and `operator_keywords` backing
+    /// [`Self::is_non_salient`].
+    pub(crate) non_salient: FxHashSet<&'static str>,
 }
 
 impl LangProfile {
@@ -292,10 +297,23 @@ impl LangProfile {
     /// (keyword, literal, built-in type, or operator keyword).
     #[inline]
     pub fn is_non_salient(&self, word: &str) -> bool {
-        self.is_keyword(word)
-            || self.is_literal(word)
-            || self.is_builtin_type(word)
-            || self.is_operator_keyword(word)
+        self.non_salient.contains(word)
+    }
+
+    /// Populates `non_salient` from the four canonical non-salient token
+    /// tables (`keywords`, `literals`, `builtin_types`, `operator_keywords`).
+    pub(crate) fn finalize_non_salient(mut self) -> Self {
+        let cap = self.keywords.len()
+            + self.literals.len()
+            + self.builtin_types.len()
+            + self.operator_keywords.len();
+        let mut set = FxHashSet::with_capacity_and_hasher(cap, Default::default());
+        set.extend(self.keywords.iter().copied());
+        set.extend(self.literals.iter().copied());
+        set.extend(self.builtin_types.iter().copied());
+        set.extend(self.operator_keywords.iter().copied());
+        self.non_salient = set;
+        self
     }
 
     /// Whether the control-flow keyword slice contains `word` (binary search on

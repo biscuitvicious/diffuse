@@ -109,5 +109,7 @@ pub fn profile() -> LangProfile {
         single_quote: crate::profile::SingleQuoteKind::Char(
             crate::profile::CharLiteralProfile::C_FAMILY,
         ),
+        non_salient: Default::default(),
     }
+    .finalize_non_salient()
 }

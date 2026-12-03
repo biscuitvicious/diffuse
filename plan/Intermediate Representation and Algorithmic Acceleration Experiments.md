@@ -11,7 +11,7 @@
 - [x] **Step 7 (Experiment)** — [Direct Wire Row Serialization and Pre-Batched Run Emission](#step-7-experiment--direct-wire-row-serialization-and-pre-batched-run-emission) *(dropped)*
 - [x] **Step 8 (Action)** — [Parallel Pruned Rename Detection in `diffuse-git`](#step-8-action--parallel-pruned-rename-detection-in-diffuse-git)
 - [x] **Step 9 (Action)** — [ASCII Fast-Path Trimming in Move and Collapse Passes](#step-9-action--ascii-fast-path-trimming-in-move-and-collapse-passes)
-- [ ] **Step 10 (Action)** — [Fused Non-Salient Lookup in `diffuse-syntax`](#step-10-action--fused-non-salient-lookup-in-diffuse-syntax)
+- [x] **Step 10 (Action)** — [Fused Non-Salient Lookup in `diffuse-syntax`](#step-10-action--fused-non-salient-lookup-in-diffuse-syntax)
 - [ ] **Step 11 (Action)** — [Shared Interned Token IDs Between Anchoring and Gotoh DP](#step-11-action--shared-interned-token-ids-between-anchoring-and-gotoh-dp)
 - [ ] **Step 12 (Action)** — [Allocation-Free Visual Slicing in `diffuse-render`](#step-12-action--allocation-free-visual-slicing-in-diffuse-render)
 
@@ -220,7 +220,7 @@ Expected effect: `~2–3%` CPU in all modes.
 
 Expected effect: `~2–3%` CPU in all modes.
 
-- Make `LangProfile::is_non_salient` a single lookup over the union of `keywords`, `literals`, `builtin_types`, and `operator_keywords`, owned by the profile (built once on first use, for example behind a `OnceLock`) rather than a per-thread pointer-keyed cache.
+- Make `LangProfile::is_non_salient` a single lookup over the union of `keywords`, `literals`, `builtin_types`, and `operator_keywords`, owned directly by the profile (`FxHashSet<&'static str>`, populated once when each `LazyLock<LangProfile>` initializes via `finalize_non_salient`, avoiding per-call `OnceLock` atomic checks).
 - Keep the individual predicates (`is_keyword`, `is_literal`, …) unchanged; add a test asserting `is_non_salient` equals the four-way disjunction for every word in every profile's four tables and for adversarial near-misses (prefixes, suffixes, case variants).
 
 ## Step 11 (Action) — Shared Interned Token IDs Between Anchoring and Gotoh DP
