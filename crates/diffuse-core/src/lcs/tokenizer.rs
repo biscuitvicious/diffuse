@@ -479,10 +479,85 @@ pub fn token_is_salient(t: &str, profile: Option<&LangProfile>) -> bool {
     has_alpha && !profile.is_some_and(|p| p.is_non_salient(t))
 }
 
-/// Checks whether `text` contains at least one salient token.
-pub fn line_has_salient_token(text: &str, profile: Option<&LangProfile>) -> bool {
+/// Fast membership test for [`COMMON_KEYWORDS`].
+#[inline]
+pub fn is_common_keyword(w: &str) -> bool {
+    matches!(
+        w,
+        "as" | "let"
+            | "mut"
+            | "const"
+            | "static"
+            | "pub"
+            | "fn"
+            | "for"
+            | "in"
+            | "if"
+            | "else"
+            | "match"
+            | "return"
+            | "impl"
+            | "trait"
+            | "struct"
+            | "enum"
+            | "type"
+            | "where"
+            | "use"
+            | "mod"
+            | "crate"
+            | "self"
+            | "super"
+            | "async"
+            | "await"
+            | "while"
+            | "loop"
+    )
+}
+
+#[cold]
+#[inline(never)]
+fn line_has_salient_token_unicode(text: &str, profile: Option<&LangProfile>) -> bool {
     text.split(|c: char| !c.is_alphanumeric() && c != '_')
-        .any(|w| !COMMON_KEYWORDS.contains(&w) && token_is_salient(w, profile))
+        .any(|w| !is_common_keyword(w) && token_is_salient(w, profile))
+}
+
+/// Checks whether `text` contains at least one salient token.
+#[inline]
+pub fn line_has_salient_token(text: &str, profile: Option<&LangProfile>) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b >= 0x80 {
+            return line_has_salient_token_unicode(text, profile);
+        }
+        if b.is_ascii_alphanumeric() || b == b'_' {
+            let start = i;
+            let mut has_alpha = b.is_ascii_alphabetic();
+            i += 1;
+            while i < bytes.len() {
+                let nb = bytes[i];
+                if nb >= 0x80 {
+                    return line_has_salient_token_unicode(text, profile);
+                }
+                if nb.is_ascii_alphanumeric() || nb == b'_' {
+                    has_alpha |= nb.is_ascii_alphabetic();
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            if has_alpha {
+                let w = &text[start..i];
+                if !is_common_keyword(w) && !profile.is_some_and(|p| p.is_non_salient(w)) {
+                    return true;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
 }
 
 /// Checks whether token `tokens[idx]` is salient within its slice context.
@@ -517,7 +592,7 @@ pub fn is_token_salient_in_context(
     let full_word =
         unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(full_start, full_len)) };
 
-    !COMMON_KEYWORDS.contains(&full_word) && token_is_salient(full_word, profile)
+    !is_common_keyword(full_word) && token_is_salient(full_word, profile)
 }
 
 /// Computes unambiguous unique token anchors (Patience diff pre-pass).

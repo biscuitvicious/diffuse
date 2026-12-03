@@ -1033,4 +1033,24 @@ fn test_token_is_salient_profile_literals_and_keywords() {
     assert!(!crate::lcs::token_is_salient("42", None));
     assert!(crate::lcs::token_is_salient("αβ", None));
     assert!(!crate::lcs::token_is_salient("２", None));
+
+    // is_common_keyword parity + line_has_salient_token ASCII & Unicode
+    // branches
+    for &kw in crate::lcs::tokenizer::COMMON_KEYWORDS {
+        assert!(crate::lcs::tokenizer::is_common_keyword(kw));
+    }
+    assert!(!crate::lcs::tokenizer::is_common_keyword("my_var"));
+    assert!(!crate::lcs::line_has_salient_token("", rs));
+    assert!(!crate::lcs::line_has_salient_token("  123 ___ 456  ", rs));
+    assert!(!crate::lcs::line_has_salient_token(
+        "pub fn let mut if else",
+        rs
+    ));
+    assert!(crate::lcs::line_has_salient_token(
+        "pub fn compute_sum()",
+        rs
+    ));
+    assert!(crate::lcs::line_has_salient_token("αβ", rs));
+    assert!(crate::lcs::line_has_salient_token("let_café", rs));
+    assert!(!crate::lcs::line_has_salient_token("  — ２  ", rs));
 }

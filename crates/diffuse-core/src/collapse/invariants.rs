@@ -1,7 +1,7 @@
 //! Contract postcondition invariants and structural integrity assertions for
 //! collapsed hunks.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::parse::{Hunk, Row};
 
@@ -74,33 +74,40 @@ pub fn check_no_orphaned_continuation_dels(h: &Hunk, res: &[Row]) -> Result<(), 
 /// 1. Every row before C with an old line must satisfy old < C_old.
 /// 2. Every row after C with an old line must satisfy old > C_old.
 pub fn check_context_old_line_monotonicity(res: &[Row]) -> Result<(), String> {
+    let mut max_old: Option<(u32, usize)> = None;
+    let mut last_ctx: Option<(u32, usize)> = None;
+
     for (i, r) in res.iter().enumerate() {
-        let Row::Ctx { line: c, .. } = r else {
-            continue;
-        };
-        let c_old = c.old_pos;
-        for (j, prev) in res[..i].iter().enumerate() {
-            if let Some(old) = prev.old_line()
+        if let Row::Ctx { line: c, .. } = r {
+            let c_old = c.old_pos;
+            if let Some((old, prev_idx)) = max_old
                 && old >= c_old
             {
                 return Err(format!(
-                    "Monotonicity violation: row at visual index {j} has old line {old} >= context line at visual index {i} with old line {c_old} (row: {:?}, context: {:?})",
-                    prev.text().trim(),
+                    "Monotonicity violation: row at visual index {prev_idx} has old line {old} >= context line at visual index {i} with old line {c_old} (row: {:?}, context: {:?})",
+                    res[prev_idx].text().trim(),
                     c.text.trim()
                 ));
             }
         }
-        for (j, next) in res[i + 1..].iter().enumerate() {
-            let actual_idx = i + 1 + j;
-            if let Some(old) = next.old_line()
-                && old <= c_old
+        if let Some(old) = r.old_line() {
+            if let Some((ctx_old, ctx_idx)) = last_ctx
+                && old <= ctx_old
             {
                 return Err(format!(
-                    "Monotonicity violation: row at visual index {actual_idx} has old line {old} <= context line at visual index {i} with old line {c_old} (row: {:?}, context: {:?})",
-                    next.text().trim(),
-                    c.text.trim()
+                    "Monotonicity violation: row at visual index {i} has old line {old} <= context line at visual index {ctx_idx} with old line {ctx_old} (row: {:?}, context: {:?})",
+                    r.text().trim(),
+                    res[ctx_idx].text().trim()
                 ));
             }
+            if max_old.is_none_or(|(prev_max, _)| old > prev_max) {
+                max_old = Some((old, i));
+            }
+        }
+        if let Row::Ctx { line: c, .. } = r
+            && last_ctx.is_none_or(|(prev_ctx, _)| c.old_pos > prev_ctx)
+        {
+            last_ctx = Some((c.old_pos, i));
         }
     }
     Ok(())
@@ -113,6 +120,29 @@ pub fn check_context_old_line_monotonicity(res: &[Row]) -> Result<(), String> {
 /// deletion from that cluster must not be placed after the additions of that
 /// cluster (or inside compound addition statements after opening delimiters).
 pub fn check_del_add_topological_order(h: &Hunk, res: &[Row]) -> Result<(), String> {
+    let has_unpaired_del = res
+        .iter()
+        .any(|r| matches!(r, Row::Del { group: None, .. }));
+    let has_unpaired_add = res
+        .iter()
+        .any(|r| matches!(r, Row::Add { group: None, .. }));
+    if !has_unpaired_del || !has_unpaired_add {
+        return Ok(());
+    }
+
+    let mut old_pos_idx: FxHashMap<u32, usize> =
+        FxHashMap::with_capacity_and_hasher(h.rows.len(), Default::default());
+    let mut new_pos_idx: FxHashMap<u32, usize> =
+        FxHashMap::with_capacity_and_hasher(h.rows.len(), Default::default());
+    for (idx, r) in h.rows.iter().enumerate() {
+        if let Some(ol) = r.old_line() {
+            old_pos_idx.entry(ol).or_insert(idx);
+        }
+        if let Some(nl) = r.new_line() {
+            new_pos_idx.entry(nl).or_insert(idx);
+        }
+    }
+
     let segments = crate::cluster::partition_hunk_segments(h, None, None, None);
     for seg in segments {
         let crate::cluster::HunkSegment::Cluster(cluster) = seg else {
@@ -121,24 +151,22 @@ pub fn check_del_add_topological_order(h: &Hunk, res: &[Row]) -> Result<(), Stri
         if cluster.old_rows.is_empty() || cluster.new_rows.is_empty() {
             continue;
         }
-        let raw_del_indices: Vec<usize> = cluster
+        let max_raw_del = cluster
             .old_rows
             .iter()
-            .filter_map(|r| r.old_line())
-            .filter_map(|num| h.rows.iter().position(|r| r.old_line() == Some(num)))
-            .collect();
-        let raw_add_indices: Vec<usize> = cluster
+            .filter_map(Row::old_line)
+            .filter_map(|num| old_pos_idx.get(&num).copied())
+            .max();
+        let min_raw_add = cluster
             .new_rows
             .iter()
-            .filter_map(|r| r.new_line())
-            .filter_map(|num| h.rows.iter().position(|r| r.new_line() == Some(num)))
-            .collect();
+            .filter_map(Row::new_line)
+            .filter_map(|num| new_pos_idx.get(&num).copied())
+            .min();
 
-        if raw_del_indices.is_empty() || raw_add_indices.is_empty() {
+        let (Some(max_raw_del), Some(min_raw_add)) = (max_raw_del, min_raw_add) else {
             continue;
-        }
-        let max_raw_del = *raw_del_indices.iter().max().unwrap();
-        let min_raw_add = *raw_add_indices.iter().min().unwrap();
+        };
 
         if max_raw_del < min_raw_add {
             let cluster_dels: FxHashSet<u32> =

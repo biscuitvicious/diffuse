@@ -439,7 +439,7 @@ fn filter_cross_slot_punctuation(
             && new_word_freq.get(word).copied().unwrap_or(0) == 1;
         let is_unique_literal = is_unique
             && crate::lcs::char_len(word) >= 2
-            && !crate::lcs::tokenizer::COMMON_KEYWORDS.contains(&word)
+            && !crate::lcs::tokenizer::is_common_keyword(word)
             && !profile.is_some_and(|p| p.is_non_salient(word));
         if is_salient || is_unique_literal {
             pair_words.entry((so, sn)).or_default().insert(word);

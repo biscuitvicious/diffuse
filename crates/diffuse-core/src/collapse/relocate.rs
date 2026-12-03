@@ -19,7 +19,7 @@ use crate::{
     },
     lcs::{
         DEFAULT_MAX_SLOT_DISTANCE, line_has_salient_token, merged_runs_for_texts_with_profile,
-        token_is_salient, tokenize_line, tokenizer::COMMON_KEYWORDS,
+        token_is_salient, tokenize_line, tokenizer::is_common_keyword,
     },
     merge::RunKind,
 };
@@ -799,7 +799,7 @@ fn is_generic_subtoken(token: &str, profile: Option<&LangProfile>) -> bool {
         return true;
     }
     words.iter().all(|&w| {
-        COMMON_KEYWORDS.contains(&w)
+        is_common_keyword(w)
             || PRIMITIVES_AND_LITERALS.contains(&w)
             || profile.is_some_and(|p| p.is_non_salient(w))
             || (w.len() <= 4 && !w.contains('_'))
@@ -881,7 +881,7 @@ fn is_ambiguous_pure_add_scavenge(
         .split(|c: char| !c.is_alphanumeric() && c != '_')
         .filter(|w| !w.is_empty())
     {
-        let is_sal = !COMMON_KEYWORDS.contains(&w) && token_is_salient(w, profile);
+        let is_sal = !is_common_keyword(w) && token_is_salient(w, profile);
         let of = old_word_freq.get(w).copied().unwrap_or(0);
         let nf = new_word_freq.get(w).copied().unwrap_or(0);
         let is_uniq = of == 1 && nf == 1;

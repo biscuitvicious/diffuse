@@ -32,7 +32,7 @@ use crate::{
     collapse::prose::{is_prose_boundary_wrap, is_prose_or_comment_line, prose_prefix_sig},
     lcs::{
         merged_runs_for_texts_with_profile, token_is_salient, tokenize_line,
-        tokenizer::COMMON_KEYWORDS,
+        tokenizer::is_common_keyword,
     },
     merge::RunKind,
     parse::Row,
@@ -1224,10 +1224,7 @@ fn whole_salient_tokens<'a>(
         .map(|row| {
             let mut salient: FxHashMap<&'a str, usize> = FxHashMap::default();
             for (_, _, word) in whole_identifier_spans(row.text()) {
-                if word.len() >= 4
-                    && !COMMON_KEYWORDS.contains(&word)
-                    && token_is_salient(word, profile)
-                {
+                if word.len() >= 4 && !is_common_keyword(word) && token_is_salient(word, profile) {
                     *salient.entry(word).or_insert(0) += 1;
                 }
             }
