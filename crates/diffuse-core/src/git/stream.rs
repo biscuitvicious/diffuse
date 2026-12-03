@@ -65,37 +65,31 @@ pub fn stream_git_repo_to_producer(
         paths.to_vec(),
         staged,
     );
-    let repo_diff = match diffuse_git::diff_repository(
+    let mut file_idx = 0;
+    let summary = match diffuse_git::stream_repository_diffs(
         &git_repo,
         &target,
         context as u32,
         diffuse_git::WhitespaceMode::Exact,
+        |item| {
+            seen_paths.insert(item.file.path.clone());
+            producer.push(crate::streaming::FileJob {
+                idx: file_idx,
+                file: item.file,
+                new_content: item.new_content.map(Arc::new),
+                old_content: item.old_content.map(Arc::new),
+                diff_fallback: None,
+            });
+            file_idx += 1;
+        },
     ) {
-        Ok(rd) => rd,
+        Ok(s) => s,
         Err(e) => {
             let _ = meta_tx.send(Err(format!("diff repository failed: {e}")));
             producer.finish();
             return;
         }
     };
-
-    let mut file_idx = 0;
-    for f in repo_diff.files {
-        seen_paths.insert(f.path.clone());
-        let new_c = repo_diff.new_content.get(&f.path).cloned();
-        let old_c = repo_diff
-            .old_content
-            .get(f.old_path.as_deref().unwrap_or(&f.path))
-            .cloned();
-        producer.push(crate::streaming::FileJob {
-            idx: file_idx,
-            file: f,
-            new_content: new_c.map(Into::into),
-            old_content: old_c.map(Into::into),
-            diff_fallback: None,
-        });
-        file_idx += 1;
-    }
 
     // Unmodified files carrying review notes.
     if let Some(db) = notes_db {
@@ -179,7 +173,7 @@ pub fn stream_git_repo_to_producer(
     let commit_range = git_repo.resolve_commit_range(base_args);
     let _ = meta_tx.send(Ok(crate::streaming::GitRepoMeta {
         branch,
-        untracked_skipped: repo_diff.untracked_skipped,
+        untracked_skipped: summary.untracked_skipped,
         commit_range,
     }));
     producer.finish();

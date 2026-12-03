@@ -1,6 +1,9 @@
 use diffuse_parse::{DiffFile, FileStatus};
 
-use super::{hunk::diff_buffers, line::WhitespaceMode};
+use super::{
+    hunk::{diff_buffers, diff_buffers_ast},
+    line::WhitespaceMode,
+};
 
 /// Parameters for generating a unified diff and AST for a single file.
 #[derive(Debug, Clone)]
@@ -111,4 +114,36 @@ pub fn generate_file_diff(params: FileDiffParams<'_>) -> FileDiffResult {
     file.hunks = hunks;
 
     FileDiffResult { file, patch }
+}
+
+/// Generate only the structured [`DiffFile`] AST for a single file without
+/// formatting unified diff patch text.
+pub fn generate_file_diff_ast(params: FileDiffParams<'_>) -> DiffFile {
+    let mut file = DiffFile::new(params.path);
+    file.old_path = params.old_path.map(ToString::to_string);
+    file.status = params.status;
+    file.old_mode = params.old_mode.map(ToString::to_string);
+    file.new_mode = params.new_mode.map(ToString::to_string);
+    file.is_binary = params.is_binary;
+    file.has_file_headers = true;
+    file.old_bytes = params.old_bytes.map(|b| b.len());
+    file.new_bytes = params.new_bytes.map(|b| b.len());
+
+    if params.is_binary {
+        return file;
+    }
+
+    let (old_buf, new_buf): (&[u8], &[u8]) = match params.status {
+        FileStatus::Added | FileStatus::Untracked => (b"", params.new_bytes.unwrap_or(b"")),
+        FileStatus::Deleted => (params.old_bytes.unwrap_or(b""), b""),
+        _ => (
+            params.old_bytes.unwrap_or(b""),
+            params.new_bytes.unwrap_or(b""),
+        ),
+    };
+
+    let hunks = diff_buffers_ast(old_buf, new_buf, params.context, params.mode);
+    file.raw_hunks = hunks.clone();
+    file.hunks = hunks;
+    file
 }

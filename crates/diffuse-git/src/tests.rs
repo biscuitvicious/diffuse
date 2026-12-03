@@ -1382,3 +1382,100 @@ fn test_resolve_commit_display_name() {
         Some(format!("{s2}^!"))
     );
 }
+
+#[test]
+fn test_stream_repository_diffs_matches_diff_repository() {
+    use crate::testing::{commit_files, init_repo};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init_repo(tmp.path()).expect("init_repo succeeds");
+
+    // Multi-file commit range exercises the parallel OID-direct worker path.
+    let c1 = commit_files(
+        &repo,
+        "c1",
+        &[
+            ("a.rs", "fn a() -> i32 { 1 }\n"),
+            ("b.rs", "fn b() -> i32 { 2 }\n"),
+            ("c.rs", "fn c() -> i32 { 3 }\n"),
+            ("del.rs", "fn gone() {}\n"),
+        ],
+    )
+    .expect("c1");
+    let _c2 = commit_files(
+        &repo,
+        "c2",
+        &[
+            ("a.rs", "fn a() -> i32 { 10 }\n"),
+            ("b.rs", "fn b() -> i32 { 20 }\n"),
+            ("c.rs", "fn c() -> i32 { 30 }\n"),
+            ("add.rs", "fn added() {}\n"),
+        ],
+    )
+    .expect("c2");
+
+    // Commit-range parity
+    let range_target = crate::types::ReviewTarget::from_repo_args(
+        crate::types::Repo::from_root(tmp.path()),
+        vec![format!("{c1}..HEAD")],
+        false,
+    );
+    let full =
+        crate::diff::diff_repository(&repo, &range_target, 3, crate::diff::WhitespaceMode::Exact)
+            .expect("diff_repository");
+    let mut streamed = Vec::new();
+    let summary = crate::diff::stream_repository_diffs(
+        &repo,
+        &range_target,
+        3,
+        crate::diff::WhitespaceMode::Exact,
+        |item| streamed.push(item),
+    )
+    .expect("stream_repository_diffs");
+
+    assert_eq!(summary.branch, full.branch);
+    assert_eq!(summary.untracked_skipped, full.untracked_skipped);
+    assert_eq!(streamed.len(), full.files.len());
+    for (s, f) in streamed.iter().zip(&full.files) {
+        assert_eq!(s.file, *f);
+        let old_key = f.old_path.as_deref().unwrap_or(&f.path);
+        assert_eq!(
+            s.old_content.as_deref(),
+            full.old_content.get(old_key).map(String::as_str)
+        );
+        assert_eq!(
+            s.new_content.as_deref(),
+            full.new_content.get(&f.path).map(String::as_str)
+        );
+    }
+
+    // Worktree unstaged + untracked + untracked binary parity
+    std::fs::write(tmp.path().join("a.rs"), "fn a() -> i32 { 99 }\n").unwrap();
+    std::fs::write(tmp.path().join("untracked.txt"), "hello\nworld\n").unwrap();
+    std::fs::write(tmp.path().join("bin.dat"), b"\x00\x01\x02\x03").unwrap();
+
+    let wt_target = crate::types::ReviewTarget::from_repo_args(
+        crate::types::Repo::from_root(tmp.path()),
+        vec![],
+        false,
+    );
+    let full_wt =
+        crate::diff::diff_repository(&repo, &wt_target, 3, crate::diff::WhitespaceMode::Exact)
+            .expect("diff_repository worktree");
+    let mut streamed_wt = Vec::new();
+    let summary_wt = crate::diff::stream_repository_diffs(
+        &repo,
+        &wt_target,
+        3,
+        crate::diff::WhitespaceMode::Exact,
+        |item| streamed_wt.push(item),
+    )
+    .expect("stream_repository_diffs worktree");
+
+    assert_eq!(summary_wt.untracked_skipped, full_wt.untracked_skipped);
+    assert!(summary_wt.untracked_skipped.iter().any(|p| p == "bin.dat"));
+    assert_eq!(streamed_wt.len(), full_wt.files.len());
+    for (s, f) in streamed_wt.iter().zip(&full_wt.files) {
+        assert_eq!(s.file, *f);
+    }
+}

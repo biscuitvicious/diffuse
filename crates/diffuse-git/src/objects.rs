@@ -36,27 +36,92 @@ pub fn is_blob_binary(
 }
 
 /// Check if a working-tree or in-memory buffer is binary via attributes or
-/// content.
-pub fn is_path_binary(repo: &gix::Repository, path: &str, data: &[u8]) -> bool {
-    let mut platform = repo.diff_resource_cache_for_tree_diff().ok();
-    if let Some(ref mut p) = platform {
+/// content, reusing an existing [`Platform`] resource cache to avoid repeated
+/// `.gitattributes` reloads across files.
+pub(crate) fn is_path_binary_with_platform(
+    platform: Option<&mut Platform>,
+    repo: &gix::Repository,
+    path: &str,
+    data: &[u8],
+) -> bool {
+    if let Some(p) = platform {
         let b_path = path.as_bytes().as_bstr();
         let null_id = gix::hash::Kind::Sha1.null();
-        if p.set_resource(
-            null_id,
-            EntryKind::Blob,
-            b_path,
-            ResourceKind::OldOrSource,
-            repo,
-        )
-        .is_ok()
-            && let Some(res) = p.resource(ResourceKind::OldOrSource)
-            && matches!(res.data, Data::Binary { .. })
-        {
+        let is_bin = p
+            .set_resource(
+                null_id,
+                EntryKind::Blob,
+                b_path,
+                ResourceKind::OldOrSource,
+                repo,
+            )
+            .is_ok()
+            && p.resource(ResourceKind::OldOrSource)
+                .is_some_and(|res| matches!(res.data, Data::Binary { .. }));
+        p.clear_resource_cache_keep_allocation();
+        if is_bin {
             return true;
         }
     }
     data.iter().take(8000).any(|&b| b == 0)
+}
+
+/// Check if a working-tree or in-memory buffer is binary via attributes or
+/// content.
+pub fn is_path_binary(repo: &gix::Repository, path: &str, data: &[u8]) -> bool {
+    let mut platform = repo.diff_resource_cache_for_tree_diff().ok();
+    is_path_binary_with_platform(platform.as_mut(), repo, path, data)
+}
+
+/// Load raw blob bytes directly by object ID without re-parsing refs or
+/// walking trees.
+pub(crate) fn load_blob_bytes_by_id(
+    repo: &gix::Repository,
+    id: gix::ObjectId,
+    mode: Option<&str>,
+) -> Option<Vec<u8>> {
+    if mode == Some("160000") {
+        return Some(format!("Subproject commit {id}\n").into_bytes());
+    }
+    let obj = repo.find_object(id).ok()?;
+    match obj.kind {
+        gix::object::Kind::Blob => Some(obj.detach().data),
+        gix::object::Kind::Commit => Some(format!("Subproject commit {id}\n").into_bytes()),
+        _ => None,
+    }
+}
+
+/// Load raw blob bytes from a pre-peeled tree or the index without building a
+/// binary-detection resource cache.
+pub(crate) fn load_blob_bytes_from_tree(tree: &gix::Tree<'_>, path: &str) -> Option<Vec<u8>> {
+    let clean_path = path.trim_start_matches("./");
+    let entry = tree.lookup_entry_by_path(clean_path).ok()??;
+    if entry.mode() == EntryKind::Commit.into() {
+        return Some(format!("Subproject commit {}\n", entry.object_id()).into_bytes());
+    }
+    let obj = entry.object().ok()?;
+    if obj.kind == gix::object::Kind::Blob {
+        Some(obj.detach().data)
+    } else {
+        None
+    }
+}
+
+/// Load raw blob bytes directly from the index without building a
+/// binary-detection resource cache.
+pub(crate) fn load_index_blob_bytes(repo: &gix::Repository, path: &str) -> Option<Vec<u8>> {
+    let clean_path = path.trim_start_matches("./");
+    let index = repo.open_index().ok()?;
+    let entry = index.entry_by_path(clean_path.as_bytes().as_bstr())?;
+    if entry.mode == gix::index::entry::Mode::COMMIT {
+        return Some(format!("Subproject commit {}\n", entry.id).into_bytes());
+    }
+    let obj = repo.find_object(entry.id).ok()?;
+    if obj.kind == gix::object::Kind::Blob {
+        Some(obj.detach().data)
+    } else {
+        None
+    }
 }
 
 fn index_mode_to_entry_kind(mode: gix::index::entry::Mode) -> EntryKind {

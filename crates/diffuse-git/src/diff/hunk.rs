@@ -10,12 +10,13 @@ use gix::{
 use super::line::{DiffLines, WhitespaceMode, split_lines};
 
 /// Hunk consumer accumulating structured [`diffuse_parse::Hunk`] instances
-/// and unified diff text.
+/// and optional unified diff text.
 pub struct AstHunkConsumer<'a> {
     pub hunks: Vec<Hunk>,
     pub patch: String,
     old_lines: &'a [&'a [u8]],
     new_lines: &'a [&'a [u8]],
+    build_patch: bool,
 }
 
 impl<'a> AstHunkConsumer<'a> {
@@ -25,6 +26,17 @@ impl<'a> AstHunkConsumer<'a> {
             patch: String::new(),
             old_lines,
             new_lines,
+            build_patch: true,
+        }
+    }
+
+    pub fn new_ast_only(old_lines: &'a [&'a [u8]], new_lines: &'a [&'a [u8]]) -> Self {
+        Self {
+            hunks: Vec::new(),
+            patch: String::new(),
+            old_lines,
+            new_lines,
+            build_patch: false,
         }
     }
 }
@@ -48,15 +60,17 @@ impl<'a> ConsumeHunk for AstHunkConsumer<'a> {
             below_ctx: 0,
         };
 
-        use std::fmt::Write;
-        let _ = writeln!(
-            self.patch,
-            "@@ -{},{} +{},{} @@",
-            header.before_hunk_start,
-            header.before_hunk_len,
-            header.after_hunk_start,
-            header.after_hunk_len
-        );
+        if self.build_patch {
+            use std::fmt::Write;
+            let _ = writeln!(
+                self.patch,
+                "@@ -{},{} +{},{} @@",
+                header.before_hunk_start,
+                header.before_hunk_len,
+                header.after_hunk_start,
+                header.after_hunk_len
+            );
+        }
 
         let mut old_pos = header.before_hunk_start;
         let mut new_pos = header.after_hunk_start;
@@ -93,10 +107,12 @@ impl<'a> ConsumeHunk for AstHunkConsumer<'a> {
 
             match kind {
                 DiffLineKind::Context => {
-                    self.patch.push(' ');
-                    self.patch.push_str(&text);
-                    if !text.ends_with('\n') {
-                        self.patch.push('\n');
+                    if self.build_patch {
+                        self.patch.push(' ');
+                        self.patch.push_str(&text);
+                        if !text.ends_with('\n') {
+                            self.patch.push('\n');
+                        }
                     }
                     hunk.rows.push(Row::ctx(CtxLine::new(
                         old_pos,
@@ -107,20 +123,24 @@ impl<'a> ConsumeHunk for AstHunkConsumer<'a> {
                     new_pos += 1;
                 }
                 DiffLineKind::Remove => {
-                    self.patch.push('-');
-                    self.patch.push_str(&text);
-                    if !text.ends_with('\n') {
-                        self.patch.push('\n');
+                    if self.build_patch {
+                        self.patch.push('-');
+                        self.patch.push_str(&text);
+                        if !text.ends_with('\n') {
+                            self.patch.push('\n');
+                        }
                     }
                     hunk.rows
                         .push(Row::del(DelLine::new(old_pos, text_trimmed.to_string())));
                     old_pos += 1;
                 }
                 DiffLineKind::Add => {
-                    self.patch.push('+');
-                    self.patch.push_str(&text);
-                    if !text.ends_with('\n') {
-                        self.patch.push('\n');
+                    if self.build_patch {
+                        self.patch.push('+');
+                        self.patch.push_str(&text);
+                        if !text.ends_with('\n') {
+                            self.patch.push('\n');
+                        }
                     }
                     hunk.rows
                         .push(Row::add(AddLine::new(new_pos, text_trimmed.to_string())));
@@ -154,6 +174,20 @@ pub fn diff_buffers(
     let consumer = AstHunkConsumer::new(&old_lines, &new_lines);
     let unified = UnifiedDiff::new(&diff, &input, consumer, ContextSize::symmetrical(context));
     unified.consume().unwrap_or_default()
+}
+
+/// Compute structured diff hunks between two byte buffers without formatting
+/// unified patch text.
+pub fn diff_buffers_ast(old: &[u8], new: &[u8], context: u32, mode: WhitespaceMode) -> Vec<Hunk> {
+    let old_lines = split_lines(old);
+    let new_lines = split_lines(new);
+    let old_source = DiffLines::new(old, mode);
+    let new_source = DiffLines::new(new, mode);
+    let input = InternedInput::new(old_source, new_source);
+    let diff = diff_with_slider_heuristics(Algorithm::Histogram, &input);
+    let consumer = AstHunkConsumer::new_ast_only(&old_lines, &new_lines);
+    let unified = UnifiedDiff::new(&diff, &input, consumer, ContextSize::symmetrical(context));
+    unified.consume().unwrap_or_default().0
 }
 
 /// Convenience wrapper for diffing string slices.

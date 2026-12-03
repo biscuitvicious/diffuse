@@ -85,6 +85,10 @@ pub struct GitFileStatus {
     pub old_mode: Option<String>,
     /// Mode on new side (octal string, e.g. "100755").
     pub new_mode: Option<String>,
+    /// Git object ID on the old side, when already known from tree/index diff.
+    pub old_id: Option<gix::ObjectId>,
+    /// Git object ID on the new side, when already known from tree/index diff.
+    pub new_id: Option<gix::ObjectId>,
 }
 
 impl GitFileStatus {
@@ -233,10 +237,11 @@ impl Repository {
 
         let mut statuses = Vec::new();
         for change in changes {
-            let (path, old_path, status, old_mode, new_mode) = match change {
+            let (path, old_path, status, old_mode, new_mode, old_id, new_id) = match change {
                 gix::object::tree::diff::ChangeDetached::Addition {
                     location,
                     entry_mode,
+                    id,
                     ..
                 } => {
                     if entry_mode.is_tree() {
@@ -248,11 +253,14 @@ impl Repository {
                         diffuse_parse::FileStatus::Added,
                         None,
                         Some(format!("{:o}", entry_mode.value())),
+                        None,
+                        Some(id),
                     )
                 }
                 gix::object::tree::diff::ChangeDetached::Deletion {
                     location,
                     entry_mode,
+                    id,
                     ..
                 } => {
                     if entry_mode.is_tree() {
@@ -263,6 +271,8 @@ impl Repository {
                         None,
                         diffuse_parse::FileStatus::Deleted,
                         Some(format!("{:o}", entry_mode.value())),
+                        None,
+                        Some(id),
                         None,
                     )
                 }
@@ -287,12 +297,16 @@ impl Repository {
                         st,
                         Some(format!("{:o}", previous_entry_mode.value())),
                         Some(format!("{:o}", entry_mode.value())),
+                        Some(previous_id),
+                        Some(id),
                     )
                 }
                 gix::object::tree::diff::ChangeDetached::Rewrite {
                     source_location,
+                    source_id,
                     location,
                     entry_mode,
+                    id,
                     ..
                 } => (
                     location.to_string(),
@@ -300,6 +314,8 @@ impl Repository {
                     diffuse_parse::FileStatus::Renamed,
                     None,
                     Some(format!("{:o}", entry_mode.value())),
+                    Some(source_id),
+                    Some(id),
                 ),
             };
 
@@ -315,6 +331,8 @@ impl Repository {
                     is_binary: false,
                     old_mode,
                     new_mode,
+                    old_id,
+                    new_id,
                 });
             }
         }
@@ -337,10 +355,11 @@ impl Repository {
             None,
             gix::status::tree_index::TrackRenames::AsConfigured,
             |change, _, _| {
-                let (path, old_path, status, old_mode, new_mode) = match change {
+                let (path, old_path, status, old_mode, new_mode, old_id, new_id) = match change {
                     gix::diff::index::ChangeRef::Addition {
                         location,
                         entry_mode,
+                        id,
                         ..
                     } => (
                         location.to_string(),
@@ -348,16 +367,21 @@ impl Repository {
                         diffuse_parse::FileStatus::Added,
                         None,
                         Some(format!("{:o}", entry_mode.bits())),
+                        None,
+                        Some(id.into_owned()),
                     ),
                     gix::diff::index::ChangeRef::Deletion {
                         location,
                         entry_mode,
+                        id,
                         ..
                     } => (
                         location.to_string(),
                         None,
                         diffuse_parse::FileStatus::Deleted,
                         Some(format!("{:o}", entry_mode.bits())),
+                        None,
+                        Some(id.into_owned()),
                         None,
                     ),
                     gix::diff::index::ChangeRef::Modification {
@@ -379,12 +403,16 @@ impl Repository {
                             st,
                             Some(format!("{:o}", previous_entry_mode.bits())),
                             Some(format!("{:o}", entry_mode.bits())),
+                            Some(previous_id.into_owned()),
+                            Some(id.into_owned()),
                         )
                     }
                     gix::diff::index::ChangeRef::Rewrite {
                         source_location,
+                        source_id,
                         location,
                         entry_mode,
+                        id,
                         ..
                     } => (
                         location.to_string(),
@@ -392,6 +420,8 @@ impl Repository {
                         diffuse_parse::FileStatus::Renamed,
                         None,
                         Some(format!("{:o}", entry_mode.bits())),
+                        Some(source_id.into_owned()),
+                        Some(id.into_owned()),
                     ),
                 };
 
@@ -407,6 +437,8 @@ impl Repository {
                         is_binary: false,
                         old_mode,
                         new_mode,
+                        old_id,
+                        new_id,
                     });
                 }
 
@@ -481,8 +513,10 @@ impl Repository {
                 }
             };
 
+            let mut old_id = None;
             if let gix::status::index_worktree::Item::Modification { entry, .. } = &item {
                 old_mode = Some(format!("{:o}", entry.mode.bits()));
+                old_id = Some(entry.id);
             }
 
             statuses.push(GitFileStatus {
@@ -492,6 +526,8 @@ impl Repository {
                 is_binary: false,
                 old_mode,
                 new_mode,
+                old_id,
+                new_id: None,
             });
         }
 
