@@ -5,12 +5,15 @@ use diffuse_syntax::profile::LangProfile;
 
 use crate::{
     lcs::{
-        TokenContainerContext, char_len, char_slice, filter_container_and_subword_pairs,
-        lcs_pairs_anchored_vec_with_dyck, raw_lcs_pairs_into_with_dyck, token_is_ws,
-        token_product_cap, tokenize_line,
+        PrecomputedLcsContext, TokenContainerContext, char_len, char_slice,
+        filter_container_and_subword_pairs, lcs_pairs_anchored_vec_with_ctx,
+        raw_lcs_pairs_into_with_ctx, token_is_ws, token_product_cap, tokenize_line,
     },
     tape::{AlignmentTape, TapeChunk},
-    token::{classify_whitespace, entropy_anchors_with_dyck},
+    token::{
+        TokenIdBuf, classify_whitespace, entropy_anchors_with_dyck,
+        entropy_anchors_with_dyck_and_ids,
+    },
 };
 
 #[inline]
@@ -202,28 +205,43 @@ impl<'a> AlignmentTape<'a> {
             }
             pairs
         } else {
-            let computed = entropy_anchors_with_dyck(&ot, &nt, profile, d_old, c_old, d_new, c_new);
+            let mut ids_old = TokenIdBuf::new();
+            let mut ids_new = TokenIdBuf::new();
+            let computed = entropy_anchors_with_dyck_and_ids(
+                &ot,
+                &nt,
+                profile,
+                d_old,
+                c_old,
+                d_new,
+                c_new,
+                &mut ids_old,
+                &mut ids_new,
+            );
+            let ctx = PrecomputedLcsContext {
+                depth_a: d_old,
+                depth_b: d_new,
+                container_a: c_old,
+                container_b: c_new,
+                ids_a: &ids_old,
+                ids_b: &ids_new,
+            };
             let has_anchors = !computed.is_empty();
             let pairs = if has_anchors {
                 span.record("anchors", tracing::field::debug(&computed));
                 span.record("strategy", "anchored");
-                lcs_pairs_anchored_vec_with_dyck(
-                    &ot,
-                    &nt,
-                    &computed,
-                    Some((d_old, d_new, c_old, c_new)),
-                )
+                lcs_pairs_anchored_vec_with_ctx(&ot, &nt, &computed, Some(ctx))
             } else {
                 span.record("strategy", "raw");
                 let mut v = Vec::with_capacity(ot.len().min(nt.len()));
-                raw_lcs_pairs_into_with_dyck(
+                raw_lcs_pairs_into_with_ctx(
                     &ot,
                     &nt,
                     &[],
                     &[],
                     None,
                     None,
-                    Some((d_old, d_new, c_old, c_new)),
+                    Some(ctx),
                     0,
                     0,
                     &mut v,

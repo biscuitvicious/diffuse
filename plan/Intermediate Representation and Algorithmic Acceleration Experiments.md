@@ -12,7 +12,7 @@
 - [x] **Step 8 (Action)** — [Parallel Pruned Rename Detection in `diffuse-git`](#step-8-action--parallel-pruned-rename-detection-in-diffuse-git)
 - [x] **Step 9 (Action)** — [ASCII Fast-Path Trimming in Move and Collapse Passes](#step-9-action--ascii-fast-path-trimming-in-move-and-collapse-passes)
 - [x] **Step 10 (Action)** — [Fused Non-Salient Lookup in `diffuse-syntax`](#step-10-action--fused-non-salient-lookup-in-diffuse-syntax)
-- [ ] **Step 11 (Action)** — [Shared Interned Token IDs Between Anchoring and Gotoh DP](#step-11-action--shared-interned-token-ids-between-anchoring-and-gotoh-dp)
+- [x] **Step 11 (Action)** — [Shared Interned Token IDs Between Anchoring and Gotoh DP](#step-11-action--shared-interned-token-ids-between-anchoring-and-gotoh-dp)
 - [ ] **Step 12 (Action)** — [Allocation-Free Visual Slicing in `diffuse-render`](#step-12-action--allocation-free-visual-slicing-in-diffuse-render)
 
 ---

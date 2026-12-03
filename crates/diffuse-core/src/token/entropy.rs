@@ -542,6 +542,10 @@ pub fn entropy_anchors(
     )
 }
 
+/// Stack-backed buffer for per-line interned token IDs shared between anchor
+/// extraction and downstream Gotoh DP intervals.
+pub(crate) type TokenIdBuf = SmallVec<[u32; 64]>;
+
 /// Computes entropy-weighted anchors reusing precomputed Dyck depth and
 /// enclosing container slices for both sides.
 #[allow(clippy::too_many_arguments)]
@@ -554,7 +558,52 @@ pub(crate) fn entropy_anchors_with_dyck(
     b_depths: &[u16],
     b_enc: &[u8],
 ) -> Vec<(usize, usize)> {
+    entropy_anchors_with_dyck_inner(a, b, profile, a_depths, a_enc, b_depths, b_enc, None)
+}
+
+/// Computes entropy-weighted anchors reusing precomputed Dyck state and exports
+/// the dense per-token interned IDs into `out_ids_a` / `out_ids_b` so
+/// downstream Gotoh DP intervals can reuse them without re-interning.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn entropy_anchors_with_dyck_and_ids(
+    a: &[&str],
+    b: &[&str],
+    profile: Option<&LangProfile>,
+    a_depths: &[u16],
+    a_enc: &[u8],
+    b_depths: &[u16],
+    b_enc: &[u8],
+    out_ids_a: &mut TokenIdBuf,
+    out_ids_b: &mut TokenIdBuf,
+) -> Vec<(usize, usize)> {
+    entropy_anchors_with_dyck_inner(
+        a,
+        b,
+        profile,
+        a_depths,
+        a_enc,
+        b_depths,
+        b_enc,
+        Some((out_ids_a, out_ids_b)),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn entropy_anchors_with_dyck_inner(
+    a: &[&str],
+    b: &[&str],
+    profile: Option<&LangProfile>,
+    a_depths: &[u16],
+    a_enc: &[u8],
+    b_depths: &[u16],
+    b_enc: &[u8],
+    out_ids: Option<(&mut TokenIdBuf, &mut TokenIdBuf)>,
+) -> Vec<(usize, usize)> {
     if a.is_empty() || b.is_empty() {
+        if let Some((oa, ob)) = out_ids {
+            oa.clear();
+            ob.clear();
+        }
         return Vec::new();
     }
 
@@ -563,6 +612,12 @@ pub(crate) fn entropy_anchors_with_dyck(
         let num_ids = scratch.rep.len();
         let ids_a = &scratch.ids_a[..a.len()];
         let ids_b = &scratch.ids_b[..b.len()];
+        if let Some((oa, ob)) = out_ids {
+            oa.clear();
+            oa.extend_from_slice(ids_a);
+            ob.clear();
+            ob.extend_from_slice(ids_b);
+        }
         let pos_a = &scratch.pos_a[..num_ids];
         let pos_b = &scratch.pos_b[..num_ids];
 

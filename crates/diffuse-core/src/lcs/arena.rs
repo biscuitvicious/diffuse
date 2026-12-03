@@ -72,7 +72,7 @@ pub struct LcsScratchArena {
     pub(crate) intern_slots: Vec<u32>,
     pub(crate) intern_rep: Vec<u32>,
     /// Precomputed per-`j` bitflags for `b` when `slots.is_none()`:
-    /// bit 0 = `lb`, bit 1 = `rb`, bit 2 = `b_next_subword`.
+    /// bit 0 = `lb`, bit 1 = `rb` (which equals `b_next_subword`).
     pub(crate) b_subword_flags: Vec<u8>,
 }
 

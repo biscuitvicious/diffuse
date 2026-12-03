@@ -7,7 +7,7 @@ use crate::token::ContainerKind;
 
 use super::{
     bit_parallel,
-    raw::{PrecomputedDyck, raw_lcs_pairs_into_with_dyck, raw_lcs_pairs_with_context},
+    raw::{PrecomputedLcsContext, raw_lcs_pairs_into_with_ctx, raw_lcs_pairs_with_context},
     tokenizer::{are_contiguous_subwords, is_subword_token, unique_token_anchors},
 };
 
@@ -102,19 +102,19 @@ pub fn lcs_pairs_anchored(
     b: &[&str],
     anchors: &[(usize, usize)],
 ) -> FxHashMap<usize, usize> {
-    lcs_pairs_anchored_vec_with_dyck(a, b, anchors, None)
+    lcs_pairs_anchored_vec_with_ctx(a, b, anchors, None)
         .into_iter()
         .collect()
 }
 
 /// Anchored LCS alignment returning matched `(old_idx, new_idx)` pairs in
 /// strictly ascending order without intermediate `HashMap` allocations,
-/// optionally reusing precomputed Dyck depth/container slices.
-pub(crate) fn lcs_pairs_anchored_vec_with_dyck(
+/// optionally reusing precomputed Dyck state and interned token IDs.
+pub(crate) fn lcs_pairs_anchored_vec_with_ctx(
     a: &[&str],
     b: &[&str],
     anchors: &[(usize, usize)],
-    precomputed_dyck: Option<PrecomputedDyck<'_>>,
+    precomputed: Option<PrecomputedLcsContext<'_>>,
 ) -> Vec<(usize, usize)> {
     let mut pairs = Vec::with_capacity(a.len().min(b.len()));
     let mut a_prev = 0;
@@ -128,22 +128,15 @@ pub(crate) fn lcs_pairs_anchored_vec_with_dyck(
             expand_anchor_span(a, b, None, None, (ai, bi), (a_prev, b_prev), next_bounds);
 
         if back_a > a_prev && back_b > b_prev {
-            let sub_dyck = precomputed_dyck.map(|(da, db, ca, cb)| {
-                (
-                    &da[a_prev..back_a],
-                    &db[b_prev..back_b],
-                    &ca[a_prev..back_a],
-                    &cb[b_prev..back_b],
-                )
-            });
-            raw_lcs_pairs_into_with_dyck(
+            let sub_ctx = precomputed.map(|ctx| ctx.slice(a_prev..back_a, b_prev..back_b));
+            raw_lcs_pairs_into_with_ctx(
                 &a[a_prev..back_a],
                 &b[b_prev..back_b],
                 &a[..a_prev],
                 &b[..b_prev],
                 Some(a[back_a]),
                 Some(b[back_b]),
-                sub_dyck,
+                sub_ctx,
                 a_prev,
                 b_prev,
                 &mut pairs,
@@ -157,16 +150,15 @@ pub(crate) fn lcs_pairs_anchored_vec_with_dyck(
         b_prev = fwd_b + 1;
     }
     if a_prev < a.len() && b_prev < b.len() {
-        let sub_dyck = precomputed_dyck
-            .map(|(da, db, ca, cb)| (&da[a_prev..], &db[b_prev..], &ca[a_prev..], &cb[b_prev..]));
-        raw_lcs_pairs_into_with_dyck(
+        let sub_ctx = precomputed.map(|ctx| ctx.slice(a_prev..a.len(), b_prev..b.len()));
+        raw_lcs_pairs_into_with_ctx(
             &a[a_prev..],
             &b[b_prev..],
             &a[..a_prev],
             &b[..b_prev],
             None,
             None,
-            sub_dyck,
+            sub_ctx,
             a_prev,
             b_prev,
             &mut pairs,

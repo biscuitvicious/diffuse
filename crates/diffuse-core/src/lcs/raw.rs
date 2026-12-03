@@ -222,9 +222,32 @@ pub fn raw_lcs_pairs_with_arena(
     )
 }
 
-/// Precomputed Dyck depth and enclosing container slices for both sides of a
-/// DP interval.
-pub(crate) type PrecomputedDyck<'a> = (&'a [u16], &'a [u16], &'a [u8], &'a [u8]);
+/// Precomputed per-line Dyck nesting state and shared interned token IDs
+/// passed from anchor extraction into Gotoh DP intervals.
+#[derive(Clone, Copy)]
+pub(crate) struct PrecomputedLcsContext<'a> {
+    pub(crate) depth_a: &'a [u16],
+    pub(crate) depth_b: &'a [u16],
+    pub(crate) container_a: &'a [u8],
+    pub(crate) container_b: &'a [u8],
+    pub(crate) ids_a: &'a [u32],
+    pub(crate) ids_b: &'a [u32],
+}
+
+impl<'a> PrecomputedLcsContext<'a> {
+    /// Slices the precomputed context to a sub-interval `(range_a, range_b)`.
+    #[inline]
+    pub(crate) fn slice(&self, range_a: Range<usize>, range_b: Range<usize>) -> Self {
+        Self {
+            depth_a: &self.depth_a[range_a.clone()],
+            depth_b: &self.depth_b[range_b.clone()],
+            container_a: &self.container_a[range_a.clone()],
+            container_b: &self.container_b[range_b.clone()],
+            ids_a: &self.ids_a[range_a],
+            ids_b: &self.ids_b[range_b],
+        }
+    }
+}
 
 /// Core sequence alignment backtrace with Gotoh 3-state affine gap dynamic
 /// programming using a reusable scratch arena and custom weights.
@@ -277,16 +300,16 @@ pub(crate) fn raw_lcs_pairs_with_slots(
 
 /// Appends Gotoh alignment pairs `(offset_a + i, offset_b + j)` in strictly
 /// ascending order into `out`, reusing thread-local scratch memory and
-/// optional precomputed Dyck state.
+/// optional precomputed Dyck state and interned token IDs.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn raw_lcs_pairs_into_with_dyck(
+pub(crate) fn raw_lcs_pairs_into_with_ctx(
     a: &[&str],
     b: &[&str],
     prev_a: &[&str],
     prev_b: &[&str],
     next_a: Option<&str>,
     next_b: Option<&str>,
-    precomputed_dyck: Option<PrecomputedDyck<'_>>,
+    precomputed: Option<PrecomputedLcsContext<'_>>,
     offset_a: usize,
     offset_b: usize,
     out: &mut Vec<(usize, usize)>,
@@ -302,7 +325,7 @@ pub(crate) fn raw_lcs_pairs_into_with_dyck(
             next_b,
             &Weights::DEFAULT,
             None,
-            precomputed_dyck,
+            precomputed,
             offset_a,
             offset_b,
             out,
@@ -321,7 +344,7 @@ fn raw_lcs_dp_into(
     next_b: Option<&str>,
     weights: &Weights,
     slots: Option<&SlotAffinity<'_>>,
-    precomputed_dyck: Option<PrecomputedDyck<'_>>,
+    precomputed: Option<PrecomputedLcsContext<'_>>,
     offset_a: usize,
     offset_b: usize,
     out: &mut Vec<(usize, usize)>,
@@ -336,12 +359,19 @@ fn raw_lcs_dp_into(
     let total_cells = (n + 1) * stride;
 
     arena.prepare(total_cells, n, m);
-    arena.intern_pair(a, b);
+    let (ids_a, ids_b): (&[u32], &[u32]) = if let Some(ctx) = precomputed {
+        debug_assert_eq!(ctx.ids_a.len(), n);
+        debug_assert_eq!(ctx.ids_b.len(), m);
+        (ctx.ids_a, ctx.ids_b)
+    } else {
+        arena.intern_pair(a, b);
+        (&arena.ids_a[..n], &arena.ids_b[..m])
+    };
 
     let (depth_a, depth_b, container_a, container_b) = if let Some(s) = slots {
         s.depths_and_containers(n, m)
-    } else if let Some(d) = precomputed_dyck {
-        d
+    } else if let Some(ctx) = precomputed {
+        (ctx.depth_a, ctx.depth_b, ctx.container_a, ctx.container_b)
     } else {
         diffuse_algo::track_depths_and_enclosing_into(
             prev_a,
@@ -367,19 +397,18 @@ fn raw_lcs_dp_into(
 
     if slots.is_none() {
         let b_flags = &mut arena.b_subword_flags[..m];
+        let mut prev_contig = false;
         for j in 0..m {
-            if is_subword_token(b[j]) {
-                let (lb, rb) = subword_neighbor_flags(b, j, j > 0, j + 1 < m);
-                let next_sw = j + 1 < m && are_contiguous_subwords(b[j], b[j + 1]);
-                b_flags[j] = (lb as u8) | ((rb as u8) << 1) | ((next_sw as u8) << 2);
-            } else {
-                b_flags[j] = 0;
-            }
+            let next_contig = j + 1 < m && are_contiguous_subwords(b[j], b[j + 1]);
+            // Note: `are_contiguous_subwords` requires both endpoints to be
+            // subword tokens, so `prev_contig` / `next_contig` are only true
+            // when `b[j]` is a subword token. Bit 0 = lb, bit 1 = rb (=
+            // next_sw).
+            b_flags[j] = (prev_contig as u8) | ((next_contig as u8) << 1);
+            prev_contig = next_contig;
         }
     }
 
-    let ids_a = &arena.ids_a[..n];
-    let ids_b = &arena.ids_b[..m];
     let b_flags = &arena.b_subword_flags[..m];
 
     let mut m_curr = &mut arena.m_curr[..stride];
@@ -418,7 +447,8 @@ fn raw_lcs_dp_into(
         let is_subword = is_subword_token(a_i);
         let a_next_subword = i + 1 < n && are_contiguous_subwords(a_i, a[i + 1]);
         let (la_no_slot, ra_no_slot) = if slots.is_none() && is_subword {
-            subword_neighbor_flags(a, i, i > 0, i + 1 < n)
+            let la = i > 0 && are_contiguous_subwords(a[i - 1], a_i);
+            (la, a_next_subword)
         } else {
             (false, false)
         };
@@ -544,7 +574,7 @@ fn raw_lcs_dp_into(
             let depth_matched = depth_a_i == depth_b_j;
             let next_rl = if is_ws { 0 } else { rl_next[j + 1] };
             let b_next_subword = if slots.is_none() {
-                (b_flags[j] & 4) != 0
+                (b_flags[j] & 2) != 0
             } else {
                 same_line_next_b && are_contiguous_subwords(b[j], b[j + 1])
             };
@@ -676,4 +706,111 @@ pub fn raw_lcs_pairs_with_context(
     SCRATCH_ARENA.with_borrow_mut(|arena| {
         raw_lcs_pairs_with_arena(arena, a, b, prev_a, prev_b, next_a, next_b)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use smallvec::SmallVec;
+
+    use super::*;
+    use crate::{
+        lcs::{lcs_pairs_anchored_vec_with_ctx, tokenize_line},
+        token::entropy_anchors_with_dyck_and_ids,
+    };
+
+    #[test]
+    fn test_precomputed_lcs_context_matches_standalone_dp_on_lines_and_subintervals() {
+        let cases = [
+            (
+                "let foo_bar = compute_value(alpha_one, beta_two);",
+                "let foo_baz = compute_result(alpha_one, gamma_two);",
+            ),
+            (
+                "fn process(a: Vec<u32>, b: &[u8]) -> Result<usize, Error> {",
+                "fn transform(a: SmallVec<[u32; 4]>, b: &[u8]) -> Result<usize, MyError> {",
+            ),
+            ("a b c a b c", "a x c a y c"),
+            ("", "non_empty"),
+        ];
+
+        let classifier = diffuse_algo::UniversalDelimiterClassifier;
+        for (old_line, new_line) in cases {
+            let ot: Vec<&str> = tokenize_line(old_line).collect();
+            let nt: Vec<&str> = tokenize_line(new_line).collect();
+
+            let mut d_old = vec![0u16; ot.len()];
+            let mut c_old = vec![0u8; ot.len()];
+            diffuse_algo::track_depths_and_enclosing_into(
+                &[],
+                &ot,
+                &classifier,
+                &mut d_old,
+                &mut c_old,
+            );
+            let mut d_new = vec![0u16; nt.len()];
+            let mut c_new = vec![0u8; nt.len()];
+            diffuse_algo::track_depths_and_enclosing_into(
+                &[],
+                &nt,
+                &classifier,
+                &mut d_new,
+                &mut c_new,
+            );
+
+            let mut ids_a = SmallVec::<[u32; 64]>::new();
+            let mut ids_b = SmallVec::<[u32; 64]>::new();
+            let anchors = entropy_anchors_with_dyck_and_ids(
+                &ot, &nt, None, &d_old, &c_old, &d_new, &c_new, &mut ids_a, &mut ids_b,
+            );
+
+            if ot.is_empty() || nt.is_empty() {
+                assert!(ids_a.is_empty() && ids_b.is_empty());
+                continue;
+            }
+
+            let ctx = PrecomputedLcsContext {
+                depth_a: &d_old,
+                depth_b: &d_new,
+                container_a: &c_old,
+                container_b: &c_new,
+                ids_a: &ids_a,
+                ids_b: &ids_b,
+            };
+
+            let with_ctx = lcs_pairs_anchored_vec_with_ctx(&ot, &nt, &anchors, Some(ctx));
+            let without_ctx = lcs_pairs_anchored_vec_with_ctx(&ot, &nt, &anchors, None);
+            assert_eq!(with_ctx, without_ctx, "anchored mismatch for {old_line:?}");
+
+            let mut raw_with_ctx = Vec::new();
+            raw_lcs_pairs_into_with_ctx(
+                &ot,
+                &nt,
+                &[],
+                &[],
+                None,
+                None,
+                Some(ctx),
+                0,
+                0,
+                &mut raw_with_ctx,
+            );
+            let mut raw_without_ctx = Vec::new();
+            raw_lcs_pairs_into_with_ctx(
+                &ot,
+                &nt,
+                &[],
+                &[],
+                None,
+                None,
+                None,
+                0,
+                0,
+                &mut raw_without_ctx,
+            );
+            assert_eq!(
+                raw_with_ctx, raw_without_ctx,
+                "raw mismatch for {old_line:?}"
+            );
+        }
+    }
 }

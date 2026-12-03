@@ -20,13 +20,13 @@ pub use multiline::{
     tokenize_lines_2d,
 };
 pub(crate) use pairs::{
-    TokenContainerContext, filter_container_and_subword_pairs, lcs_pairs_anchored_vec_with_dyck,
+    TokenContainerContext, filter_container_and_subword_pairs, lcs_pairs_anchored_vec_with_ctx,
 };
 pub use pairs::{
     lcs_matched_chars_ids, lcs_pairs, lcs_pairs_anchored, lcs_pairs_ids, lcs_pairs_recursive,
     lcs_pairs_with_profile,
 };
-pub(crate) use raw::raw_lcs_pairs_into_with_dyck;
+pub(crate) use raw::{PrecomputedLcsContext, raw_lcs_pairs_into_with_ctx};
 pub use raw::{
     is_container_delim, raw_lcs_pairs, raw_lcs_pairs_with_arena,
     raw_lcs_pairs_with_arena_and_weights, raw_lcs_pairs_with_context, raw_lcs_pairs_with_lookahead,
