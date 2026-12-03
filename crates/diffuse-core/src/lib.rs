@@ -34,6 +34,7 @@ pub mod shift;
 pub mod similarity;
 pub mod streaming;
 pub mod tape;
+pub(crate) mod text;
 pub mod token;
 pub mod visible;
 pub mod wire;

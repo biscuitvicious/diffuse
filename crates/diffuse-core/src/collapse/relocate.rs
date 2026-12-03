@@ -5,6 +5,8 @@
 //! frames (such as an opener `Some(` crossing an inner expression) while
 //! preserving closed-economy conservation.
 
+use crate::text::trim_ascii_fast;
+
 use std::cmp::{Ordering, Reverse};
 
 use diffuse_algo::dyck::{DelimiterCategory, DelimiterClassifier, UniversalDelimiterClassifier};
@@ -44,7 +46,7 @@ pub(crate) fn relocate_cross_slot_tokens(
             continue;
         }
         for (kind, text) in runs {
-            if *kind == RunKind::Del && !text.trim().is_empty() {
+            if *kind == RunKind::Del && !trim_ascii_fast(text).is_empty() {
                 del_runs.push((slot_idx, text.clone()));
             }
         }
@@ -57,7 +59,7 @@ pub(crate) fn relocate_cross_slot_tokens(
             continue;
         }
         for (kind, text) in runs {
-            if *kind == RunKind::Add && !text.trim().is_empty() {
+            if *kind == RunKind::Add && !trim_ascii_fast(text).is_empty() {
                 add_runs.push((slot_idx, text.clone()));
             }
         }
@@ -69,8 +71,8 @@ pub(crate) fn relocate_cross_slot_tokens(
             if src == tgt || src.abs_diff(*tgt) > DEFAULT_MAX_SLOT_DISTANCE {
                 continue;
             }
-            let d_trim = del_text.trim();
-            let a_trim = add_text.trim();
+            let d_trim = trim_ascii_fast(del_text);
+            let a_trim = trim_ascii_fast(add_text);
             if d_trim.len() >= 3 && add_text.contains(d_trim) {
                 candidates.push(d_trim.to_string());
             }
@@ -85,11 +87,11 @@ pub(crate) fn relocate_cross_slot_tokens(
                 let runs = merged_runs_for_texts_with_profile(del_text, add_text, profile);
                 let has_non_ws_ctx = runs
                     .iter()
-                    .any(|r| r.kind == RunKind::Ctx && !r.text.trim().is_empty());
+                    .any(|r| r.kind == RunKind::Ctx && !trim_ascii_fast(r.text).is_empty());
                 if has_non_ws_ctx {
                     for r in runs {
                         if r.kind == RunKind::Ctx {
-                            let t = r.text.trim();
+                            let t = trim_ascii_fast(r.text);
                             if t.len() >= 3
                                 || (t.len() >= 2 && !t.chars().any(char::is_alphanumeric))
                             {
@@ -179,7 +181,7 @@ pub(crate) fn relocate_cross_slot_tokens(
         if prose_win || !is_pure_add.get(tgt).copied().unwrap_or(false) {
             continue;
         }
-        let total_new_len: usize = slot_new_text(&slot_runs[tgt]).trim().len();
+        let total_new_len: usize = trim_ascii_fast(&slot_new_text(&slot_runs[tgt])).len();
         if total_new_len == 0 {
             continue;
         }
@@ -614,7 +616,7 @@ fn leftover_pool(
             continue;
         }
         for (run, (kind, text)) in runs.iter().enumerate() {
-            if *kind != want || text.trim().is_empty() {
+            if *kind != want || trim_ascii_fast(text).is_empty() {
                 continue;
             }
             for (start, end, text) in tokenize_run_spans(text) {
@@ -651,7 +653,7 @@ fn slot_new_text(runs: &[(RunKind, String)]) -> String {
 
 /// Whether a pre-image line terminates a statement or block (`);`, `{`, `}`).
 fn is_closed_statement_line(text: &str) -> bool {
-    let t = text.trim();
+    let t = trim_ascii_fast(text);
     t.ends_with(';') || t.ends_with('{') || t.ends_with('}')
 }
 
@@ -742,7 +744,7 @@ fn slot_side_is_bare(runs: &[(RunKind, String)], kind: RunKind) -> bool {
         if t.chars().any(char::is_alphanumeric) {
             return false;
         }
-        if !t.trim().is_empty() {
+        if !trim_ascii_fast(t).is_empty() {
             has_text = true;
         }
     }
@@ -754,7 +756,7 @@ fn slot_side_is_bare(runs: &[(RunKind, String)], kind: RunKind) -> bool {
 /// Generic sub-tokens require explicit contextual evidence (a mutual anchor or
 /// paired Mod alignment) to travel beyond immediate neighbor slots.
 fn is_generic_subtoken(token: &str, profile: Option<&LangProfile>) -> bool {
-    let t = token.trim();
+    let t = trim_ascii_fast(token);
     if t.is_empty() {
         return true;
     }
@@ -943,8 +945,8 @@ fn apply_relocation_candidate(
     let has_mod_slot = slot_runs.iter().enumerate().any(|(i, runs)| {
         !is_moved_slot.get(i).copied().unwrap_or(false)
             && !is_pure_add.get(i).copied().unwrap_or(false)
-            && !slot_old_text(runs).trim().is_empty()
-            && !slot_new_text(runs).trim().is_empty()
+            && !trim_ascii_fast(&slot_old_text(runs)).is_empty()
+            && !trim_ascii_fast(&slot_new_text(runs)).is_empty()
     });
 
     for src in 0..num_slots {
@@ -1135,7 +1137,7 @@ fn expand_match(
     let before_d = &del_str[..d_pos];
     let before_a = &add_str[..a_pos];
     let mut expand_left = 0;
-    if !before_d.trim().is_empty() && !before_a.trim().is_empty() {
+    if !trim_ascii_fast(before_d).is_empty() && !trim_ascii_fast(before_a).is_empty() {
         for (cd, ca) in before_d.chars().rev().zip(before_a.chars().rev()) {
             if cd == ca {
                 expand_left += cd.len_utf8();
@@ -1253,7 +1255,7 @@ fn prose_stage2_match_allowed(
         a_run_idx,
         [RunKind::Add, RunKind::Ctx, RunKind::MovedTgt],
     );
-    let trimmed = matched_text.trim();
+    let trimmed = trim_ascii_fast(matched_text);
     let trim_lead = matched_text.len() - matched_text.trim_start().len();
     let trim_end = trim_lead + trimmed.len();
 
@@ -1314,7 +1316,7 @@ fn collect_common_token_spans(
     let dt: Vec<&str> = tokenize_line(del_text).collect();
     let at: Vec<&str> = tokenize_line(add_text).collect();
     for i in 0..dt.len() {
-        if dt[i].trim().is_empty() {
+        if trim_ascii_fast(dt[i]).is_empty() {
             continue;
         }
         for j in 0..at.len() {
@@ -1327,7 +1329,7 @@ fn collect_common_token_spans(
             }
             if k >= 3 {
                 let joined: String = dt[i..i + k].concat();
-                let trimmed = joined.trim();
+                let trimmed = trim_ascii_fast(&joined);
                 if trimmed.len() >= 6 && line_has_salient_token(trimmed, profile) {
                     out.push(trimmed.to_string());
                 }

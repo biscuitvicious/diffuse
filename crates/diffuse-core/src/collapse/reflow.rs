@@ -22,6 +22,8 @@
 //! Everything else stays a plain deletion or addition. This is what prevents a
 //! hull: rows that took part in no correspondence never become members.
 
+use crate::text::trim_ascii_fast;
+
 use std::ops::Range;
 
 use diffuse_algo::{DelimiterCategory, UniversalDelimiterClassifier};
@@ -122,7 +124,7 @@ struct LineDelims {
 
 impl LineDelims {
     fn of(row: &Row) -> Self {
-        let text = row.text().trim();
+        let text = trim_ascii_fast(row.text());
         let bytes = text.as_bytes();
         let len = bytes.len();
         let mut closes = Vec::new();
@@ -296,7 +298,7 @@ impl<'a> PathSegmenter<'a> {
     }
 
     fn shares_unmatched_salient(&self, side: Side, skip: usize, ao: usize, an: usize) -> bool {
-        if self.old_rows[ao].text().trim() == self.new_rows[an].text().trim() {
+        if trim_ascii_fast(self.old_rows[ao].text()) == trim_ascii_fast(self.new_rows[an].text()) {
             return false;
         }
         // Comment/code parity: never absorb a code skip into a comment pair or
@@ -444,7 +446,8 @@ impl<'a> PathSegmenter<'a> {
         let mut val_new = ValenceOutcome::None;
         if !delim_extended
             && !is_symmetric_opener
-            && self.old_rows[ao].text().trim() != self.new_rows[an].text().trim()
+            && trim_ascii_fast(self.old_rows[ao].text())
+                != trim_ascii_fast(self.new_rows[an].text())
             && let Some(prof) = self.profile
             && !prof.is_comment_line(self.old_rows[ao].text())
             && !prof.is_comment_line(self.new_rows[an].text())
@@ -1183,7 +1186,7 @@ fn apply_delims_backward(pending_closes: &mut Vec<u8>, delims: &LineDelims) -> b
 }
 
 fn is_blank(row: &Row) -> bool {
-    row.text().trim().is_empty()
+    trim_ascii_fast(row.text()).is_empty()
 }
 
 /// Visual leading-indentation width in columns (tab = 4 columns, space = 1).

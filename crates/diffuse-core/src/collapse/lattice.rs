@@ -17,6 +17,8 @@
 //! boundary exists, so a row taking part in a distant correspondence is never
 //! invisible to the alignment.
 
+use crate::text::trim_ascii_fast;
+
 use std::mem;
 
 use diffuse_algo::landmarks::find_unique_anchors;
@@ -143,16 +145,26 @@ pub fn solve_cluster_path(
         .filter(|_| {
             old_rows
                 .iter()
-                .any(|r| declaration_role(r.text().trim()).is_some())
+                .any(|r| declaration_role(trim_ascii_fast(r.text())).is_some())
         })
-        .map(|lines| lines.iter().map(|l| l.trim()).collect::<FxHashSet<_>>());
+        .map(|lines| {
+            lines
+                .iter()
+                .map(|l| trim_ascii_fast(l))
+                .collect::<FxHashSet<_>>()
+        });
     let old_trimmed_set = old_content
         .filter(|_| {
             new_rows
                 .iter()
-                .any(|r| declaration_role(r.text().trim()).is_some())
+                .any(|r| declaration_role(trim_ascii_fast(r.text())).is_some())
         })
-        .map(|lines| lines.iter().map(|l| l.trim()).collect::<FxHashSet<_>>());
+        .map(|lines| {
+            lines
+                .iter()
+                .map(|l| trim_ascii_fast(l))
+                .collect::<FxHashSet<_>>()
+        });
 
     let old_prepared: Vec<PreparedRow<'_>> = old_rows
         .iter()
@@ -201,8 +213,14 @@ fn degenerate_path(n: usize, m: usize) -> ClusterPath {
 /// chained by Longest Increasing Subsequence so a single moved unique line
 /// cannot discard the surrounding monotone anchors.
 fn exact_anchors(old_rows: &[Row], new_rows: &[Row]) -> Vec<(usize, usize)> {
-    let old_trimmed: Vec<&str> = old_rows.iter().map(|row| row.text().trim()).collect();
-    let new_trimmed: Vec<&str> = new_rows.iter().map(|row| row.text().trim()).collect();
+    let old_trimmed: Vec<&str> = old_rows
+        .iter()
+        .map(|row| trim_ascii_fast(row.text()))
+        .collect();
+    let new_trimmed: Vec<&str> = new_rows
+        .iter()
+        .map(|row| trim_ascii_fast(row.text()))
+        .collect();
     find_unique_anchors(&old_trimmed, &new_trimmed, |s| !s.is_empty())
 }
 

@@ -11,6 +11,8 @@
 //! - Exact closed-economy conservation (`Σ MovedSrc ≡ Σ MovedTgt`, identical
 //!   phrase multisets on both sides).
 
+use crate::text::trim_ascii_fast;
+
 use std::ops::Range;
 
 use diffuse_syntax::profile::LangProfile;
@@ -151,8 +153,9 @@ pub(crate) fn slot_runs_are_wholesale(
 ) -> bool {
     let has_non_ws_ctx = runs
         .iter()
-        .any(|(kind, text)| *kind == RunKind::Ctx && !text.trim().is_empty());
-    !has_non_ws_ctx && (!old_text.trim().is_empty() || !new_text.trim().is_empty())
+        .any(|(kind, text)| *kind == RunKind::Ctx && !trim_ascii_fast(text).is_empty());
+    !has_non_ws_ctx
+        && (!trim_ascii_fast(old_text).is_empty() || !trim_ascii_fast(new_text).is_empty())
 }
 
 /// Returns `true` when Stage 1's monotone 2D projection places a cross-slot
@@ -1038,7 +1041,7 @@ fn merge_mod_slot(old_pieces: &[ProjectedPiece<'_>], new_pieces: &[ProjectedPiec
                 ..
             } = piece
             {
-                if !text.trim().is_empty() {
+                if !trim_ascii_fast(text).is_empty() {
                     is_leading = false;
                 }
                 push_projected_run(&mut out, &mut last_phrase, kind, text, phrase_id);
@@ -1052,7 +1055,7 @@ fn merge_mod_slot(old_pieces: &[ProjectedPiece<'_>], new_pieces: &[ProjectedPiec
                 ..
             } = piece
             {
-                if !text.trim().is_empty() {
+                if !trim_ascii_fast(text).is_empty() {
                     is_leading = false;
                 }
                 push_projected_run(&mut out, &mut last_phrase, kind, text, phrase_id);
@@ -1061,7 +1064,7 @@ fn merge_mod_slot(old_pieces: &[ProjectedPiece<'_>], new_pieces: &[ProjectedPiec
 
         if oi < old_pieces.len() && ni < new_pieces.len() {
             if let ProjectedPiece::Ctx(text) = old_pieces[oi] {
-                if !text.trim().is_empty() {
+                if !trim_ascii_fast(text).is_empty() {
                     is_leading = false;
                 }
                 push_projected_run(&mut out, &mut last_phrase, RunKind::Ctx, text, None);

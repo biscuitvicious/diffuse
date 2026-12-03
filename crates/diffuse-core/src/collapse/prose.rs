@@ -6,6 +6,8 @@
 //! windows while preserving multi-word wraps, multi-word slot-pair exchanges,
 //! and exact whole-word line-boundary wraps.
 
+use crate::text::trim_ascii_fast;
+
 use diffuse_syntax::profile::LangProfile;
 
 use crate::lcs::line_has_salient_token;
@@ -22,7 +24,7 @@ pub(crate) struct LineSpan<'a> {
 /// Whether `line` is a non-blank prose or comment line eligible for prose
 /// boundary-wrap folding under `profile`.
 pub(crate) fn is_prose_or_comment_line(line: &str, profile: Option<&LangProfile>) -> bool {
-    if line.trim().is_empty() {
+    if trim_ascii_fast(line).is_empty() {
         return false;
     }
     let Some(p) = profile else {
@@ -105,7 +107,7 @@ pub(crate) fn is_prose_window<'a>(
     if p.markdown {
         return !lines.any(|line| looks_like_markdown_code_line(line, p));
     }
-    lines.all(|line| line.trim().is_empty() || p.is_comment_line(line))
+    lines.all(|line| trim_ascii_fast(line).is_empty() || p.is_comment_line(line))
 }
 
 /// Returns the `(body_start, body_end)` byte offsets of `line` after stripping
@@ -278,7 +280,7 @@ fn looks_like_markdown_code_line(line: &str, profile: &LangProfile) -> bool {
     if profile.fence.as_ref().is_some_and(|re| re.is_match(line)) {
         return true;
     }
-    let t = line.trim();
+    let t = trim_ascii_fast(line);
     t.starts_with("fn ")
         || t.starts_with("let ")
         || t.starts_with("pub ")

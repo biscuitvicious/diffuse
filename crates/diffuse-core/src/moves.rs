@@ -19,6 +19,8 @@
 //! pre-collapse run of the cross-cluster shield to protect relocated blocks
 //! from being consumed by intra-cluster hunk DP.
 
+use crate::text::trim_ascii_fast;
+
 use std::mem;
 
 use diffuse_algo::{
@@ -201,7 +203,7 @@ fn is_salient_move_line(
     text: &str,
     profile: Option<&diffuse_syntax::profile::LangProfile>,
 ) -> bool {
-    let trimmed = text.trim();
+    let trimmed = trim_ascii_fast(text);
     if trimmed.is_empty() {
         return false;
     }
@@ -223,7 +225,7 @@ fn is_salient_move_line(
         }
     }
 
-    let s = trimmed.trim_end_matches(';').trim();
+    let s = trim_ascii_fast(trimmed.trim_end_matches(';'));
     if matches!(
         s,
         "break"
@@ -455,10 +457,8 @@ fn indent_width(text: &str) -> usize {
 /// Returns `None` when the pair is not a rigid translation: trimmed texts
 /// differ, or either side is blank (blank lines carry no delta).
 fn pair_delta(old_text: &str, new_text: &str) -> Option<isize> {
-    if old_text.trim() != new_text.trim() {
-        return None;
-    }
-    if old_text.trim().is_empty() {
+    let old_trimmed = trim_ascii_fast(old_text);
+    if old_trimmed != trim_ascii_fast(new_text) || old_trimmed.is_empty() {
         return None;
     }
     Some(indent_width(new_text) as isize - indent_width(old_text) as isize)
@@ -470,7 +470,7 @@ fn pair_delta(old_text: &str, new_text: &str) -> Option<isize> {
 /// whitespace differences also break the match. A blank/blank pair matches
 /// by position alone and is delta-transparent.
 fn tail_pair_matches(old_text: &str, new_text: &str, delta: isize) -> bool {
-    if old_text.trim().is_empty() && new_text.trim().is_empty() {
+    if trim_ascii_fast(old_text).is_empty() && trim_ascii_fast(new_text).is_empty() {
         return true;
     }
     if old_text.trim_start() != new_text.trim_start() {
@@ -1371,7 +1371,7 @@ fn absorb_run_tail<S: AsRef<str>>(
     for (i, &(_, tr)) in tgts.iter().enumerate().rev() {
         let src_text = f.hunks[hi].rows[start + i].text();
         let tgt_text = f.hunks[ah].rows[tr].text();
-        if src_text.trim().is_empty() && tgt_text.trim().is_empty() {
+        if trim_ascii_fast(src_text).is_empty() && trim_ascii_fast(tgt_text).is_empty() {
             continue;
         }
         delta = pair_delta(src_text, tgt_text);

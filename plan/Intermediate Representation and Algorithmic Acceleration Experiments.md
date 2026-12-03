@@ -10,7 +10,7 @@
 - [x] **Step 6 (Experiment)** — [Precomputed Row Metadata Shared Across Move Relocation and Collapse](#step-6-experiment--precomputed-row-metadata-shared-across-move-relocation-and-collapse) *(promoted → Step 9)*
 - [x] **Step 7 (Experiment)** — [Direct Wire Row Serialization and Pre-Batched Run Emission](#step-7-experiment--direct-wire-row-serialization-and-pre-batched-run-emission) *(dropped)*
 - [x] **Step 8 (Action)** — [Parallel Pruned Rename Detection in `diffuse-git`](#step-8-action--parallel-pruned-rename-detection-in-diffuse-git)
-- [ ] **Step 9 (Action)** — [ASCII Fast-Path Trimming in Move and Collapse Passes](#step-9-action--ascii-fast-path-trimming-in-move-and-collapse-passes)
+- [x] **Step 9 (Action)** — [ASCII Fast-Path Trimming in Move and Collapse Passes](#step-9-action--ascii-fast-path-trimming-in-move-and-collapse-passes)
 - [ ] **Step 10 (Action)** — [Fused Non-Salient Lookup in `diffuse-syntax`](#step-10-action--fused-non-salient-lookup-in-diffuse-syntax)
 - [ ] **Step 11 (Action)** — [Shared Interned Token IDs Between Anchoring and Gotoh DP](#step-11-action--shared-interned-token-ids-between-anchoring-and-gotoh-dp)
 - [ ] **Step 12 (Action)** — [Allocation-Free Visual Slicing in `diffuse-render`](#step-12-action--allocation-free-visual-slicing-in-diffuse-render)

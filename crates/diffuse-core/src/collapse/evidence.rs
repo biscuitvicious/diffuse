@@ -12,6 +12,8 @@
 //! that unit, so "a pair worth `k` characters may bridge `k` rows" is a
 //! statement about the constants below.
 
+use crate::text::trim_ascii_fast;
+
 use diffuse_syntax::{prelude::first_word, profile::LangProfile};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -112,7 +114,7 @@ impl<'a> PreparedRow<'a> {
         opposite_trimmed: Option<&FxHashSet<&str>>,
         profile: Option<&LangProfile>,
     ) -> Self {
-        let trimmed = text.trim();
+        let trimmed = trim_ascii_fast(text);
         let has_rival = !trimmed.is_empty()
             && declaration_role(trimmed).is_some()
             && opposite_trimmed.is_some_and(|set| set.contains(trimmed));
@@ -124,7 +126,7 @@ impl<'a> PreparedRow<'a> {
         opposite_content: Option<&[&str]>,
         profile: Option<&LangProfile>,
     ) -> Self {
-        let trimmed = text.trim();
+        let trimmed = trim_ascii_fast(text);
         let has_rival = !trimmed.is_empty()
             && declaration_role(trimmed).is_some()
             && has_verbatim_rival(trimmed, opposite_content);
