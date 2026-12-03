@@ -11,9 +11,9 @@ use clap::{CommandFactory as _, Parser};
 
 use diffuse::init_logging;
 
-// musl's default allocator (`mallocng`) exhibits heavy lock contention under
-// rayon's parallel file pipeline; use mimalloc on musl static binaries.
-#[cfg(target_env = "musl")]
+// System allocators (glibc ptmalloc2, musl mallocng, Windows UCRT, macOS
+// libmalloc) contend on cross-thread frees between rayon workers and the main
+// consumer thread; use mimalloc across all targets.
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

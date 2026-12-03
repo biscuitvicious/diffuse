@@ -87,6 +87,8 @@ jobs:
 
       - name: Build release binary
         shell: bash
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
         run: |
           if [ "${{ matrix.use_cross }}" = "true" ]; then
             cross build --release --target ${{ matrix.target }} --bin diffuse
