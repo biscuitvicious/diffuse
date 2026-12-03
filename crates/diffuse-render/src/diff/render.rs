@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::{
     Badge,
-    ansi::{SGR_RESET, optimize_ansi},
+    ansi::{SGR_RESET, write_optimized_ansi_line},
     core::{
         GroupGlyph, ModSide,
         notes::{ReviewNote, note_anchors_in_rows},
@@ -209,6 +209,33 @@ pub fn render_file_diff_with_options(
     )
 }
 
+/// Flush any lines buffered in `scratch` into `out`, optimizing ANSI SGR
+/// transitions per line in a single pass without allocating a second whole-file
+/// buffer.
+#[inline]
+fn flush_optimized_lines(scratch: &mut String, out: &mut String) {
+    if scratch.is_empty() {
+        return;
+    }
+    if !scratch.contains('\x1b') {
+        out.push_str(scratch);
+        scratch.clear();
+        return;
+    }
+    for chunk in scratch.split_inclusive('\n') {
+        let body = chunk.strip_suffix('\n').unwrap_or(chunk);
+        if !body.contains('\x1b') {
+            out.push_str(chunk);
+        } else {
+            write_optimized_ansi_line(out, body).expect("writing to a String cannot fail");
+            if chunk.len() > body.len() {
+                out.push('\n');
+            }
+        }
+    }
+    scratch.clear();
+}
+
 /// Render a single file's header bar and colored hunks with all options
 /// including modification row expansion, line number width, and side-by-side
 /// layout.
@@ -226,6 +253,7 @@ pub fn render_file_diff_with_all_options(
     let ln_w = line_num_width.unwrap_or(crate::row::DEFAULT_PAGER_LINE_NUM_WIDTH);
     let total_rows: usize = file.hunks.iter().map(|h| h.rows.len()).sum();
     let mut out = String::with_capacity(total_rows * 128 + 256);
+    let mut line_buf = String::with_capacity(512);
 
     let (banner_notes, row_notes) = if !file.notes.is_empty() {
         let all_rows: Vec<&OutputRow> = if !file.rows.is_empty() {
@@ -238,103 +266,113 @@ pub fn render_file_diff_with_all_options(
         (Vec::new(), HashMap::new())
     };
 
-    let _ = write_file_header_bar_with_width(&mut out, file, badge, theme, Some(width));
+    let _ = write_file_header_bar_with_width(&mut line_buf, file, badge, theme, Some(width));
+    flush_optimized_lines(&mut line_buf, &mut out);
 
-    let emit_note = |note: &OutputNote, out: &mut String| {
+    let emit_note = |note: &OutputNote, line_buf: &mut String, out: &mut String| {
         for line in render_output_note_callout(note, false, true, theme, width) {
-            out.push_str(&line);
-            out.push_str(SGR_RESET);
-            out.push('\n');
+            line_buf.push_str(&line);
+            line_buf.push_str(SGR_RESET);
+            line_buf.push('\n');
+            flush_optimized_lines(line_buf, out);
         }
     };
 
-    let emit_hunk_divider = |hi: usize, hunk: &OutputHunk, out: &mut String| {
-        let h_badge = Badge {
-            idx: hi,
-            total: Some(file.hunks.len()),
+    let emit_hunk_divider =
+        |hi: usize, hunk: &OutputHunk, line_buf: &mut String, out: &mut String| {
+            let h_badge = Badge {
+                idx: hi,
+                total: Some(file.hunks.len()),
+            };
+            let div = render_hunk_divider(h_badge, hunk, 0, width, theme);
+            line_buf.push_str(&div);
+            line_buf.push('\n');
+            flush_optimized_lines(line_buf, out);
         };
-        let div = render_hunk_divider(h_badge, hunk, 0, width, theme);
-        out.push_str(&div);
-        out.push('\n');
-    };
 
-    let emit_slice = |rows: &[OutputRow], start_idx: usize, out: &mut String| {
-        if side_by_side {
-            for (i, r) in rows.iter().enumerate() {
-                let group_glyph = GroupGlyph::for_slice_row(rows, i);
-                render_side_by_side_row_line(
-                    out,
+    let emit_slice =
+        |rows: &[OutputRow], start_idx: usize, line_buf: &mut String, out: &mut String| {
+            if side_by_side {
+                for (i, r) in rows.iter().enumerate() {
+                    let group_glyph = GroupGlyph::for_slice_row(rows, i);
+                    render_side_by_side_row_line(
+                        line_buf,
+                        r,
+                        group_glyph,
+                        theme,
+                        width,
+                        styled_prefixes,
+                        ln_w,
+                        ln_w,
+                    );
+                    flush_optimized_lines(line_buf, out);
+                    if let Some(notes) = row_notes.get(&(start_idx + i)) {
+                        for note in notes {
+                            emit_note(note, line_buf, out);
+                        }
+                    }
+                }
+                return;
+            }
+
+            let expand = expand_mods == Some(true);
+            for item in crate::core::plan_hunk_rows(rows, |_, r| expand && r.kind == RowKind::Mod) {
+                let r = &rows[item.row_idx];
+                render_row_line(
+                    line_buf,
                     r,
-                    group_glyph,
                     theme,
                     width,
                     styled_prefixes,
+                    item.mod_side,
+                    item.group_glyph,
                     ln_w,
-                    ln_w,
+                    true,
                 );
-                if let Some(notes) = row_notes.get(&(start_idx + i)) {
+                flush_optimized_lines(line_buf, out);
+                if item.mod_side != Some(ModSide::Del)
+                    && let Some(notes) = row_notes.get(&(start_idx + item.row_idx))
+                {
                     for note in notes {
-                        emit_note(note, out);
+                        emit_note(note, line_buf, out);
                     }
                 }
             }
-            return;
-        }
-
-        let expand = expand_mods == Some(true);
-        for item in crate::core::plan_hunk_rows(rows, |_, r| expand && r.kind == RowKind::Mod) {
-            let r = &rows[item.row_idx];
-            render_row_line(
-                out,
-                r,
-                theme,
-                width,
-                styled_prefixes,
-                item.mod_side,
-                item.group_glyph,
-                ln_w,
-                true,
-            );
-            if item.mod_side != Some(ModSide::Del)
-                && let Some(notes) = row_notes.get(&(start_idx + item.row_idx))
-            {
-                for note in notes {
-                    emit_note(note, out);
-                }
-            }
-        }
-    };
+        };
 
     for note in &banner_notes {
-        emit_note(note, &mut out);
+        emit_note(note, &mut line_buf, &mut out);
     }
 
     if !file.rows.is_empty() && !file.hunks.is_empty() {
         let mut row_idx = 0;
         for (hi, h) in file.hunks.iter().enumerate() {
-            emit_hunk_divider(hi, h, &mut out);
+            emit_hunk_divider(hi, h, &mut line_buf, &mut out);
             let hunk_len = h.rows.len();
             let end_idx = (row_idx + hunk_len).min(file.rows.len());
-            emit_slice(&file.rows[row_idx..end_idx], row_idx, &mut out);
+            emit_slice(
+                &file.rows[row_idx..end_idx],
+                row_idx,
+                &mut line_buf,
+                &mut out,
+            );
             row_idx = end_idx;
         }
         if row_idx < file.rows.len() {
-            emit_slice(&file.rows[row_idx..], row_idx, &mut out);
+            emit_slice(&file.rows[row_idx..], row_idx, &mut line_buf, &mut out);
         }
     } else if !file.rows.is_empty() {
-        emit_slice(&file.rows, 0, &mut out);
+        emit_slice(&file.rows, 0, &mut line_buf, &mut out);
     } else {
         let mut row_idx = 0;
         for (hi, h) in file.hunks.iter().enumerate() {
-            emit_hunk_divider(hi, h, &mut out);
-            emit_slice(&h.rows, row_idx, &mut out);
+            emit_hunk_divider(hi, h, &mut line_buf, &mut out);
+            emit_slice(&h.rows, row_idx, &mut line_buf, &mut out);
             row_idx += h.rows.len();
         }
     }
 
-    // Drop redundant SGR state transitions per line: identical terminal
-    // effect, smaller payload. Wire runs are untouched.
-    optimize_ansi(&out).into_owned()
+    out
 }
 
 /// Render complete pipeline output in raw mode: flat green/red text with no
@@ -395,16 +433,19 @@ pub fn render_raw_file_diff_with_width(
     };
     let total_rows: usize = hunks.iter().map(|h| h.rows.len() + 1).sum();
     let mut out = String::with_capacity(total_rows * 128 + 256);
+    let mut line_buf = String::with_capacity(512);
 
-    let _ = write_raw_file_header(&mut out, file, theme);
+    let _ = write_raw_file_header(&mut line_buf, file, theme);
+    flush_optimized_lines(&mut line_buf, &mut out);
 
     for h in hunks {
         let sep_text = format!(
             "@@ -{},{} +{},{} @@",
             h.old_start, h.old_count, h.new_start, h.new_count
         );
-        let _ = write_raw_hunk_header(&mut out, &sep_text, theme);
-        out.push('\n');
+        let _ = write_raw_hunk_header(&mut line_buf, &sep_text, theme);
+        line_buf.push('\n');
+        flush_optimized_lines(&mut line_buf, &mut out);
 
         for r in &h.rows {
             let pfx = styled_prefix_spans(
@@ -412,10 +453,20 @@ pub fn render_raw_file_diff_with_width(
                 None, theme,
             );
             let text = r.text();
-            let _ = write_raw_row(&mut out, r.kind, &pfx, &text, false, false, true, theme);
-            out.push('\n');
+            let _ = write_raw_row(
+                &mut line_buf,
+                r.kind,
+                &pfx,
+                &text,
+                false,
+                false,
+                true,
+                theme,
+            );
+            line_buf.push('\n');
+            flush_optimized_lines(&mut line_buf, &mut out);
         }
     }
 
-    optimize_ansi(&out).into_owned()
+    out
 }

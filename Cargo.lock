@@ -517,6 +517,7 @@ dependencies = [
  "diffuse-algo",
  "diffuse-parse",
  "gix",
+ "rayon",
  "serde",
  "smallvec",
  "tempfile",

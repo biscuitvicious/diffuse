@@ -10,10 +10,9 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex,
-        mpsc::{self, Receiver, channel},
+        mpsc::{Receiver, channel},
     },
     thread::{JoinHandle, available_parallelism, spawn},
-    time::Duration,
 };
 
 use crate::{
@@ -59,6 +58,13 @@ impl PartialOrd for PrioritizedJob {
     }
 }
 
+/// A processed diff item with its sequence index.
+#[derive(Debug)]
+pub struct ProcessedItem<T> {
+    pub idx: usize,
+    pub item: T,
+}
+
 /// A processed diff file with its sequence index.
 #[derive(Debug)]
 pub struct ProcessedFile {
@@ -66,10 +72,21 @@ pub struct ProcessedFile {
     pub file: OutputFile,
 }
 
+impl From<ProcessedFile> for ProcessedItem<OutputFile> {
+    fn from(pf: ProcessedFile) -> Self {
+        Self {
+            idx: pf.idx,
+            item: pf.file,
+        }
+    }
+}
+
 /// Inner state of the priority job queue.
 struct QueueState {
     heap: BinaryHeap<PrioritizedJob>,
     is_closed: bool,
+    active_workers: usize,
+    max_workers: usize,
 }
 
 /// Thread-safe priority job queue for worker threads.
@@ -80,10 +97,16 @@ pub struct PriorityJobQueue {
 
 impl PriorityJobQueue {
     pub fn new() -> Self {
+        Self::with_max_workers(usize::MAX)
+    }
+
+    fn with_max_workers(max_workers: usize) -> Self {
         Self {
             inner: Mutex::new(QueueState {
                 heap: BinaryHeap::new(),
                 is_closed: false,
+                active_workers: 0,
+                max_workers: max_workers.max(1),
             }),
             cond: Condvar::new(),
         }
@@ -97,6 +120,42 @@ impl PriorityJobQueue {
         }
         state.heap.push(PrioritizedJob(job));
         self.cond.notify_one();
+    }
+
+    /// Push a job and, if the active Rayon worker count is below `max_workers`,
+    /// atomically claim a worker slot and return `true` so the caller spawns a
+    /// non-blocking Rayon drain task.
+    fn push_and_claim_worker(&self, job: FileJob) -> bool {
+        let mut state = self.inner.lock().unwrap();
+        if state.is_closed {
+            return false;
+        }
+        state.heap.push(PrioritizedJob(job));
+        if state.active_workers < state.max_workers {
+            state.active_workers += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Pop the next highest-priority job, or atomically release this worker's
+    /// active slot when the heap is empty. Because both happen under the same
+    /// mutex as [`Self::push_and_claim_worker`], no pushed job can ever be
+    /// stranded without an active worker.
+    fn pop_or_release_worker(&self) -> Option<FileJob> {
+        let mut state = self.inner.lock().unwrap();
+        if let Some(job) = state.heap.pop() {
+            Some(job.0)
+        } else {
+            state.active_workers = state.active_workers.saturating_sub(1);
+            None
+        }
+    }
+
+    fn release_worker(&self) {
+        let mut state = self.inner.lock().unwrap();
+        state.active_workers = state.active_workers.saturating_sub(1);
     }
 
     /// Mark the queue as closed (no more jobs will be added).
@@ -138,15 +197,21 @@ impl Default for PriorityJobQueue {
     }
 }
 
-/// Reassembles out-of-order completed files into strict in-order sequential
+/// Reassembles out-of-order completed items into strict in-order sequential
 /// output.
-#[derive(Debug, Default)]
-pub struct FileSequencer {
+#[derive(Debug)]
+pub struct Sequencer<T> {
     next_expected_idx: usize,
-    buffer: BTreeMap<usize, OutputFile>,
+    buffer: BTreeMap<usize, T>,
 }
 
-impl FileSequencer {
+impl<T> Default for Sequencer<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> Sequencer<T> {
     pub fn new() -> Self {
         Self {
             next_expected_idx: 0,
@@ -154,12 +219,12 @@ impl FileSequencer {
         }
     }
 
-    /// Insert a processed file and drain any contiguous sequential files ready.
-    pub fn push(&mut self, item: ProcessedFile) -> Vec<OutputFile> {
-        self.buffer.insert(item.idx, item.file);
+    /// Insert a processed item and drain any contiguous sequential items ready.
+    pub fn push_item(&mut self, item: ProcessedItem<T>) -> Vec<T> {
+        self.buffer.insert(item.idx, item.item);
         let mut ready = Vec::new();
-        while let Some(file) = self.buffer.remove(&self.next_expected_idx) {
-            ready.push(file);
+        while let Some(v) = self.buffer.remove(&self.next_expected_idx) {
+            ready.push(v);
             self.next_expected_idx += 1;
         }
         ready
@@ -176,14 +241,30 @@ impl FileSequencer {
     }
 }
 
-/// Streaming producer to submit file jobs to the worker pool.
+/// Reassembles out-of-order completed files into strict in-order sequential
+/// output.
+pub type FileSequencer = Sequencer<OutputFile>;
+
+impl FileSequencer {
+    /// Insert a processed file and drain any contiguous sequential files ready.
+    pub fn push(&mut self, item: ProcessedFile) -> Vec<OutputFile> {
+        self.push_item(item.into())
+    }
+}
+
+/// Streaming producer to submit file jobs to the unified Rayon worker pool.
 pub struct StreamingProducer {
     queue: Arc<PriorityJobQueue>,
+    /// Spawns a non-blocking Rayon worker task and owns the keep-alive
+    /// sequencer sender until `finish()` / `Drop`.
+    spawn_worker: Box<dyn Fn() + Send + Sync>,
 }
 
 impl StreamingProducer {
     pub fn push(&self, job: FileJob) {
-        self.queue.push(job);
+        if self.queue.push_and_claim_worker(job) {
+            (self.spawn_worker)();
+        }
     }
 
     pub fn finish(self) {
@@ -191,72 +272,43 @@ impl StreamingProducer {
     }
 }
 
-/// Streaming consumer receiving sequentially ordered `OutputFile`s.
-pub struct StreamingConsumer {
-    rx: Receiver<OutputFile>,
-    queue: Arc<PriorityJobQueue>,
-    processed_tx: Option<mpsc::Sender<ProcessedFile>>,
-    opts: Arc<PipelineOptions>,
-    _worker_handles: Vec<JoinHandle<()>>,
+impl Drop for StreamingProducer {
+    fn drop(&mut self) {
+        self.queue.close();
+    }
+}
+
+type FileMapFn<T> = Arc<dyn Fn(usize, OutputFile) -> T + Send + Sync>;
+
+/// Streaming consumer receiving sequentially ordered items (defaulting to
+/// [`OutputFile`]).
+pub struct StreamingConsumer<T = OutputFile> {
+    rx: Receiver<T>,
     _sequencer_handle: JoinHandle<()>,
 }
 
-impl StreamingConsumer {
-    pub fn receiver(&self) -> &Receiver<OutputFile> {
+impl<T> StreamingConsumer<T> {
+    pub fn receiver(&self) -> &Receiver<T> {
         &self.rx
     }
 
-    pub fn into_receiver(mut self) -> Receiver<OutputFile> {
-        self.processed_tx.take();
+    pub fn into_receiver(self) -> Receiver<T> {
         self.rx
     }
 }
 
-impl Iterator for StreamingConsumer {
-    type Item = OutputFile;
+impl<T: Send + 'static> Iterator for StreamingConsumer<T> {
+    type Item = T;
 
     fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            match self.rx.try_recv() {
-                Ok(file) => return Some(file),
-                Err(mpsc::TryRecvError::Disconnected) => return None,
-                Err(mpsc::TryRecvError::Empty) => {
-                    if let Some(job) = self.queue.try_pop() {
-                        let out_file = process_single_diff_file(
-                            job.file,
-                            job.new_content.as_deref().map(|s| s.as_str()),
-                            job.old_content.as_deref().map(|s| s.as_str()),
-                            job.diff_fallback.clone(),
-                            &self.opts,
-                        );
-                        if let Some(ref tx) = self.processed_tx {
-                            let _ = tx.send(ProcessedFile {
-                                idx: job.idx,
-                                file: out_file,
-                            });
-                        }
-                    } else {
-                        if self.queue.is_closed() {
-                            self.processed_tx.take();
-                            return self.rx.recv().ok();
-                        }
-                        match self.rx.recv_timeout(Duration::from_millis(10)) {
-                            Ok(file) => return Some(file),
-                            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
-                        }
-                    }
-                }
-            }
-        }
+        self.rx.recv().ok()
     }
 }
 
-/// Returns the default worker count for the streaming pipeline: `(num_cpus *
-/// 3 / 4).max(1)`.
+/// Returns the default worker count for the streaming pipeline:
+/// `available_parallelism().max(1)`.
 pub fn default_worker_count() -> usize {
-    let cpus = available_parallelism().map(|p| p.get()).unwrap_or(4);
-    (cpus * 3 / 4).max(1)
+    available_parallelism().map(|p| p.get()).unwrap_or(4).max(1)
 }
 
 /// Initializes the global rayon thread pool to `workers` threads (if not
@@ -267,31 +319,51 @@ pub fn init_thread_pool(workers: usize) {
         .build_global();
 }
 
-/// Spawns an asynchronous streaming pipeline with `N = (num_cpus * 3 /
-/// 4).max(1)` workers.
-#[tracing::instrument(level = "trace", skip(opts), fields(workers = worker_count, visual_context = opts.visual_context, expand_lines = opts.expand_lines))]
-pub fn spawn_streaming_pipeline(
+/// Spawns an asynchronous streaming pipeline on the shared Rayon thread pool:
+/// up to `worker_count` non-blocking Rayon tasks drain `PriorityJobQueue` in
+/// index order, run `process_single_diff_file`, and immediately apply `map_fn`
+/// before in-order reassembly.
+pub fn spawn_streaming_pipeline_mapped<T, F>(
     worker_count: Option<usize>,
     opts: PipelineOptions,
-) -> (StreamingProducer, StreamingConsumer) {
+    map_fn: F,
+) -> (StreamingProducer, StreamingConsumer<T>)
+where
+    T: Send + 'static,
+    F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
+{
     let num_workers = worker_count
         .map(|c| c.max(1))
         .unwrap_or_else(default_worker_count);
 
-    let queue = Arc::new(PriorityJobQueue::new());
-    let (processed_tx, processed_rx) = channel::<ProcessedFile>();
-    let (output_tx, output_rx) = channel::<OutputFile>();
+    let queue = Arc::new(PriorityJobQueue::with_max_workers(num_workers));
+    let (processed_tx, processed_rx) = channel::<ProcessedItem<T>>();
+    let (output_tx, output_rx) = channel::<T>();
 
     let opts_arc = Arc::new(opts);
+    let map_arc: FileMapFn<T> = Arc::new(map_fn);
 
-    let mut worker_handles = Vec::with_capacity(num_workers);
-    for _ in 0..num_workers {
-        let q = Arc::clone(&queue);
-        let p_tx = processed_tx.clone();
+    let sequencer_handle = spawn(move || {
+        let mut sequencer = Sequencer::new();
+        while let Ok(item) = processed_rx.recv() {
+            let ready = sequencer.push_item(item);
+            for out_item in ready {
+                if output_tx.send(out_item).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+
+    let tx_holder = Mutex::new(processed_tx);
+    let q_for_spawn = Arc::clone(&queue);
+    let spawn_worker: Box<dyn Fn() + Send + Sync> = Box::new(move || {
+        let q = Arc::clone(&q_for_spawn);
+        let p_tx = tx_holder.lock().unwrap().clone();
         let opts = Arc::clone(&opts_arc);
-
-        let handle = spawn(move || {
-            while let Some(job) = q.pop() {
+        let mapper = Arc::clone(&map_arc);
+        rayon::spawn(move || {
+            while let Some(job) = q.pop_or_release_worker() {
                 let out_file = process_single_diff_file(
                     job.file,
                     job.new_content.as_deref().map(|s| s.as_str()),
@@ -299,46 +371,41 @@ pub fn spawn_streaming_pipeline(
                     job.diff_fallback.clone(),
                     &opts,
                 );
+                let mapped = mapper(job.idx, out_file);
                 if p_tx
-                    .send(ProcessedFile {
+                    .send(ProcessedItem {
                         idx: job.idx,
-                        file: out_file,
+                        item: mapped,
                     })
                     .is_err()
                 {
+                    q.release_worker();
                     break;
                 }
             }
         });
-        worker_handles.push(handle);
-    }
-
-    let sequencer_handle = spawn(move || {
-        let mut sequencer = FileSequencer::new();
-        while let Ok(item) = processed_rx.recv() {
-            let ready = sequencer.push(item);
-            for file in ready {
-                if output_tx.send(file).is_err() {
-                    return;
-                }
-            }
-        }
     });
 
     let producer = StreamingProducer {
-        queue: Arc::clone(&queue),
+        queue,
+        spawn_worker,
     };
 
     let consumer = StreamingConsumer {
         rx: output_rx,
-        queue,
-        processed_tx: Some(processed_tx),
-        opts: opts_arc,
-        _worker_handles: worker_handles,
         _sequencer_handle: sequencer_handle,
     };
 
     (producer, consumer)
+}
+
+/// Spawns an asynchronous streaming pipeline producing ordered [`OutputFile`]s.
+#[tracing::instrument(level = "trace", skip(opts), fields(workers = worker_count, visual_context = opts.visual_context, expand_lines = opts.expand_lines))]
+pub fn spawn_streaming_pipeline(
+    worker_count: Option<usize>,
+    opts: PipelineOptions,
+) -> (StreamingProducer, StreamingConsumer<OutputFile>) {
+    spawn_streaming_pipeline_mapped(worker_count, opts, |_idx, file| file)
 }
 
 /// Convenience helper to parse a diff and immediately spawn a streaming
@@ -418,14 +485,42 @@ pub fn stream_diff_reader<R: std::io::BufRead + Send + 'static>(
     old_dir: Option<PathBuf>,
     new_dir: Option<PathBuf>,
 ) -> (
-    StreamingConsumer,
+    StreamingConsumer<OutputFile>,
     Receiver<Result<(), crate::parse::HunkCountMismatch>>,
 ) {
+    stream_diff_reader_mapped(
+        reader,
+        opts,
+        worker_count,
+        old_dir,
+        new_dir,
+        |_idx, file| file,
+    )
+}
+
+/// Like [`stream_diff_reader`], applying `map_fn` to each `(idx, OutputFile)`
+/// directly on the worker thread before in-order reassembly.
+pub fn stream_diff_reader_mapped<R, T, F>(
+    reader: R,
+    opts: PipelineOptions,
+    worker_count: Option<usize>,
+    old_dir: Option<PathBuf>,
+    new_dir: Option<PathBuf>,
+    map_fn: F,
+) -> (
+    StreamingConsumer<T>,
+    Receiver<Result<(), crate::parse::HunkCountMismatch>>,
+)
+where
+    R: std::io::BufRead + Send + 'static,
+    T: Send + 'static,
+    F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
+{
     let parse_opts = diffuse_parse::ParseDiffOptions {
         include_raw_hunks: opts.include_raw_hunks,
         include_raw_text: opts.retain_content || opts.lazy_collapsed,
     };
-    let (producer, consumer) = spawn_streaming_pipeline(worker_count, opts);
+    let (producer, consumer) = spawn_streaming_pipeline_mapped(worker_count, opts, map_fn);
     let (err_tx, err_rx) = channel();
 
     std::thread::spawn(move || {
@@ -478,8 +573,32 @@ pub fn stream_parsed_files(
     old_content: Option<HashMap<String, String>>,
     opts: PipelineOptions,
     worker_count: Option<usize>,
-) -> StreamingConsumer {
-    let (producer, consumer) = spawn_streaming_pipeline(worker_count, opts);
+) -> StreamingConsumer<OutputFile> {
+    stream_parsed_files_mapped(
+        files,
+        new_content,
+        old_content,
+        opts,
+        worker_count,
+        |_idx, f| f,
+    )
+}
+
+/// Like [`stream_parsed_files`], applying `map_fn` to each `(idx, OutputFile)`
+/// directly on the worker thread before in-order reassembly.
+pub fn stream_parsed_files_mapped<T, F>(
+    files: Vec<crate::parse::DiffFile>,
+    new_content: Option<HashMap<String, String>>,
+    old_content: Option<HashMap<String, String>>,
+    opts: PipelineOptions,
+    worker_count: Option<usize>,
+    map_fn: F,
+) -> StreamingConsumer<T>
+where
+    T: Send + 'static,
+    F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
+{
+    let (producer, consumer) = spawn_streaming_pipeline_mapped(worker_count, opts, map_fn);
     let mut new_arc: Option<HashMap<String, Arc<String>>> =
         new_content.map(|m| m.into_iter().map(|(k, v)| (k, Arc::new(v))).collect());
     let mut old_arc: Option<HashMap<String, Arc<String>>> =
@@ -527,11 +646,44 @@ pub fn spawn_git_stream_pipeline(
     context: usize,
     opts: PipelineOptions,
     worker_count: Option<usize>,
-) -> (StreamingConsumer, Receiver<Result<GitRepoMeta, String>>) {
+) -> (
+    StreamingConsumer<OutputFile>,
+    Receiver<Result<GitRepoMeta, String>>,
+) {
+    spawn_git_stream_pipeline_mapped(
+        repo_root,
+        base_args,
+        paths,
+        staged,
+        context,
+        opts,
+        worker_count,
+        |_idx, file| file,
+    )
+}
+
+/// Like [`spawn_git_stream_pipeline`], applying `map_fn` to each
+/// `(idx, OutputFile)` directly on the worker thread before in-order
+/// reassembly.
+#[expect(clippy::too_many_arguments)]
+pub fn spawn_git_stream_pipeline_mapped<T, F>(
+    repo_root: PathBuf,
+    base_args: Vec<String>,
+    paths: Vec<String>,
+    staged: bool,
+    context: usize,
+    opts: PipelineOptions,
+    worker_count: Option<usize>,
+    map_fn: F,
+) -> (StreamingConsumer<T>, Receiver<Result<GitRepoMeta, String>>)
+where
+    T: Send + 'static,
+    F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
+{
     let notes_db = opts.notes_db.clone();
     let target_repo_key = opts.target_repo_key.clone();
     let target_rev_key = opts.target_rev_key.clone();
-    let (producer, consumer) = spawn_streaming_pipeline(worker_count, opts);
+    let (producer, consumer) = spawn_streaming_pipeline_mapped(worker_count, opts, map_fn);
     let (meta_tx, meta_rx) = channel::<Result<GitRepoMeta, String>>();
 
     spawn(move || {

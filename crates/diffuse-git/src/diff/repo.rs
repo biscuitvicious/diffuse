@@ -6,7 +6,6 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
-    thread,
 };
 
 use diffuse_parse::FileStatus;
@@ -233,7 +232,7 @@ where
     let repo_root = repo.work_dir().unwrap_or_else(|| repo.git_dir());
     let mut platform = repo.raw().diff_resource_cache_for_tree_diff().ok();
 
-    if statuses.len() <= 1 {
+    if statuses.len() <= 1 || rayon::current_thread_index().is_some() {
         let old_tree = old_tree_oid.and_then(|oid| peel_to_tree(repo.raw(), oid));
         let new_tree = new_tree_oid.and_then(|oid| peel_to_tree(repo.raw(), oid));
         for s in &statuses {
@@ -255,23 +254,19 @@ where
             }
         }
     } else {
-        let num_workers = thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
-            .min(statuses.len())
-            .max(1);
+        let num_workers = rayon::current_num_threads().min(statuses.len()).max(1);
         let shared_repo = repo.raw().clone().into_sync();
         let next_idx = AtomicUsize::new(0);
         let (tx, rx) = mpsc::channel::<(usize, Option<WorkerDiffItem>)>();
 
-        thread::scope(|scope| {
+        rayon::in_place_scope(|scope| {
             for _ in 0..num_workers {
                 let shared = &shared_repo;
                 let statuses_ref = &statuses;
                 let next = &next_idx;
                 let worker_tx = tx.clone();
                 let staged = target.staged;
-                scope.spawn(move || {
+                scope.spawn(move |_| {
                     let local_repo = shared.to_thread_local();
                     let mut local_platform = local_repo.diff_resource_cache_for_tree_diff().ok();
                     let old_tree = old_tree_oid.and_then(|oid| peel_to_tree(&local_repo, oid));

@@ -217,8 +217,52 @@ fn test_stream_diff_pipeline_helper() {
 #[test]
 fn test_default_worker_count() {
     let cpus = available_parallelism().map(|p| p.get()).unwrap_or(4);
-    let expected = (cpus * 3 / 4).max(1);
+    let expected = cpus.max(1);
     assert_eq!(default_worker_count(), expected);
+}
+
+#[test]
+fn test_stream_diff_reader_mapped_preserves_order() {
+    let diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ a/a.rs
+@@ -1,1 +1,1 @@
+-const A: i32 = 1;
++const A: i32 = 2;
+diff --git a/b.rs b/b.rs
+--- a/b.rs
++++ a/b.rs
+@@ -1,1 +1,1 @@
+-const B: i32 = 1;
++const B: i32 = 2;
+diff --git a/c.rs b/c.rs
+--- a/c.rs
++++ a/c.rs
+@@ -1,1 +1,1 @@
+-const C: i32 = 1;
++const C: i32 = 2;
+";
+    let (consumer, parse_outcome) = stream_diff_reader_mapped(
+        std::io::Cursor::new(diff.as_bytes()),
+        PipelineOptions::default()
+            .with_include_raw_hunks(false)
+            .with_retain_content(false),
+        Some(3),
+        None,
+        None,
+        |idx, file| (idx, file.path, file.counts.mods),
+    );
+    let items: Vec<(usize, String, usize)> = consumer.collect();
+    parse_outcome.recv().unwrap().unwrap();
+    assert_eq!(
+        items,
+        vec![
+            (0, "a.rs".to_string(), 1),
+            (1, "b.rs".to_string(), 1),
+            (2, "c.rs".to_string(), 1),
+        ]
+    );
 }
 
 #[test]

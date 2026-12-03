@@ -9,6 +9,7 @@ description = "Pure Gitoxide repository operations, revision resolution, tree di
 diffuse-algo = { workspace = true }
 diffuse-parse = { workspace = true }
 gix = { workspace = true }
+rayon = { workspace = true }
 serde = { workspace = true }
 smallvec = { workspace = true }
 thiserror = { workspace = true }

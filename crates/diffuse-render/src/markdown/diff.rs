@@ -42,28 +42,55 @@ fn format_md_path(path: &str) -> Cow<'_, str> {
     }
 }
 
-/// Render an entire [`PipelineOutput`] as GitHub-Flavored Markdown.
-pub fn render_markdown_output(output: &PipelineOutput, options: &MarkdownOptions) -> String {
+/// Lightweight per-file summary metadata extracted from an [`OutputFile`] so
+/// parallel Markdown rendering workers can drop each [`OutputFile`] immediately
+/// after rendering its body while still emitting the top-level summary table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownFileSummary {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub display_status: String,
+    pub dels: usize,
+    pub adds: usize,
+}
+
+/// Extract lightweight summary metadata from an [`OutputFile`] for
+/// [`render_markdown_summary`].
+pub fn summarize_file_markdown(file: &OutputFile) -> MarkdownFileSummary {
+    let (dels, adds) = file_raw_counts(file);
+    MarkdownFileSummary {
+        path: file.path.clone(),
+        old_path: file.old_path.clone(),
+        display_status: file.display_status().to_string(),
+        dels,
+        adds,
+    }
+}
+
+/// Render the Markdown executive summary table (or `"*No changes detected.*"`
+/// when `summaries` is empty) from pre-extracted per-file summaries.
+pub fn render_markdown_summary(
+    summaries: &[MarkdownFileSummary],
+    options: &MarkdownOptions,
+) -> String {
     let mut out = String::new();
     let theme = options.theme;
 
-    if output.files.is_empty() {
+    if summaries.is_empty() {
         push_md_line(&mut out, "*No changes detected.*", options.colorize, &theme);
         return out;
     }
 
-    // 1. Executive Summary Table
     if options.summary_table {
         let mut total_adds = 0usize;
         let mut total_dels = 0usize;
 
-        for file in &output.files {
-            let (dels, adds) = file_raw_counts(file);
-            total_dels += dels;
-            total_adds += adds;
+        for s in summaries {
+            total_dels += s.dels;
+            total_adds += s.adds;
         }
 
-        let file_count = output.files.len();
+        let file_count = summaries.len();
         let file_word = if file_count == 1 { "file" } else { "files" };
 
         push_md_line(&mut out, "### Diff Summary", options.colorize, &theme);
@@ -86,30 +113,38 @@ pub fn render_markdown_output(output: &PipelineOutput, options: &MarkdownOptions
             &theme,
         );
         push_md_line(&mut out, "|---|---|---|---|", options.colorize, &theme);
-        for file in &output.files {
-            let (dels, adds) = file_raw_counts(file);
-            let path_display = if let Some(ref old_path) = file.old_path {
-                if old_path != &file.path {
+        for s in summaries {
+            let path_display = if let Some(ref old_path) = s.old_path {
+                if old_path != &s.path {
                     crate::core::wire::format_rename_path(
                         &format_md_path(old_path),
-                        &format_md_path(&file.path),
+                        &format_md_path(&s.path),
                     )
                 } else {
-                    format_md_path(&file.path).into_owned()
+                    format_md_path(&s.path).into_owned()
                 }
             } else {
-                format_md_path(&file.path).into_owned()
+                format_md_path(&s.path).into_owned()
             };
             let row = format!(
                 "| `{}` | `{}` | -{} | +{} |",
-                path_display,
-                file.display_status(),
-                dels,
-                adds
+                path_display, s.display_status, s.dels, s.adds
             );
             push_md_line(&mut out, &row, options.colorize, &theme);
         }
         out.push('\n');
+    }
+
+    out
+}
+
+/// Render an entire [`PipelineOutput`] as GitHub-Flavored Markdown.
+pub fn render_markdown_output(output: &PipelineOutput, options: &MarkdownOptions) -> String {
+    let summaries: Vec<MarkdownFileSummary> =
+        output.files.iter().map(summarize_file_markdown).collect();
+    let mut out = render_markdown_summary(&summaries, options);
+    if output.files.is_empty() {
+        return out;
     }
 
     // 2. Per-file diff blocks

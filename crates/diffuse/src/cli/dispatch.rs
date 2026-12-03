@@ -13,8 +13,15 @@ use diffuse::{
     git::{diff_paths, is_inside_work_tree},
     notes::{default_notes_path, load_notes},
     prelude::*,
-    render::Badge,
-    streaming::{self, spawn_git_stream_pipeline, stream_diff_reader, stream_parsed_files},
+    render::{
+        Badge, MarkdownFileSummary, render_file_markdown, render_markdown_summary,
+        render_raw_file_diff_with_width, summarize_file_markdown,
+    },
+    streaming::{
+        self, GitRepoMeta, spawn_git_stream_pipeline, spawn_git_stream_pipeline_mapped,
+        stream_diff_reader, stream_diff_reader_mapped, stream_parsed_files,
+        stream_parsed_files_mapped,
+    },
     theme::discard_pending_terminal_input,
     wire::emit_file_jsonl,
 };
@@ -309,15 +316,14 @@ fn dispatch_path_diff(
         .with_flat_rows_mode(flat_rows_mode)
         .with_retain_content(is_tui);
 
-    let consumer = stream_parsed_files(
-        res.files,
-        Some(res.new_content),
-        Some(res.old_content),
-        pipeline_opts,
-        args.jobs,
-    );
-
-    if !no_tui && stdout_tty && is_terminal_interactive(stdin_tty) {
+    if is_tui {
+        let consumer = stream_parsed_files(
+            res.files,
+            Some(res.new_content),
+            Some(res.old_content),
+            pipeline_opts,
+            args.jobs,
+        );
         let theme = resolve_theme(args.theme.as_deref(), ThemeTarget::Tui);
         let initial_out = PipelineOutput {
             files: Vec::new(),
@@ -342,8 +348,7 @@ fn dispatch_path_diff(
         return Ok(());
     }
 
-    consume_and_render(
-        consumer,
+    let one_shot = OneShotPlan::from_args(
         args,
         is_json,
         is_jsonl,
@@ -353,7 +358,17 @@ fn dispatch_path_diff(
         show_source,
         stdout_tty,
         colorize,
-    )
+    );
+    let mapper = one_shot.make_mapper();
+    let consumer = stream_parsed_files_mapped(
+        res.files,
+        Some(res.new_content),
+        Some(res.old_content),
+        pipeline_opts,
+        args.jobs,
+        mapper,
+    );
+    write_one_shot_stream(consumer, &one_shot, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -411,34 +426,33 @@ fn dispatch_diff_stream(
         .with_flat_rows_mode(flat_rows_mode)
         .with_retain_content(is_tui);
 
-    let (consumer, parse_outcome) = if let Some(path) = diff_opt {
-        let file = fs::File::open(path)?;
-        stream_diff_reader(
-            io::BufReader::new(file),
-            pipeline_opts,
-            args.jobs,
-            args.old_dir.clone(),
-            args.new_dir.clone(),
-        )
-    } else if let Some(r) = reader {
-        stream_diff_reader(
-            r,
-            pipeline_opts,
-            args.jobs,
-            args.old_dir.clone(),
-            args.new_dir.clone(),
-        )
-    } else {
-        stream_diff_reader(
-            io::BufReader::new(io::stdin()),
-            pipeline_opts,
-            args.jobs,
-            args.old_dir.clone(),
-            args.new_dir.clone(),
-        )
-    };
-
-    if !no_tui && stdout_tty && is_terminal_interactive(stdin_tty) {
+    if is_tui {
+        let (consumer, parse_outcome) = if let Some(path) = diff_opt {
+            let file = fs::File::open(path)?;
+            stream_diff_reader(
+                io::BufReader::new(file),
+                pipeline_opts,
+                args.jobs,
+                args.old_dir.clone(),
+                args.new_dir.clone(),
+            )
+        } else if let Some(r) = reader {
+            stream_diff_reader(
+                r,
+                pipeline_opts,
+                args.jobs,
+                args.old_dir.clone(),
+                args.new_dir.clone(),
+            )
+        } else {
+            stream_diff_reader(
+                io::BufReader::new(io::stdin()),
+                pipeline_opts,
+                args.jobs,
+                args.old_dir.clone(),
+                args.new_dir.clone(),
+            )
+        };
         let theme = resolve_theme(args.theme.as_deref(), ThemeTarget::Tui);
         let initial_out = PipelineOutput {
             files: Vec::new(),
@@ -464,8 +478,7 @@ fn dispatch_diff_stream(
         return Ok(());
     }
 
-    consume_and_render(
-        consumer,
+    let one_shot = OneShotPlan::from_args(
         args,
         is_json,
         is_jsonl,
@@ -475,7 +488,39 @@ fn dispatch_diff_stream(
         show_source,
         stdout_tty,
         colorize,
-    )?;
+    );
+    let mapper = one_shot.make_mapper();
+    let (consumer, parse_outcome) = if let Some(path) = diff_opt {
+        let file = fs::File::open(path)?;
+        stream_diff_reader_mapped(
+            io::BufReader::new(file),
+            pipeline_opts,
+            args.jobs,
+            args.old_dir.clone(),
+            args.new_dir.clone(),
+            mapper,
+        )
+    } else if let Some(r) = reader {
+        stream_diff_reader_mapped(
+            r,
+            pipeline_opts,
+            args.jobs,
+            args.old_dir.clone(),
+            args.new_dir.clone(),
+            mapper,
+        )
+    } else {
+        stream_diff_reader_mapped(
+            io::BufReader::new(io::stdin()),
+            pipeline_opts,
+            args.jobs,
+            args.old_dir.clone(),
+            args.new_dir.clone(),
+            mapper,
+        )
+    };
+
+    write_one_shot_stream(consumer, &one_shot, None)?;
     check_parse_outcome(parse_outcome);
     Ok(())
 }
@@ -583,8 +628,19 @@ fn dispatch_git_review(
         return Ok(());
     }
 
-    let theme = resolve_theme(args.theme.as_deref(), one_shot_target(args));
-    let (consumer, meta_rx) = spawn_git_stream_pipeline(
+    let one_shot = OneShotPlan::from_args(
+        args,
+        is_json,
+        is_jsonl,
+        is_markdown,
+        is_raw,
+        show_resolved,
+        show_source,
+        stdout_tty,
+        colorize,
+    );
+    let mapper = one_shot.make_mapper();
+    let (consumer, meta_rx) = spawn_git_stream_pipeline_mapped(
         repo_root,
         git_revs.to_vec(),
         pathspecs.to_vec(),
@@ -592,131 +648,10 @@ fn dispatch_git_review(
         ENGINE_CONTEXT,
         pipeline_opts,
         args.jobs,
+        mapper,
     );
-    if let Ok(Err(e)) = meta_rx.recv() {
-        eprintln!("diffuse: {e}");
-        process::exit(2);
-    }
 
-    if is_raw {
-        let files: Vec<_> = consumer.collect();
-        let out = PipelineOutput {
-            files,
-            branch: String::new(),
-            untracked_skipped: Vec::new(),
-        };
-        let term_width = detect_terminal_width();
-        let mut rendered = render_raw_pipeline_output_with_width(&out, &theme, term_width);
-        if !colorize {
-            rendered = strip_ansi(&rendered).to_string();
-        }
-        let mut stdout = io::stdout().lock();
-        if let Err(e) = stdout.write_all(rendered.as_bytes()) {
-            if e.kind() == io::ErrorKind::BrokenPipe {
-                return Ok(());
-            }
-            return Err(e);
-        }
-        let _ = stdout.flush();
-    } else if is_jsonl {
-        let mut stdout = io::BufWriter::with_capacity(64 * 1024, io::stdout().lock());
-        for file in consumer {
-            if let Err(e) = emit_file_jsonl(&file, &mut stdout) {
-                if e.kind() == io::ErrorKind::BrokenPipe {
-                    return Ok(());
-                }
-                return Err(e);
-            }
-        }
-        if let Err(e) = stdout.flush()
-            && e.kind() != io::ErrorKind::BrokenPipe
-        {
-            return Err(e);
-        }
-    } else if is_markdown {
-        let files: Vec<_> = consumer.collect();
-        let out = PipelineOutput {
-            files,
-            branch: String::new(),
-            untracked_skipped: Vec::new(),
-        };
-        let md_colorize = if colorize {
-            if args.color == "always" {
-                true
-            } else {
-                stdout_tty
-            }
-        } else {
-            false
-        };
-        let md_opts = MarkdownOptions {
-            colorize: md_colorize,
-            theme,
-            show_resolved_notes: show_resolved,
-            show_source,
-            ..MarkdownOptions::default()
-        };
-        let md = render_markdown_output(&out, &md_opts);
-        let mut stdout = io::stdout().lock();
-        if let Err(e) = stdout.write_all(md.as_bytes()) {
-            if e.kind() == io::ErrorKind::BrokenPipe {
-                return Ok(());
-            }
-            return Err(e);
-        }
-        let _ = stdout.flush();
-    } else if is_json {
-        let files: Vec<_> = consumer.collect();
-        let out = PipelineOutput {
-            files,
-            branch: String::new(),
-            untracked_skipped: Vec::new(),
-        };
-        let mut stdout = io::BufWriter::with_capacity(64 * 1024, io::stdout().lock());
-        if let Err(e) = serde_json::to_writer(&mut stdout, &out)
-            .map_err(io::Error::from)
-            .and_then(|()| stdout.write_all(b"\n"))
-            .and_then(|()| stdout.flush())
-            && e.kind() != io::ErrorKind::BrokenPipe
-        {
-            return Err(e);
-        }
-    } else {
-        let mut stdout = io::stdout().lock();
-        let term_width = detect_terminal_width();
-        let expand_mods = args.resolved_expand_mods(true);
-        let side_by_side = args.resolved_side_by_side(term_width);
-        // Stream each file as it is parsed. The total is only known once the
-        // stream ends, so the banner carries the position alone, exactly as
-        // the TUI does before the total is known.
-        for (idx, file) in consumer.enumerate() {
-            let badge = Badge { idx, total: None };
-            let mut rendered = render_file_diff_with_all_options(
-                &file,
-                Some(badge),
-                &theme,
-                true,
-                term_width,
-                expand_mods,
-                args.line_number_width,
-                side_by_side,
-            );
-            if !colorize {
-                rendered = strip_ansi(&rendered).to_string();
-            }
-            if let Err(e) = stdout.write_all(rendered.as_bytes()) {
-                if e.kind() == io::ErrorKind::BrokenPipe {
-                    return Ok(());
-                }
-                return Err(e);
-            }
-        }
-        let _ = stdout.flush();
-    }
-    // A background reply that arrives while printing would otherwise be read
-    // by the shell as typed text.
-    discard_pending_terminal_input();
-    Ok(())
+    write_one_shot_stream(consumer, &one_shot, Some(meta_rx))
 }
 
 /// Pager output is the terminal the user is reading, so it may ask the
@@ -730,22 +665,63 @@ fn one_shot_target(args: &Args) -> ThemeTarget {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn consume_and_render(
-    consumer: streaming::StreamingConsumer,
-    args: &Args,
-    is_json: bool,
-    is_jsonl: bool,
-    is_markdown: bool,
-    is_raw: bool,
-    show_resolved: bool,
-    show_source: bool,
-    stdout_tty: bool,
-    colorize: bool,
-) -> io::Result<()> {
-    let theme = resolve_theme(args.theme.as_deref(), one_shot_target(args));
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OneShotMode {
+    Json,
+    Jsonl,
+    Markdown,
+    Raw,
+    Pager,
+}
 
-    if is_markdown {
+struct OneShotPlan {
+    mode: OneShotMode,
+    theme: DiffuseTheme,
+    colorize: bool,
+    term_width: usize,
+    expand_mods: Option<bool>,
+    line_number_width: Option<usize>,
+    side_by_side: bool,
+    md_opts: MarkdownOptions,
+}
+
+enum OneShotItem {
+    Bytes(Vec<u8>),
+    Markdown(MarkdownFileSummary, String),
+}
+
+impl OneShotPlan {
+    #[allow(clippy::too_many_arguments)]
+    fn from_args(
+        args: &Args,
+        is_json: bool,
+        is_jsonl: bool,
+        is_markdown: bool,
+        is_raw: bool,
+        show_resolved: bool,
+        show_source: bool,
+        stdout_tty: bool,
+        colorize: bool,
+    ) -> Self {
+        let theme = resolve_theme(args.theme.as_deref(), one_shot_target(args));
+        let mode = if is_markdown {
+            OneShotMode::Markdown
+        } else if is_raw {
+            OneShotMode::Raw
+        } else if is_jsonl {
+            OneShotMode::Jsonl
+        } else if is_json {
+            OneShotMode::Json
+        } else {
+            OneShotMode::Pager
+        };
+        let term_width = if matches!(mode, OneShotMode::Raw | OneShotMode::Pager) {
+            detect_terminal_width()
+        } else {
+            0
+        };
+        let expand_mods = args.resolved_expand_mods(true);
+        let side_by_side = args.resolved_side_by_side(term_width);
         let md_colorize = if colorize {
             if args.color == "always" {
                 true
@@ -762,103 +738,212 @@ fn consume_and_render(
             show_source,
             ..MarkdownOptions::default()
         };
-        let files: Vec<_> = consumer.collect();
-        let out = PipelineOutput {
-            files,
-            branch: String::new(),
-            untracked_skipped: Vec::new(),
-        };
-        let md = render_markdown_output(&out, &md_opts);
-        let mut stdout = io::stdout().lock();
-        if let Err(e) = stdout.write_all(md.as_bytes()) {
-            if e.kind() == io::ErrorKind::BrokenPipe {
-                return Ok(());
+        Self {
+            mode,
+            theme,
+            colorize,
+            term_width,
+            expand_mods,
+            line_number_width: args.line_number_width,
+            side_by_side,
+            md_opts,
+        }
+    }
+
+    /// Build a worker-side mapper closure that renders or serializes each
+    /// `OutputFile` in parallel on the exact worker thread that produced it.
+    fn make_mapper(&self) -> impl Fn(usize, OutputFile) -> OneShotItem + Send + Sync + 'static {
+        let mode = self.mode;
+        let theme = self.theme;
+        let colorize = self.colorize;
+        let term_width = self.term_width;
+        let expand_mods = self.expand_mods;
+        let line_number_width = self.line_number_width;
+        let side_by_side = self.side_by_side;
+        let md_opts = self.md_opts.clone();
+
+        move |idx: usize, file: OutputFile| match mode {
+            OneShotMode::Json => {
+                let bytes =
+                    serde_json::to_vec(&file).expect("OutputFile JSON serialization cannot fail");
+                OneShotItem::Bytes(bytes)
             }
-            return Err(e);
-        }
-        let _ = stdout.flush();
-    } else if is_raw {
-        let files: Vec<_> = consumer.collect();
-        let out = PipelineOutput {
-            files,
-            branch: String::new(),
-            untracked_skipped: Vec::new(),
-        };
-        let term_width = detect_terminal_width();
-        let mut rendered = render_raw_pipeline_output_with_width(&out, &theme, term_width);
-        if !colorize {
-            rendered = strip_ansi(&rendered).to_string();
-        }
-        let mut stdout = io::stdout().lock();
-        if let Err(e) = stdout.write_all(rendered.as_bytes()) {
-            if e.kind() == io::ErrorKind::BrokenPipe {
-                return Ok(());
+            OneShotMode::Jsonl => {
+                let mut buf = Vec::with_capacity(4096);
+                emit_file_jsonl(&file, &mut buf)
+                    .expect("in-memory JSONL serialization cannot fail");
+                OneShotItem::Bytes(buf)
             }
-            return Err(e);
+            OneShotMode::Markdown => {
+                let summary = summarize_file_markdown(&file);
+                let body = render_file_markdown(&file, &md_opts);
+                OneShotItem::Markdown(summary, body)
+            }
+            OneShotMode::Raw => {
+                let mut rendered = render_raw_file_diff_with_width(&file, None, &theme, term_width);
+                if !colorize {
+                    rendered = strip_ansi(&rendered);
+                }
+                OneShotItem::Bytes(rendered.into_bytes())
+            }
+            OneShotMode::Pager => {
+                // Stream each file as it is parsed. The total is only known
+                // once the stream ends, so the banner carries the position
+                // alone, exactly as the TUI does before the total is known.
+                let badge = Badge { idx, total: None };
+                let mut rendered = render_file_diff_with_all_options(
+                    &file,
+                    Some(badge),
+                    &theme,
+                    true,
+                    term_width,
+                    expand_mods,
+                    line_number_width,
+                    side_by_side,
+                );
+                if !colorize {
+                    rendered = strip_ansi(&rendered);
+                }
+                OneShotItem::Bytes(rendered.into_bytes())
+            }
         }
-        let _ = stdout.flush();
-    } else if is_jsonl {
-        let mut stdout = io::BufWriter::with_capacity(64 * 1024, io::stdout().lock());
-        for file in consumer {
-            if let Err(e) = emit_file_jsonl(&file, &mut stdout) {
+    }
+}
+
+fn check_git_meta(meta_rx: Option<Receiver<Result<GitRepoMeta, String>>>) {
+    if let Some(rx) = meta_rx
+        && let Ok(Err(e)) = rx.recv()
+    {
+        eprintln!("diffuse: {e}");
+        process::exit(2);
+    }
+}
+
+fn write_one_shot_stream(
+    consumer: streaming::StreamingConsumer<OneShotItem>,
+    plan: &OneShotPlan,
+    meta_rx: Option<Receiver<Result<GitRepoMeta, String>>>,
+) -> io::Result<()> {
+    let mut stdout = io::BufWriter::with_capacity(64 * 1024, io::stdout().lock());
+
+    match plan.mode {
+        OneShotMode::Json => {
+            let mut wrote_header = false;
+            for item in consumer {
+                let OneShotItem::Bytes(bytes) = item else {
+                    unreachable!();
+                };
+                let prefix: &[u8] = if !wrote_header {
+                    wrote_header = true;
+                    b"{\"files\":["
+                } else {
+                    b","
+                };
+                if let Err(e) = stdout
+                    .write_all(prefix)
+                    .and_then(|()| stdout.write_all(&bytes))
+                {
+                    if e.kind() == io::ErrorKind::BrokenPipe {
+                        return Ok(());
+                    }
+                    return Err(e);
+                }
+            }
+            check_git_meta(meta_rx);
+            let trailer: &[u8] = if wrote_header {
+                b"]}\n"
+            } else {
+                b"{\"files\":[]}\n"
+            };
+            if let Err(e) = stdout.write_all(trailer).and_then(|()| stdout.flush())
+                && e.kind() != io::ErrorKind::BrokenPipe
+            {
+                return Err(e);
+            }
+        }
+        OneShotMode::Jsonl | OneShotMode::Pager => {
+            for item in consumer {
+                let OneShotItem::Bytes(bytes) = item else {
+                    unreachable!();
+                };
+                if let Err(e) = stdout.write_all(&bytes) {
+                    if e.kind() == io::ErrorKind::BrokenPipe {
+                        return Ok(());
+                    }
+                    return Err(e);
+                }
+            }
+            check_git_meta(meta_rx);
+            if let Err(e) = stdout.flush()
+                && e.kind() != io::ErrorKind::BrokenPipe
+            {
+                return Err(e);
+            }
+        }
+        OneShotMode::Raw => {
+            for item in consumer {
+                let OneShotItem::Bytes(bytes) = item else {
+                    unreachable!();
+                };
+                if let Err(e) = stdout.write_all(&bytes) {
+                    if e.kind() == io::ErrorKind::BrokenPipe {
+                        return Ok(());
+                    }
+                    return Err(e);
+                }
+            }
+            check_git_meta(meta_rx);
+            let res = if plan.colorize {
+                stdout.write_all(b"\x1b[0m").and_then(|()| stdout.flush())
+            } else {
+                stdout.flush()
+            };
+            if let Err(e) = res
+                && e.kind() != io::ErrorKind::BrokenPipe
+            {
+                return Err(e);
+            }
+        }
+        OneShotMode::Markdown => {
+            let mut summaries = Vec::new();
+            let mut bodies = Vec::new();
+            for item in consumer {
+                let OneShotItem::Markdown(summary, body) = item else {
+                    unreachable!();
+                };
+                summaries.push(summary);
+                bodies.push(body);
+            }
+            check_git_meta(meta_rx);
+            let header = render_markdown_summary(&summaries, &plan.md_opts);
+            if let Err(e) = stdout.write_all(header.as_bytes()) {
                 if e.kind() == io::ErrorKind::BrokenPipe {
                     return Ok(());
                 }
                 return Err(e);
             }
-        }
-        if let Err(e) = stdout.flush()
-            && e.kind() != io::ErrorKind::BrokenPipe
-        {
-            return Err(e);
-        }
-    } else if is_json {
-        let files: Vec<_> = consumer.collect();
-        let out = PipelineOutput {
-            files,
-            branch: String::new(),
-            untracked_skipped: Vec::new(),
-        };
-        let mut stdout = io::BufWriter::with_capacity(64 * 1024, io::stdout().lock());
-        if let Err(e) = serde_json::to_writer(&mut stdout, &out)
-            .map_err(io::Error::from)
-            .and_then(|()| stdout.write_all(b"\n"))
-            .and_then(|()| stdout.flush())
-            && e.kind() != io::ErrorKind::BrokenPipe
-        {
-            return Err(e);
-        }
-    } else {
-        let mut stdout = io::stdout().lock();
-        let term_width = detect_terminal_width();
-        let expand_mods = args.resolved_expand_mods(true);
-        let side_by_side = args.resolved_side_by_side(term_width);
-        // Stream each file as it is parsed. The total is only known once the
-        // stream ends, so the banner carries the position alone, exactly as
-        // the TUI does before the total is known.
-        for (idx, file) in consumer.enumerate() {
-            let badge = Badge { idx, total: None };
-            let mut rendered = render_file_diff_with_all_options(
-                &file,
-                Some(badge),
-                &theme,
-                true,
-                term_width,
-                expand_mods,
-                args.line_number_width,
-                side_by_side,
-            );
-            if !colorize {
-                rendered = strip_ansi(&rendered).to_string();
-            }
-            if let Err(e) = stdout.write_all(rendered.as_bytes()) {
-                if e.kind() == io::ErrorKind::BrokenPipe {
-                    return Ok(());
+            for (idx, body) in bodies.iter().enumerate() {
+                if idx > 0
+                    && let Err(e) = stdout.write_all(b"\n")
+                {
+                    if e.kind() == io::ErrorKind::BrokenPipe {
+                        return Ok(());
+                    }
+                    return Err(e);
                 }
+                if let Err(e) = stdout.write_all(body.as_bytes()) {
+                    if e.kind() == io::ErrorKind::BrokenPipe {
+                        return Ok(());
+                    }
+                    return Err(e);
+                }
+            }
+            if let Err(e) = stdout.flush()
+                && e.kind() != io::ErrorKind::BrokenPipe
+            {
                 return Err(e);
             }
         }
-        let _ = stdout.flush();
     }
 
     // A background reply that arrives while printing would otherwise be read
