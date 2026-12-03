@@ -160,7 +160,7 @@ pub(crate) fn slice_spans(
             e.saturating_sub(s),
         );
         if !piece.is_empty() {
-            out.push(Span::styled(piece, span.style));
+            out.push(Span::styled(piece.into_owned(), span.style));
         }
     }
     out

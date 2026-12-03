@@ -392,7 +392,7 @@ pub fn slice_spans(spans: &[StyledSpan], start: usize, width: usize) -> Vec<Styl
         let piece = if ascii {
             span.text[from - span_start..to - span_start].to_string()
         } else {
-            slice_by_visual_width(&span.text, from - span_start, to - from)
+            slice_by_visual_width(&span.text, from - span_start, to - from).into_owned()
         };
         if piece.is_empty() {
             continue;

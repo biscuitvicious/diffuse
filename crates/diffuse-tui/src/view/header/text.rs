@@ -55,7 +55,7 @@ pub fn wrap_text_by_visual_width(text: &str, max_cols: usize) -> Vec<String> {
             break;
         }
         start_col += max_cols;
-        lines.push(piece);
+        lines.push(piece.into_owned());
     }
     lines
 }

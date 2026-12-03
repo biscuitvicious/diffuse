@@ -4093,18 +4093,46 @@ fn test_side_by_side_row_segment_spans_and_ansi_serialization() {
 
 #[test]
 fn test_slice_by_visual_width_ascii_and_unicode_fast_paths() {
-    // Printable ASCII fast path (including start >= len and max_cols =
-    // usize::MAX).
-    assert_eq!(slice_by_visual_width("abcdef", 0, 3), "abc");
-    assert_eq!(slice_by_visual_width("abcdef", 2, 3), "cde");
-    assert_eq!(slice_by_visual_width("abcdef", 10, 3), "");
-    assert_eq!(slice_by_visual_width("abcdef", 0, usize::MAX), "abcdef");
-    assert_eq!(slice_by_visual_width("abcdef", 2, usize::MAX), "cdef");
+    use std::borrow::Cow;
 
-    // Control characters, tabs, and wide Unicode fall back to grapheme slicing.
+    // Printable ASCII, tab-free fast path borrows directly without allocating
+    // (including start >= len and max_cols = usize::MAX).
+    assert!(matches!(
+        slice_by_visual_width("abcdef", 0, 3),
+        Cow::Borrowed("abc")
+    ));
+    assert!(matches!(
+        slice_by_visual_width("abcdef", 2, 3),
+        Cow::Borrowed("cde")
+    ));
+    assert!(matches!(
+        slice_by_visual_width("abcdef", 10, 3),
+        Cow::Borrowed("")
+    ));
+    assert!(matches!(
+        slice_by_visual_width("abcdef", 0, usize::MAX),
+        Cow::Borrowed("abcdef")
+    ));
+    assert!(matches!(
+        slice_by_visual_width("abcdef", 2, usize::MAX),
+        Cow::Borrowed("cdef")
+    ));
+
+    // Control characters, tabs, and wide Unicode fall back to tab-expanded /
+    // grapheme slicing, including graphemes and tabs straddling wrap
+    // boundaries.
     assert_eq!(slice_by_visual_width("a\x07bc", 0, 2), "a\x07");
     assert_eq!(slice_by_visual_width("\tabc", 2, 4), "  ab");
+    assert_eq!(slice_by_visual_width("a\tb", 2, 3), "  b");
     assert_eq!(slice_by_visual_width("a✅b", 1, 2), "✅");
+    // Wide grapheme at columns 1..3 straddling end (cols 0..2) or start (cols
+    // 2..4)
+    assert_eq!(slice_by_visual_width("a✅b", 0, 2), "a");
+    assert_eq!(slice_by_visual_width("a✅b", 2, 2), "b");
+    assert_eq!(slice_by_visual_width("漢a字", 0, 3), "漢a");
+    assert_eq!(slice_by_visual_width("漢a字", 1, 2), "a");
+    assert_eq!(slice_by_visual_width("漢a字", 1, 3), "a字");
+    assert_eq!(slice_by_visual_width("漢a字", 3, 2), "字");
 }
 
 #[test]

@@ -1,18 +1,21 @@
 //! Single diff row line formatting and original source row rendering.
 
+use std::borrow::Cow;
+
 use crate::{
     ansi::SGR_RESET,
     core::{
         GroupGlyph, ModSide,
         merge::RunKind,
         parse::RowKind,
-        wire::{OutputRow, OutputRun},
+        wire::{MovSide, OutputRow},
     },
     row::{
         continuation_prefix_plain_with_group_glyph_and_width,
         continuation_prefix_spans_with_group_glyph_and_width, display_text, expand_tabs,
-        gutter_width, prefix_of_with_mod_side_and_width, render_side_by_side_row_segment,
-        side_by_side_row_seg_count, split_pane_layout, styled_prefix_spans_with_width,
+        gutter_width, is_plain_old_side, prefix_of_with_mod_side_and_width,
+        render_side_by_side_row_segment, run_included_for_segment, side_by_side_row_seg_count,
+        split_pane_layout, styled_prefix_spans_with_width,
         styled_split_left_continuation_prefix_spans_with_group_glyph,
         styled_split_left_prefix_spans_with_group_glyph,
         styled_split_right_continuation_prefix_spans_with_group_glyph,
@@ -23,34 +26,63 @@ use crate::{
     width::{display_width, is_printable_ascii},
 };
 
-/// Compute the visual width of a row's display text without allocating a joined
-/// `String` on the printable-ASCII fast path.
+/// Project row text for `mod_side` without allocating when 0 or 1 runs match.
 #[inline]
-fn display_text_visual_width(
-    text: &str,
-    is_peer_row: bool,
-    kind: RowKind,
-    mod_side: Option<ModSide>,
-    runs: &[OutputRun],
-) -> usize {
-    if mod_side.is_some() {
-        if is_printable_ascii(text) {
-            return text.len();
+fn row_text_cow(r: &OutputRow, mod_side: Option<ModSide>) -> Cow<'_, str> {
+    let old_side = match mod_side {
+        Some(ModSide::Del) => true,
+        Some(ModSide::Add) => false,
+        None => {
+            r.kind == RowKind::Del || (r.kind == RowKind::Mov && r.mov_side == Some(MovSide::Src))
         }
-        let exp = expand_tabs(text, 4);
-        return display_width(&exp);
+    };
+    let mut first: Option<&str> = None;
+    let mut multi = false;
+    for run in &r.runs {
+        let keep = if old_side {
+            !run.kind.is_add_like()
+        } else {
+            !run.kind.is_del_like()
+        };
+        if !keep || run.text.is_empty() {
+            continue;
+        }
+        if first.is_none() {
+            first = Some(run.text.as_str());
+        } else {
+            multi = true;
+            break;
+        }
     }
-    let use_merged = (kind == RowKind::Mod
-        || kind == RowKind::Mov
-        || (kind == RowKind::Add && is_peer_row)
-        || (kind == RowKind::Ctx && runs.iter().any(|r| r.kind != RunKind::Ctx)))
+    if !multi {
+        return Cow::Borrowed(first.unwrap_or(""));
+    }
+    if old_side {
+        Cow::Owned(r.old_text())
+    } else {
+        Cow::Owned(r.new_text())
+    }
+}
+
+/// Compute the visual width of a row's display text directly over
+/// `&[OutputRun]` without allocating a joined `String` on the printable-ASCII
+/// fast path.
+#[inline]
+fn runs_display_visual_width(r: &OutputRow, mod_side: Option<ModSide>) -> usize {
+    let runs = &r.runs;
+    let use_merged = mod_side.is_none()
+        && (r.kind == RowKind::Mod
+            || r.kind == RowKind::Mov
+            || (r.kind == RowKind::Add && r.is_peer())
+            || (r.kind == RowKind::Ctx && runs.iter().any(|tok| tok.kind != RunKind::Ctx)))
         && !runs.is_empty();
+
     if use_merged {
         let mut total = 0usize;
         let mut all_ascii = true;
-        for r in runs {
-            if is_printable_ascii(&r.text) {
-                total += r.text.len();
+        for tok in runs {
+            if is_printable_ascii(&tok.text) {
+                total += tok.text.len();
             } else {
                 all_ascii = false;
                 break;
@@ -59,10 +91,44 @@ fn display_text_visual_width(
         if all_ascii {
             return total;
         }
-    } else if is_printable_ascii(text) {
-        return text.len();
+    } else {
+        let old_side = match mod_side {
+            Some(ModSide::Del) => true,
+            Some(ModSide::Add) => false,
+            None => {
+                r.kind == RowKind::Del
+                    || (r.kind == RowKind::Mov && r.mov_side == Some(MovSide::Src))
+            }
+        };
+        let mut total = 0usize;
+        let mut all_ascii = true;
+        for tok in runs {
+            let keep = if old_side {
+                !tok.kind.is_add_like()
+            } else {
+                !tok.kind.is_del_like()
+            };
+            if !keep {
+                continue;
+            }
+            if is_printable_ascii(&tok.text) {
+                total += tok.text.len();
+            } else {
+                all_ascii = false;
+                break;
+            }
+        }
+        if all_ascii {
+            return total;
+        }
     }
-    let disp = display_text(text, is_peer_row, kind, runs, 0, true);
+
+    let text = row_text_cow(r, mod_side);
+    if mod_side.is_some() {
+        let exp = expand_tabs(&text, 4);
+        return display_width(&exp);
+    }
+    let disp = display_text(&text, r.is_peer(), r.kind, runs, 0, true);
     let exp = expand_tabs(&disp, 4);
     display_width(&exp)
 }
@@ -150,10 +216,16 @@ pub(crate) fn render_row_line(
     line_num_width: usize,
     dedup_bg: bool,
 ) {
-    let text = match mod_side {
-        Some(ModSide::Del) => r.old_text(),
-        Some(ModSide::Add) => r.new_text(),
-        None => r.text(),
+    let needs_text = is_plain_old_side(r.kind, r.mov_side, mod_side, &r.runs)
+        || r.runs.is_empty()
+        || !r
+            .runs
+            .iter()
+            .any(|tok| run_included_for_segment(r.mov_side, mod_side, tok.kind));
+    let text = if needs_text {
+        row_text_cow(r, mod_side)
+    } else {
+        Cow::Borrowed("")
     };
 
     if width == 0 {
@@ -192,7 +264,7 @@ pub(crate) fn render_row_line(
 
     let gutter_w = gutter_width(line_num_width);
     let text_cols = width.saturating_sub(gutter_w).max(1);
-    let len = display_text_visual_width(&text, r.is_peer(), r.kind, mod_side, &r.runs);
+    let len = runs_display_visual_width(r, mod_side);
     let seg_count = if len == 0 { 1 } else { len.div_ceil(text_cols) };
 
     if seg_count == 1 {
@@ -412,4 +484,91 @@ pub fn render_source_rows(
         .split('\n')
         .map(str::to_string)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::wire::OutputRun;
+
+    fn make_row(kind: RowKind, mov_side: Option<MovSide>, runs: Vec<OutputRun>) -> OutputRow {
+        OutputRow {
+            kind,
+            mov_side,
+            new_line: Some(1),
+            old_line: Some(1),
+            runs,
+            wholesale: false,
+            group: None,
+        }
+    }
+
+    #[test]
+    fn test_row_text_cow_borrows_empty_and_single_run() {
+        let empty = make_row(RowKind::Ctx, None, vec![]);
+        assert!(matches!(row_text_cow(&empty, None), Cow::Borrowed("")));
+
+        let single_del = make_row(
+            RowKind::Del,
+            None,
+            vec![OutputRun::new(RunKind::Del, "removed")],
+        );
+        assert!(matches!(
+            row_text_cow(&single_del, None),
+            Cow::Borrowed("removed")
+        ));
+
+        let multi_mod = make_row(
+            RowKind::Mod,
+            None,
+            vec![
+                OutputRun::new(RunKind::Ctx, "let "),
+                OutputRun::new(RunKind::Del, "old"),
+                OutputRun::new(RunKind::Add, "new"),
+            ],
+        );
+        assert!(matches!(
+            row_text_cow(&multi_mod, Some(ModSide::Del)),
+            Cow::Owned(ref s) if s == "let old"
+        ));
+        assert!(matches!(
+            row_text_cow(&multi_mod, Some(ModSide::Add)),
+            Cow::Owned(ref s) if s == "let new"
+        ));
+    }
+
+    #[test]
+    fn test_runs_display_visual_width_ascii_tabs_and_wide_unicode() {
+        let ascii_mod = make_row(
+            RowKind::Mod,
+            None,
+            vec![
+                OutputRun::new(RunKind::Ctx, "a"),
+                OutputRun::new(RunKind::Del, "bb"),
+                OutputRun::new(RunKind::Add, "ccc"),
+            ],
+        );
+        assert_eq!(runs_display_visual_width(&ascii_mod, None), 6);
+        assert_eq!(runs_display_visual_width(&ascii_mod, Some(ModSide::Del)), 3);
+        assert_eq!(runs_display_visual_width(&ascii_mod, Some(ModSide::Add)), 4);
+
+        let tabbed = make_row(
+            RowKind::Ctx,
+            None,
+            vec![OutputRun::new(RunKind::Ctx, "\tx")],
+        );
+        assert_eq!(runs_display_visual_width(&tabbed, None), 5);
+
+        let wide_mod = make_row(
+            RowKind::Mod,
+            None,
+            vec![
+                OutputRun::new(RunKind::Del, "漢"),
+                OutputRun::new(RunKind::Add, "✅"),
+            ],
+        );
+        assert_eq!(runs_display_visual_width(&wide_mod, None), 4);
+        assert_eq!(runs_display_visual_width(&wide_mod, Some(ModSide::Del)), 2);
+        assert_eq!(runs_display_visual_width(&wide_mod, Some(ModSide::Add)), 2);
+    }
 }

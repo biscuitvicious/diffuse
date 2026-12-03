@@ -37,11 +37,13 @@ pub use note::{note_segment_spans, render_note_segment, write_note_segment};
 pub use raw::{
     raw_hunk_header_spans, raw_row_spans, render_raw_row, write_raw_hunk_header, write_raw_row,
 };
-pub(crate) use segment::write_row_segment_with_width;
 pub use segment::{
     RowSegmentLine, is_common_only_row, is_pure_deletion_mod, pane_text_seg_count,
     render_row_segment, render_side_by_side_row_segment, row_segment_spans,
     side_by_side_row_seg_count, side_by_side_row_segment_spans, write_row_segment,
     write_side_by_side_row_segment, write_spans_ansi,
+};
+pub(crate) use segment::{
+    is_plain_old_side, run_included_for_segment, write_row_segment_with_width,
 };
 pub use text::{display_text, expand_runs_tabs, expand_tabs, slice_by_visual_width};

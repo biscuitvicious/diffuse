@@ -133,11 +133,25 @@ pub fn is_pure_deletion_mod(spans: &Spans, text: &str) -> bool {
     })
 }
 
+/// Whether a token run is included in a row segment given its move/mod side.
+#[inline]
+pub(crate) fn run_included_for_segment(
+    mov_side: Option<MovSide>,
+    mod_side: Option<ModSide>,
+    tok_kind: RunKind,
+) -> bool {
+    match (mov_side, mod_side) {
+        (Some(MovSide::Src), _) | (_, Some(ModSide::Del)) => !tok_kind.is_add_like(),
+        (Some(MovSide::Tgt), _) | (_, Some(ModSide::Add)) => !tok_kind.is_del_like(),
+        _ => true,
+    }
+}
+
 /// True when an old-side-only row (`Del`, `MovSrc`, or the `Del` half of a
 /// split/expanded `Mod`) carries no inline highlights (`Ctx` or `MovedSrc`),
 /// so the whole body renders in its flat row foreground without strikethrough.
 #[inline]
-fn is_plain_old_side(
+pub(crate) fn is_plain_old_side(
     kind: RowKind,
     mov_side: Option<MovSide>,
     mod_side: Option<ModSide>,
@@ -320,13 +334,8 @@ pub(crate) fn write_row_segment_with_width<W: Write>(
             && runs.iter().any(|t| t.kind != RunKind::Add);
         let is_expansion_add = kind == RowKind::Add && is_peer_row;
 
-        let run_included = |tok_kind: RunKind| -> bool {
-            match (mov_side, mod_side) {
-                (Some(MovSide::Src), _) | (_, Some(ModSide::Del)) => !tok_kind.is_add_like(),
-                (Some(MovSide::Tgt), _) | (_, Some(ModSide::Add)) => !tok_kind.is_del_like(),
-                _ => true,
-            }
-        };
+        let run_included =
+            |tok_kind: RunKind| run_included_for_segment(mov_side, mod_side, tok_kind);
 
         if has_styled_prefix {
             write_opt_bg_tracked(out, line_bg, dedup_bg, &mut cur_bg)?;
@@ -814,7 +823,7 @@ pub fn row_segment_spans(
             text.to_string()
         } else {
             let disp = display_text(text, is_peer_row, kind, runs, col_offset, word_diff);
-            slice_by_visual_width(&disp, seg_start, seg_end.saturating_sub(seg_start))
+            slice_by_visual_width(&disp, seg_start, seg_end.saturating_sub(seg_start)).into_owned()
         };
         // Deletion and plain MovSrc rows render as plain filled text: no
         // strikethrough (the strike is reserved for inline deletion/moved-out
@@ -839,7 +848,7 @@ pub fn row_segment_spans(
             text.to_string()
         } else {
             let disp = display_text(text, is_peer_row, kind, runs, col_offset, word_diff);
-            slice_by_visual_width(&disp, seg_start, seg_end.saturating_sub(seg_start))
+            slice_by_visual_width(&disp, seg_start, seg_end.saturating_sub(seg_start)).into_owned()
         };
         spans.push(StyledSpan::styled(body, None, line_bg));
         return RowSegmentLine { spans, line_bg };
@@ -898,6 +907,7 @@ pub fn row_segment_spans(
                 (s + skipped_visual).saturating_sub(tok_start),
                 e.saturating_sub(s),
             )
+            .into_owned()
         };
         if sub_piece.is_empty() {
             continue;

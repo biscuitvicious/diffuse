@@ -109,13 +109,19 @@ pub fn expand_runs_tabs(runs: &[OutputRun], tab_width: usize) -> Vec<OutputRun> 
 }
 
 /// Slices text by visual terminal column width rather than raw bytes or
-/// character counts.
-pub fn slice_by_visual_width(text: &str, start_col: usize, max_cols: usize) -> String {
+/// character counts, returning a borrowed subslice without allocating on the
+/// printable-ASCII, tab-free fast path.
+pub fn slice_by_visual_width(text: &str, start_col: usize, max_cols: usize) -> Cow<'_, str> {
+    if is_printable_ascii(text) {
+        let start = start_col.min(text.len());
+        let end = start.saturating_add(max_cols).min(text.len());
+        return Cow::Borrowed(&text[start..end]);
+    }
     let exp_text = expand_tabs(text, 4);
     if is_printable_ascii(&exp_text) {
         let start = start_col.min(exp_text.len());
         let end = start.saturating_add(max_cols).min(exp_text.len());
-        return exp_text[start..end].to_string();
+        return Cow::Owned(exp_text[start..end].to_string());
     }
     let mut current_col = 0;
     let mut out = String::new();
@@ -132,5 +138,5 @@ pub fn slice_by_visual_width(text: &str, start_col: usize, max_cols: usize) -> S
             break;
         }
     }
-    out
+    Cow::Owned(out)
 }

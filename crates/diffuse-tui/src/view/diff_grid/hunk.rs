@@ -136,7 +136,7 @@ pub fn bottom_gap_divider_segment_line(
     if seg_start >= total_w {
         return line_from_spans(vec![divider_span("─".repeat(content_width), &divider)]);
     }
-    let mut piece = slice_by_visual_width(&txt, seg_start, content_width);
+    let mut piece = slice_by_visual_width(&txt, seg_start, content_width).into_owned();
     let piece_w = display_width(&piece);
     if piece_w < content_width {
         piece.push_str(&"─".repeat(content_width - piece_w));
