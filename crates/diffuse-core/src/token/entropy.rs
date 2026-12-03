@@ -7,7 +7,7 @@ use diffuse_syntax::profile::LangProfile;
 
 use super::{
     class::{classify_token, is_anchor_content_token, is_delim, is_function_word},
-    container::{ContainerKind, compute_token_containers, get_enclosing_caller},
+    container::{ContainerKind, get_enclosing_caller},
 };
 use crate::lcs::{char_len, is_subword_token, token_is_alnum, token_is_ws, tokens_can_match};
 
@@ -55,6 +55,85 @@ fn is_dangling_suffix_token(t: &str, profile: Option<&LangProfile>) -> bool {
     !is_anchor_content_token(t, profile) && !matches!(t, ")" | "]" | "}" | "\"" | "'" | "`")
 }
 
+/// Stack-or-heap storage for per-token Dyck depth and enclosing container IDs
+/// computed in a single pass.
+struct TokenDyckBuffers {
+    depths_buf: [u16; 64],
+    depths_vec: Vec<u16>,
+    enc_buf: [u8; 64],
+    enc_vec: Vec<u8>,
+    len: usize,
+}
+
+impl TokenDyckBuffers {
+    fn compute(tokens: &[&str]) -> Self {
+        let len = tokens.len();
+        let classifier = diffuse_algo::UniversalDelimiterClassifier;
+        if len <= 64 {
+            let mut depths_buf = [0u16; 64];
+            let mut enc_buf = [0u8; 64];
+            diffuse_algo::track_depths_and_enclosing_into(
+                &[],
+                tokens,
+                &classifier,
+                &mut depths_buf[..len],
+                &mut enc_buf[..len],
+            );
+            Self {
+                depths_buf,
+                depths_vec: Vec::new(),
+                enc_buf,
+                enc_vec: Vec::new(),
+                len,
+            }
+        } else {
+            let mut depths_vec = vec![0u16; len];
+            let mut enc_vec = vec![0u8; len];
+            diffuse_algo::track_depths_and_enclosing_into(
+                &[],
+                tokens,
+                &classifier,
+                &mut depths_vec,
+                &mut enc_vec,
+            );
+            Self {
+                depths_buf: [0u16; 64],
+                depths_vec,
+                enc_buf: [0u8; 64],
+                enc_vec,
+                len,
+            }
+        }
+    }
+
+    #[inline]
+    fn depths(&self) -> &[u16] {
+        if self.len <= 64 {
+            &self.depths_buf[..self.len]
+        } else {
+            &self.depths_vec
+        }
+    }
+
+    #[inline]
+    fn enclosing(&self) -> &[u8] {
+        if self.len <= 64 {
+            &self.enc_buf[..self.len]
+        } else {
+            &self.enc_vec
+        }
+    }
+}
+
+fn build_position_index<'a>(tokens: &[&'a str]) -> FxHashMap<&'a str, SmallVec<[usize; 4]>> {
+    let mut pos: FxHashMap<&'a str, SmallVec<[usize; 4]>> =
+        FxHashMap::with_capacity_and_hasher(tokens.len(), Default::default());
+    for (idx, &tok) in tokens.iter().enumerate() {
+        pos.entry(tok).or_default().push(idx);
+    }
+    pos
+}
+
 /// Identifies maximal multi-token phrase landmarks ($k \ge 2$) shared between
 /// token slices `a` and `b`. Returns pairs of matching token indices `(a_idx,
 /// b_idx)`.
@@ -67,29 +146,38 @@ pub fn multi_token_phrase_anchors(
         return Vec::new();
     }
 
-    let a_containers = compute_token_containers(a);
-    let b_containers = compute_token_containers(b);
+    let a_dyck = TokenDyckBuffers::compute(a);
+    let b_dyck = TokenDyckBuffers::compute(b);
+    let a_pos = build_position_index(a);
+    let b_pos = build_position_index(b);
+    multi_token_phrase_anchors_with_ctx(
+        a,
+        b,
+        profile,
+        a_dyck.depths(),
+        a_dyck.enclosing(),
+        b_dyck.depths(),
+        b_dyck.enclosing(),
+        &a_pos,
+        &b_pos,
+    )
+}
 
-    let classifier = diffuse_algo::UniversalDelimiterClassifier;
-    let mut a_depths_buf = [0u16; 64];
-    let mut a_depths_vec;
-    let a_depths: &mut [u16] = if a.len() <= 64 {
-        &mut a_depths_buf[..a.len()]
-    } else {
-        a_depths_vec = vec![0u16; a.len()];
-        &mut a_depths_vec
-    };
-    diffuse_algo::track_nesting_depths_into(&[], a, &classifier, a_depths);
-
-    let mut b_depths_buf = [0u16; 64];
-    let mut b_depths_vec;
-    let b_depths: &mut [u16] = if b.len() <= 64 {
-        &mut b_depths_buf[..b.len()]
-    } else {
-        b_depths_vec = vec![0u16; b.len()];
-        &mut b_depths_vec
-    };
-    diffuse_algo::track_nesting_depths_into(&[], b, &classifier, b_depths);
+#[allow(clippy::too_many_arguments)]
+fn multi_token_phrase_anchors_with_ctx<'a>(
+    a: &[&'a str],
+    b: &[&'a str],
+    profile: Option<&LangProfile>,
+    a_depths: &[u16],
+    a_enc: &[u8],
+    b_depths: &[u16],
+    b_enc: &[u8],
+    a_pos: &FxHashMap<&'a str, SmallVec<[usize; 4]>>,
+    b_pos: &FxHashMap<&'a str, SmallVec<[usize; 4]>>,
+) -> Vec<(usize, usize)> {
+    if a.len() < 2 || b.len() < 2 {
+        return Vec::new();
+    }
 
     #[derive(Clone, Copy, Debug)]
     struct PhraseCandidate {
@@ -100,19 +188,6 @@ pub fn multi_token_phrase_anchors(
     }
 
     let mut candidates = Vec::new();
-
-    // Inverted index of token occurrences in B to prune non-matching (i, j)
-    // pairs
-    let mut b_pos: FxHashMap<&str, SmallVec<[usize; 4]>> = FxHashMap::default();
-    for (j, &tok) in b.iter().enumerate() {
-        b_pos.entry(tok).or_default().push(j);
-    }
-
-    // Inverted index of token occurrences in A to fast-check phrase uniqueness
-    let mut a_pos: FxHashMap<&str, SmallVec<[usize; 4]>> = FxHashMap::default();
-    for (i, &tok) in a.iter().enumerate() {
-        a_pos.entry(tok).or_default().push(i);
-    }
 
     for i in 0..a.len() {
         let tok = a[i];
@@ -171,13 +246,17 @@ pub fn multi_token_phrase_anchors(
             // Invariant 2: A phrase that starts inside a syntactic container
             // (e.g. string literal or backtick code span) must not cross out
             // of that container into the outer scope or adjacent containers.
-            if let Some(c_a) = a_containers[a_start]
-                && a_containers[a_start..a_end].iter().any(|&c| c != Some(c_a))
+            if let Some(c_a) = ContainerKind::from_id(a_enc[a_start])
+                && a_enc[a_start..a_end]
+                    .iter()
+                    .any(|&id| ContainerKind::from_id(id) != Some(c_a))
             {
                 continue;
             }
-            if let Some(c_b) = b_containers[b_start]
-                && b_containers[b_start..b_end].iter().any(|&c| c != Some(c_b))
+            if let Some(c_b) = ContainerKind::from_id(b_enc[b_start])
+                && b_enc[b_start..b_end]
+                    .iter()
+                    .any(|&id| ContainerKind::from_id(id) != Some(c_b))
             {
                 continue;
             }
@@ -339,46 +418,23 @@ pub fn entropy_anchors(
     b: &[&str],
     profile: Option<&LangProfile>,
 ) -> Vec<(usize, usize)> {
-    let phrase_anchors = multi_token_phrase_anchors(a, b, profile);
-    let a_containers = compute_token_containers(a);
-    let b_containers = compute_token_containers(b);
-
-    let classifier = diffuse_algo::UniversalDelimiterClassifier;
-    let mut a_depths_buf = [0u16; 64];
-    let mut a_depths_vec;
-    let a_depths: &mut [u16] = if a.len() <= 64 {
-        &mut a_depths_buf[..a.len()]
-    } else {
-        a_depths_vec = vec![0u16; a.len()];
-        &mut a_depths_vec
-    };
-    diffuse_algo::track_nesting_depths_into(&[], a, &classifier, a_depths);
-
-    let mut b_depths_buf = [0u16; 64];
-    let mut b_depths_vec;
-    let b_depths: &mut [u16] = if b.len() <= 64 {
-        &mut b_depths_buf[..b.len()]
-    } else {
-        b_depths_vec = vec![0u16; b.len()];
-        &mut b_depths_vec
-    };
-    diffuse_algo::track_nesting_depths_into(&[], b, &classifier, b_depths);
-
-    let mut a_counts: FxHashMap<&str, (usize, usize)> = FxHashMap::default();
-    for (i, &t) in a.iter().enumerate() {
-        if !token_is_ws(t) && !is_delim(t) {
-            let entry = a_counts.entry(t).or_insert((0, i));
-            entry.0 += 1;
-        }
+    if a.is_empty() || b.is_empty() {
+        return Vec::new();
     }
 
-    let mut b_counts: FxHashMap<&str, (usize, usize)> = FxHashMap::default();
-    for (j, &t) in b.iter().enumerate() {
-        if !token_is_ws(t) && !is_delim(t) {
-            let entry = b_counts.entry(t).or_insert((0, j));
-            entry.0 += 1;
-        }
-    }
+    let a_dyck = TokenDyckBuffers::compute(a);
+    let b_dyck = TokenDyckBuffers::compute(b);
+    let a_depths = a_dyck.depths();
+    let a_enc = a_dyck.enclosing();
+    let b_depths = b_dyck.depths();
+    let b_enc = b_dyck.enclosing();
+
+    let a_pos = build_position_index(a);
+    let b_pos = build_position_index(b);
+
+    let phrase_anchors = multi_token_phrase_anchors_with_ctx(
+        a, b, profile, a_depths, a_enc, b_depths, b_enc, &a_pos, &b_pos,
+    );
 
     let is_compatible_with_phrases = |cand_a: usize, cand_b: usize| -> bool {
         for &(pa, pb) in &phrase_anchors {
@@ -395,17 +451,24 @@ pub fn entropy_anchors(
     let mut candidates = Vec::with_capacity(phrase_anchors.len() + 16);
     candidates.extend_from_slice(&phrase_anchors);
 
-    for (&t, &(count_a, idx_a)) in &a_counts {
-        if count_a == 1
-            && let Some(&(count_b, idx_b)) = b_counts.get(t)
-            && count_b == 1
+    for (&t, positions_a) in &a_pos {
+        if positions_a.len() == 1
+            && !token_is_ws(t)
+            && !is_delim(t)
+            && let Some(positions_b) = b_pos.get(t)
+            && positions_b.len() == 1
         {
+            let idx_a = positions_a[0];
+            let idx_b = positions_b[0];
             let is_op = profile.is_some_and(|p| p.is_operator_anchor(t));
             let is_alnum = token_is_alnum(t);
             if (is_alnum || is_op)
                 && !is_function_word(t)
                 && is_compatible_with_phrases(idx_a, idx_b)
-                && ContainerKind::is_compatible_with(a_containers[idx_a], b_containers[idx_b])
+                && ContainerKind::is_compatible_with(
+                    ContainerKind::from_id(a_enc[idx_a]),
+                    ContainerKind::from_id(b_enc[idx_b]),
+                )
             {
                 // Information symmetry / bilateral ungroundedness & depth
                 // concordance check: An isolated single token flanked by edits

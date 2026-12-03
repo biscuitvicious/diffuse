@@ -425,3 +425,27 @@ fn test_entropy_anchors_rejects_bilaterally_ungrounded_single_token() {
         anchors
     );
 }
+
+#[test]
+fn test_entropy_anchors_empty_and_large_token_slices() {
+    assert!(entropy_anchors(&[], &["foo"], None).is_empty());
+    assert!(entropy_anchors(&["foo"], &[], None).is_empty());
+
+    // >64 tokens exercises the heap-backed TokenDyckBuffers branch in both
+    // `entropy_anchors` and `multi_token_phrase_anchors`.
+    let mut a: Vec<&str> = vec!["(", "a", ")"];
+    let mut b: Vec<&str> = vec!["(", "b", ")"];
+    for _ in 0..22 {
+        a.extend([" ", "pad", ","]);
+        b.extend([" ", "pad", ","]);
+    }
+    a.extend([" ", "unique_anchor_token"]);
+    b.extend([" ", "unique_anchor_token"]);
+    assert!(a.len() > 64 && b.len() > 64);
+
+    let anchors = entropy_anchors(&a, &b, None);
+    assert!(
+        anchors.contains(&(a.len() - 1, b.len() - 1)),
+        "expected unique anchor on >64-token line: {anchors:?}"
+    );
+}

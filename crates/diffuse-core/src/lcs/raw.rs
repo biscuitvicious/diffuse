@@ -328,13 +328,35 @@ fn raw_lcs_dp(
         tb_y[idx(n, j)] = 2;
     }
 
+    let gap_open_ext = weights.gap_open + weights.gap_extend;
+    let gap_ext = weights.gap_extend;
+
     for i in (0..n).rev() {
+        let row_i = i * stride;
+        let row_i1 = row_i + stride;
+        let a_i = a[i];
+        let is_ws = token_is_ws(a_i);
+        let ca = crate::token::ContainerKind::from_id(container_a[i]);
+        let depth_a_i = depth_a[i];
+        let is_subword = is_subword_token(a_i);
+        let a_next_subword = i + 1 < n && are_contiguous_subwords(a_i, a[i + 1]);
+        let (la_no_slot, ra_no_slot) = if slots.is_none() && is_subword {
+            subword_neighbor_flags(a, i, i > 0, i + 1 < n)
+        } else {
+            (false, false)
+        };
+        let mut cached_base_r: Option<i32> = None;
+
         for j in (0..m).rev() {
+            let ij = row_i + j;
+            let i1j = row_i1 + j;
+            let ij1 = ij + 1;
+            let i1j1 = i1j + 1;
+
             // State X: deletion of a[i]
-            let cx = x_matrix[idx(i + 1, j)].saturating_sub(weights.gap_extend);
-            let cm_x =
-                m_matrix[idx(i + 1, j)].saturating_sub(weights.gap_open + weights.gap_extend);
-            let cy = y_matrix[idx(i + 1, j)].saturating_sub(weights.gap_extend);
+            let cx = x_matrix[i1j].saturating_sub(gap_ext);
+            let cm_x = m_matrix[i1j].saturating_sub(gap_open_ext);
+            let cy = y_matrix[i1j].saturating_sub(gap_ext);
             let (best_x, to_x) = if cx >= cm_x && cx >= cy {
                 (cx, 1)
             } else if cy >= cm_x {
@@ -342,14 +364,13 @@ fn raw_lcs_dp(
             } else {
                 (cm_x, 0)
             };
-            x_matrix[idx(i, j)] = best_x;
-            tb_x[idx(i, j)] = to_x;
+            x_matrix[ij] = best_x;
+            tb_x[ij] = to_x;
 
             // State Y: insertion of b[j]
-            let cy = y_matrix[idx(i, j + 1)].saturating_sub(weights.gap_extend);
-            let cm_y =
-                m_matrix[idx(i, j + 1)].saturating_sub(weights.gap_open + weights.gap_extend);
-            let cx = x_matrix[idx(i, j + 1)].saturating_sub(weights.gap_extend);
+            let cy = y_matrix[ij1].saturating_sub(gap_ext);
+            let cm_y = m_matrix[ij1].saturating_sub(gap_open_ext);
+            let cx = x_matrix[ij1].saturating_sub(gap_ext);
             let (best_y, to_y) = if cy >= cm_y && cy >= cx {
                 (cy, 2)
             } else if cx >= cm_y {
@@ -357,11 +378,10 @@ fn raw_lcs_dp(
             } else {
                 (cm_y, 0)
             };
-            y_matrix[idx(i, j)] = best_y;
-            tb_y[idx(i, j)] = to_y;
+            y_matrix[ij] = best_y;
+            tb_y[ij] = to_y;
 
             // State M: match a[i] with b[j]
-            let is_ws = token_is_ws(a[i]);
             let (
                 can_match,
                 same_slot_bonus,
@@ -377,13 +397,16 @@ fn raw_lcs_dp(
                     s.same_line_neighbors(i, j, n, m);
                 (
                     s.tokens_can_match(i, j),
-                    s.same_slot_bonus(i, j, is_ws, a[i]),
+                    s.same_slot_bonus(i, j, is_ws, a_i),
                     prev_a_ok,
                     next_a_ok,
                     prev_b_ok,
                     next_b_ok,
                 )
             } else {
+                if a_i != b[j] {
+                    continue;
+                }
                 (
                     tokens_can_match(a, b, prev_a, prev_b, next_a, next_b, i, j),
                     0,
@@ -395,30 +418,33 @@ fn raw_lcs_dp(
             };
 
             if can_match {
-                let ca = crate::token::ContainerKind::from_id(container_a[i]);
                 let cb = crate::token::ContainerKind::from_id(container_b[j]);
                 if !crate::token::ContainerKind::is_compatible_with(ca, cb) {
                     continue;
                 }
 
-                let is_subword = is_subword_token(a[i]);
                 let (la, ra, lb, rb) = if is_subword {
-                    let (la, ra) = subword_neighbor_flags(a, i, same_line_prev_a, same_line_next_a);
+                    let (la, ra) = if slots.is_none() {
+                        (la_no_slot, ra_no_slot)
+                    } else {
+                        subword_neighbor_flags(a, i, same_line_prev_a, same_line_next_a)
+                    };
                     let (lb, rb) = subword_neighbor_flags(b, j, same_line_prev_b, same_line_next_b);
                     (la, ra, lb, rb)
                 } else {
                     (false, false, false, false)
                 };
 
-                if is_subword && (la != lb || ra != rb) && (depth_a[i] != depth_b[j] || ca != cb) {
+                let depth_b_j = depth_b[j];
+                if is_subword && (la != lb || ra != rb) && (depth_a_i != depth_b_j || ca != cb) {
                     continue;
                 }
 
-                let depth_matched = depth_a[i] == depth_b[j];
-                let next_rl = if is_ws { 0 } else { run_len[idx(i + 1, j + 1)] };
+                let depth_matched = depth_a_i == depth_b_j;
+                let next_rl = if is_ws { 0 } else { run_len[i1j1] };
                 let is_subword_pair = same_line_next_a
                     && same_line_next_b
-                    && are_contiguous_subwords(a[i], a[i + 1])
+                    && a_next_subword
                     && are_contiguous_subwords(b[j], b[j + 1]);
                 let subword_bonus = if is_subword_pair {
                     weights.subword_bonus
@@ -435,9 +461,9 @@ fn raw_lcs_dp(
                 } else {
                     weights.contig_bonus + (next_rl.min(8) as i32) * 2 + subword_bonus
                 };
-                let next_m_val = m_matrix[idx(i + 1, j + 1)].saturating_add(run_bonus);
-                let next_x = x_matrix[idx(i + 1, j + 1)];
-                let next_y = y_matrix[idx(i + 1, j + 1)];
+                let next_m_val = m_matrix[i1j1].saturating_add(run_bonus);
+                let next_x = x_matrix[i1j1];
+                let next_y = y_matrix[i1j1];
                 let (best_next, to_m, rl) = if next_m_val >= next_x && next_m_val >= next_y {
                     (next_m_val, 0, if same_container { next_rl + 1 } else { 1 })
                 } else if next_x >= next_y {
@@ -445,16 +471,18 @@ fn raw_lcs_dp(
                 } else {
                     (next_y, 2, 1)
                 };
-                let base_r = if is_ws {
-                    if let Some(s) = slots {
-                        s.ws_match_reward(i)
+                let base_r = *cached_base_r.get_or_insert_with(|| {
+                    if is_ws {
+                        if let Some(s) = slots {
+                            s.ws_match_reward(i)
+                        } else {
+                            token_ws_kind(a, prev_a, next_a, i).match_reward()
+                        }
                     } else {
-                        token_ws_kind(a, prev_a, next_a, i).match_reward()
+                        token_match_reward(a_i)
                     }
-                } else {
-                    token_match_reward(a[i])
-                };
-                let depth_diff = (depth_a[i] as i32 - depth_b[j] as i32).abs();
+                });
+                let depth_diff = (depth_a_i as i32 - depth_b_j as i32).abs();
                 let depth_adj = if depth_diff == 0 {
                     weights.depth_match_bonus
                 } else {
@@ -470,9 +498,9 @@ fn raw_lcs_dp(
                     0
                 };
                 let r = (base_r + depth_adj + boundary_adj + same_slot_bonus).max(0);
-                m_matrix[idx(i, j)] = r.saturating_add(best_next);
-                tb_m[idx(i, j)] = to_m;
-                run_len[idx(i, j)] = if is_ws { 0 } else { rl };
+                m_matrix[ij] = r.saturating_add(best_next);
+                tb_m[ij] = to_m;
+                run_len[ij] = if is_ws { 0 } else { rl };
             }
         }
     }
@@ -490,7 +518,7 @@ fn raw_lcs_dp(
 
     let mut i = 0;
     let mut j = 0;
-    let mut pairs = FxHashMap::default();
+    let mut pairs = FxHashMap::with_capacity_and_hasher(n.min(m), Default::default());
 
     while i < n || j < m {
         match cur_state {
