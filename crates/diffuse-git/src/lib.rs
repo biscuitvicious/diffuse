@@ -4,6 +4,7 @@
 pub mod diff;
 pub mod mutation;
 pub mod objects;
+mod rename;
 pub mod repository;
 pub mod status;
 pub mod testing;

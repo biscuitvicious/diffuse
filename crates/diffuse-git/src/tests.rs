@@ -555,6 +555,405 @@ fn test_repository_file_statuses_unstaged_staged_and_range() {
         && s.old_path.as_deref() == Some("file3.txt")));
 }
 
+/// Moving files between directories must report the file renames only: the
+/// tree-level `Rewrite` that `gix` synthesizes for the moved directory pair
+/// is a directory entry, not a file diff, and is filtered like every other
+/// tree entry.
+#[test]
+fn test_range_status_omits_directory_rewrites() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+
+    let repo = crate::testing::init_repo(dir).unwrap();
+    let c1 = crate::testing::commit_files(
+        &repo,
+        "initial",
+        &[
+            ("old/pkg/one.txt", "alpha\nbeta\ngamma\n"),
+            ("old/pkg/two.txt", "delta\nepsilon\nzeta\n"),
+        ],
+    )
+    .unwrap()
+    .to_string();
+
+    for rel in ["old/pkg/one.txt", "old/pkg/two.txt"] {
+        fs::remove_file(dir.join(rel)).unwrap();
+        crate::mutation::stage_file(&repo, rel).unwrap();
+    }
+    fs::create_dir_all(dir.join("new/pkg")).unwrap();
+    for (rel, content) in [
+        ("new/pkg/one.txt", "alpha\nbeta\ngamma\n"),
+        ("new/pkg/two.txt", "delta\nepsilon\nzeta\n"),
+        ("new/pkg/three.txt", "eta\ntheta\niota\n"),
+    ] {
+        fs::write(dir.join(rel), content).unwrap();
+        crate::mutation::stage_file(&repo, rel).unwrap();
+    }
+    let c2 = crate::testing::commit_index(&repo, "move directory")
+        .unwrap()
+        .to_string();
+
+    let statuses = repo
+        .status_commit_range(&c1, &c2, &[])
+        .expect("range status");
+
+    let mut summary: Vec<(String, Option<String>, diffuse_parse::FileStatus)> = statuses
+        .iter()
+        .map(|s| (s.path.clone(), s.old_path.clone(), s.status))
+        .collect();
+    summary.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        summary,
+        vec![
+            (
+                "new/pkg/one.txt".to_string(),
+                Some("old/pkg/one.txt".to_string()),
+                diffuse_parse::FileStatus::Renamed
+            ),
+            (
+                "new/pkg/three.txt".to_string(),
+                None,
+                diffuse_parse::FileStatus::Added
+            ),
+            (
+                "new/pkg/two.txt".to_string(),
+                Some("old/pkg/two.txt".to_string()),
+                diffuse_parse::FileStatus::Renamed
+            ),
+        ],
+        "directory-level rewrites must not surface as file entries"
+    );
+}
+
+#[test]
+fn test_range_status_rename_exact_and_fuzzy_parity_with_gix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+
+    let repo = crate::testing::init_repo(dir).unwrap();
+
+    // Base lines for fuzzy rename / tie-break tests
+    let base_ten = (1..=10)
+        .map(|i| format!("common line number {i:02} for similarity\n"))
+        .collect::<String>();
+    let fuzzy_80 = base_ten
+        .replace("number 09", "changed 09")
+        .replace("number 10", "changed 10");
+    let low_sim = (1..=10)
+        .map(|i| {
+            if i <= 2 {
+                format!("common line number {i:02} for similarity\n")
+            } else {
+                format!("completely unrelated replacement content line {i:02}\n")
+            }
+        })
+        .collect::<String>();
+
+    let tie_base = (1..=8)
+        .map(|i| format!("tiebreak shared content line {i}\n"))
+        .collect::<String>();
+    let tie_dst = tie_base.replace("line 8", "line 8 edited");
+
+    let greedy_src = (1..=8)
+        .map(|i| format!("greedy single source content line {i}\n"))
+        .collect::<String>();
+    let greedy_dst_1 = greedy_src.replace("line 7", "line 7 mod A");
+    let greedy_dst_2 = greedy_src.replace("line 8", "line 8 mod B");
+
+    let bin_exact: Vec<u8> = b"BIN\x00EXACT\x00PAYLOAD\x001234567890".to_vec();
+    let bin_old: Vec<u8> = b"BIN\x00MOD\x00PAYLOAD\x00AAAAAAAAAAAA".to_vec();
+    let bin_new: Vec<u8> = b"BIN\x00MOD\x00PAYLOAD\x00AAAAAAAAAAB".to_vec();
+
+    // Commit 1: write text + binary + symlink entries directly into the index
+    let files_c1: &[(&str, &[u8])] = &[
+        (
+            "exact_a/dup.txt",
+            b"identical payload for basename tiebreak\n",
+        ),
+        (
+            "exact_a/keep.txt",
+            b"anchor so exact_a is not an exact-tree dir rename\n",
+        ),
+        (
+            "exact_b/other.txt",
+            b"identical payload for basename tiebreak\n",
+        ),
+        ("fuzzy/src.rs", base_ten.as_bytes()),
+        ("low/src.rs", base_ten.as_bytes()),
+        ("tie_a/target.rs", tie_base.as_bytes()),
+        ("tie_b/other.rs", tie_base.as_bytes()),
+        ("greedy/only.rs", greedy_src.as_bytes()),
+        ("empty/old.txt", b""),
+        ("bin/exact_old.bin", &bin_exact),
+        ("bin/mod_old.bin", &bin_old),
+        ("keep/modified.rs", b"fn a() {}\n"),
+    ];
+    for (rel, bytes) in files_c1 {
+        let p = dir.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, bytes).unwrap();
+        crate::mutation::stage_file(&repo, rel).unwrap();
+    }
+    let c1 = crate::testing::commit_index(&repo, "c1")
+        .unwrap()
+        .to_string();
+
+    // Commit 2: delete old files, create renamed/added/modified files
+    for rel in [
+        "exact_a/dup.txt",
+        "exact_b/other.txt",
+        "fuzzy/src.rs",
+        "low/src.rs",
+        "tie_a/target.rs",
+        "tie_b/other.rs",
+        "greedy/only.rs",
+        "empty/old.txt",
+        "bin/exact_old.bin",
+        "bin/mod_old.bin",
+    ] {
+        fs::remove_file(dir.join(rel)).unwrap();
+        crate::mutation::stage_file(&repo, rel).unwrap();
+    }
+    let files_c2: &[(&str, &[u8])] = &[
+        (
+            "exact_dst/dup.txt",
+            b"identical payload for basename tiebreak\n",
+        ),
+        (
+            "exact_dst/extra.txt",
+            b"anchor so exact_dst is not an exact-tree dir rename\n",
+        ),
+        ("fuzzy/dst.rs", fuzzy_80.as_bytes()),
+        ("low/dst.rs", low_sim.as_bytes()),
+        ("tie_dst/target.rs", tie_dst.as_bytes()),
+        ("greedy/dst_1.rs", greedy_dst_1.as_bytes()),
+        ("greedy/dst_2.rs", greedy_dst_2.as_bytes()),
+        ("empty/new.txt", b""),
+        ("bin/exact_new.bin", &bin_exact),
+        ("bin/mod_new.bin", &bin_new),
+        ("keep/modified.rs", b"fn a() { let x = 1; }\n"),
+    ];
+    for (rel, bytes) in files_c2 {
+        let p = dir.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, bytes).unwrap();
+        crate::mutation::stage_file(&repo, rel).unwrap();
+    }
+    let c2 = crate::testing::commit_index(&repo, "c2")
+        .unwrap()
+        .to_string();
+
+    let statuses = repo.status_commit_range(&c1, &c2, &[]).unwrap();
+
+    // Parity against gix built-in diff_tree_to_tree (with tree entries
+    // filtered)
+    let raw = repo.raw();
+    let t1 = raw
+        .rev_parse_single(c1.as_str())
+        .unwrap()
+        .object()
+        .unwrap()
+        .peel_to_tree()
+        .unwrap();
+    let t2 = raw
+        .rev_parse_single(c2.as_str())
+        .unwrap()
+        .object()
+        .unwrap()
+        .peel_to_tree()
+        .unwrap();
+    let gix_changes = raw.diff_tree_to_tree(Some(&t1), Some(&t2), None).unwrap();
+    let expected: Vec<(String, Option<String>, diffuse_parse::FileStatus)> = gix_changes
+        .into_iter()
+        .filter_map(|c| match c {
+            gix::object::tree::diff::ChangeDetached::Addition {
+                location,
+                entry_mode,
+                ..
+            } if !entry_mode.is_tree() => {
+                Some((location.to_string(), None, diffuse_parse::FileStatus::Added))
+            }
+            gix::object::tree::diff::ChangeDetached::Deletion {
+                location,
+                entry_mode,
+                ..
+            } if !entry_mode.is_tree() => Some((
+                location.to_string(),
+                None,
+                diffuse_parse::FileStatus::Deleted,
+            )),
+            gix::object::tree::diff::ChangeDetached::Modification {
+                location,
+                entry_mode,
+                previous_entry_mode,
+                ..
+            } if !entry_mode.is_tree() && !previous_entry_mode.is_tree() => Some((
+                location.to_string(),
+                None,
+                diffuse_parse::FileStatus::Modified,
+            )),
+            gix::object::tree::diff::ChangeDetached::Rewrite {
+                source_location,
+                location,
+                entry_mode,
+                ..
+            } if !entry_mode.is_tree() => Some((
+                location.to_string(),
+                Some(source_location.to_string()),
+                diffuse_parse::FileStatus::Renamed,
+            )),
+            _ => None,
+        })
+        .collect();
+    let actual: Vec<(String, Option<String>, diffuse_parse::FileStatus)> = statuses
+        .iter()
+        .map(|s| (s.path.clone(), s.old_path.clone(), s.status))
+        .collect();
+    assert_eq!(
+        actual, expected,
+        "exact ordering and rename pairing must match gix"
+    );
+
+    // Verify specific semantic expectations
+    assert!(actual.contains(&(
+        "exact_dst/dup.txt".into(),
+        Some("exact_a/dup.txt".into()),
+        diffuse_parse::FileStatus::Renamed
+    )));
+    assert!(actual.contains(&(
+        "fuzzy/dst.rs".into(),
+        Some("fuzzy/src.rs".into()),
+        diffuse_parse::FileStatus::Renamed
+    )));
+    assert!(actual.contains(&("low/dst.rs".into(), None, diffuse_parse::FileStatus::Added)));
+    assert!(actual.contains(&(
+        "tie_dst/target.rs".into(),
+        Some("tie_a/target.rs".into()),
+        diffuse_parse::FileStatus::Renamed
+    )));
+    assert!(actual.contains(&(
+        "empty/new.txt".into(),
+        None,
+        diffuse_parse::FileStatus::Added
+    )));
+    assert!(actual.contains(&(
+        "empty/old.txt".into(),
+        None,
+        diffuse_parse::FileStatus::Deleted
+    )));
+    assert!(actual.contains(&(
+        "bin/exact_new.bin".into(),
+        Some("bin/exact_old.bin".into()),
+        diffuse_parse::FileStatus::Renamed
+    )));
+    assert!(actual.contains(&(
+        "bin/mod_new.bin".into(),
+        None,
+        diffuse_parse::FileStatus::Added
+    )));
+    assert!(actual.contains(&(
+        "bin/mod_old.bin".into(),
+        None,
+        diffuse_parse::FileStatus::Deleted
+    )));
+
+    // Pathspec filtering still matches either old_path or path on renames
+    let filtered = repo
+        .status_commit_range(&c1, &c2, &["fuzzy/src.rs".to_string()])
+        .unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].path, "fuzzy/dst.rs");
+    assert_eq!(filtered[0].old_path.as_deref(), Some("fuzzy/src.rs"));
+}
+
+#[test]
+fn test_range_status_respects_diff_renames_config_and_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+
+    let repo = crate::testing::init_repo(dir).unwrap();
+    let content_a = (1..=10)
+        .map(|i| format!("alpha content line {i:02}\n"))
+        .collect::<String>();
+    let content_b = (1..=10)
+        .map(|i| format!("beta content line {i:02}\n"))
+        .collect::<String>();
+    let c1 = crate::testing::commit_files(
+        &repo,
+        "c1",
+        &[
+            ("exact_old.rs", "exact identical content\n"),
+            ("fuzzy_a_old.rs", &content_a),
+            ("fuzzy_b_old.rs", &content_b),
+        ],
+    )
+    .unwrap()
+    .to_string();
+
+    for rel in ["exact_old.rs", "fuzzy_a_old.rs", "fuzzy_b_old.rs"] {
+        fs::remove_file(dir.join(rel)).unwrap();
+        crate::mutation::stage_file(&repo, rel).unwrap();
+    }
+    let c2 = crate::testing::commit_files(
+        &repo,
+        "c2",
+        &[
+            ("exact_new.rs", "exact identical content\n"),
+            ("fuzzy_a_new.rs", &content_a.replace("09", "99")),
+            ("fuzzy_b_new.rs", &content_b.replace("09", "99")),
+        ],
+    )
+    .unwrap()
+    .to_string();
+
+    let config_path = dir.join(".git/config");
+    let orig_config = fs::read_to_string(&config_path).unwrap();
+
+    // 1. diff.renames = false disables both exact and fuzzy renames
+    fs::write(
+        &config_path,
+        format!("{orig_config}[diff]\n\trenames = false\n"),
+    )
+    .unwrap();
+    let repo_disabled = Repository::open(dir).unwrap();
+    let st_disabled = repo_disabled.status_commit_range(&c1, &c2, &[]).unwrap();
+    assert!(
+        st_disabled
+            .iter()
+            .all(|s| s.status != diffuse_parse::FileStatus::Renamed),
+        "diff.renames=false must disable rename detection"
+    );
+
+    // 2. diff.renameLimit = 1 keeps exact-OID renames but skips 2x2 fuzzy pass
+    fs::write(
+        &config_path,
+        format!("{orig_config}[diff]\n\trenames = true\n\trenameLimit = 1\n"),
+    )
+    .unwrap();
+    let repo_limited = Repository::open(dir).unwrap();
+    let st_limited = repo_limited.status_commit_range(&c1, &c2, &[]).unwrap();
+    let renamed: Vec<&str> = st_limited
+        .iter()
+        .filter(|s| s.status == diffuse_parse::FileStatus::Renamed)
+        .map(|s| s.path.as_str())
+        .collect();
+    assert_eq!(renamed, vec!["exact_new.rs"]);
+
+    // 3. diff.renames = copies delegates to gix copy tracking cleanly
+    fs::write(
+        &config_path,
+        format!("{orig_config}[diff]\n\trenames = copies\n"),
+    )
+    .unwrap();
+    let repo_copies = Repository::open(dir).unwrap();
+    let st_copies = repo_copies.status_commit_range(&c1, &c2, &[]).unwrap();
+    assert!(
+        st_copies
+            .iter()
+            .any(|s| s.path == "exact_new.rs" && s.status == diffuse_parse::FileStatus::Renamed)
+    );
+}
+
 #[test]
 fn test_diff_text_identical() {
     let text = "fn foo() {\n    println!(\"hello\");\n}\n";

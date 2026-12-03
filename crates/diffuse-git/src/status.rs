@@ -231,113 +231,38 @@ impl Repository {
         let new_tree = peel_to_tree(&self.inner, new_id)
             .ok_or_else(|| GitError::InvalidRef(format!("failed to peel {new_rev} to tree")))?;
 
-        let changes = self
-            .inner
-            .diff_tree_to_tree(Some(&old_tree), Some(&new_tree), None)?;
+        let (configured_rewrites, is_configured) =
+            gix::diff::new_rewrites(&self.inner.config_snapshot(), true).unwrap_or((None, false));
+        let rewrites = if is_configured {
+            configured_rewrites
+        } else {
+            Some(gix::diff::Rewrites::default())
+        };
 
-        let mut statuses = Vec::new();
-        for change in changes {
-            let (path, old_path, status, old_mode, new_mode, old_id, new_id) = match change {
-                gix::object::tree::diff::ChangeDetached::Addition {
-                    location,
-                    entry_mode,
-                    id,
-                    ..
-                } => {
-                    if entry_mode.is_tree() {
-                        continue;
-                    }
-                    (
-                        location.to_string(),
-                        None,
-                        diffuse_parse::FileStatus::Added,
-                        None,
-                        Some(format!("{:o}", entry_mode.value())),
-                        None,
-                        Some(id),
-                    )
-                }
-                gix::object::tree::diff::ChangeDetached::Deletion {
-                    location,
-                    entry_mode,
-                    id,
-                    ..
-                } => {
-                    if entry_mode.is_tree() {
-                        continue;
-                    }
-                    (
-                        location.to_string(),
-                        None,
-                        diffuse_parse::FileStatus::Deleted,
-                        Some(format!("{:o}", entry_mode.value())),
-                        None,
-                        Some(id),
-                        None,
-                    )
-                }
-                gix::object::tree::diff::ChangeDetached::Modification {
-                    location,
-                    previous_entry_mode,
-                    entry_mode,
-                    previous_id,
-                    id,
-                } => {
-                    if entry_mode.is_tree() || previous_entry_mode.is_tree() {
-                        continue;
-                    }
-                    let st = if previous_id == id && previous_entry_mode != entry_mode {
-                        diffuse_parse::FileStatus::ModeChanged
-                    } else {
-                        diffuse_parse::FileStatus::Modified
-                    };
-                    (
-                        location.to_string(),
-                        None,
-                        st,
-                        Some(format!("{:o}", previous_entry_mode.value())),
-                        Some(format!("{:o}", entry_mode.value())),
-                        Some(previous_id),
-                        Some(id),
-                    )
-                }
-                gix::object::tree::diff::ChangeDetached::Rewrite {
-                    source_location,
-                    source_id,
-                    location,
-                    entry_mode,
-                    id,
-                    ..
-                } => (
-                    location.to_string(),
-                    Some(source_location.to_string()),
-                    diffuse_parse::FileStatus::Renamed,
-                    None,
-                    Some(format!("{:o}", entry_mode.value())),
-                    Some(source_id),
-                    Some(id),
-                ),
-            };
-
-            if pathspecs_match(&path, pathspecs)
-                || old_path
-                    .as_ref()
-                    .is_some_and(|p| pathspecs_match(p, pathspecs))
-            {
-                statuses.push(GitFileStatus {
-                    path,
-                    old_path,
-                    status,
-                    is_binary: false,
-                    old_mode,
-                    new_mode,
-                    old_id,
-                    new_id,
-                });
-            }
+        // Delegate copy-tracking configurations to gix directly; standard
+        // rename tracking (or disabled rewrites) uses the parallel pruned
+        // resolver over raw tree-diff changes.
+        if rewrites.as_ref().is_some_and(|rw| rw.copies.is_some()) {
+            let changes = self.inner.diff_tree_to_tree(
+                Some(&old_tree),
+                Some(&new_tree),
+                Some(gix::diff::Options::default().with_rewrites(rewrites)),
+            )?;
+            return Ok(collect_tree_changes(changes, pathspecs));
         }
 
-        Ok(statuses)
+        let raw_changes = self.inner.diff_tree_to_tree(
+            Some(&old_tree),
+            Some(&new_tree),
+            Some(gix::diff::Options::default()),
+        )?;
+
+        Ok(crate::rename::resolve_tree_changes_with_renames(
+            &self.inner,
+            raw_changes,
+            rewrites,
+            pathspecs,
+        ))
     }
 
     /// Query staged changes comparing `HEAD^{tree}` to the current index.
@@ -533,4 +458,119 @@ impl Repository {
 
         Ok(statuses)
     }
+}
+
+/// Convert `gix` tree-diff changes directly into [`GitFileStatus`] entries,
+/// skipping tree-mode records (including directory-level `Rewrite`s).
+fn collect_tree_changes(
+    changes: Vec<gix::object::tree::diff::ChangeDetached>,
+    pathspecs: &[String],
+) -> Vec<GitFileStatus> {
+    let mut statuses = Vec::new();
+    for change in changes {
+        let (path, old_path, status, old_mode, new_mode, old_id, new_id) = match change {
+            gix::object::tree::diff::ChangeDetached::Addition {
+                location,
+                entry_mode,
+                id,
+                ..
+            } => {
+                if entry_mode.is_tree() {
+                    continue;
+                }
+                (
+                    location.to_string(),
+                    None,
+                    diffuse_parse::FileStatus::Added,
+                    None,
+                    Some(format!("{:o}", entry_mode.value())),
+                    None,
+                    Some(id),
+                )
+            }
+            gix::object::tree::diff::ChangeDetached::Deletion {
+                location,
+                entry_mode,
+                id,
+                ..
+            } => {
+                if entry_mode.is_tree() {
+                    continue;
+                }
+                (
+                    location.to_string(),
+                    None,
+                    diffuse_parse::FileStatus::Deleted,
+                    Some(format!("{:o}", entry_mode.value())),
+                    None,
+                    Some(id),
+                    None,
+                )
+            }
+            gix::object::tree::diff::ChangeDetached::Modification {
+                location,
+                previous_entry_mode,
+                entry_mode,
+                previous_id,
+                id,
+            } => {
+                if entry_mode.is_tree() || previous_entry_mode.is_tree() {
+                    continue;
+                }
+                let st = if previous_id == id && previous_entry_mode != entry_mode {
+                    diffuse_parse::FileStatus::ModeChanged
+                } else {
+                    diffuse_parse::FileStatus::Modified
+                };
+                (
+                    location.to_string(),
+                    None,
+                    st,
+                    Some(format!("{:o}", previous_entry_mode.value())),
+                    Some(format!("{:o}", entry_mode.value())),
+                    Some(previous_id),
+                    Some(id),
+                )
+            }
+            gix::object::tree::diff::ChangeDetached::Rewrite {
+                source_location,
+                source_id,
+                location,
+                entry_mode,
+                id,
+                ..
+            } => {
+                if entry_mode.is_tree() {
+                    continue;
+                }
+                (
+                    location.to_string(),
+                    Some(source_location.to_string()),
+                    diffuse_parse::FileStatus::Renamed,
+                    None,
+                    Some(format!("{:o}", entry_mode.value())),
+                    Some(source_id),
+                    Some(id),
+                )
+            }
+        };
+
+        if pathspecs_match(&path, pathspecs)
+            || old_path
+                .as_ref()
+                .is_some_and(|p| pathspecs_match(p, pathspecs))
+        {
+            statuses.push(GitFileStatus {
+                path,
+                old_path,
+                status,
+                is_binary: false,
+                old_mode,
+                new_mode,
+                old_id,
+                new_id,
+            });
+        }
+    }
+    statuses
 }
