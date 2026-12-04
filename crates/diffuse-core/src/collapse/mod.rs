@@ -28,7 +28,9 @@ pub use invariants::{
     check_context_old_line_monotonicity, check_del_add_topological_order,
     check_no_orphaned_continuation_dels,
 };
+pub(crate) use lattice::SnapshotTrimSets;
 pub use normalize::pass_normalize_identical_mods;
+pub(crate) use peer::peer_reflow_pipeline_with_snapshots;
 pub use peer::{assert_peer_group_invariants, peer_reflow_pipeline};
 pub use slot::{AlignedSlotRow, PeerGroupRows};
 
@@ -44,4 +46,12 @@ pub fn collapse_hunk_rows(
     profile: Option<&LangProfile>,
 ) -> Vec<Row> {
     peer_reflow_pipeline(h, old_content, new_content, profile)
+}
+
+pub(crate) fn collapse_hunk_rows_with_snapshots(
+    h: &Hunk,
+    snapshots: &SnapshotTrimSets<'_>,
+    profile: Option<&LangProfile>,
+) -> Vec<Row> {
+    peer_reflow_pipeline_with_snapshots(h, snapshots, profile)
 }

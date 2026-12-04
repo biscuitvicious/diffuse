@@ -16,7 +16,9 @@ use diffuse_syntax::{
 };
 
 use crate::{
-    collapse::{collapse_hunk_rows, normalize::recalibrate_peer_groups},
+    collapse::{
+        SnapshotTrimSets, collapse_hunk_rows_with_snapshots, normalize::recalibrate_peer_groups,
+    },
     counts::file_counts,
     lcs::word_spans_and_runs_with_profile,
     merge::{RunKind, is_wholesale_replacement},
@@ -288,13 +290,10 @@ pub fn process_single_diff_file(
 
     // Collapse runs first on pre-move rows (source dels survive the collapse).
     {
+        let snapshots =
+            SnapshotTrimSets::new(Some(old_lines.as_slice()), Some(new_lines.as_slice()));
         let collapse_hunk = |h: &mut crate::parse::Hunk| {
-            h.rows = collapse_hunk_rows(
-                h,
-                Some(old_lines.as_slice()),
-                Some(new_lines.as_slice()),
-                profile,
-            );
+            h.rows = collapse_hunk_rows_with_snapshots(h, &snapshots, profile);
         };
         if f.hunks.len() > 1 {
             f.hunks.par_iter_mut().for_each(collapse_hunk);

@@ -17,9 +17,7 @@
 //! boundary exists, so a row taking part in a distant correspondence is never
 //! invisible to the alignment.
 
-use crate::text::trim_ascii_fast;
-
-use std::mem;
+use std::{mem, sync::OnceLock};
 
 use diffuse_algo::landmarks::find_unique_anchors;
 use diffuse_syntax::profile::LangProfile;
@@ -31,7 +29,50 @@ use crate::{
         with_tls_arena,
     },
     parse::Row,
+    text::trim_ascii_fast,
 };
+
+/// Lazily initialized trimmed-line lookup sets over a file's pre- and
+/// post-image snapshots, shared across all hunks and clusters of a file so
+/// each snapshot is hashed at most once.
+pub(crate) struct SnapshotTrimSets<'a> {
+    old_lines: Option<&'a [&'a str]>,
+    new_lines: Option<&'a [&'a str]>,
+    old_trimmed: OnceLock<FxHashSet<&'a str>>,
+    new_trimmed: OnceLock<FxHashSet<&'a str>>,
+}
+
+impl<'a> SnapshotTrimSets<'a> {
+    #[inline]
+    pub(crate) fn new(old_lines: Option<&'a [&'a str]>, new_lines: Option<&'a [&'a str]>) -> Self {
+        Self {
+            old_lines,
+            new_lines,
+            old_trimmed: OnceLock::new(),
+            new_trimmed: OnceLock::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn old_trimmed(&self) -> Option<&FxHashSet<&'a str>> {
+        let lines = self.old_lines?;
+        Some(self.old_trimmed.get_or_init(|| {
+            let mut set = FxHashSet::with_capacity_and_hasher(lines.len(), Default::default());
+            set.extend(lines.iter().map(|l| trim_ascii_fast(l)));
+            set
+        }))
+    }
+
+    #[inline]
+    pub(crate) fn new_trimmed(&self) -> Option<&FxHashSet<&'a str>> {
+        let lines = self.new_lines?;
+        Some(self.new_trimmed.get_or_init(|| {
+            let mut set = FxHashSet::with_capacity_and_hasher(lines.len(), Default::default());
+            set.extend(lines.iter().map(|l| trim_ascii_fast(l)));
+            set
+        }))
+    }
+}
 
 use super::{
     evidence::{PreparedRow, pair_evidence_prepared},
@@ -105,6 +146,16 @@ pub fn solve_cluster_path(
     new_content: Option<&[&str]>,
     profile: Option<&LangProfile>,
 ) -> ClusterPath {
+    let snapshots = SnapshotTrimSets::new(old_content, new_content);
+    solve_cluster_path_with_snapshots(old_rows, new_rows, &snapshots, profile)
+}
+
+pub(crate) fn solve_cluster_path_with_snapshots(
+    old_rows: &[Row],
+    new_rows: &[Row],
+    snapshots: &SnapshotTrimSets<'_>,
+    profile: Option<&LangProfile>,
+) -> ClusterPath {
     let n = old_rows.len();
     let m = new_rows.len();
 
@@ -138,41 +189,26 @@ pub fn solve_cluster_path(
         vec![(0, m); n + 1]
     };
 
-    // Build trimmed snapshot line sets only when a cluster row actually has a
-    // declaration role that needs a rival check, keeping O(file_lines) work
-    // strictly off clusters without declarations.
-    let new_trimmed_set = new_content
-        .filter(|_| {
-            old_rows
-                .iter()
-                .any(|r| declaration_role(trim_ascii_fast(r.text())).is_some())
-        })
-        .map(|lines| {
-            lines
-                .iter()
-                .map(|l| trim_ascii_fast(l))
-                .collect::<FxHashSet<_>>()
-        });
-    let old_trimmed_set = old_content
-        .filter(|_| {
-            new_rows
-                .iter()
-                .any(|r| declaration_role(trim_ascii_fast(r.text())).is_some())
-        })
-        .map(|lines| {
-            lines
-                .iter()
-                .map(|l| trim_ascii_fast(l))
-                .collect::<FxHashSet<_>>()
-        });
+    // Request lazily cached per-file trimmed snapshot sets only when a cluster
+    // row actually carries a declaration role that needs a rival check.
+    let new_trimmed_set = old_rows
+        .iter()
+        .any(|r| declaration_role(trim_ascii_fast(r.text())).is_some())
+        .then(|| snapshots.new_trimmed())
+        .flatten();
+    let old_trimmed_set = new_rows
+        .iter()
+        .any(|r| declaration_role(trim_ascii_fast(r.text())).is_some())
+        .then(|| snapshots.old_trimmed())
+        .flatten();
 
     let old_prepared: Vec<PreparedRow<'_>> = old_rows
         .iter()
-        .map(|row| PreparedRow::from_cluster_row(row.text(), new_trimmed_set.as_ref(), profile))
+        .map(|row| PreparedRow::from_cluster_row(row.text(), new_trimmed_set, profile))
         .collect();
     let new_prepared: Vec<PreparedRow<'_>> = new_rows
         .iter()
-        .map(|row| PreparedRow::from_cluster_row(row.text(), old_trimmed_set.as_ref(), profile))
+        .map(|row| PreparedRow::from_cluster_row(row.text(), old_trimmed_set, profile))
         .collect();
 
     solve_in_corridor(
@@ -794,5 +830,47 @@ mod tests {
             vec![(0, 1), (1, 5)],
             "each kept assertion must pair with its own body line without criss-crossing"
         );
+    }
+
+    #[test]
+    fn shared_snapshot_trim_sets_lazily_populate_once_and_match_standalone() {
+        let rs = diffuse_syntax::registry::lang_profile("rs");
+        let old_snap = ["fn keep_me() {", "    let x = 1;", "fn alpha() {", "}"];
+        let new_snap = ["fn keep_me() {", "    let x = 2;", "fn beta() {", "}"];
+
+        let snapshots = SnapshotTrimSets::new(Some(&old_snap), Some(&new_snap));
+
+        // Non-declaration cluster must not eagerly populate either snapshot
+        // set.
+        let expr_old = [Row::del(DelLine::new(2, "    x += 1;"))];
+        let expr_new = [Row::add(AddLine::new(2, "    x += 2;"))];
+        let p1 = solve_cluster_path_with_snapshots(&expr_old, &expr_new, &snapshots, rs);
+        let p1_direct =
+            solve_cluster_path(&expr_old, &expr_new, Some(&old_snap), Some(&new_snap), rs);
+        assert_eq!(p1, p1_direct);
+        assert!(snapshots.old_trimmed.get().is_none());
+        assert!(snapshots.new_trimmed.get().is_none());
+
+        // Declaration cluster populates both sets once and reuses them across
+        // clusters.
+        let decl_old = [Row::del(DelLine::new(1, "fn keep_me() {"))];
+        let decl_new = [Row::add(AddLine::new(3, "fn beta() {"))];
+        let p2 = solve_cluster_path_with_snapshots(&decl_old, &decl_new, &snapshots, rs);
+        let p2_direct =
+            solve_cluster_path(&decl_old, &decl_new, Some(&old_snap), Some(&new_snap), rs);
+        assert_eq!(p2, p2_direct);
+        assert!(snapshots.old_trimmed.get().is_some());
+        assert!(snapshots.new_trimmed.get().is_some());
+
+        let old_ptr = snapshots.old_trimmed.get().unwrap() as *const _;
+        let new_ptr = snapshots.new_trimmed.get().unwrap() as *const _;
+        let decl2_old = [Row::del(DelLine::new(3, "fn alpha() {"))];
+        let decl2_new = [Row::add(AddLine::new(1, "fn keep_me() {"))];
+        let p3 = solve_cluster_path_with_snapshots(&decl2_old, &decl2_new, &snapshots, rs);
+        let p3_direct =
+            solve_cluster_path(&decl2_old, &decl2_new, Some(&old_snap), Some(&new_snap), rs);
+        assert_eq!(p3, p3_direct);
+        assert_eq!(snapshots.old_trimmed.get().unwrap() as *const _, old_ptr);
+        assert_eq!(snapshots.new_trimmed.get().unwrap() as *const _, new_ptr);
     }
 }

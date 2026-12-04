@@ -14,7 +14,7 @@ use crate::{
             check_context_old_line_monotonicity, check_del_add_topological_order,
             check_no_orphaned_continuation_dels,
         },
-        lattice::solve_cluster_path,
+        lattice::{SnapshotTrimSets, solve_cluster_path_with_snapshots},
         normalize::{pass_normalize_identical_mods, recalibrate_peer_groups},
         reflow::{Segment, segment_path},
         slot::{PeerGroupRows, compute_slot_spans, has_salient_moved_link, type_window},
@@ -208,6 +208,15 @@ pub fn peer_reflow_pipeline(
     new_content: Option<&[&str]>,
     profile: Option<&LangProfile>,
 ) -> Vec<Row> {
+    let snapshots = SnapshotTrimSets::new(old_content, new_content);
+    peer_reflow_pipeline_with_snapshots(h, &snapshots, profile)
+}
+
+pub(crate) fn peer_reflow_pipeline_with_snapshots(
+    h: &Hunk,
+    snapshots: &SnapshotTrimSets<'_>,
+    profile: Option<&LangProfile>,
+) -> Vec<Row> {
     let has_dels = h
         .rows
         .iter()
@@ -296,7 +305,7 @@ pub fn peer_reflow_pipeline(
                 } else {
                     let mut cluster_out = Vec::new();
                     let path =
-                        solve_cluster_path(&old_rows, &new_rows, old_content, new_content, profile);
+                        solve_cluster_path_with_snapshots(&old_rows, &new_rows, snapshots, profile);
                     let segments = segment_path(&path, &old_rows, &new_rows, profile);
 
                     // Each segment is emitted or typed on its own, with the
