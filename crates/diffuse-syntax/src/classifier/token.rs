@@ -36,19 +36,39 @@ pub fn for_each_classified_token<'a>(
     for_each_classified_token_with_header(text, profile, false, f);
 }
 
+#[derive(Clone, Copy)]
+enum HeaderHint<'a> {
+    Known(bool),
+    Lazy(Option<&'a str>),
+}
+
+impl HeaderHint<'_> {
+    #[inline]
+    fn resolve(&mut self) -> bool {
+        match *self {
+            Self::Known(v) => v,
+            Self::Lazy(next_line) => {
+                let v = next_line.is_some_and(is_line_alignment_row);
+                *self = Self::Known(v);
+                v
+            }
+        }
+    }
+}
+
 pub fn for_each_classified_token_with_header<'a>(
     text: &'a str,
     profile: Option<&LangProfile>,
     is_header: bool,
     mut f: impl FnMut(ClassifiedToken<'a>),
 ) {
-    for_each_classified_token_dyn(text, profile, is_header, &mut f);
+    for_each_classified_token_dyn(text, profile, HeaderHint::Known(is_header), &mut f);
 }
 
-pub(crate) fn for_each_classified_token_dyn<'a>(
+fn for_each_classified_token_dyn<'a>(
     text: &'a str,
     profile: Option<&LangProfile>,
-    is_header: bool,
+    mut header_hint: HeaderHint<'_>,
     f: &mut dyn FnMut(ClassifiedToken<'a>),
 ) {
     let Some(profile) = profile else {
@@ -82,6 +102,7 @@ pub(crate) fn for_each_classified_token_dyn<'a>(
             || tok.starts_with("//")
             || tok.starts_with("/*");
         if is_comment {
+            let is_header = header_hint.resolve();
             for_each_comment_with_backticks(tok, profile, is_header, f);
             last = end;
             return;
@@ -235,12 +256,17 @@ fn for_each_comment_with_backticks<'a>(
                 t.color = TokenColor::Comment;
             } else if t.color == TokenColor::Code {
                 let parent_sgr = t.sgr;
-                for_each_classified_token_dyn(t.text, Some(inner_prof), false, &mut |mut it| {
-                    if it.sgr.is_none() {
-                        it.sgr = parent_sgr;
-                    }
-                    f(it);
-                });
+                for_each_classified_token_dyn(
+                    t.text,
+                    Some(inner_prof),
+                    HeaderHint::Known(false),
+                    &mut |mut it| {
+                        if it.sgr.is_none() {
+                            it.sgr = parent_sgr;
+                        }
+                        f(it);
+                    },
+                );
                 return;
             }
             f(t);
@@ -274,7 +300,7 @@ fn for_each_backtick_token_dyn<'a>(
             text: "`",
         });
         let inner = &m.as_str()[1..m.as_str().len() - 1];
-        for_each_classified_token_dyn(inner, Some(profile), false, f);
+        for_each_classified_token_dyn(inner, Some(profile), HeaderHint::Known(false), f);
         f(ClassifiedToken {
             color: TokenColor::Delimiter,
             sgr: None,
@@ -307,7 +333,7 @@ pub fn for_each_line_classified_token_with_next<'a>(
     region: Option<&FenceRegion>,
     mut f: impl FnMut(ClassifiedToken<'a>),
 ) {
-    let is_header = next_line.is_some_and(is_line_alignment_row);
+    let hint = HeaderHint::Lazy(next_line);
     match region {
         Some(r) => {
             let profile = r.lang.as_deref().and_then(lang_profile);
@@ -325,24 +351,20 @@ pub fn for_each_line_classified_token_with_next<'a>(
                             sgr: None,
                             text: &text[..m.end()],
                         });
-                        for_each_classified_token_with_header(
-                            &text[m.end()..],
-                            Some(p),
-                            is_header,
-                            f,
-                        );
+                        for_each_classified_token_dyn(&text[m.end()..], Some(p), hint, &mut f);
                         return;
                     }
-                    for_each_classified_token_with_header(text, Some(p), is_header, f);
+                    for_each_classified_token_dyn(text, Some(p), hint, &mut f);
                 }
-                _ => for_each_classified_token_with_header(text, profile, is_header, f),
+                _ => for_each_classified_token_dyn(text, profile, hint, &mut f),
             }
         }
         None => {
             if file_profile.is_some_and(|p| p.markdown) {
+                let is_header = next_line.is_some_and(is_line_alignment_row);
                 for_each_markdown_token_with_header(text, is_header, f);
             } else {
-                for_each_classified_token_with_header(text, file_profile, is_header, f);
+                for_each_classified_token_dyn(text, file_profile, hint, &mut f);
             }
         }
     }
@@ -367,4 +389,34 @@ pub fn classify_line_with_next<'a>(
         out.push(t)
     });
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_lazy_header_detection_preserves_markdown_and_doc_comment_tables() {
+        let md = lang_profile("md");
+        let md_hdr = classify_line_with_next("| Col A | Col B |", Some("| --- | --- |"), md, None);
+        let md_body = classify_line_with_next("| Col A | Col B |", Some("| 1 | 2 |"), md, None);
+        assert_ne!(
+            md_hdr, md_body,
+            "markdown table header should differ from body row"
+        );
+
+        let rs = lang_profile("rs");
+        let doc_hdr =
+            classify_line_with_next("/// | Col A | Col B |", Some("/// | --- | --- |"), rs, None);
+        let doc_body =
+            classify_line_with_next("/// | Col A | Col B |", Some("/// | 1 | 2 |"), rs, None);
+        assert_ne!(
+            doc_hdr, doc_body,
+            "doc-comment table header should still detect alignment row lazily"
+        );
+
+        let code_a = classify_line_with_next("let x = a | b;", Some("| --- | --- |"), rs, None);
+        let code_b = classify_line_with_next("let x = a | b;", None, rs, None);
+        assert_eq!(code_a, code_b, "non-comment code must ignore next_line");
+    }
 }

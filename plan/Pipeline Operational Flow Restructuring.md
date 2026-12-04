@@ -2,7 +2,7 @@
 
 ## Roadmap & Status
 
-- [ ] **Step 1 (Action)** — [Eliminate Quadratic `resolve_next_line` Scans and Guard Markdown Header Detection](#step-1-action--eliminate-quadratic-resolve_next_line-scans-and-guard-markdown-header-detection)
+- [x] **Step 1 (Action)** — [Eliminate Quadratic `resolve_next_line` Scans and Guard Markdown Header Detection](#step-1-action--eliminate-quadratic-resolve_next_line-scans-and-guard-markdown-header-detection)
 - [ ] **Step 2 (Action)** — [Hoist Per-File Lazy Snapshot Line Sets Out of Per-Cluster Collapse](#step-2-action--hoist-per-file-lazy-snapshot-line-sets-out-of-per-cluster-collapse)
 - [ ] **Step 3 (Experiment)** — [Single-Pass Streaming Run Canonicalization and Monotonic Token Slicing](#step-3-experiment--single-pass-streaming-run-canonicalization-and-monotonic-token-slicing)
 - [ ] **Step 4 (Experiment)** — [Batch-Mode Parallel Diff-Chunk Parsing and LPT Work Scheduling](#step-4-experiment--batch-mode-parallel-diff-chunk-parsing-and-lpt-work-scheduling)

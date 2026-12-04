@@ -484,15 +484,17 @@ pub fn process_single_diff_file(
         }]
     } else {
         let map_hunk = |h: &crate::parse::Hunk| {
+            let next_new_texts = precompute_next_new_texts(&h.rows);
             let resolve_next_line = |i: usize, r: &Row| {
+                // Plain `Del` and uncached `MovSrc` rows emit a single unstyled
+                // run without invoking the syntax classifier, so they never
+                // read `next_line`.
+                if matches!(r, Row::Del { .. } | Row::MovSrc { .. }) && r.cached_runs().is_empty() {
+                    return None;
+                }
                 r.new_line()
                     .and_then(|nl| new_lines.get(nl as usize).copied())
-                    .or_else(|| {
-                        h.rows[i + 1..]
-                            .iter()
-                            .find(|nr| nr.new_line().is_some())
-                            .map(|nr| nr.text())
-                    })
+                    .or_else(|| next_new_texts.get(i).copied().flatten())
                     .or_else(|| h.rows.get(i + 1).map(|nr| nr.text()))
             };
             let rows_out: Vec<OutputRow> = if h.rows.len() > 64 {
@@ -680,6 +682,11 @@ pub fn process_single_diff_file(
             } else {
                 VisibleSide::Old
             };
+            let next_old_texts = if side == VisibleSide::Old {
+                precompute_next_old_texts(&h.rows)
+            } else {
+                Vec::new()
+            };
             for (i, (r, r_out)) in h.rows.iter().zip(&h_out.rows).enumerate() {
                 if matches!(r, Row::Ctx { .. }) {
                     let mut row = r_out.clone();
@@ -697,12 +704,7 @@ pub fn process_single_diff_file(
                                 let next_line = r
                                     .old_line()
                                     .and_then(|ol| old_lines.get(ol as usize).copied())
-                                    .or_else(|| {
-                                        h.rows[i + 1..]
-                                            .iter()
-                                            .find(|nr| nr.old_line().is_some())
-                                            .map(|nr| nr.text())
-                                    })
+                                    .or_else(|| next_old_texts.get(i).copied().flatten())
                                     .or_else(|| h.rows.get(i + 1).map(|nr| nr.text()));
                                 let mut runs = Vec::new();
                                 for_each_ctx_line_token(
@@ -902,5 +904,95 @@ pub fn render_file_from_source(
             rendered.raw_source = Some(source.clone());
             Some(rendered)
         }
+    }
+}
+
+/// Precomputes, for every row `i`, the text of the nearest subsequent row
+/// carrying a new-side line number (`rows[i + 1..].find(|nr|
+/// nr.new_line().is_some())`), in a single $O(N)$ backward pass (avoiding
+/// $O(N^2)$ scans on large deletion runs). Returns an empty vector when no row
+/// carries a new-side line number.
+fn precompute_next_new_texts(rows: &[Row]) -> Vec<Option<&str>> {
+    if !rows.iter().any(|r| r.new_line().is_some()) {
+        return Vec::new();
+    }
+    let mut out = vec![None; rows.len()];
+    let mut nearest = None;
+    for (i, r) in rows.iter().enumerate().rev() {
+        out[i] = nearest;
+        if r.new_line().is_some() {
+            nearest = Some(r.text());
+        }
+    }
+    out
+}
+
+/// Precomputes, for every row `i`, the text of the nearest subsequent row
+/// carrying an old-side line number (`rows[i + 1..].find(|nr|
+/// nr.old_line().is_some())`), in a single $O(N)$ backward pass.
+fn precompute_next_old_texts(rows: &[Row]) -> Vec<Option<&str>> {
+    if !rows.iter().any(|r| r.old_line().is_some()) {
+        return Vec::new();
+    }
+    let mut out = vec![None; rows.len()];
+    let mut nearest = None;
+    for (i, r) in rows.iter().enumerate().rev() {
+        out[i] = nearest;
+        if r.old_line().is_some() {
+            nearest = Some(r.text());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod next_line_tests {
+    use super::*;
+    use crate::parse::{AddLine, CtxLine, DelLine};
+
+    #[test]
+    fn test_precompute_next_new_and_old_texts_match_linear_forward_scan() {
+        let rows = vec![
+            Row::del(DelLine::new(1, "d1")),
+            Row::del(DelLine::new(2, "d2")),
+            Row::add(AddLine::new(1, "a1")),
+            Row::del(DelLine::new(3, "d3")),
+            Row::ctx(CtxLine::new(4, 2, "c1")),
+            Row::add(AddLine::new(3, "a2")),
+        ];
+
+        let next_new = precompute_next_new_texts(&rows);
+        assert_eq!(next_new.len(), rows.len());
+        for i in 0..rows.len() {
+            let expected = rows[i + 1..]
+                .iter()
+                .find(|nr| nr.new_line().is_some())
+                .map(|nr| nr.text());
+            assert_eq!(next_new[i], expected, "next_new mismatch at {i}");
+        }
+
+        let next_old = precompute_next_old_texts(&rows);
+        assert_eq!(next_old.len(), rows.len());
+        for i in 0..rows.len() {
+            let expected = rows[i + 1..]
+                .iter()
+                .find(|nr| nr.old_line().is_some())
+                .map(|nr| nr.text());
+            assert_eq!(next_old[i], expected, "next_old mismatch at {i}");
+        }
+
+        // Pure-deletion hunk returns empty vector without allocating
+        let pure_del = vec![
+            Row::del(DelLine::new(1, "only del 1")),
+            Row::del(DelLine::new(2, "only del 2")),
+        ];
+        assert!(precompute_next_new_texts(&pure_del).is_empty());
+
+        // Pure-addition hunk returns empty vector for old texts
+        let pure_add = vec![
+            Row::add(AddLine::new(1, "only add 1")),
+            Row::add(AddLine::new(2, "only add 2")),
+        ];
+        assert!(precompute_next_old_texts(&pure_add).is_empty());
     }
 }
