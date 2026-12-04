@@ -2,14 +2,12 @@
 //! expansion.
 
 use std::{fmt, fmt::Write};
-use unicode_segmentation::UnicodeSegmentation;
 
-use super::text::{expand_runs_tabs, expand_tabs, slice_by_visual_width};
+use super::text::{expand_runs_tabs, expand_tabs, grapheme_sum_width, slice_by_visual_width};
 use crate::{
     core::{merge::RunKind, parse::RowKind, wire::OutputRun},
     span::{StyledSpan, write_span_token},
     theme::DiffuseTheme,
-    width::grapheme_width,
 };
 
 /// Project a review note row slice onto ordered [`StyledSpan`]s: the
@@ -49,7 +47,7 @@ pub fn note_segment_spans(
 
     let mut pos = 0usize;
     for tok in runs {
-        let tok_width: usize = tok.text.graphemes(true).map(grapheme_width).sum();
+        let tok_width: usize = grapheme_sum_width(&tok.text);
         let tok_start = pos;
         let tok_end = pos + tok_width;
         pos = tok_end;

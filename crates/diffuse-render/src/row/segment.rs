@@ -6,7 +6,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     gutter::{is_left_active, is_right_active, write_gutter_prefix},
-    text::{display_text, expand_runs_tabs, expand_tabs, slice_by_visual_width},
+    text::{
+        display_text, expand_runs_tabs, expand_tabs, grapheme_sum_width, slice_by_visual_width,
+    },
 };
 use crate::{
     ansi::{Color, ColorExt},
@@ -879,7 +881,7 @@ pub fn row_segment_spans(
         let tok_width: usize = if ascii {
             tok.text.len()
         } else {
-            tok.text.graphemes(true).map(grapheme_width).sum()
+            grapheme_sum_width(&tok.text)
         };
         let tok_start = pos;
         let tok_end = pos + tok_width;

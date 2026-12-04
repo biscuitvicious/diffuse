@@ -4,12 +4,12 @@
 
 - [x] **Step 1 (Action)** — [Eliminate Quadratic `resolve_next_line` Scans and Guard Markdown Header Detection](#step-1-action--eliminate-quadratic-resolve_next_line-scans-and-guard-markdown-header-detection)
 - [x] **Step 2 (Action)** — [Hoist Per-File Lazy Snapshot Line Sets Out of Per-Cluster Collapse](#step-2-action--hoist-per-file-lazy-snapshot-line-sets-out-of-per-cluster-collapse)
-- [ ] **Step 3 (Experiment)** — [Single-Pass Streaming Run Canonicalization and Monotonic Token Slicing](#step-3-experiment--single-pass-streaming-run-canonicalization-and-monotonic-token-slicing)
-- [ ] **Step 4 (Experiment)** — [Batch-Mode Parallel Diff-Chunk Parsing and LPT Work Scheduling](#step-4-experiment--batch-mode-parallel-diff-chunk-parsing-and-lpt-work-scheduling)
-- [ ] **Step 5 (Experiment)** — [Chunked ASCII-Run Visual Width/Slicing and Single-Pass Wrapped-Row Streaming](#step-5-experiment--chunked-ascii-run-visual-widthslicing-and-single-pass-wrapped-row-streaming)
-- [ ] **Step 6 (Experiment)** — [Zero-Copy Span Storage for `cached_runs` Across Stage 3 and Stage 5](#step-6-experiment--zero-copy-span-storage-for-cached_runs-across-stage-3-and-stage-5)
-- [ ] **Step 7 (Action)** — [Promote Validated Experiment Winners into Production Implementations](#step-7-action--promote-validated-experiment-winners-into-production-implementations)
-
+- [x] **Step 3 (Experiment)** — [Single-Pass Streaming Run Canonicalization and Monotonic Token Slicing](#step-3-experiment--single-pass-streaming-run-canonicalization-and-monotonic-token-slicing) *(dropped)*
+- [x] **Step 4 (Experiment)** — [Batch-Mode Parallel Diff-Chunk Parsing and LPT Work Scheduling](#step-4-experiment--batch-mode-parallel-diff-chunk-parsing-and-lpt-work-scheduling) *(promoted → Step 8)*
+- [x] **Step 5 (Experiment)** — [Chunked ASCII-Run Visual Width/Slicing and Single-Pass Wrapped-Row Streaming](#step-5-experiment--chunked-ascii-run-visual-widthslicing-and-single-pass-wrapped-row-streaming) *(promoted → Step 7)*
+- [x] **Step 6 (Experiment)** — [Zero-Copy Span Storage for `cached_runs` Across Stage 3 and Stage 5](#step-6-experiment--zero-copy-span-storage-for-cached_runs-across-stage-3-and-stage-5) *(dropped)*
+- [x] **Step 7 (Action)** — [Chunked Printable-ASCII and GB4 Control-Byte Visual Width and Slicing in `diffuse-render`](#step-7-action--chunked-printable-ascii-and-gb4-control-byte-visual-width-and-slicing-in-diffuse-render)
+- [ ] **Step 8 (Action)** — [Batch-Mode Parallel Diff-Chunk Parsing with Dynamic LPT Dispatch in `diffuse-core`](#step-8-action--batch-mode-parallel-diff-chunk-parsing-with-dynamic-lpt-dispatch-in-diffuse-core)
 ---
 
 ## Executive Summary
@@ -97,6 +97,11 @@ Expected effect: `~2–4%` CPU reduction on full-snapshot (`gix`) diffs and elim
   2. **Thread-Local Raw-Run Scratch + Single-Pass Drain to `Vec<OutputRun>`**: Keep existing `canonicalize_runs_owned` logic intact, but populate a reusable thread-local scratch `Vec` before writing final canonical runs into an exact-capacity `OutputRow::runs` (eliminating per-row `Vec` over-allocation and `RawVec::grow_amortized` without duplicating canonicalization rules).
 - **Probe**: Prototype both variants uncommitted against `1b71d46`, assert exact equality with `canonicalize_runs_owned(colored_runs_with_next(...))` across all unit tests and the 9-mode SHA-256 suite, and compare median-of-5 `pipe --json` and `gix --json` timings.
 
+- **Result — Drop**: Falsified on both output equivalence and CPU ceiling.
+  - Interleaved 5-round timings (baseline `8acd93f` vs streaming `CanonicalRunBuilder` + monotonic cursor): `pipe --json` `0.234s/0.782u → 0.229s/0.768u` (`−1.8%` user), `pipe -j1` `0.692s/0.702u → 0.684s/0.693u` (`−1.3%` user), `gix --json` `0.227s/0.756u → 0.224s/0.768u` (`+1.6%`, noise) — below the `2%` falsifier.
+  - Output diverged on `Row::Mod` lines (e.g. `["= {","op"],[" version "]` became `["= { ","op"],["version "]`) because `colored_runs_with_next` runs `push_output_run` (merging adjacent identical `(kind, color, sgr)` tokens into `" version "`) *before* `canonicalize_runs_owned` evaluates Rule 2 (`is_all_whitespace`), whereas eager streaming absorbed the leading space into `op` before seeing the following `Default` token.
+  - **Invariant learned**: `canonicalize_runs_owned`'s whitespace absorption is phase-ordered after `push_output_run`'s coalescing on merged rows, and the remaining two-pass cost is `< 1.8%` CPU.
+
 ---
 
 ## Step 4 (Experiment) — Batch-Mode Parallel Diff-Chunk Parsing and LPT Work Scheduling
@@ -108,6 +113,18 @@ Expected effect: `~2–4%` CPU reduction on full-snapshot (`gix`) diffs and elim
   2. **Parallel Diff-Chunk Splitting + LPT Batch Execution (`pipe` + `gix`)**: For non-interactive `pipe` stdin/file diffs, read input into a buffer, split into zero-copy per-file slices on `\ndiff --git ` headers (falling back to the streaming line parser on non-git unified diffs), schedule slices in descending byte-length order onto Rayon workers that parse + transform + map in one task, and reassemble in exact index order via `Sequencer<T>`.
   3. **Direct Worker-to-Slot Output Array (Eliminate Dedicated `Sequencer` OS Thread)**: For bounded-count batch runs (`gix` commit range or pre-split `pipe` chunks), write each worker's rendered `Vec<u8>` / `String` directly into its pre-allocated slot (or signal an index-ordered ring), removing the intermediate `Sequencer` thread and channel hop.
 - **Probe**: Prototype all three variants uncommitted, verify 9/9 pinned SHA-256 hashes (including `--jobs 1` and corrupt-hunk exit status 2), measure `-j1` / `-j2` / `-j4` wall times and peak RSS (`/usr/bin/time -v`) on `19258749a718..734664234f8e`, and verify interactive TUI keeps lowest-index priority.
+
+- **Result — Promote → Step 8 (Action)**: Variant 2 with dynamic `AtomicUsize::fetch_add(1)` LPT pull dispatch (retaining nested `par_iter`) promoted for non-interactive batch `pipe` modes; static `into_par_iter()` and blanket `gix` `BinaryHeap` LPT dropped.
+  - **Critical scheduling surprise**: sorting chunks descending and calling Rayon's `order.into_par_iter()` *regressed* wall time (`+42.5%` on `pipe --json`, `+32.2%` on `pipe --color`) because `into_par_iter` splits contiguously in halves, assigning the entire largest quarter of files to Worker 0. Switching to `N` worker tasks pulling one index at a time via `AtomicUsize::fetch_add(1)` flipped every mode positive with exact SHA-256 identity:
+
+  | Mode | Baseline (`8acd93f`) | Dynamic `AtomicUsize` LPT (`parchunk_dyn`) | `parchunk+flat` (no nested `par_iter`) |
+  |---|---:|---:|---:|
+  | `pipe --json` | `0.217s / 0.701u` | **`0.207s` (−4.6%) / `0.692u` (−1.3%)** | `0.217s` (+0.1%) / `0.737u` |
+  | `pipe --color=always` | `0.355s / 1.081u` | **`0.294s` (−17.4%) / `1.034u` (−4.3%)** | `0.297s` (−16.6%) / `1.038u` |
+  | `pipe --markdown` | `0.218s / 0.708u` | `0.208s` (−4.6%) / `0.711u` | **`0.205s` (−6.0%) / `0.683u` (−3.5%)** |
+
+  - On `gix`, changing `PriorityJobQueue` to LPT sped up `gix --color=always` (`0.369s → 0.321s`, **−12.9% wall**) by starting file #377 early, but *regressed* `gix --json` (`0.233s → 0.263s`, `+12.6%`) because deferring file #0 stalled `stdout` streaming and buffered all 15 MB in `Sequencer` until the end. Because Step 7 directly eliminates file #377's rendering bottleneck (`−22.1%` on `gix --color=always`), `gix` keeps lowest-`idx`-first streaming.
+  - **Invariant learned**: LPT over a sorted work list requires dynamic 1-by-1 `AtomicUsize` work pulling (never contiguous `into_par_iter()`), and keeping nested `par_iter()` enabled lets idle workers assist on the final large file.
 
 ---
 
@@ -121,6 +138,17 @@ Expected effect: `~2–4%` CPU reduction on full-snapshot (`gix`) diffs and elim
   3. **Combined Variant 1 + Variant 2**: Apply both chunked ASCII scanning and single-pass wrapped-row streaming together.
 - **Probe**: Prototype all three variants uncommitted, exhaustively fuzz/unit-test combining marks (`e\u{0301}`, `a\u{0308}`), CJK, emoji ZWJ, and tabs against `unicode_segmentation::Graphemes`, verify byte-for-byte parity on all `.pager.render.*.txt` / `.tui.*.render.*.txt` goldens and pinned `--color=always` SHA-256 hashes, and record `perf` sample drops and median-of-5 timings.
 
+- **Result — Promote → Step 7 (Action)**: Variant 1 (chunked printable-ASCII + UAX #29 GB4 control-byte scanner in `grapheme_sum_width` and `slice_by_visual_width`) promoted; Variant 2 (single-pass wrapped-row rewrite) dropped because its remaining ceiling (`row_segment_spans` `1.29%`) does not justify duplicating the row styling state machine.
+  - Interleaved 5-round timings (baseline `8acd93f` vs Variant 1, all 320 `diffuse-render` unit tests passing, exact `--color=always` SHA-256 matches):
+
+  | Mode | Baseline (`8acd93f`) | Chunked ASCII + GB4 (`Variant 1`) | Wall Delta | User CPU Delta |
+  |---|---:|---:|---:|---:|
+  | `pipe --color=always -j1` | `1.073s / 1.080u` | **`0.969s / 0.972u`** | **−9.6%** | **−10.1%** |
+  | `pipe --color=always -j4` | `0.429s / 1.280u` | **`0.337s / 1.175u`** | **−21.4%** | **−8.2%** |
+  | `gix  --color=always -j4` | `0.396s / 1.137u` | **`0.309s / 1.016u`** | **−22.1%** | **−10.7%** |
+
+  - **Invariant learned**: by UAX #29 GB4 (`Control ÷ Any`), ASCII control bytes other than `` (including ``) are standalone 1-byte grapheme clusters, so skipping `unicode_segmentation` over both printable-ASCII runs (leaving the last ASCII byte attached before any `>= 0x80` byte for combining marks) and non-CR control bytes is exact — **provided** control-byte column width still queries `grapheme_width(&s[i..i+1])` rather than assuming `0` (in `unicode-width 0.2`, `"".width()` is `1`, caught immediately by `test_slice_by_visual_width_ascii_and_unicode_fast_paths`).
+
 ---
 
 ## Step 6 (Experiment) — Zero-Copy Span Storage for `cached_runs` Across Stage 3 and Stage 5
@@ -133,10 +161,42 @@ Expected effect: `~2–4%` CPU reduction on full-snapshot (`gix`) diffs and elim
   3. **Fuse Stage 3 (`fill_spans`) with Stage 5 (`build_hunk_output_row`)**: Compute `word_spans_and_runs_with_profile` lazily or stream its `AlignmentTape` directly into `build_hunk_output_row` without persisting `cached_runs` on `Row::Mod` at all (checking first whether `normalize_context_with_lines` or `is_wholesale_mod` requires `spans` prior to Stage 5).
 - **Probe**: Audit every producer and consumer of `cached_runs`, prototype the viable variants uncommitted, verify 100% golden and 9-mode SHA-256 identity, and measure wall/user CPU deltas on `HEAD~200..HEAD` plus a modification-heavy golden changeset.
 
+- **Result — Drop**: Corpus measurement falsified the CPU ceiling.
+  - On the 384-file / 126,380-row benchmark range, only **2,851 rows (`2.25%`)** are `Row::Mod` (plus 158 `Row::Mov`), producing 32,612 runs total (`~1 ms` of alloc/free ≈ `~0.14%` of `740 ms` CPU — far below the `1.5%` falsifier).
+  - `cached_runs: Vec<(RunKind, String)>` is referenced across 45+ sites and carries cross-line relocated text in `MovSrc` / `Add { group: Some(_) }` that cannot slice `old_line.text` / `new_line.text`.
+  - **Invariant learned**: `Mod` row volume is small enough that `cached_runs` string storage is negligible; optimization effort belongs in `Ctx`/`Add`/`Del` hot paths and rendering.
+
 ---
 
-## Step 7 (Action) — Promote Validated Experiment Winners into Production Implementations
+## Step 7 (Action) — Chunked Printable-ASCII and GB4 Control-Byte Visual Width and Slicing in `diffuse-render`
 
-*Pending resolution of Steps 1–6.*
+Expected effect: `−10%` single-thread CPU and `−20–22%` 4-core wall time in `--color=always` (both `pipe` and `gix`), plus faster wrapped-line rendering in the TUI, with byte-identical ANSI and TUI output.
 
-After completing Steps 1–2 and running the empirical probes in Steps 3–6, winning variants (proven byte-for-byte identical across all 23 golden corpora and the 9-mode `19258749a718..734664234f8e` SHA-256 matrix, with meaningful release speedup) will be promoted into dedicated, ordered Actions here, while non-viable or low-ceiling variants will be pivoted or dropped per [`Plan Guidelines.md`](Plan%20Guidelines.md).
+- **Where**:
+  - [`crates/diffuse-render/src/row/text.rs`](../crates/diffuse-render/src/row/text.rs) (`slice_by_visual_width` and a new `pub(crate) fn grapheme_sum_width(s: &str) -> usize`).
+  - [`crates/diffuse-render/src/row/segment.rs`](../crates/diffuse-render/src/row/segment.rs) (`row_segment_spans` non-ASCII token width measurement).
+  - [`crates/diffuse-render/src/row/note.rs`](../crates/diffuse-render/src/row/note.rs) (note run width measurement, replacing `tok.text.graphemes(true).map(grapheme_width).sum()`).
+- **Algorithm**:
+  - Retain the zero-allocation `Cow::Borrowed` fast path when `is_printable_ascii(text)` is true.
+  - On mixed ASCII + non-ASCII / control-byte strings (such as ANSI-bearing lines, box-drawing dividers `─`, arrows `→`, and em-dashes `—`), scan contiguous printable-ASCII runs (`0x20..=0x7E`) in bulk (pulling back 1 byte before any `>= 0x80` byte so combining marks like `e\u{0301}` remain attached to their base character), handle standalone non-CR ASCII control bytes (`b < 0x80 && b != b'\r'`, UAX #29 GB4) in $O(1)$ using `grapheme_width(&s[i..i+1])`, and invoke `unicode_segmentation::Graphemes` only across minimal non-ASCII / `` spans.
+- **Tests**: Add exhaustive parity tests in [`crates/diffuse-render/src/row/tests.rs`](../crates/diffuse-render/src/row/tests.rs) asserting `grapheme_sum_width` and `slice_by_visual_width` match naive `s.graphemes(true)` byte-for-byte across combining marks (`e\u{0301}`, `a\u{0308}`), `
+` CRLF pairs, control characters (``, `[31m`, ``), CJK wide chars, emoji ZWJ sequences, regional-indicator flags, mixed ASCII+Unicode strings, and tab-straddling wrap windows.
+
+## Step 8 (Action) — Batch-Mode Parallel Diff-Chunk Parsing with Dynamic LPT Dispatch in `diffuse-core`
+
+Expected effect: `−5%` wall time on `pipe --json` / `pipe --markdown` and `−15–18%` wall time on `pipe --color=always` (additive with Step 7 on straggler-heavy diffs), with byte-identical output and unchanged TUI first-screen latency.
+
+- **Where**:
+  - [`crates/diffuse-core/src/streaming.rs`](../crates/diffuse-core/src/streaming.rs) (`stream_diff_reader_mapped` or a dedicated batch-mode helper `stream_diff_reader_batch_mapped`).
+  - [`crates/diffuse/src/cli/dispatch.rs`](../crates/diffuse/src/cli/dispatch.rs) (`dispatch_diff_stream` one-shot non-TUI branch).
+- **Algorithm**:
+  1. For non-interactive one-shot `pipe` / `--diff` runs (`!is_tui`), read the input diff stream into a single `String` (preserving `io::BufRead` compatibility).
+  2. Scan for `
+diff --git ` file boundaries (when the stream begins with `diff --git `). If the input is a non-git unified diff (no `diff --git ` header) or empty, fall back transparently to the existing line-by-line streaming reader so non-git patches work identically.
+  3. Build `(idx, start, end)` file chunks sorted by descending byte length (LPT) and spawn `worker_count` Rayon tasks pulling chunk indices dynamically via `AtomicUsize::fetch_add(1, Ordering::Relaxed)` (never `order.into_par_iter()`). Keep nested `par_iter()` enabled inside `process_single_diff_file`.
+  4. Each worker parses its chunk via `diffuse_parse::parse_diff_lines_with_options`, loads optional `old_dir`/`new_dir` snapshots, runs `process_single_diff_file`, applies `map_fn(idx, out_file)`, and sends `ProcessedItem { idx, item: Result<_, HunkCountMismatch> }` to `Sequencer`.
+  5. Reassemble in strict `0..N-1` order: emit all valid files before the first corrupt chunk, then surface the exact `HunkCountMismatch` on `err_rx` and terminate (matching existing corrupt-diff refusal semantics).
+  6. Interactive TUI mode continues to use `stream_diff_reader` with lowest-`idx`-first priority so first-screen latency is unaffected.
+- **Constraints and tests**:
+  - Must handle multi-file diffs, empty diffs, non-git unified diffs (`--- a/foo
++++ b/foo`), `--jobs 1` determinism, `old_dir`/`new_dir` snapshot loading, and corrupt hunk count refusal (verifying files prior to the corrupt hunk still emit in order and `HunkCountMismatch` is returned).

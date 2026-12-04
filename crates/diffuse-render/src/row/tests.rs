@@ -4136,6 +4136,67 @@ fn test_slice_by_visual_width_ascii_and_unicode_fast_paths() {
 }
 
 #[test]
+fn test_chunked_ascii_width_and_slicing_match_naive_graphemes_exhaustively() {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    use crate::{
+        row::text::{expand_tabs, grapheme_sum_width},
+        width::grapheme_width,
+    };
+
+    let naive_slice = |text: &str, start_col: usize, max_cols: usize| -> String {
+        let exp = expand_tabs(text, 4);
+        let mut current_col = 0;
+        let mut out = String::new();
+        let mut accumulated = 0;
+        let end_col = start_col.saturating_add(max_cols);
+        for g in exp.graphemes(true) {
+            let gw = grapheme_width(g);
+            if current_col >= start_col && accumulated + gw <= max_cols {
+                out.push_str(g);
+                accumulated += gw;
+            }
+            current_col += gw;
+            if current_col >= end_col {
+                break;
+            }
+        }
+        out
+    };
+
+    let corpus = [
+        "",
+        "plain printable ascii 1234567890",
+        "cafe\u{0301} and re\u{0301}sume\u{0301}!",
+        "a\u{0308}b\u{0301}c",
+        "line1\r\nline2\rline3\n",
+        "\x1b[38;5;208mhello ─ world → end\x1b[0m",
+        "bell\x07after\x7fdel\x00nul",
+        "prefix ── middle ── suffix",
+        "emoji 👨‍👩‍👧‍👦 flag 🇺🇸 check ✅ end",
+        "cjk 漢字abc日本語def",
+        "prepend \u{0600}123 after",
+        "\tindented\twith → arrow\tand ✅",
+        "a\tb\u{0301}c\x1b[1md",
+    ];
+
+    for &s in &corpus {
+        let naive_w: usize = s.graphemes(true).map(grapheme_width).sum();
+        assert_eq!(grapheme_sum_width(s), naive_w, "width mismatch for {s:?}");
+
+        for start in 0..=(naive_w + 2) {
+            for max_cols in [0, 1, 2, 3, 5, 8, 20, usize::MAX] {
+                assert_eq!(
+                    slice_by_visual_width(s, start, max_cols).as_ref(),
+                    naive_slice(s, start, max_cols),
+                    "slice mismatch for {s:?} start={start} max={max_cols}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn test_write_row_segment_with_width_matches_strip_ansi_width() {
     use crate::{ansi::strip_ansi, width::display_width};
 

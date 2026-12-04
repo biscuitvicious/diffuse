@@ -108,9 +108,83 @@ pub fn expand_runs_tabs(runs: &[OutputRun], tab_width: usize) -> Vec<OutputRun> 
     out
 }
 
+/// Scans forward from a non-ASCII (or `\r`) boundary byte to the next safe
+/// UAX #29 grapheme break point where fast ASCII chunking can resume.
+///
+/// Checking `bytes[i - 1] < 0x80` before breaking at printable ASCII ensures
+/// Unicode `Prepend` characters (UAX #29 GB9b, e.g. `U+0600` + `'1'`) remain
+/// attached to their following ASCII character.
+#[inline]
+fn non_ascii_span_end(bytes: &[u8], start: usize) -> usize {
+    let len = bytes.len();
+    let mut i = start + 1;
+    while i < len {
+        let nb = bytes[i];
+        if nb < 0x80 {
+            if nb != b'\n' && (nb < 0x20 || nb == 0x7f) {
+                break;
+            }
+            if (0x20..0x7f).contains(&nb)
+                && bytes[i - 1] < 0x80
+                && (i + 1 >= len || bytes[i + 1] < 0x80)
+            {
+                break;
+            }
+        }
+        i += 1;
+    }
+    i
+}
+
+/// Computes the exact grapheme-sum visual width
+/// (`s.graphemes(true).map(grapheme_width).sum()`) using a chunked ASCII fast
+/// path that skips `unicode_segmentation` over printable-ASCII runs and
+/// standalone non-CR ASCII control bytes (UAX #29 GB4).
+#[inline]
+pub(crate) fn grapheme_sum_width(s: &str) -> usize {
+    if is_printable_ascii(s) {
+        return s.len();
+    }
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut width = 0usize;
+    while i < len {
+        let b = bytes[i];
+        if (0x20..0x7f).contains(&b) {
+            let start = i;
+            i += 1;
+            while i < len && (0x20..0x7f).contains(&bytes[i]) {
+                i += 1;
+            }
+            if i < len && bytes[i] >= 0x80 {
+                // Keep the last ASCII byte attached to the following non-ASCII
+                // byte in case of a combining mark (e.g. `e\u{0301}`).
+                i -= 1;
+                width += i - start;
+            } else {
+                width += i - start;
+                continue;
+            }
+        } else if b < 0x80 && b != b'\r' {
+            // UAX #29 GB4: Control ÷ Any; standalone 1-byte grapheme cluster.
+            width += grapheme_width(&s[i..i + 1]);
+            i += 1;
+            continue;
+        }
+        let span_end = non_ascii_span_end(bytes, i);
+        for g in s[i..span_end].graphemes(true) {
+            width += grapheme_width(g);
+        }
+        i = span_end;
+    }
+    width
+}
+
 /// Slices text by visual terminal column width rather than raw bytes or
 /// character counts, returning a borrowed subslice without allocating on the
-/// printable-ASCII, tab-free fast path.
+/// printable-ASCII, tab-free fast path and skipping `unicode_segmentation` over
+/// contiguous printable-ASCII runs and standalone non-CR ASCII control bytes.
 pub fn slice_by_visual_width(text: &str, start_col: usize, max_cols: usize) -> Cow<'_, str> {
     if is_printable_ascii(text) {
         let start = start_col.min(text.len());
@@ -123,20 +197,77 @@ pub fn slice_by_visual_width(text: &str, start_col: usize, max_cols: usize) -> C
         let end = start.saturating_add(max_cols).min(exp_text.len());
         return Cow::Owned(exp_text[start..end].to_string());
     }
-    let mut current_col = 0;
-    let mut out = String::new();
-    let mut accumulated = 0;
+    let s = exp_text.as_ref();
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut current_col = 0usize;
+    let mut accumulated = 0usize;
     let end_col = start_col.saturating_add(max_cols);
-    for g in exp_text.graphemes(true) {
-        let gw = grapheme_width(g);
-        if current_col >= start_col && accumulated + gw <= max_cols {
-            out.push_str(g);
-            accumulated += gw;
+    let mut out = String::new();
+
+    while i < len {
+        let b = bytes[i];
+        if (0x20..0x7f).contains(&b) {
+            let start = i;
+            i += 1;
+            while i < len && (0x20..0x7f).contains(&bytes[i]) {
+                i += 1;
+            }
+            if i < len && bytes[i] >= 0x80 {
+                i -= 1;
+            }
+            let run_len = i - start;
+            if run_len > 0 {
+                let run_end_col = current_col + run_len;
+                if run_end_col > start_col && current_col < end_col {
+                    let take_from = start_col.saturating_sub(current_col);
+                    let remaining_budget = max_cols.saturating_sub(accumulated);
+                    let take_end = take_from
+                        .saturating_add(remaining_budget)
+                        .min(end_col - current_col)
+                        .min(run_len);
+                    if take_end > take_from {
+                        out.push_str(&s[start + take_from..start + take_end]);
+                        accumulated += take_end - take_from;
+                    }
+                }
+                current_col = run_end_col;
+                if current_col >= end_col {
+                    break;
+                }
+                if i == len || bytes[i] < 0x80 {
+                    continue;
+                }
+            }
+        } else if b < 0x80 && b != b'\r' {
+            let g = &s[i..i + 1];
+            let gw = grapheme_width(g);
+            if current_col >= start_col && accumulated + gw <= max_cols {
+                out.push_str(g);
+                accumulated += gw;
+            }
+            current_col += gw;
+            i += 1;
+            if current_col >= end_col {
+                break;
+            }
+            continue;
         }
-        current_col += gw;
-        if current_col >= end_col {
-            break;
+
+        let span_end = non_ascii_span_end(bytes, i);
+        for g in s[i..span_end].graphemes(true) {
+            let gw = grapheme_width(g);
+            if current_col >= start_col && accumulated + gw <= max_cols {
+                out.push_str(g);
+                accumulated += gw;
+            }
+            current_col += gw;
+            if current_col >= end_col {
+                return Cow::Owned(out);
+            }
         }
+        i = span_end;
     }
     Cow::Owned(out)
 }
