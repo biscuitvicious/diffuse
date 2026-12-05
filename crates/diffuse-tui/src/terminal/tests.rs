@@ -127,3 +127,245 @@ fn test_classify_poll_retries_on_interrupt() {
         "an interrupted wait is not a disconnect: {outcome:?}"
     );
 }
+
+#[test]
+fn test_backend_kind_parse_and_label() {
+    use super::BackendKind;
+
+    assert_eq!(BackendKind::parse(None), BackendKind::Crossterm);
+    assert_eq!(BackendKind::parse(Some("")), BackendKind::Crossterm);
+    assert_eq!(
+        BackendKind::parse(Some("crossterm")),
+        BackendKind::Crossterm
+    );
+    assert_eq!(BackendKind::parse(Some("unknown")), BackendKind::Crossterm);
+    assert_eq!(BackendKind::parse(Some("termina")), BackendKind::Termina);
+    assert_eq!(BackendKind::parse(Some(" TERMINA ")), BackendKind::Termina);
+    assert_eq!(BackendKind::Crossterm.as_str(), "crossterm");
+    assert_eq!(BackendKind::Termina.as_str(), "termina");
+}
+
+#[test]
+fn test_termina_mode_sequences_skip_hover_1003() {
+    use super::{write_termina_enter_modes, write_termina_leave_modes};
+
+    let mut enter = Vec::new();
+    write_termina_enter_modes(&mut enter).unwrap();
+    let enter_s = String::from_utf8(enter).unwrap();
+    assert!(enter_s.contains("\x1b[?1049h"));
+    assert!(enter_s.contains("\x1b[?1000h"));
+    assert!(enter_s.contains("\x1b[?1002h"));
+    assert!(enter_s.contains("\x1b[?1006h"));
+    assert!(enter_s.contains("\x1b[?2004h"));
+    assert!(enter_s.contains("\x1b[?25l"));
+    assert!(
+        !enter_s.contains("1003"),
+        "termina mode setup must not enable noisy AnyEventMouse (1003) hover tracking"
+    );
+
+    let mut leave = Vec::new();
+    write_termina_leave_modes(&mut leave).unwrap();
+    let leave_s = String::from_utf8(leave).unwrap();
+    assert!(leave_s.contains("\x1b[?2026l"));
+    assert!(leave_s.contains("\x1b[?1049l"));
+    assert!(leave_s.contains("\x1b[?25h"));
+}
+
+#[test]
+fn test_convert_termina_event_covers_keys_mouse_and_ignored_events() {
+    use crossterm::event::{
+        KeyCode as CtCode, KeyEventKind as CtKind, KeyModifiers as CtMod, MouseButton as CtBtn,
+        MouseEventKind as CtMouseKind,
+    };
+    use ratatui::termina::{
+        WindowSize as TermSize,
+        escape::csi::{Csi, Mode},
+        event::{
+            Event as TEvent, KeyCode as TCode, KeyEvent as TKey, KeyEventKind as TKind,
+            KeyEventState as TState, MediaKeyCode, ModifierKeyCode, Modifiers as TMod,
+            MouseButton as TBtn, MouseEvent as TMouse, MouseEventKind as TMouseKind,
+        },
+    };
+
+    use super::termina_input::convert_termina_event;
+
+    // Key press + modifiers + repeat vs ignored release
+    let all_mods = TMod::SHIFT | TMod::CONTROL | TMod::ALT | TMod::SUPER | TMod::HYPER | TMod::META;
+    let press = convert_termina_event(TEvent::Key(TKey {
+        code: TCode::Char('j'),
+        kind: TKind::Press,
+        modifiers: all_mods,
+        state: TState::NONE,
+    }))
+    .unwrap();
+    let Event::Key(k) = press else {
+        panic!("expected key")
+    };
+    assert_eq!(k.code, CtCode::Char('j'));
+    assert_eq!(k.kind, CtKind::Press);
+    assert_eq!(
+        k.modifiers,
+        CtMod::SHIFT | CtMod::CONTROL | CtMod::ALT | CtMod::SUPER | CtMod::HYPER | CtMod::META
+    );
+
+    let repeat = convert_termina_event(TEvent::Key(TKey {
+        code: TCode::PageDown,
+        kind: TKind::Repeat,
+        modifiers: TMod::NONE,
+        state: TState::NONE,
+    }))
+    .unwrap();
+    assert!(matches!(
+        repeat,
+        Event::Key(ke) if ke.code == CtCode::PageDown && ke.kind == CtKind::Repeat
+    ));
+
+    assert!(
+        convert_termina_event(TEvent::Key(TKey {
+            code: TCode::Char('j'),
+            kind: TKind::Release,
+            modifiers: TMod::NONE,
+            state: TState::NONE,
+        }))
+        .is_none(),
+        "key release must be ignored"
+    );
+
+    // Exhaustive mapped key codes
+    for (tcode, ctcode) in [
+        (TCode::Enter, CtCode::Enter),
+        (TCode::Backspace, CtCode::Backspace),
+        (TCode::Tab, CtCode::Tab),
+        (TCode::Escape, CtCode::Esc),
+        (TCode::Left, CtCode::Left),
+        (TCode::Right, CtCode::Right),
+        (TCode::Up, CtCode::Up),
+        (TCode::Down, CtCode::Down),
+        (TCode::Home, CtCode::Home),
+        (TCode::End, CtCode::End),
+        (TCode::BackTab, CtCode::BackTab),
+        (TCode::PageUp, CtCode::PageUp),
+        (TCode::Insert, CtCode::Insert),
+        (TCode::Delete, CtCode::Delete),
+        (TCode::Function(3), CtCode::F(3)),
+        (TCode::Null, CtCode::Null),
+    ] {
+        let ev = convert_termina_event(TEvent::Key(TKey::new(tcode, TMod::NONE))).unwrap();
+        assert!(matches!(ev, Event::Key(ke) if ke.code == ctcode));
+    }
+
+    // Ignored key codes
+    for ignored in [
+        TCode::CapsLock,
+        TCode::Modifier(ModifierKeyCode::LeftShift),
+        TCode::Media(MediaKeyCode::Play),
+    ] {
+        assert!(convert_termina_event(TEvent::Key(TKey::new(ignored, TMod::NONE))).is_none());
+    }
+
+    // Mouse kinds & buttons
+    for (tkind, ctkind) in [
+        (TMouseKind::Down(TBtn::Left), CtMouseKind::Down(CtBtn::Left)),
+        (TMouseKind::Up(TBtn::Right), CtMouseKind::Up(CtBtn::Right)),
+        (
+            TMouseKind::Drag(TBtn::Middle),
+            CtMouseKind::Drag(CtBtn::Middle),
+        ),
+        (TMouseKind::Moved, CtMouseKind::Moved),
+        (TMouseKind::ScrollDown, CtMouseKind::ScrollDown),
+        (TMouseKind::ScrollUp, CtMouseKind::ScrollUp),
+        (TMouseKind::ScrollLeft, CtMouseKind::ScrollLeft),
+        (TMouseKind::ScrollRight, CtMouseKind::ScrollRight),
+    ] {
+        let ev = convert_termina_event(TEvent::Mouse(TMouse {
+            kind: tkind,
+            column: 12,
+            row: 34,
+            modifiers: TMod::SHIFT,
+        }))
+        .unwrap();
+        assert!(matches!(
+            ev,
+            Event::Mouse(m)
+                if m.kind == ctkind
+                    && m.column == 12
+                    && m.row == 34
+                    && m.modifiers == CtMod::SHIFT
+        ));
+    }
+
+    // Wrapped u16::MAX from termina 0.3.3 `0u16 - 1` SGR mouse underflow clamps
+    // to 0.
+    let underflow = convert_termina_event(TEvent::Mouse(TMouse {
+        kind: TMouseKind::Drag(TBtn::Left),
+        column: u16::MAX,
+        row: u16::MAX,
+        modifiers: TMod::NONE,
+    }))
+    .unwrap();
+    assert!(matches!(
+        underflow,
+        Event::Mouse(m) if m.column == 0 && m.row == 0
+    ));
+
+    // Resize, Focus, Paste, and ignored CSI reply
+    assert_eq!(
+        convert_termina_event(TEvent::WindowResized(TermSize {
+            cols: 120,
+            rows: 40,
+            pixel_width: None,
+            pixel_height: None,
+        })),
+        Some(Event::Resize(120, 40))
+    );
+    assert_eq!(
+        convert_termina_event(TEvent::FocusIn),
+        Some(Event::FocusGained)
+    );
+    assert_eq!(
+        convert_termina_event(TEvent::FocusOut),
+        Some(Event::FocusLost)
+    );
+    assert_eq!(
+        convert_termina_event(TEvent::Paste("hi".into())),
+        Some(Event::Paste("hi".into()))
+    );
+    assert!(
+        convert_termina_event(TEvent::Csi(Csi::Mode(Mode::ResetMode(
+            ratatui::termina::escape::csi::TerminalMode::Code(
+                ratatui::termina::escape::csi::TerminalModeCode::Insert
+            )
+        ))))
+        .is_none()
+    );
+}
+
+#[test]
+fn test_counting_termina_terminal_batches_writes_until_flush() {
+    use std::{
+        cell::RefCell,
+        io::Write,
+        rc::Rc,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    use super::CountingTerminaTerminal;
+
+    let inner = Rc::new(RefCell::new(Vec::<u8>::new()));
+    let counter = Arc::new(AtomicUsize::new(0));
+    let mut wrapped = CountingTerminaTerminal::new(Rc::clone(&inner), Arc::clone(&counter));
+    wrapped.write_all(b"abc").unwrap();
+    wrapped.write_all(b"defg").unwrap();
+    assert!(
+        inner.borrow().is_empty(),
+        "writes must stay buffered until flush"
+    );
+    assert_eq!(counter.load(Ordering::Relaxed), 7);
+    wrapped.flush().unwrap();
+    assert_eq!(&*inner.borrow(), b"abcdefg");
+    wrapped.flush().unwrap();
+    assert_eq!(&*inner.borrow(), b"abcdefg");
+}

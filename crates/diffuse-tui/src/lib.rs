@@ -154,6 +154,10 @@ fn trigger_streaming_reload(
 pub trait Session {
     /// Poll the input source, waiting at most `timeout` for an event.
     fn poll_outcome(&self, timeout: Duration) -> PollOutcome;
+    /// Poll timeout used when draining queued input bursts.
+    fn drain_poll_timeout(&self) -> Duration {
+        Duration::ZERO
+    }
     /// Current terminal size as `(columns, rows)`.
     fn size(&self) -> (u16, u16);
     /// Render one frame of `state`.
@@ -167,6 +171,10 @@ pub trait Session {
 impl Session for TerminalGuard {
     fn poll_outcome(&self, timeout: Duration) -> PollOutcome {
         TerminalGuard::poll_outcome(self, timeout)
+    }
+
+    fn drain_poll_timeout(&self) -> Duration {
+        TerminalGuard::drain_poll_timeout(self)
     }
 
     fn size(&self) -> (u16, u16) {
@@ -575,19 +583,7 @@ pub fn run_session<S: Session + ?Sized>(
             Duration::from_millis(100)
         };
 
-        // Workaround for upstream crossterm 0.29.0 bug in
-        // `event/source/unix/tty.rs:126` (active under `use-dev-tty`):
-        // `while timeout.leftover().map_or(true, |t| !t.is_zero())` skips both
-        // `self.parser.next()` (already-buffered events in RAM!) and
-        // `libc::poll` whenever `timeout == Duration::ZERO`, unconditionally
-        // returning `Ok(false)` and breaking input-burst draining. Using a
-        // 1 ms timeout enters the loop immediately (returning already-buffered
-        // events in < 1 us and sleeping cleanly in `poll(2)` with zero
-        // busy-spin once the queue is empty).
-        // TODO(crossterm 0.30): Verify whether `poll(Duration::ZERO)` drains
-        // buffered tty events once crossterm 0.30 (or `termina`) is adopted
-        // (tracked in `TODO.md`).
-        const DRAIN_POLL_TIMEOUT: Duration = Duration::from_millis(1);
+        let drain_timeout = session.drain_poll_timeout();
 
         match session.poll_outcome(poll_duration) {
             PollOutcome::Event(event) => {
@@ -600,8 +596,7 @@ pub fn run_session<S: Session + ?Sized>(
                 let mut batch = Vec::with_capacity(8);
                 let mut raw_events = 1usize;
                 event::push_coalesced_event(&mut batch, event);
-                while let PollOutcome::Event(next_event) = session.poll_outcome(DRAIN_POLL_TIMEOUT)
-                {
+                while let PollOutcome::Event(next_event) = session.poll_outcome(drain_timeout) {
                     raw_events += 1;
                     event::push_coalesced_event(&mut batch, next_event);
                 }
