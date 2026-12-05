@@ -61,17 +61,21 @@ impl AppState {
         if !note_anchors_in_rows(note, file_rows.iter().copied()) {
             return banner_idx;
         }
-        for (i, item) in self.flat.iter().enumerate() {
-            if item.file_idx != file_idx {
-                continue;
-            }
-            let Some(r) = self.row_of(item) else {
-                continue;
-            };
-            if r.old_line == end_coord.old_line_num.map(|n| n.get())
-                && r.new_line == end_coord.new_line_num.map(|n| n.get())
-            {
-                return i;
+        let end_idx = self.last_row_of_file(file_idx);
+        if banner_idx <= end_idx && end_idx < self.flat.len() {
+            for (i, item) in self.flat[banner_idx..=end_idx].iter().enumerate() {
+                let flat_i = banner_idx + i;
+                if item.file_idx != file_idx {
+                    continue;
+                }
+                let Some(r) = self.row_of(item) else {
+                    continue;
+                };
+                if r.old_line == end_coord.old_line_num.map(|n| n.get())
+                    && r.new_line == end_coord.new_line_num.map(|n| n.get())
+                {
+                    return flat_i;
+                }
             }
         }
         banner_idx

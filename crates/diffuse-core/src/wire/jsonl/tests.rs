@@ -320,6 +320,53 @@ fn test_common_directory_prefix_and_display() {
         file1.display_path(),
         "crates/diffuse-core/src/algo/mod.rs -> algo.rs"
     );
+
+    // Edge cases: partial directory name overlap, file-vs-dir name clash,
+    // leading slash, and rename spanning distinct roots.
+    let make_file = |path: &str, old_path: Option<&str>| OutputFile {
+        path: path.to_string(),
+        old_path: old_path.map(ToString::to_string),
+        ..file1.clone()
+    };
+    let partial_dir = PipelineOutput {
+        files: vec![make_file("a/bc/x.rs", None), make_file("a/bd/y.rs", None)],
+        branch: String::new(),
+        untracked_skipped: vec![],
+    };
+    assert_eq!(
+        partial_dir.common_directory_prefix(),
+        Some("a/".to_string())
+    );
+
+    let file_vs_dir = PipelineOutput {
+        files: vec![make_file("a/b/c.rs", None), make_file("a/b", None)],
+        branch: String::new(),
+        untracked_skipped: vec![],
+    };
+    assert_eq!(
+        file_vs_dir.common_directory_prefix(),
+        Some("a/".to_string())
+    );
+
+    let leading_slash = PipelineOutput {
+        files: vec![make_file("/a/b.rs", None), make_file("/c/d.rs", None)],
+        branch: String::new(),
+        untracked_skipped: vec![],
+    };
+    assert_eq!(
+        leading_slash.common_directory_prefix(),
+        Some("/".to_string())
+    );
+
+    let disjoint_rename = PipelineOutput {
+        files: vec![
+            make_file("src/a.rs", Some("old/a.rs")),
+            make_file("src/b.rs", None),
+        ],
+        branch: String::new(),
+        untracked_skipped: vec![],
+    };
+    assert_eq!(disjoint_rename.common_directory_prefix(), None);
 }
 
 #[test]

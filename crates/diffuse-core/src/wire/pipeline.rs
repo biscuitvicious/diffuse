@@ -59,42 +59,46 @@ impl PipelineOutput {
             return None;
         }
 
-        let mut all_paths: Vec<&str> = Vec::new();
-        for f in &self.files {
-            all_paths.push(&f.path);
-            if let Some(ref old) = f.old_path {
-                all_paths.push(old);
+        let first = &self.files[0].path;
+        let first_slash = first.rfind('/')?;
+        let mut prefix = &first[..=first_slash];
+
+        let shrink = |prefix: &mut &str, path: &str| -> bool {
+            if path.starts_with(*prefix) {
+                return true;
             }
-        }
+            let mut last_slash = 0usize;
+            for (i, (&pb, &b)) in prefix.as_bytes().iter().zip(path.as_bytes()).enumerate() {
+                if pb != b {
+                    break;
+                }
+                if pb == b'/' {
+                    last_slash = i + 1;
+                }
+            }
+            if last_slash == 0 {
+                return false;
+            }
+            *prefix = &prefix[..last_slash];
+            true
+        };
 
-        let split_paths: Vec<Vec<&str>> =
-            all_paths.iter().map(|p| p.split('/').collect()).collect();
-
-        // If any path has only 1 component (top-level file), there is no common
-        // directory prefix
-        if split_paths.iter().any(|p| p.len() <= 1) {
+        if let Some(ref old) = self.files[0].old_path
+            && !shrink(&mut prefix, old)
+        {
             return None;
         }
-
-        let mut common_dirs = Vec::new();
-        let min_dirs_len = split_paths.iter().map(|p| p.len() - 1).min().unwrap_or(0);
-
-        for dir_idx in 0..min_dirs_len {
-            let seg = split_paths[0][dir_idx];
-            if split_paths.iter().all(|p| p[dir_idx] == seg) {
-                common_dirs.push(seg);
-            } else {
-                break;
+        for f in &self.files[1..] {
+            if !shrink(&mut prefix, &f.path) {
+                return None;
+            }
+            if let Some(ref old) = f.old_path
+                && !shrink(&mut prefix, old)
+            {
+                return None;
             }
         }
-
-        if common_dirs.is_empty() {
-            None
-        } else {
-            let mut prefix = common_dirs.join("/");
-            prefix.push('/');
-            Some(prefix)
-        }
+        Some(prefix.to_string())
     }
 
     /// Validates cross-pipeline invariants: all files are valid and total

@@ -6,11 +6,8 @@ impl AppState {
             return;
         }
         let anchor = self.hunk_nav_anchor();
-        let pos = self
-            .hunk_starts
-            .iter()
-            .position(|h| h.flat > anchor)
-            .unwrap_or(0);
+        let idx = self.hunk_starts.partition_point(|h| h.flat <= anchor);
+        let pos = if idx < self.hunk_starts.len() { idx } else { 0 };
         self.jump_to_hunk_pos(pos);
     }
 
@@ -19,11 +16,8 @@ impl AppState {
             return;
         }
         let anchor = self.hunk_nav_anchor();
-        let pos = self
-            .hunk_starts
-            .iter()
-            .rposition(|h| h.flat < anchor)
-            .unwrap_or(self.hunk_starts.len() - 1);
+        let idx = self.hunk_starts.partition_point(|h| h.flat < anchor);
+        let pos = idx.checked_sub(1).unwrap_or(self.hunk_starts.len() - 1);
         self.jump_to_hunk_pos(pos);
     }
 
@@ -36,9 +30,11 @@ impl AppState {
             .flat
             .get(self.row_idx)
             .is_some_and(|r| r.is_file_header())
-            && let Some(h) = self.hunk_starts.iter().find(|h| h.file == cur_fi)
         {
-            return h.flat;
+            let idx = self.hunk_starts.partition_point(|h| h.file < cur_fi);
+            if let Some(h) = self.hunk_starts.get(idx).filter(|h| h.file == cur_fi) {
+                return h.flat;
+            }
         }
         self.row_idx
     }
@@ -67,13 +63,11 @@ impl AppState {
         if f.hunks.is_empty() {
             return None;
         }
-        let mut cur = 0;
-        for hs in &self.hunk_starts {
-            if hs.file == fi && self.row_idx >= hs.flat {
-                cur = hs.hunk;
-            }
-        }
-        Some(cur)
+        let lo = self.hunk_starts.partition_point(|hs| hs.file < fi);
+        let hi = lo + self.hunk_starts[lo..].partition_point(|hs| hs.file == fi);
+        let file_hunks = &self.hunk_starts[lo..hi];
+        let pos = file_hunks.partition_point(|hs| hs.flat <= self.row_idx);
+        Some(pos.checked_sub(1).map_or(0, |i| file_hunks[i].hunk))
     }
 
     pub fn next_file(&mut self) {
@@ -131,7 +125,8 @@ impl AppState {
     /// Files without loaded hunks keep the banner position from
     /// [`AppState::goto_file_idx`].
     fn land_on_first_hunk(&mut self, fi: usize) {
-        let Some(h) = self.hunk_starts.iter().find(|h| h.file == fi) else {
+        let idx = self.hunk_starts.partition_point(|h| h.file < fi);
+        let Some(h) = self.hunk_starts.get(idx).filter(|h| h.file == fi) else {
             return;
         };
         self.row_idx = h.flat.min(self.flat.len().saturating_sub(1));

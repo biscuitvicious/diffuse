@@ -127,10 +127,15 @@ impl AppState {
     pub(crate) fn build_hunk_starts(output: &PipelineOutput, flat: &[FlatRow]) -> Vec<HunkStart> {
         let mut starts = Vec::new();
         for (fi, f) in output.files.iter().enumerate() {
-            let file_header_idx = flat
-                .iter()
-                .position(|fr| fr.file_idx == fi && fr.is_file_header())
-                .unwrap_or(0);
+            let idx = flat.partition_point(|fr| fr.file_idx < fi);
+            let file_header_idx = if flat
+                .get(idx)
+                .is_some_and(|fr| fr.file_idx == fi && fr.is_file_header())
+            {
+                idx
+            } else {
+                0
+            };
             starts.extend(Self::build_file_hunk_starts_for_file(
                 flat,
                 fi,
@@ -177,9 +182,11 @@ impl AppState {
     }
 
     pub fn file_header_row_idx(&self, fi: usize) -> Option<usize> {
+        let idx = self.flat.partition_point(|r| r.file_idx < fi);
         self.flat
-            .iter()
-            .position(|r| r.file_idx == fi && r.is_file_header())
+            .get(idx)
+            .is_some_and(|r| r.file_idx == fi && r.is_file_header())
+            .then_some(idx)
     }
 
     pub fn first_row_of_file(&self, fi: usize) -> usize {
@@ -187,10 +194,9 @@ impl AppState {
     }
 
     pub fn last_row_of_file(&self, fi: usize) -> usize {
-        match self.flat.iter().position(|r| r.file_idx > fi) {
-            Some(next) => next - 1,
-            None => self.flat.len().saturating_sub(1),
-        }
+        self.flat
+            .partition_point(|r| r.file_idx <= fi)
+            .saturating_sub(1)
     }
 }
 

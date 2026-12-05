@@ -29,6 +29,12 @@ impl AppState {
     /// directly from spans: no ANSI round-trip.
     pub(crate) fn note_callouts(&self, content_width: usize) -> HashMap<usize, Vec<Line<'static>>> {
         let mut out: HashMap<usize, Vec<Line<'static>>> = HashMap::new();
+        let Some(repo_k) = self.repo_key.as_deref() else {
+            return out;
+        };
+        if !self.notes.contains_key(repo_k) {
+            return out;
+        }
         for (file_idx, f) in self.output.files.iter().enumerate() {
             let banner_idx = self.first_row_of_file(file_idx);
             for n in query_notes_for_file(
@@ -72,46 +78,50 @@ impl AppState {
         focus: Option<NoteRowFocus>,
     ) -> Vec<Line<'static>> {
         let mut out = Vec::new();
+        let Some(file_idx) = self.flat.get(row_idx).map(|r| r.file_idx) else {
+            return out;
+        };
+        let Some(f) = self.output.files.get(file_idx) else {
+            return out;
+        };
         let mut note_idx = 0usize;
-        for (file_idx, f) in self.output.files.iter().enumerate() {
-            let banner_idx = self.first_row_of_file(file_idx);
-            for n in query_notes_for_file(
-                &self.notes,
-                self.repo_key.as_deref(),
-                self.rev_key.as_deref(),
-                &f.path,
-            ) {
-                if !self.show_resolved_notes && n.status.is_resolved() {
-                    continue;
-                }
-                let target_row = self.note_target_row(file_idx, n);
-                if target_row != row_idx {
-                    continue;
-                }
-                let is_unanchored = target_row == banner_idx;
-                let show_source = self.show_note_source && is_unanchored;
-                // The whole focused note keeps the active stripe; only the
-                // cursor line takes the cursor background.
-                let note_focus = focus.as_ref().and_then(|focus| {
-                    (focus.note_idx == note_idx).then_some(NoteCalloutFocus {
-                        start: 0,
-                        len: usize::MAX,
-                        cursor: Some(focus.line_idx),
-                    })
-                });
-                let rendered_lines = render_note_callout_spans(
-                    n.status,
-                    &n.text,
-                    &n.original_source_rows,
-                    show_source,
-                    self.syntax_on,
-                    &self.theme,
-                    content_width,
-                    note_focus,
-                );
-                out.extend(rendered_lines.into_iter().map(line_from_spans));
-                note_idx += 1;
+        let banner_idx = self.first_row_of_file(file_idx);
+        for n in query_notes_for_file(
+            &self.notes,
+            self.repo_key.as_deref(),
+            self.rev_key.as_deref(),
+            &f.path,
+        ) {
+            if !self.show_resolved_notes && n.status.is_resolved() {
+                continue;
             }
+            let target_row = self.note_target_row(file_idx, n);
+            if target_row != row_idx {
+                continue;
+            }
+            let is_unanchored = target_row == banner_idx;
+            let show_source = self.show_note_source && is_unanchored;
+            // The whole focused note keeps the active stripe; only the
+            // cursor line takes the cursor background.
+            let note_focus = focus.as_ref().and_then(|focus| {
+                (focus.note_idx == note_idx).then_some(NoteCalloutFocus {
+                    start: 0,
+                    len: usize::MAX,
+                    cursor: Some(focus.line_idx),
+                })
+            });
+            let rendered_lines = render_note_callout_spans(
+                n.status,
+                &n.text,
+                &n.original_source_rows,
+                show_source,
+                self.syntax_on,
+                &self.theme,
+                content_width,
+                note_focus,
+            );
+            out.extend(rendered_lines.into_iter().map(line_from_spans));
+            note_idx += 1;
         }
         out
     }
@@ -124,32 +134,36 @@ impl AppState {
         content_width: usize,
     ) -> Vec<(&ReviewNote, usize)> {
         let mut results = Vec::new();
-        for (file_idx, f) in self.output.files.iter().enumerate() {
-            let banner_idx = self.first_row_of_file(file_idx);
-            for n in query_notes_for_file(
-                &self.notes,
-                self.repo_key.as_deref(),
-                self.rev_key.as_deref(),
-                &f.path,
-            ) {
-                if !self.show_resolved_notes && n.status.is_resolved() {
-                    continue;
-                }
-                let target_row = self.note_target_row(file_idx, n);
-                if target_row == row_idx {
-                    let is_unanchored = target_row == banner_idx;
-                    let show_source = self.show_note_source && is_unanchored;
-                    let lines = render_note_callout_lines(
-                        n.status,
-                        &n.text,
-                        &n.original_source_rows,
-                        show_source,
-                        self.syntax_on,
-                        &self.theme,
-                        content_width,
-                    );
-                    results.push((n, lines.len()));
-                }
+        let Some(file_idx) = self.flat.get(row_idx).map(|r| r.file_idx) else {
+            return results;
+        };
+        let Some(f) = self.output.files.get(file_idx) else {
+            return results;
+        };
+        let banner_idx = self.first_row_of_file(file_idx);
+        for n in query_notes_for_file(
+            &self.notes,
+            self.repo_key.as_deref(),
+            self.rev_key.as_deref(),
+            &f.path,
+        ) {
+            if !self.show_resolved_notes && n.status.is_resolved() {
+                continue;
+            }
+            let target_row = self.note_target_row(file_idx, n);
+            if target_row == row_idx {
+                let is_unanchored = target_row == banner_idx;
+                let show_source = self.show_note_source && is_unanchored;
+                let lines = render_note_callout_lines(
+                    n.status,
+                    &n.text,
+                    &n.original_source_rows,
+                    show_source,
+                    self.syntax_on,
+                    &self.theme,
+                    content_width,
+                );
+                results.push((n, lines.len()));
             }
         }
         results

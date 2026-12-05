@@ -55,18 +55,21 @@ impl AppState {
         if self.raw_diff || self.flat.is_empty() || self.output.files.is_empty() {
             return None;
         }
-        let (active_fi, banner_row) = (0..self.output.files.len())
-            .rfind(|&fi| {
-                if let Some(r) = self.file_header_row_idx(fi) {
-                    starts.get(r).is_some_and(|&s| s <= self.scroll)
-                } else {
-                    false
-                }
-            })
-            .and_then(|fi| {
-                let r = self.file_header_row_idx(fi)?;
-                Some((fi, r))
-            })?;
+        let top_after = starts.partition_point(|&s| s <= self.scroll);
+        if top_after == 0 {
+            return None;
+        }
+        let top_flat = (top_after - 1).min(self.flat.len() - 1);
+        let max_fi = self.flat[top_flat]
+            .file_idx
+            .min(self.output.files.len() - 1);
+        let (active_fi, banner_row) = (0..=max_fi).rev().find_map(|fi| {
+            let r = self.file_header_row_idx(fi)?;
+            starts
+                .get(r)
+                .is_some_and(|&s| s <= self.scroll)
+                .then_some((fi, r))
+        })?;
 
         let banner_vis = *starts.get(banner_row)?;
         let banner_len = *seg_counts.get(banner_row).unwrap_or(&1);
@@ -93,30 +96,25 @@ impl AppState {
         {
             None
         } else {
-            let file_hunks: Vec<&crate::types::HunkStart> = self
-                .hunk_starts
-                .iter()
-                .filter(|hs| hs.file == active_fi)
-                .collect();
-            let active_hunk_opt = file_hunks
-                .iter()
-                .rfind(|hs| {
-                    starts
-                        .get(hs.flat)
-                        .is_some_and(|&hv| hv <= self.scroll + sticky_lines_count)
-                })
-                .copied();
+            let hunk_lo = self.hunk_starts.partition_point(|hs| hs.file < active_fi);
+            let hunk_hi =
+                hunk_lo + self.hunk_starts[hunk_lo..].partition_point(|hs| hs.file == active_fi);
+            let file_hunks = &self.hunk_starts[hunk_lo..hunk_hi];
+            let active_idx = file_hunks.partition_point(|hs| {
+                starts
+                    .get(hs.flat)
+                    .is_some_and(|&hv| hv <= self.scroll + sticky_lines_count)
+            });
+            let active_hunk_opt = active_idx.checked_sub(1).map(|i| &file_hunks[i]);
 
             if let Some(cur_hs) = active_hunk_opt {
                 let hunk_vis = *starts.get(cur_hs.flat)?;
                 let hunk_len = self.hunk_div_seg_count(active_fi, cur_hs.hunk, content_width);
-                let next_boundary_vis = if let Some(next_hs) =
-                    file_hunks.iter().find(|hs| hs.hunk == cur_hs.hunk + 1)
-                {
-                    starts.get(next_hs.flat).copied()
-                } else {
-                    next_banner_vis
-                };
+                let next_boundary_vis = file_hunks[active_idx..]
+                    .iter()
+                    .find(|hs| hs.hunk == cur_hs.hunk + 1)
+                    .and_then(|next_hs| starts.get(next_hs.flat).copied())
+                    .or(next_banner_vis);
                 let next_boundary_screen_row =
                     next_boundary_vis.map_or(usize::MAX, |nbv| nbv.saturating_sub(self.scroll));
                 let hunk_avail_rows = next_boundary_screen_row.saturating_sub(sticky_lines_count);
@@ -270,6 +268,7 @@ impl AppState {
         let max_scroll = total_vis_lines.saturating_sub(max_rows);
         self.scroll = self.scroll.min(max_scroll);
 
+        let common_prefix = self.output.common_directory_prefix();
         let sticky = self.sticky_header_info_from_layout(&starts, &seg_counts, content_width);
         let sticky_count = sticky.map_or(0, |s| s.total_sticky_lines());
         let content_start_vis = self.scroll + sticky_count;
@@ -279,7 +278,6 @@ impl AppState {
             let is_collapsed = self.collapsed_files.contains(&s.file_idx);
             let is_current = s.file_idx == self.current_file_idx();
             let in_band = band[s.banner_row];
-            let common_prefix = self.output.common_directory_prefix();
             let text_cols = content_width.max(1);
             for s_idx in s.sticky_start_seg..s.banner_len {
                 let is_selected = s.banner_row == self.row_idx && self.vis_line == s_idx;
@@ -405,7 +403,6 @@ impl AppState {
                     let file_obj = &self.output.files[item.file_idx];
                     let is_collapsed = self.collapsed_files.contains(&item.file_idx);
                     let seg_count = seg_counts[idx];
-                    let common_prefix = self.output.common_directory_prefix();
                     let is_sticky = sticky.is_some_and(|s| s.banner_row == idx);
                     for s_idx in 0..seg_count {
                         if !is_sticky && vis_i >= content_start_vis && vis_i < content_end_vis {

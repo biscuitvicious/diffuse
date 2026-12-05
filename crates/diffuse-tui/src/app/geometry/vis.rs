@@ -276,13 +276,24 @@ impl AppState {
     /// Visual wrapped line segment count for row `idx` at `content_width`.
     #[inline]
     pub fn row_seg_count(&self, idx: usize, content_width: usize) -> usize {
-        self.row_seg_count_with_gutter(idx, content_width, self.gutter_width_for(content_width))
+        let common_prefix = self.output.common_directory_prefix();
+        self.row_seg_count_with_gutter(
+            idx,
+            content_width,
+            self.gutter_width_for(content_width),
+            common_prefix.as_deref(),
+        )
     }
 
     /// Visual segment count for non-diff rows (file headers, hunk dividers,
     /// bottom gap dividers) that span the full viewport width regardless of
     /// layout mode.
-    fn non_diff_seg_count(&self, item: &FlatRow, content_width: usize) -> Option<usize> {
+    fn non_diff_seg_count(
+        &self,
+        item: &FlatRow,
+        content_width: usize,
+        common_prefix: Option<&str>,
+    ) -> Option<usize> {
         match item.kind {
             FlatRowKind::FileHeader => {
                 let file_obj = self.output.files.get(item.file_idx)?;
@@ -298,7 +309,7 @@ impl AppState {
                         file_obj,
                         self.file_badge(item.file_idx),
                         is_collapsed,
-                        self.output.common_directory_prefix().as_deref(),
+                        common_prefix,
                     );
                     let len = display_width(txt);
                     let text_cols = content_width.max(1);
@@ -335,11 +346,12 @@ impl AppState {
         idx: usize,
         content_width: usize,
         gutter_w: usize,
+        common_prefix: Option<&str>,
     ) -> usize {
         let Some(item) = self.flat.get(idx) else {
             return 1;
         };
-        if let Some(segs) = self.non_diff_seg_count(item, content_width) {
+        if let Some(segs) = self.non_diff_seg_count(item, content_width, common_prefix) {
             return segs;
         }
         let Some(r) = self.row_of(item) else {
@@ -388,11 +400,12 @@ impl AppState {
         content_width: usize,
         left_cols: usize,
         right_cols: usize,
+        common_prefix: Option<&str>,
     ) -> usize {
         let Some(item) = self.flat.get(idx) else {
             return 1;
         };
-        if let Some(segs) = self.non_diff_seg_count(item, content_width) {
+        if let Some(segs) = self.non_diff_seg_count(item, content_width, common_prefix) {
             return segs;
         }
         let Some(r) = self.row_of(item) else {
@@ -508,6 +521,7 @@ impl AppState {
         let mut nav_counts = Vec::with_capacity(self.flat.len());
         let mut total_vis_lines = 0;
         let gutter_w = self.gutter_width_for(content_width);
+        let common_prefix = self.output.common_directory_prefix();
 
         let (left_w, right_w) = diffuse_render::split_pane_widths(content_width);
         let left_gutter_w =
@@ -524,9 +538,20 @@ impl AppState {
                 0
             };
             let row_segs = if self.is_side_by_side() {
-                self.row_seg_count_side_by_side(idx, content_width, left_cols, right_cols)
+                self.row_seg_count_side_by_side(
+                    idx,
+                    content_width,
+                    left_cols,
+                    right_cols,
+                    common_prefix.as_deref(),
+                )
             } else {
-                self.row_seg_count_with_gutter(idx, content_width, gutter_w)
+                self.row_seg_count_with_gutter(
+                    idx,
+                    content_width,
+                    gutter_w,
+                    common_prefix.as_deref(),
+                )
             };
             let note_lines = callouts.get(&idx).map_or(0, Vec::len);
             let item_total = div_lines + row_segs + note_lines;

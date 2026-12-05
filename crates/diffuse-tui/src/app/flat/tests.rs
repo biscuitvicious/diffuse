@@ -790,3 +790,93 @@ index 1111111..2222222 100644
     );
     assert_eq!(diff_rows_partial[5].group_glyph(), None);
 }
+
+#[test]
+fn test_binary_search_file_hunk_and_sticky_header_boundaries() {
+    let diff_str = r#"diff --git a/src/a.rs b/src/a.rs
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,3 +1,3 @@
+ fn a1() {
+-    let x = 1;
++    let x = 2;
+ }
+@@ -20,3 +20,3 @@
+ fn a2() {
+-    let y = 1;
++    let y = 2;
+ }
+diff --git a/src/b.rs b/src/b.rs
+--- a/src/b.rs
++++ b/src/b.rs
+@@ -1,1 +1,1 @@
+-let b = 1;
++let b = 2;
+diff --git a/src/c.rs b/src/c.rs
+--- a/src/c.rs
++++ b/src/c.rs
+@@ -1,1 +1,1 @@
+-let c = 1;
++let c = 2;
+"#;
+    let out = run_pipeline_full(diff_str, None, None, PipelineOptions::default());
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+
+    // Collapse middle file to exercise collapsed/uncollapsed boundaries
+    state.collapsed_files.insert(1);
+    let (flat, hunk_starts) = state.build_current_flat();
+    state.flat = flat;
+    state.hunk_starts = hunk_starts;
+
+    for fi in 0..3 {
+        let expected_first = state
+            .flat
+            .iter()
+            .position(|r| r.file_idx == fi && r.is_file_header());
+        assert_eq!(state.file_header_row_idx(fi), expected_first);
+        let expected_last = state.flat.iter().rposition(|r| r.file_idx == fi).unwrap();
+        assert_eq!(state.last_row_of_file(fi), expected_last);
+    }
+    assert_eq!(state.file_header_row_idx(99), None);
+
+    // Verify `current_hunk` across every flat row
+    for row in 0..state.flat.len() {
+        state.row_idx = row;
+        let fi = state.current_file_idx();
+        let expected = if state.output.files[fi].hunks.is_empty() {
+            None
+        } else {
+            let mut cur = 0;
+            for hs in &state.hunk_starts {
+                if hs.file == fi && row >= hs.flat {
+                    cur = hs.hunk;
+                }
+            }
+            Some(cur)
+        };
+        assert_eq!(state.current_hunk(), expected, "current_hunk at row {row}");
+    }
+
+    // Verify `sticky_header_info` across every scroll offset including
+    // transitions
+    let (starts, _, seg_counts, total) = state.visual_geometry(80);
+    for scroll in 0..total {
+        state.scroll = scroll;
+        let info = state.sticky_header_info_from_layout(&starts, &seg_counts, 80);
+        if scroll == 0 {
+            assert!(info.is_none());
+        } else if let Some(s) = info {
+            assert!(s.banner_vis < scroll);
+            assert!(s.sticky_lines_count >= 1);
+            if let Some(h) = s.hunk {
+                assert_eq!(h.file_idx, s.file_idx);
+                assert!(h.hunk_vis <= scroll + s.sticky_lines_count);
+            }
+        }
+    }
+}
