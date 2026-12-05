@@ -2034,7 +2034,7 @@ fn test_scrollbar_touch_scroll_inverts_and_scales_speed() {
     let cw = state.last_content_width;
     let track_h = state.screen_height;
     let vh = state.viewport_height;
-    let (_, _, _, total_vis) = state.cached_geometry_tuple(cw);
+    let total_vis = state.cached_geometry(cw).total_vis_lines;
     let expected_step = AppState::scrollbar_step(track_h, vh, total_vis, 3);
 
     assert_eq!(state.scroll, 0);

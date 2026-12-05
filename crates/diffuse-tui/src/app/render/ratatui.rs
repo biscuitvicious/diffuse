@@ -2,7 +2,7 @@
 
 use ratatui::{
     Frame,
-    layout::{Constraint, Direction, Layout},
+    layout::{Constraint, Direction, Layout, Rect},
     style::Style,
     widgets::Paragraph,
 };
@@ -38,7 +38,8 @@ impl AppState {
         } else {
             width.saturating_sub(1)
         };
-        let est_total = self.cached_geometry_tuple(est_cw).3;
+        let pre_geo = self.cached_geometry(est_cw);
+        let est_total = pre_geo.total_vis_lines;
 
         self.poll_status_expiry(std::time::Instant::now());
 
@@ -47,7 +48,8 @@ impl AppState {
         let status_msg_owned: Option<(String, bool)> = self
             .visible_status_message()
             .map(|(m, ok)| (m.to_string(), ok));
-        let common_prefix = self.output.common_directory_prefix();
+        let common_prefix = pre_geo.common_prefix.as_deref();
+        let total_counts = pre_geo.total_counts;
 
         let file = self.output.files.get(cur_fi);
         // Reserve the secondary slot even when empty so showing/hiding
@@ -61,18 +63,16 @@ impl AppState {
             || self.col_offset > 0
             || !self.num_buffer.is_empty()
             || self.output.files.is_empty()
-            || common_prefix.as_deref().is_some_and(|p| !p.is_empty());
-
-        let constraints = vec![
-            Constraint::Length(1), // Header bar
-            Constraint::Length(1), // Secondary status bar (reserved)
-            Constraint::Min(1),    // Main diff area
-            Constraint::Length(1), // Bottom ribbon
-        ];
+            || common_prefix.is_some_and(|p| !p.is_empty());
 
         let chunks = Layout::default()
             .direction(Direction::Vertical)
-            .constraints(constraints.clone())
+            .constraints([
+                Constraint::Length(1), // Header bar
+                Constraint::Length(1), // Secondary status bar (reserved)
+                Constraint::Min(1),    // Main diff area
+                Constraint::Length(1), // Bottom ribbon
+            ])
             .split(area);
 
         // Scrollbar pre-pass: the horizontal split needs to know up front
@@ -90,22 +90,44 @@ impl AppState {
         // Root column layout: the app column (all rows) plus, when needed,
         // a 1-wide full-height scrollbar column.
         let (main_area, bar_area) = if show_bar {
-            let cols = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([Constraint::Min(1), Constraint::Length(1)])
-                .split(area);
-            (cols[0], Some(cols[1]))
+            let bar_w = 1u16.min(area.width);
+            let main_w = area.width.saturating_sub(bar_w);
+            (
+                Rect {
+                    width: main_w,
+                    ..area
+                },
+                Some(Rect {
+                    x: area.x + main_w,
+                    width: bar_w,
+                    ..area
+                }),
+            )
         } else {
             (area, None)
         };
         let main_width = main_area.width as usize;
         let track_h = area.height as usize;
 
-        // Re-split the app column vertically: same row heights as `chunks`.
-        let main_chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints(constraints)
-            .split(main_area);
+        // Same row heights as `chunks`, narrowed to `main_area.width`.
+        let main_chunks = [
+            Rect {
+                width: main_area.width,
+                ..chunks[0]
+            },
+            Rect {
+                width: main_area.width,
+                ..chunks[1]
+            },
+            Rect {
+                width: main_area.width,
+                ..chunks[2]
+            },
+            Rect {
+                width: main_area.width,
+                ..chunks[3]
+            },
+        ];
 
         let mut chunk_idx = 0;
 
@@ -113,7 +135,7 @@ impl AppState {
         let header_line = crate::view::header_bar_line(
             &self.repo,
             &self.theme,
-            Some(self.output.total_counts()),
+            Some(total_counts),
             Some(&self.output.branch),
             self.commit_range.as_deref(),
             self.target.is_staged(),
@@ -161,10 +183,10 @@ impl AppState {
                     } else {
                         self.expanded_mods.len()
                     },
-                    total_mods: self.total_mod_rows(),
+                    total_mods: total_counts.mods,
                     col_offset: self.col_offset,
                     num_buffer: &self.num_buffer,
-                    common_prefix: common_prefix.as_deref(),
+                    common_prefix,
                     width: main_width,
                     is_streaming: self.is_streaming,
                     streaming_dot: self.streaming_dot(),
@@ -239,12 +261,12 @@ impl AppState {
         {
             let thumb_color = to_color(self.theme.palette.ui.scrollbar_thumb);
             let track_color = to_color(self.theme.palette.ui.scrollbar_track);
-            let (_, counts, _, total_vis_lines) = self.cached_geometry_tuple(content_width);
-            let header_vis = counts.first().copied().unwrap_or(1);
+            let bar_geo = self.cached_geometry(content_width);
+            let header_vis = bar_geo.counts.first().copied().unwrap_or(1);
             let subcell = Self::scrollbar_subcell_for(
                 track_h,
                 diff_area.height as usize,
-                total_vis_lines,
+                bar_geo.total_vis_lines,
                 self.scroll,
                 header_vis,
             );
@@ -288,10 +310,10 @@ impl AppState {
                 } else {
                     self.expanded_mods.len()
                 },
-                total_mods: self.total_mod_rows(),
+                total_mods: total_counts.mods,
                 col_offset: self.col_offset,
                 num_buffer: &self.num_buffer,
-                common_prefix: common_prefix.as_deref(),
+                common_prefix,
                 width: main_width,
                 is_streaming: self.is_streaming,
                 streaming_dot: self.streaming_dot(),

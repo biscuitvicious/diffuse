@@ -2,6 +2,40 @@
 
 use crate::app::AppState;
 
+/// Compact O(1) predicate for the current hunk's line-number envelope,
+/// replacing full-changeset `Vec<bool>` scans during viewport rendering.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HunkCtxExtent {
+    file_idx: usize,
+    old_lo: u32,
+    old_hi: u32,
+    new_lo: u32,
+    new_hi: u32,
+}
+
+impl HunkCtxExtent {
+    #[inline]
+    pub(crate) fn contains(self, state: &AppState, idx: usize) -> bool {
+        let Some(item) = state.flat.get(idx) else {
+            return false;
+        };
+        if item.file_idx != self.file_idx || !item.is_diff_row() {
+            return false;
+        }
+        let Some(r) = state.row_of(item) else {
+            return false;
+        };
+        if let Some(nl) = r.new_line
+            && nl >= self.new_lo
+            && nl < self.new_hi
+        {
+            return true;
+        }
+        r.old_line
+            .is_some_and(|ol| ol >= self.old_lo && ol < self.old_hi)
+    }
+}
+
 impl AppState {
     /// Returns the number of visual lines taken by a hunk divider at
     /// `content_width`.
@@ -85,8 +119,32 @@ impl AppState {
         starts.get(hs.flat).copied()
     }
 
+    /// Compact O(1) line-number envelope of the current hunk for gutter
+    /// highlighting.
+    pub(crate) fn current_hunk_ctx_extent(&self) -> Option<HunkCtxExtent> {
+        let hi = self.current_hunk()?;
+        let fi = self.current_file_idx();
+        let f = self
+            .output
+            .files
+            .get(fi)
+            .expect("current file index out of bounds in output.files");
+        let h = f
+            .hunks
+            .get(hi)
+            .expect("current hunk index out of bounds in f.hunks");
+        Some(HunkCtxExtent {
+            file_idx: fi,
+            old_lo: h.old_start,
+            old_hi: h.old_start + h.old_count,
+            new_lo: h.new_start,
+            new_hi: h.new_start + h.new_count,
+        })
+    }
+
     /// Marks all rows belonging to the current hunk envelope for gutter
     /// highlight.
+    #[cfg(test)]
     pub(crate) fn hunk_ctx_extent_rows(&self) -> Vec<bool> {
         let mut set = vec![false; self.flat.len()];
         let Some(hi) = self.current_hunk() else {

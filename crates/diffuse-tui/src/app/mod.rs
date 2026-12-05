@@ -1,6 +1,11 @@
 //! TUI App State Machine, Layout Engine & Flat Visual Row Navigation.
 
-use std::{collections::HashSet, path::PathBuf, sync::mpsc, time::Instant};
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::{Arc, mpsc},
+    time::Instant,
+};
 
 use crate::{
     core::{
@@ -129,7 +134,7 @@ pub struct AppState {
     pub(crate) auto_scroll_on_load: Option<(usize, usize, usize)>,
     /// Cached visual geometry (see geometry.rs); cleared by bump_content /
     /// bump_notes on any content or notes mutation.
-    pub(crate) geo_cache: [Option<geometry::CachedGeometry>; 2],
+    pub(crate) geo_cache: [Option<Arc<geometry::CachedGeometry>>; 2],
 }
 
 #[cfg(test)]

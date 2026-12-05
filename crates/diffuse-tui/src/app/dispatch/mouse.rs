@@ -13,7 +13,7 @@ impl AppState {
             is_dragging_scrollbar = self.is_dragging_scrollbar,
             "on_mouse_scroll"
         );
-        let (_, _, _, total_vis) = self.cached_geometry_tuple(cw);
+        let total_vis = self.cached_geometry(cw).total_vis_lines;
         let has_scrollbar = !self.raw_diff && total_vis > vh && vh > 2;
         if has_scrollbar && col >= cw.saturating_sub(1) && row < track_h {
             let step = Self::scrollbar_step(track_h, vh, total_vis, n);
@@ -34,8 +34,9 @@ impl AppState {
         let track_h = self.screen_height;
         let vh = self.viewport_height;
         self.is_dragging_scrollbar = true;
-        let (_starts, counts, _seg, total_vis) = self.cached_geometry_tuple(cw);
-        let header_vis = counts.first().copied().unwrap_or(1);
+        let geo = self.cached_geometry(cw);
+        let total_vis = geo.total_vis_lines;
+        let header_vis = geo.counts.first().copied().unwrap_or(1);
         if let Some((thumb_off, thumb_size)) =
             Self::scrollbar_thumb_for(track_h, vh, total_vis, self.scroll, header_vis)
         {
@@ -80,8 +81,9 @@ impl AppState {
         let cw = self.last_content_width;
         let track_h = self.screen_height;
         let vh = self.viewport_height;
-        let (_, counts, _, total_vis) = self.cached_geometry_tuple(cw);
-        let header_vis = counts.first().copied().unwrap_or(1);
+        let geo = self.cached_geometry(cw);
+        let total_vis = geo.total_vis_lines;
+        let header_vis = geo.counts.first().copied().unwrap_or(1);
         let target_vis = if let Some(grab) = self.scrollbar_drag_grab {
             let target_offset = row.saturating_sub(grab);
             Self::scrollbar_scroll_for_offset(track_h, vh, total_vis, header_vis, target_offset)

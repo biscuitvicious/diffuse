@@ -106,8 +106,8 @@ impl AppState {
         } else {
             80
         };
-        let (starts, _, _, _) = self.cached_geometry_tuple(cw);
-        if starts.get(banner).copied().unwrap_or(0) < self.scroll {
+        let geo = self.cached_geometry(cw);
+        if geo.starts.get(banner).copied().unwrap_or(0) < self.scroll {
             self.goto_file_idx(cur_fi);
             return;
         }
@@ -139,9 +139,9 @@ impl AppState {
         } else {
             80
         };
-        let (starts, _, _, total_vis_lines) = self.cached_geometry_tuple(cw);
-        let banner_vis = starts.get(banner).copied().unwrap_or(0);
-        let max_scroll = total_vis_lines.saturating_sub(max_rows);
+        let geo = self.cached_geometry(cw);
+        let banner_vis = geo.starts.get(banner).copied().unwrap_or(0);
+        let max_scroll = geo.total_vis_lines.saturating_sub(max_rows);
         self.scroll = banner_vis.min(max_scroll);
     }
 }

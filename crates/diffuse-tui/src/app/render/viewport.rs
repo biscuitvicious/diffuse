@@ -1,7 +1,7 @@
 //! Diff grid viewport visual line synthesis, sticky header computation, and
 //! scrollbar layout.
 
-use std::{collections::HashMap, time::Instant};
+use std::time::Instant;
 
 use ratatui::text::Line;
 
@@ -190,17 +190,9 @@ impl AppState {
         // diagnostics (None for viewport padding).
         let mut line_src: Vec<Option<usize>> = Vec::new();
 
-        let band = self.band_rows();
-        let hunk_extent = self.hunk_ctx_extent_rows();
+        let band = self.selection_band();
+        let hunk_extent = self.current_hunk_ctx_extent();
         let cur_hunk = self.current_hunk();
-        let div_at: HashMap<usize, (usize, usize)> = if self.raw_diff {
-            HashMap::new()
-        } else {
-            self.hunk_starts
-                .iter()
-                .map(|h| (h.flat, (h.file, h.hunk)))
-                .collect()
-        };
 
         // Compute visual geometry with content_width, reusing the cached
         // layout when inputs are unchanged instead of remeasuring the
@@ -226,15 +218,13 @@ impl AppState {
         if !has_scrollbar && content_width != est_content_width {
             geo = self.cached_geometry(content_width);
         }
-        let super::super::geometry::CachedGeometry {
-            starts,
-            counts,
-            seg_counts,
-            nav_counts,
-            total_vis_lines,
-            callouts,
-            ..
-        } = geo;
+        let starts = &geo.starts;
+        let counts = &geo.counts;
+        let seg_counts = &geo.seg_counts;
+        let nav_counts = &geo.nav_counts;
+        let total_vis_lines = geo.total_vis_lines;
+        let callouts = &geo.callouts;
+        let common_prefix = geo.common_prefix.as_deref();
 
         let cur_row_nav = nav_counts.get(self.row_idx).copied().unwrap_or(1);
         if self.vis_line >= cur_row_nav {
@@ -251,7 +241,7 @@ impl AppState {
             pin_applied = true;
         }
         if !pin_applied {
-            let sticky = self.sticky_header_info_from_layout(&starts, &seg_counts, content_width);
+            let sticky = self.sticky_header_info_from_layout(starts, seg_counts, content_width);
             let sticky_count = sticky.map_or(0, |s| s.effective_sticky_lines_for_row(self.row_idx));
             let top_vis = if self.vis_line == 0 {
                 min_vis
@@ -268,8 +258,7 @@ impl AppState {
         let max_scroll = total_vis_lines.saturating_sub(max_rows);
         self.scroll = self.scroll.min(max_scroll);
 
-        let common_prefix = self.output.common_directory_prefix();
-        let sticky = self.sticky_header_info_from_layout(&starts, &seg_counts, content_width);
+        let sticky = self.sticky_header_info_from_layout(starts, seg_counts, content_width);
         let sticky_count = sticky.map_or(0, |s| s.total_sticky_lines());
         let content_start_vis = self.scroll + sticky_count;
         let content_end_vis = self.scroll + max_rows;
@@ -277,7 +266,7 @@ impl AppState {
             let file_obj = &self.output.files[s.file_idx];
             let is_collapsed = self.collapsed_files.contains(&s.file_idx);
             let is_current = s.file_idx == self.current_file_idx();
-            let in_band = band[s.banner_row];
+            let in_band = band.contains(self, s.banner_row);
             let text_cols = content_width.max(1);
             for s_idx in s.sticky_start_seg..s.banner_len {
                 let is_selected = s.banner_row == self.row_idx && self.vis_line == s_idx;
@@ -293,7 +282,7 @@ impl AppState {
                     seg_start,
                     text_cols,
                     &self.theme,
-                    common_prefix.as_deref(),
+                    common_prefix,
                 ));
             }
             if let Some(h) = s.hunk {
@@ -351,6 +340,11 @@ impl AppState {
         let (sbs_left_w, sbs_right_w) = split_pane_widths(content_width);
         let sbs_old_w = self.old_line_num.width;
         let sbs_new_w = self.new_line_num.width;
+        let mut hunk_cursor = if self.raw_diff {
+            self.hunk_starts.len()
+        } else {
+            self.hunk_starts.partition_point(|h| h.flat < first_idx)
+        };
         for (idx, item) in self.flat.iter().enumerate().skip(first_idx) {
             let count = counts[idx];
             if vis_i + count <= content_start_vis {
@@ -360,13 +354,31 @@ impl AppState {
             if vis_i >= content_end_vis {
                 break;
             }
-            let in_band = band[idx];
-            let in_hunk_extent = !in_band && hunk_extent[idx];
+            let in_band = band.contains(self, idx);
+            let in_hunk_extent = !in_band && hunk_extent.is_some_and(|e| e.contains(self, idx));
 
             let is_sticky_hunk = sticky
                 .and_then(|s| s.hunk)
                 .is_some_and(|sh| sh.flat_row == idx);
-            let div_segs = if let Some(&(div_fi, div_hi)) = div_at.get(&idx) {
+            let div_match = if !self.raw_diff {
+                while hunk_cursor < self.hunk_starts.len()
+                    && self.hunk_starts[hunk_cursor].flat < idx
+                {
+                    hunk_cursor += 1;
+                }
+                let mut matched = None;
+                while hunk_cursor < self.hunk_starts.len()
+                    && self.hunk_starts[hunk_cursor].flat == idx
+                {
+                    let hs = &self.hunk_starts[hunk_cursor];
+                    matched = Some((hs.file, hs.hunk));
+                    hunk_cursor += 1;
+                }
+                matched
+            } else {
+                None
+            };
+            let div_segs = if let Some((div_fi, div_hi)) = div_match {
                 let h = &self.output.files[div_fi].hunks[div_hi];
                 let hidden_gap = self.hunk_leading_gap(div_fi, div_hi);
                 let is_cur = div_fi == self.current_file_idx() && cur_hunk == Some(div_hi);
@@ -432,7 +444,7 @@ impl AppState {
                                     seg_start,
                                     text_cols,
                                     &self.theme,
-                                    common_prefix.as_deref(),
+                                    common_prefix,
                                 ));
                             }
                         }
@@ -529,7 +541,7 @@ impl AppState {
                                     )
                                 };
                                 let expand_icon =
-                                    self.hunk_expand_icon_for_segment(idx, s_idx, &seg_counts);
+                                    self.hunk_expand_icon_for_segment(idx, s_idx, seg_counts);
                                 let icon_glyph =
                                     expand_icon.map_or(" ", crate::types::HunkExpandIcon::as_str);
                                 l_pref.insert(
@@ -625,7 +637,7 @@ impl AppState {
                                     )
                                 };
                                 let expand_icon =
-                                    self.hunk_expand_icon_for_segment(idx, s_idx, &seg_counts);
+                                    self.hunk_expand_icon_for_segment(idx, s_idx, seg_counts);
                                 let icon_glyph =
                                     expand_icon.map_or(" ", crate::types::HunkExpandIcon::as_str);
                                 prefix.insert(

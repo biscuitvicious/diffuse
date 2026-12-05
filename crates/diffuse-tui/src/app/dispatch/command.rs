@@ -445,14 +445,17 @@ impl AppState {
                     }
                     let row_in_viewport = row.saturating_sub(header_offset);
                     let target_vis = self.viewport_row_to_visual(row_in_viewport);
-                    let (starts, counts, _seg_counts, _total_vis) =
-                        self.cached_geometry_tuple(self.last_content_width);
-                    for (i, &s) in starts.iter().enumerate() {
-                        if target_vis >= s && target_vis < s + counts[i] {
-                            self.row_idx = i;
-                            self.vis_line = 0;
-                            break;
-                        }
+                    let geo = self.cached_geometry(self.last_content_width);
+                    let i = geo
+                        .starts
+                        .partition_point(|&s| s <= target_vis)
+                        .saturating_sub(1);
+                    if let (Some(&s), Some(&c)) = (geo.starts.get(i), geo.counts.get(i))
+                        && target_vis >= s
+                        && target_vis < s + c
+                    {
+                        self.row_idx = i;
+                        self.vis_line = 0;
                     }
                 }
             }

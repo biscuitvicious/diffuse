@@ -1231,4 +1231,42 @@ fn test_side_by_side_geometry_and_wrapping() {
     let geo_back = state.cached_geometry(cw);
     assert!(!geo_back.side_by_side);
     assert_eq!(geo_back.total_vis_lines, unified_geo.total_vis_lines);
+
+    // Consecutive hits share the exact same Arc allocation (zero deep-clone)
+    let geo_hit = state.cached_geometry(cw);
+    assert!(std::sync::Arc::ptr_eq(&geo_back, &geo_hit));
+}
+
+#[test]
+fn test_hunk_ctx_extent_matches_full_scan() {
+    let diff = r#"diff --git a/src/a.rs b/src/a.rs
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,3 +1,3 @@
+ fn a() {
+-    let x = 1;
++    let x = 2;
+ }
+@@ -20,3 +20,3 @@
+ fn b() {
+-    let y = 1;
++    let y = 2;
+ }
+"#;
+    let out = run_pipeline_full(diff, None, None, PipelineOptions::default());
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    for row in 0..state.flat.len() {
+        state.row_idx = row;
+        let expected = state.hunk_ctx_extent_rows();
+        let extent = state.current_hunk_ctx_extent();
+        for (i, &exp) in expected.iter().enumerate() {
+            let actual = extent.is_some_and(|e| e.contains(&state, i));
+            assert_eq!(actual, exp, "extent mismatch at cursor={row}, row={i}");
+        }
+    }
 }

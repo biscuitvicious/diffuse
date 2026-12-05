@@ -31,9 +31,9 @@ impl AppState {
 
         let margin = self.viewport_margin();
         let max_rows = self.viewport_height.max(4);
-        let (starts, _, _, total_vis_lines) = self.cached_geometry_tuple(cw);
+        let geo = self.cached_geometry(cw);
 
-        let target_vis = starts.get(self.row_idx).copied().unwrap_or(0) + self.vis_line;
+        let target_vis = geo.starts.get(self.row_idx).copied().unwrap_or(0) + self.vis_line;
 
         if is_bottom {
             self.scroll = target_vis.saturating_sub(max_rows.saturating_sub(1 + margin));
@@ -41,7 +41,7 @@ impl AppState {
             self.scroll = target_vis.saturating_sub(margin);
         }
 
-        let max_scroll = total_vis_lines.saturating_sub(max_rows);
+        let max_scroll = geo.total_vis_lines.saturating_sub(max_rows);
         self.scroll = self.scroll.min(max_scroll);
     }
 
@@ -154,11 +154,11 @@ impl AppState {
         } else {
             80
         };
-        let (starts, _, seg_counts, total_vis_lines) = self.cached_geometry_tuple(cw);
-        let target_vis = starts.get(self.row_idx).copied().unwrap_or(0);
-        let max_scroll = total_vis_lines.saturating_sub(max_rows);
+        let geo = self.cached_geometry(cw);
+        let target_vis = geo.starts.get(self.row_idx).copied().unwrap_or(0);
+        let max_scroll = geo.total_vis_lines.saturating_sub(max_rows);
 
-        let sticky = self.sticky_header_info_from_layout(&starts, &seg_counts, cw);
+        let sticky = self.sticky_header_info_from_layout(&geo.starts, &geo.seg_counts, cw);
         let sticky_count = sticky.map_or(0, |s| s.effective_sticky_lines_for_row(self.row_idx));
         let visible_top = self.scroll + sticky_count;
         let visible_bottom = self.scroll + max_rows;
@@ -192,9 +192,9 @@ impl AppState {
         } else {
             80
         };
-        let (starts, _, _, total_vis_lines) = self.cached_geometry_tuple(cw);
-        let target_vis = starts.get(self.row_idx).copied().unwrap_or(0);
-        let max_scroll = total_vis_lines.saturating_sub(max_rows);
+        let geo = self.cached_geometry(cw);
+        let target_vis = geo.starts.get(self.row_idx).copied().unwrap_or(0);
+        let max_scroll = geo.total_vis_lines.saturating_sub(max_rows);
         self.scroll = target_vis.min(max_scroll);
     }
 
@@ -276,9 +276,9 @@ impl AppState {
     pub fn scroll_to_visual(&mut self, target_vis: usize) {
         self.scroll_pin = None;
         let geo = self.cached_geometry(self.last_content_width);
-        let starts = geo.starts;
-        let counts = geo.counts;
-        let nav_counts = geo.nav_counts;
+        let starts = &geo.starts;
+        let counts = &geo.counts;
+        let nav_counts = &geo.nav_counts;
         let total_vis_lines = geo.total_vis_lines;
         let max_rows = self.viewport_height.max(4);
         let max_scroll = total_vis_lines.saturating_sub(max_rows);
@@ -289,7 +289,7 @@ impl AppState {
         let cursor_vis = starts.get(cursor_flat).copied().unwrap_or(0) + self.vis_line;
 
         let sticky =
-            self.sticky_header_info_from_layout(&starts, &geo.seg_counts, geo.content_width);
+            self.sticky_header_info_from_layout(starts, &geo.seg_counts, geo.content_width);
         let sticky_count = sticky.map_or(0, |s| s.total_sticky_lines());
         let content_start = self.scroll + sticky_count;
         if cursor_vis < content_start {
@@ -325,8 +325,8 @@ impl AppState {
         let started = Instant::now();
         let scroll_before = self.scroll;
         let geo = self.cached_geometry(self.last_content_width);
-        let starts = geo.starts;
-        let nav_counts = geo.nav_counts;
+        let starts = &geo.starts;
+        let nav_counts = &geo.nav_counts;
         let total_vis_lines = geo.total_vis_lines;
         let max_rows = self.viewport_height.max(4);
         let bottom_vis = (self.scroll + max_rows)
@@ -385,11 +385,11 @@ impl AppState {
         let started = Instant::now();
         let scroll_before = self.scroll;
         let geo = self.cached_geometry(self.last_content_width);
-        let starts = geo.starts;
-        let counts = geo.counts;
-        let nav_counts = geo.nav_counts;
+        let starts = &geo.starts;
+        let counts = &geo.counts;
+        let nav_counts = &geo.nav_counts;
         let sticky =
-            self.sticky_header_info_from_layout(&starts, &geo.seg_counts, geo.content_width);
+            self.sticky_header_info_from_layout(starts, &geo.seg_counts, geo.content_width);
         let sticky_count = sticky.map_or(0, |s| s.total_sticky_lines());
         let top_vis = self.scroll + sticky_count;
 
@@ -411,7 +411,7 @@ impl AppState {
             let step = ((max_rows * 2 + 3) / 6).max(1);
             self.scroll_to_visual(self.scroll.saturating_sub(step));
             let new_sticky =
-                self.sticky_header_info_from_layout(&starts, &geo.seg_counts, geo.content_width);
+                self.sticky_header_info_from_layout(starts, &geo.seg_counts, geo.content_width);
             let new_sticky_count = new_sticky.map_or(0, |s| s.total_sticky_lines());
             let new_top_vis = self.scroll + new_sticky_count;
             let mut new_target_row = self.row_idx;

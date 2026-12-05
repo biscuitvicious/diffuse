@@ -1,11 +1,11 @@
 //! Visual line height caching, geometry projection, and cursor coordinate
 //! calculation.
 
-use std::{collections::HashMap, panic::Location, time::Instant, vec::Vec};
+use std::{collections::HashMap, panic::Location, sync::Arc, time::Instant, vec::Vec};
 
 use crate::{
     app::AppState,
-    core::wire::OutputFile,
+    core::{counts::FileCounts, wire::OutputFile},
     render::{display_text, width::display_width},
     types::{FlatRow, FlatRowKind, LineNumTracking},
 };
@@ -32,6 +32,8 @@ pub(crate) struct CachedGeometry {
     pub(crate) nav_counts: Vec<usize>,
     pub(crate) total_vis_lines: usize,
     pub(crate) callouts: HashMap<usize, Vec<ratatui::text::Line<'static>>>,
+    pub(crate) common_prefix: Option<String>,
+    pub(crate) total_counts: FileCounts,
 }
 
 /// Visual width of the context expansion arrow gutter column in the TUI.
@@ -436,8 +438,9 @@ impl AppState {
 
     /// Cached visual layout for frame rendering: recomputed only when the
     /// viewport width, diff-affecting view flags, content, or notes changed
-    /// since the last call; otherwise a clone of the stored layout.
-    pub(crate) fn cached_geometry(&mut self, content_width: usize) -> CachedGeometry {
+    /// since the last call; otherwise a zero-copy `Arc` handle to the stored
+    /// layout.
+    pub(crate) fn cached_geometry(&mut self, content_width: usize) -> Arc<CachedGeometry> {
         if let Some(hit) = self.geo_cache.iter().find_map(|slot| {
             slot.as_ref().filter(|g| {
                 g.content_width == content_width
@@ -451,12 +454,14 @@ impl AppState {
             })
         }) {
             tracing::trace!(content_width, rows = self.flat.len(), "geometry cache hit");
-            return hit.clone();
+            return Arc::clone(hit);
         }
         let started = Instant::now();
         let callouts = self.note_callouts(content_width);
+        let common_prefix = self.output.common_directory_prefix();
+        let total_counts = self.output.total_counts();
         let (starts, counts, seg_counts, nav_counts, total_vis_lines) =
-            self.compute_geometry(content_width, &callouts);
+            self.compute_geometry_with_prefix(content_width, &callouts, common_prefix.as_deref());
         tracing::debug!(
             content_width,
             rows = self.flat.len(),
@@ -465,7 +470,7 @@ impl AppState {
             elapsed_ms = started.elapsed().as_millis(),
             "geometry cache miss: recomputed layout"
         );
-        let geo = CachedGeometry {
+        let geo = Arc::new(CachedGeometry {
             content_width,
             old_line_num_width: self.old_line_num.width,
             new_line_num_width: self.new_line_num.width,
@@ -480,22 +485,13 @@ impl AppState {
             nav_counts,
             total_vis_lines,
             callouts,
-        };
+            common_prefix,
+            total_counts,
+        });
         // Two slots: keep the scrollbar pre-pass and viewport widths
         // resident so they never evict each other.
-        self.geo_cache = [Some(geo.clone()), self.geo_cache[0].clone()];
+        self.geo_cache = [Some(Arc::clone(&geo)), self.geo_cache[0].clone()];
         geo
-    }
-
-    /// Cached (starts, counts, seg_counts, total) tuple for callers that
-    /// only need the layout numbers. Same cache as
-    /// [`AppState::cached_geometry`].
-    pub(crate) fn cached_geometry_tuple(
-        &mut self,
-        content_width: usize,
-    ) -> (Vec<usize>, Vec<usize>, Vec<usize>, usize) {
-        let geo = self.cached_geometry(content_width);
-        (geo.starts, geo.counts, geo.seg_counts, geo.total_vis_lines)
     }
 
     /// Shared layout computation over pre-resolved note callouts.
@@ -504,16 +500,17 @@ impl AppState {
         content_width: usize,
         callouts: &HashMap<usize, Vec<ratatui::text::Line<'static>>>,
     ) -> (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>, usize) {
-        self.assert_content_width_fits_gutter(content_width);
+        let common_prefix = self.output.common_directory_prefix();
+        self.compute_geometry_with_prefix(content_width, callouts, common_prefix.as_deref())
+    }
 
-        let div_at: HashMap<usize, (usize, usize)> = if self.raw_diff {
-            HashMap::new()
-        } else {
-            self.hunk_starts
-                .iter()
-                .map(|h| (h.flat, (h.file, h.hunk)))
-                .collect()
-        };
+    fn compute_geometry_with_prefix(
+        &self,
+        content_width: usize,
+        callouts: &HashMap<usize, Vec<ratatui::text::Line<'static>>>,
+        common_prefix: Option<&str>,
+    ) -> (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>, usize) {
+        self.assert_content_width_fits_gutter(content_width);
 
         let mut starts = Vec::with_capacity(self.flat.len());
         let mut counts = Vec::with_capacity(self.flat.len());
@@ -521,7 +518,6 @@ impl AppState {
         let mut nav_counts = Vec::with_capacity(self.flat.len());
         let mut total_vis_lines = 0;
         let gutter_w = self.gutter_width_for(content_width);
-        let common_prefix = self.output.common_directory_prefix();
 
         let (left_w, right_w) = diffuse_render::split_pane_widths(content_width);
         let left_gutter_w =
@@ -530,10 +526,33 @@ impl AppState {
         let left_cols = left_w.saturating_sub(left_gutter_w).max(1);
         let right_cols = right_w.saturating_sub(right_gutter_w).max(1);
 
+        let mut hunk_cursor = if self.raw_diff {
+            self.hunk_starts.len()
+        } else {
+            0
+        };
+
         for (idx, _item) in self.flat.iter().enumerate() {
             starts.push(total_vis_lines);
-            let div_lines = if let Some(&(div_fi, div_hi)) = div_at.get(&idx) {
-                self.hunk_div_seg_count(div_fi, div_hi, content_width)
+            let div_lines = if !self.raw_diff {
+                while hunk_cursor < self.hunk_starts.len()
+                    && self.hunk_starts[hunk_cursor].flat < idx
+                {
+                    hunk_cursor += 1;
+                }
+                let mut matched = None;
+                while hunk_cursor < self.hunk_starts.len()
+                    && self.hunk_starts[hunk_cursor].flat == idx
+                {
+                    let hs = &self.hunk_starts[hunk_cursor];
+                    matched = Some((hs.file, hs.hunk));
+                    hunk_cursor += 1;
+                }
+                if let Some((div_fi, div_hi)) = matched {
+                    self.hunk_div_seg_count(div_fi, div_hi, content_width)
+                } else {
+                    0
+                }
             } else {
                 0
             };
@@ -543,15 +562,10 @@ impl AppState {
                     content_width,
                     left_cols,
                     right_cols,
-                    common_prefix.as_deref(),
+                    common_prefix,
                 )
             } else {
-                self.row_seg_count_with_gutter(
-                    idx,
-                    content_width,
-                    gutter_w,
-                    common_prefix.as_deref(),
-                )
+                self.row_seg_count_with_gutter(idx, content_width, gutter_w, common_prefix)
             };
             let note_lines = callouts.get(&idx).map_or(0, Vec::len);
             let item_total = div_lines + row_segs + note_lines;

@@ -221,3 +221,42 @@ fn test_selection_loc_label_formatting() {
         "src/lib.rs:old 5-old 10"
     );
 }
+
+#[test]
+fn test_selection_band_matches_band_rows_across_all_modes() {
+    let mut state = AppState::new(
+        sample_output(),
+        "test_repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    // 1. Empty selection
+    let band = state.selection_band();
+    let expected = state.band_rows();
+    for (i, &exp) in expected.iter().enumerate() {
+        assert_eq!(band.contains(&state, i), exp, "empty band mismatch at {i}");
+    }
+
+    // 2. Active anchor spanning rows including file header and diff rows
+    state.anchor = Some(0);
+    state.row_idx = state.flat.len().saturating_sub(1);
+    let band = state.selection_band();
+    let expected = state.band_rows();
+    for (i, &exp) in expected.iter().enumerate() {
+        assert_eq!(band.contains(&state, i), exp, "anchor band mismatch at {i}");
+    }
+
+    // 3. Confirmed selection
+    state.start_or_confirm_selection();
+    assert!(state.anchor.is_none());
+    assert!(state.confirmed_sel.is_some());
+    let band = state.selection_band();
+    let expected = state.band_rows();
+    for (i, &exp) in expected.iter().enumerate() {
+        assert_eq!(
+            band.contains(&state, i),
+            exp,
+            "confirmed band mismatch at {i}"
+        );
+    }
+}

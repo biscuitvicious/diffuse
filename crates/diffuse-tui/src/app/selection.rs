@@ -64,9 +64,76 @@ impl AppState {
             }
         }
     }
+}
+
+/// Compact O(1) predicate for the active visual selection band, replacing
+/// full-changeset `Vec<bool>` materialization during viewport rendering.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SelectionBand {
+    Empty,
+    AnchorRange { lo: usize, hi: usize },
+    Confirmed(Selection),
+}
+
+impl SelectionBand {
+    #[inline]
+    pub(crate) fn contains(self, state: &AppState, idx: usize) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::AnchorRange { lo, hi } => {
+                idx >= lo
+                    && idx <= hi
+                    && state
+                        .flat
+                        .get(idx)
+                        .is_some_and(|r| !r.is_bottom_gap_divider())
+            }
+            Self::Confirmed(sel) => state
+                .flat
+                .get(idx)
+                .filter(|item| item.file_idx == sel.file_idx)
+                .and_then(|item| state.row_of(item))
+                .is_some_and(|r| sel.contains_row(r)),
+        }
+    }
+}
+
+impl AppState {
+    /// Compute the O(1) visual selection band predicate for the current frame.
+    pub(crate) fn selection_band(&self) -> SelectionBand {
+        if let Some(anchor) = self.anchor {
+            let c_file = self.current_file_idx();
+            let lo = anchor.min(self.row_idx);
+            let hi = anchor.max(self.row_idx);
+            let lo = if self.flat.get(anchor).map(|r| r.file_idx) != Some(c_file) {
+                self.first_row_of_file(c_file)
+            } else {
+                lo
+            };
+            let fs = self.first_row_of_file(c_file);
+            let fe = self.last_row_of_file(c_file);
+            let start = fs.max(lo);
+            let end = fe.min(hi);
+            if start <= end && start < self.flat.len() {
+                SelectionBand::AnchorRange {
+                    lo: start,
+                    hi: end.min(self.flat.len() - 1),
+                }
+            } else {
+                SelectionBand::Empty
+            }
+        } else if let Some(conf) = self.confirmed_sel
+            && conf.file_idx == self.current_file_idx()
+        {
+            SelectionBand::Confirmed(conf)
+        } else {
+            SelectionBand::Empty
+        }
+    }
 
     /// Set of flat rows inside the visual selection band (anchor active or a
     /// confirmed selection), mirroring `component_render`'s band computation.
+    #[cfg(test)]
     pub(crate) fn band_rows(&self) -> Vec<bool> {
         let mut set = vec![false; self.flat.len()];
         if let Some(anchor) = self.anchor {

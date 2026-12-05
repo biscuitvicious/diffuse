@@ -225,7 +225,7 @@ impl AppState {
         }
 
         let new_vis = self.cursor_visual_line();
-        let (_, _, _, total_vis_lines) = self.cached_geometry_tuple(cw);
+        let total_vis_lines = self.cached_geometry(cw).total_vis_lines;
         let max_rows = self.viewport_height.max(1);
         let max_scroll = total_vis_lines.saturating_sub(max_rows);
         self.scroll = new_vis.saturating_sub(screen_y).min(max_scroll);
