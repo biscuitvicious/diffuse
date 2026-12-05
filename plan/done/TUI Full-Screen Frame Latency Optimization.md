@@ -6,8 +6,9 @@
 - [x] **Step 2 (Action)** — [Eliminate Per-Frame Full-Changeset Allocations (`Arc<CachedGeometry>`, `O(1)` Band/Extent Predicates, Sorted Hunk Cursor)](#step-2-action--eliminate-per-frame-full-changeset-allocations-arccachedgeometry-o1-bandextent-predicates-sorted-hunk-cursor)
 - [x] **Step 3 (Action)** — [Zero-Allocation Streaming Row Width Measurement for Unified and Side-by-Side Geometry](#step-3-action--zero-allocation-streaming-row-width-measurement-for-unified-and-side-by-side-geometry)
 - [x] **Step 4 (Experiment)** — [Cold-Cache First-Frame & Live-Resize Geometry Acceleration (Intrinsic Width Cache vs. Parallel `compute_geometry` vs. Hybrid)](#step-4-experiment--cold-cache-first-frame--live-resize-geometry-acceleration-intrinsic-width-cache-vs-parallel-compute_geometry-vs-hybrid) *(promoted → Step 6)*
-- [·] **Step 5 (Experiment)** — [Viewport Rasterization Floor & Terminal Flush Optimization (Buffered `DECSET 2026`, Direct `Buffer` Widget, Zero-Churn Spans)](#step-5-experiment--viewport-rasterization-floor--terminal-flush-optimization-buffered-decset-2026-direct-buffer-widget-zero-churn-spans)
+- [x] **Step 5 (Experiment)** — [Viewport Rasterization Floor & Terminal Flush Optimization (Buffered `DECSET 2026`, Direct `Buffer` Widget, Zero-Churn Spans)](#step-5-experiment--viewport-rasterization-floor--terminal-flush-optimization-buffered-decset-2026-direct-buffer-widget-zero-churn-spans) *(promoted → Step 7)*
 - [x] **Step 6 (Action)** — [Rayon-Parallel Width-Independent `IntrinsicWidths` Cache in `diffuse-tui`](#step-6-action--rayon-parallel-width-independent-intrinsicwidths-cache-in-diffuse-tui)
+- [x] **Step 7 (Action)** — [Direct ASCII-Fast-Path `Buffer` Renderer and Buffered `DECSET 2026` Terminal Flush](#step-7-action--direct-ascii-fast-path-buffer-renderer-and-buffered-decset-2026-terminal-flush)
 
 ---
 
@@ -54,12 +55,12 @@ Benchmark changeset: `19258749a718fd1ec31443c130e25bfe3a5ac53b..734664234f8e3d16
 Expected effect: Cold full-screen frame `108.8 ms → ~52 ms` (−52%); warm top-of-diff scroll `30.6 ms → ~3.7 ms` (−88%).
 
 - **Where**:
-  - [`crates/diffuse-tui/src/app/flat.rs`](../crates/diffuse-tui/src/app/flat.rs) (`file_header_row_idx`, `last_row_of_file`, `build_hunk_starts`).
-  - [`crates/diffuse-tui/src/app/render/viewport.rs`](../crates/diffuse-tui/src/app/render/viewport.rs) (`sticky_header_info_from_layout`, hoist `common_prefix`).
-  - [`crates/diffuse-tui/src/app/navigation/hunk.rs`](../crates/diffuse-tui/src/app/navigation/hunk.rs) (`current_hunk`, `hunk_nav_anchor`, `land_on_first_hunk`, `next_hunk`, `prev_hunk`).
-  - [`crates/diffuse-tui/src/app/notes/callout.rs`](../crates/diffuse-tui/src/app/notes/callout.rs) (`note_callouts`, `note_block_lines`, `note_callout_layout_for_row`).
-  - [`crates/diffuse-tui/src/app/geometry/vis.rs`](../crates/diffuse-tui/src/app/geometry/vis.rs) (hoist `common_prefix` once outside `compute_geometry` loop).
-  - [`crates/diffuse-core/src/wire/pipeline.rs`](../crates/diffuse-core/src/wire/pipeline.rs) (zero-allocation streaming `common_directory_prefix`).
+  - [`crates/diffuse-tui/src/app/flat.rs`](../../crates/diffuse-tui/src/app/flat.rs) (`file_header_row_idx`, `last_row_of_file`, `build_hunk_starts`).
+  - [`crates/diffuse-tui/src/app/render/viewport.rs`](../../crates/diffuse-tui/src/app/render/viewport.rs) (`sticky_header_info_from_layout`, hoist `common_prefix`).
+  - [`crates/diffuse-tui/src/app/navigation/hunk.rs`](../../crates/diffuse-tui/src/app/navigation/hunk.rs) (`current_hunk`, `hunk_nav_anchor`, `land_on_first_hunk`, `next_hunk`, `prev_hunk`).
+  - [`crates/diffuse-tui/src/app/notes/callout.rs`](../../crates/diffuse-tui/src/app/notes/callout.rs) (`note_callouts`, `note_block_lines`, `note_callout_layout_for_row`).
+  - [`crates/diffuse-tui/src/app/geometry/vis.rs`](../../crates/diffuse-tui/src/app/geometry/vis.rs) (hoist `common_prefix` once outside `compute_geometry` loop).
+  - [`crates/diffuse-core/src/wire/pipeline.rs`](../../crates/diffuse-core/src/wire/pipeline.rs) (zero-allocation streaming `common_directory_prefix`).
 - **Algorithm**:
   1. Exploit the structural invariant that `self.flat` is monotonically non-decreasing by `file_idx` and a file's `FileHeader` (when present) is always its first flat row:
      - `file_header_row_idx(fi)`: `let idx = self.flat.partition_point(|r| r.file_idx < fi);` and verify `self.flat.get(idx).is_some_and(|r| r.file_idx == fi && r.is_file_header())`.
@@ -80,12 +81,12 @@ Expected effect: Cold full-screen frame `108.8 ms → ~52 ms` (−52%); warm top
 Expected effect: Warm full-screen frame drops from `~3.7 ms` → **`< 0.8 ms`** across top, middle, and bottom of 100k-row diffs; zero whole-changeset heap allocations on steady-state frames.
 
 - **Where**:
-  - [`crates/diffuse-tui/src/app/mod.rs`](../crates/diffuse-tui/src/app/mod.rs) (`geo_cache: [Option<Arc<CachedGeometry>>; 2]`).
-  - [`crates/diffuse-tui/src/app/geometry/vis.rs`](../crates/diffuse-tui/src/app/geometry/vis.rs) (`cached_geometry` returning `Arc<CachedGeometry>`, storing cached `common_prefix` and `total_counts` inside `CachedGeometry`, replacing `div_at: HashMap` in `compute_geometry` with a monotonic cursor over `self.hunk_starts`).
-  - [`crates/diffuse-tui/src/app/render/ratatui.rs`](../crates/diffuse-tui/src/app/render/ratatui.rs) (use `Arc<CachedGeometry>` once, reuse cached `total_counts`/`common_prefix`, eliminate redundant second `Layout::split`).
-  - [`crates/diffuse-tui/src/app/render/viewport.rs`](../crates/diffuse-tui/src/app/render/viewport.rs) (replace `band_rows()`, `hunk_ctx_extent_rows()`, and `div_at: HashMap` with $O(1)$ predicates and a sorted `hunk_starts` cursor).
-  - [`crates/diffuse-tui/src/app/selection.rs`](../crates/diffuse-tui/src/app/selection.rs) (add `SelectionBand` $O(1)$ predicate).
-  - [`crates/diffuse-tui/src/app/geometry/divider.rs`](../crates/diffuse-tui/src/app/geometry/divider.rs) (add `HunkCtxExtent` $O(1)$ predicate).
+  - [`crates/diffuse-tui/src/app/mod.rs`](../../crates/diffuse-tui/src/app/mod.rs) (`geo_cache: [Option<Arc<CachedGeometry>>; 2]`).
+  - [`crates/diffuse-tui/src/app/geometry/vis.rs`](../../crates/diffuse-tui/src/app/geometry/vis.rs) (`cached_geometry` returning `Arc<CachedGeometry>`, storing cached `common_prefix` and `total_counts` inside `CachedGeometry`, replacing `div_at: HashMap` in `compute_geometry` with a monotonic cursor over `self.hunk_starts`).
+  - [`crates/diffuse-tui/src/app/render/ratatui.rs`](../../crates/diffuse-tui/src/app/render/ratatui.rs) (use `Arc<CachedGeometry>` once, reuse cached `total_counts`/`common_prefix`, eliminate redundant second `Layout::split`).
+  - [`crates/diffuse-tui/src/app/render/viewport.rs`](../../crates/diffuse-tui/src/app/render/viewport.rs) (replace `band_rows()`, `hunk_ctx_extent_rows()`, and `div_at: HashMap` with $O(1)$ predicates and a sorted `hunk_starts` cursor).
+  - [`crates/diffuse-tui/src/app/selection.rs`](../../crates/diffuse-tui/src/app/selection.rs) (add `SelectionBand` $O(1)$ predicate).
+  - [`crates/diffuse-tui/src/app/geometry/divider.rs`](../../crates/diffuse-tui/src/app/geometry/divider.rs) (add `HunkCtxExtent` $O(1)$ predicate).
 - **Algorithm**:
   1. Change `geo_cache` to `[Option<Arc<CachedGeometry>>; 2]`. `cached_geometry` returns `Arc<CachedGeometry>` via `Arc::clone` (0 bytes copied vs. ~10 MB/frame across the 3 callers in `ratatui.rs` and `viewport.rs`).
   2. Replace `band_rows() -> Vec<bool>` in `render_diff_viewport_lines` with a compact `SelectionBand` (`None | AnchorRange { lo, hi } | Confirmed { file_idx, sel }`) whose `contains(state, idx)` checks only the ~50 rendered rows in $O(1)$.
@@ -101,9 +102,9 @@ Expected effect: Warm full-screen frame drops from `~3.7 ms` → **`< 0.8 ms`** 
 Expected effect: Cold `compute_geometry` drops from `~48 ms` → **`~2–5 ms`** (~10–20× speedup on cold miss) by eliminating ~250k–300k per-row `String` allocations.
 
 - **Where**:
-  - [`crates/diffuse-render/src/row/text.rs`](../crates/diffuse-render/src/row/text.rs) (add zero-allocation `tab_expanded_visual_width`, `runs_tab_expanded_visual_width`, and `row_display_visual_width`).
-  - [`crates/diffuse-render/src/row/segment.rs`](../crates/diffuse-render/src/row/segment.rs) (update `side_by_side_row_seg_count` to measure `old_text` / `new_text` directly across `&[OutputRun]` / `&str` without allocating `String`s).
-  - [`crates/diffuse-tui/src/app/geometry/vis.rs`](../crates/diffuse-tui/src/app/geometry/vis.rs) (update `row_seg_count_with_gutter` to call `row_display_visual_width` instead of `r.text()` + `display_text()` + `expand_tabs()`).
+  - [`crates/diffuse-render/src/row/text.rs`](../../crates/diffuse-render/src/row/text.rs) (add zero-allocation `tab_expanded_visual_width`, `runs_tab_expanded_visual_width`, and `row_display_visual_width`).
+  - [`crates/diffuse-render/src/row/segment.rs`](../../crates/diffuse-render/src/row/segment.rs) (update `side_by_side_row_seg_count` to measure `old_text` / `new_text` directly across `&[OutputRun]` / `&str` without allocating `String`s).
+  - [`crates/diffuse-tui/src/app/geometry/vis.rs`](../../crates/diffuse-tui/src/app/geometry/vis.rs) (update `row_seg_count_with_gutter` to call `row_display_visual_width` instead of `r.text()` + `display_text()` + `expand_tabs()`).
 - **Algorithm**:
   1. Implement `tab_expanded_visual_width(s: &str, tab_width: usize, col_offset: usize) -> usize` and a multi-slice `runs_tab_expanded_visual_width`:
      - **Fast path** (`col_offset == 0` and every byte in the slice/runs is printable ASCII `0x20..=0x7E`, which excludes `\t` and all non-ASCII): width is simply the sum of byte lengths (`O(N)` SIMD-friendly byte check, zero allocations, zero UTF-8 decoding).
@@ -146,6 +147,11 @@ Expected effect: Cold `compute_geometry` drops from `~48 ms` → **`~2–5 ms`**
   2. **Direct Ratatui `Buffer` Grid Widget**: Render visible `StyledSpan`s directly into `ratatui::buffer::Buffer` cells (`buf.set_stringn` / cell loop) without constructing `Vec<Line<'static>>` / `Vec<Span<'static>>` or going through `Paragraph` widget layout.
 - **Probe**: Profile the post-Step-4 frame breakdown with `perf` and release microbenchmarks (both `TestBackend` and `CrosstermBackend<Vec<u8>>` / real PTY write count via `strace -c`), compare Variants 1 and 2 head-to-head on dense Unicode/ANSI split-view frames (220×60), and verify 100% cell-for-cell equivalence across all TUI goldens.
 
+- **Result — Promote → Step 7 (Action)**: Micro-profiling the warm frame exposed two dominant floor costs — both dramatically larger than our own viewport synthesis (`91.8 µs` unified / `228.9 µs` split):
+  1. **Ratatui `Paragraph::render` dominates CPU (`521 µs` unified / `891 µs` split)** because it runs `unicode_segmentation::Graphemes` + `unicode_width` on every single character of all 8,000–13,200 cells (including trailing ASCII spaces). Direct ASCII-fast-path `Buffer` rasterization (`render_lines_to_buffer`) cut rasterization by **4.44–4.63×** (`521 µs → 112 µs` unified; `891 µs → 201 µs` split) with **0 cell differences** across all 13,200 cells.
+  2. **`CrosstermBackend<Stdout>` issues `22,207` `write()` calls per `220×60` frame** (32,542 bytes) against `Stdout`'s 1 KB `LineWriter` mutex. Wrapping `Stdout` in `BufWriter::with_capacity(64 * 1024, stdout)` drops `write()` calls from **`22,207` → `2`** (11,100× fewer calls), and bracketing draws with `BeginSynchronizedUpdate` / `EndSynchronizedUpdate` (`DECSET 2026`) makes full-screen repaints atomic in supporting terminals.
+  - **Invariant learned**: Keeping `render_diff_viewport_lines` producing `Vec<Line<'static>>` (already only `91–229 µs`) and replacing `Paragraph::render` with `render_lines_to_buffer` captures the full 4.5× rasterization win with ~70 lines of code and zero disruption to existing tests or APIs.
+
 ---
 
 ## Step 6 (Action) — Rayon-Parallel Width-Independent `IntrinsicWidths` Cache in `diffuse-tui`
@@ -153,13 +159,46 @@ Expected effect: Cold `compute_geometry` drops from `~48 ms` → **`~2–5 ms`**
 Expected effect: First cold frame drops from `~28 ms` → **`~5–8 ms`** (Rayon-parallel fill), and every subsequent terminal resize / gutter-width / note-mutation geometry rebuild drops from `~28 ms` → **`~2.5 ms`** (`~1.4 ms` geometry + `~1.1 ms` viewport draw) with `400–800 KB` cache footprint for 100k rows.
 
 - **Where**:
-  - [`crates/diffuse-tui/Cargo.toml`](../crates/diffuse-tui/Cargo.toml) (add `rayon = { workspace = true }`).
-  - [`crates/diffuse-tui/src/app/mod.rs`](../crates/diffuse-tui/src/app/mod.rs) (`intrinsic_widths: Option<geometry::IntrinsicWidths>`).
-  - [`crates/diffuse-tui/src/app/geometry/vis.rs`](../crates/diffuse-tui/src/app/geometry/vis.rs) (`IntrinsicWidths`, `IntrinsicWidthsData`, parallel `build_intrinsic_widths`, fast integer-`div_ceil` `layout_from_intrinsic`, invalidated in `bump_content()` only — preserved across `bump_notes()` and width changes).
-  - [`crates/diffuse-tui/src/view/diff_grid/hunk.rs`](../crates/diffuse-tui/src/view/diff_grid/hunk.rs) (`divider_salient_width`).
+  - [`crates/diffuse-tui/Cargo.toml`](../../crates/diffuse-tui/Cargo.toml) (add `rayon = { workspace = true }`).
+  - [`crates/diffuse-tui/src/app/mod.rs`](../../crates/diffuse-tui/src/app/mod.rs) (`intrinsic_widths: Option<geometry::IntrinsicWidths>`).
+  - [`crates/diffuse-tui/src/app/geometry/vis.rs`](../../crates/diffuse-tui/src/app/geometry/vis.rs) (`IntrinsicWidths`, `IntrinsicWidthsData`, parallel `build_intrinsic_widths`, fast integer-`div_ceil` `layout_from_intrinsic`, invalidated in `bump_content()` only — preserved across `bump_notes()` and width changes).
+  - [`crates/diffuse-tui/src/view/diff_grid/hunk.rs`](../../crates/diffuse-tui/src/view/diff_grid/hunk.rs) (`divider_salient_width`).
 - **Algorithm**:
   1. Key `IntrinsicWidths` on `(raw_diff, word_diff, side_by_side, col_offset, is_initial_streaming)`.
   2. When missing or key-mismatched inside `cached_geometry`, populate `IntrinsicWidths` in parallel via `rayon::prelude::*` over `self.flat` (storing `Unified { row_w: Vec<u32>, raw_header_w: Vec<(usize, u32, u32)> }` or `Split { pane_w: Vec<(u32, u32)> }`) and over `self.hunk_starts` (`hunk_div_w: Vec<u32>` via `divider_salient_width`). Use sequential iteration when `self.flat.len() < 512` to avoid Rayon dispatch overhead on small diffs.
   3. On every `cached_geometry` miss (terminal resize, scrollbar toggle, old-gutter toggle, note edit), derive `(starts, counts, seg_counts, nav_counts, total_vis_lines)` from `IntrinsicWidths` in a tight integer `div_ceil` + prefix-sum pass without touching `OutputRun`s or formatting divider strings.
   4. Clear `self.intrinsic_widths` in `bump_content()` (content/collapse/expand/raw mutations); keep it intact across `bump_notes()` and viewport width changes.
 - **Invariant & tests**: Unit tests verifying `divider_salient_width(txt).div_ceil(cw).max(1) == divider_seg_count(txt, cw)` across `cw = 1..=200`, and exact equality between `cached_geometry(cw)` (cold and consecutive resized widths) and `visual_geometry(cw)` across unified, split, raw-diff, `word_diff = false`, `col_offset > 0`, collapsed files, bottom gap dividers, and notes.
+
+---
+
+## Step 7 (Action) — Direct ASCII-Fast-Path `Buffer` Renderer and Buffered `DECSET 2026` Terminal Flush
+
+Expected effect: Cuts Ratatui viewport rasterization by **4.4–4.6×** (`521 µs → 112 µs` unified `160×50`; `891 µs → 201 µs` split `220×60`), drops full `TestBackend::draw` warm frames to **`~0.4–0.9 ms`**, and cuts terminal `write()` calls per full-screen repaint from **`22,207` → `1–2`** with atomic `DECSET 2026` synchronized updates.
+
+- **Where**:
+  - [`crates/diffuse-tui/src/view/span.rs`](../../crates/diffuse-tui/src/view/span.rs) (`render_lines_to_buffer`, `render_line_to_buffer`, `fill_rect_bg`).
+  - [`crates/diffuse-tui/src/app/render/ratatui.rs`](../../crates/diffuse-tui/src/app/render/ratatui.rs) (render Header, Status, Diff grid, Scrollbar, and Bottom ribbon directly into `f.buffer_mut()` via `render_lines_to_buffer`).
+  - [`crates/diffuse-tui/src/terminal.rs`](../../crates/diffuse-tui/src/terminal.rs) (`CrosstermBackend<BufWriter<Stdout>>` with 64 KB buffer + `BeginSynchronizedUpdate` / `EndSynchronizedUpdate` around `TerminalGuard::draw`).
+- **Algorithm**:
+  1. In `render_lines_to_buffer(lines, area, base_style, buf)`: intersect `area` with `buf.area`, iterate rows `0..area.height`, and for each span fast-path printable ASCII (`0x20..=0x7E`) using a static 1-byte ASCII lookup slice (writing `cell.set_symbol(ascii_str(b))` and style fields directly without `unicode_segmentation` or `unicode_width`), falling back to `s.graphemes(true)` only for non-ASCII spans; fill trailing columns and unused rows directly with `base_style` spaces.
+  2. Replace `Paragraph::new(...)` on the 5 non-modal main screen areas in `render_ratatui_frame` with `render_lines_to_buffer` / `render_line_to_buffer`.
+  3. Wrap `Stdout` in `BufWriter::with_capacity(64 * 1024, stdout)` inside `TerminalGuard` and emit `BeginSynchronizedUpdate` before `terminal.draw(f)` and `EndSynchronizedUpdate` + `flush()` immediately after.
+- **Invariant & tests**: Exhaustive cell-for-cell parity tests in `view/span.rs` asserting `render_lines_to_buffer` produces an identical Ratatui `Buffer` to `Paragraph::new(lines).style(base_style)` across printable ASCII, CJK double-width chars, emoji ZWJ sequences, combining marks, wide chars clipped at right edge, modifiers, fg/bg inheritance, empty lines, and out-of-bounds areas; full golden `.tui.*.render.*.txt` parity.
+
+---
+
+## Final Validation Matrix (4-Core Linux Release, Baseline `07d1526` vs. Completed Plan)
+
+Benchmark changeset: `19258749a718fd1ec31443c130e25bfe3a5ac53b..734664234f8e3d16b5bd9eedfc35543939b96b58` (384 files, 126,380 output rows, 102,320 flat rows, 1,347 hunks; 0 golden diffs across all 23 corpora):
+
+| Scenario | Baseline (`07d1526`) | Final (Step 7) | Total Speedup |
+|---|---:|---:|---:|
+| **First-cold unified `160×50`** (empty caches) | `108.81 ms` | **`8.59 ms`** (`4.79 ms` min) | **12.7×** |
+| **First-cold split `220×60`** (empty caches) | `114.28 ms` | **`10.46 ms`** (`9.32 ms` min) | **10.9×** |
+| **Live-resize unified `~160×50`** (width ticks) | `108.81 ms` | **`1.96 ms`** (`0.93 ms` min) | **55.5×** |
+| **Live-resize split `~220×60`** (width ticks) | `114.28 ms` | **`2.57 ms`** (`1.60 ms` min) | **44.5×** |
+| **Warm unified `160×50` (top scroll)** | `30.64 ms` | **`0.687 ms`** (`0.602 ms` min) | **44.6×** |
+| **Warm unified `160×50` (bottom scroll)** | `3.70 ms` | **`0.615 ms`** (`0.551 ms` min) | **6.0×** |
+| **Warm split `220×60` (densest file #186)** | `25.83 ms` | **`0.994 ms`** (`0.856 ms` min) | **26.0×** |
+| **Warm split `220×60` + `CrosstermBackend` flush** | `24.91 ms` | **`1.658 ms`** (`32,542 B`, `2` writes vs `22,207`) | **15.0×** |

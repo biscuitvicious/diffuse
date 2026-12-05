@@ -4,25 +4,18 @@ use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
     style::Style,
-    widgets::Paragraph,
 };
 
 use crate::{
     app::AppState,
-    render::UiPalette,
     view::{
         bottom_ribbon_line,
         header::status_bar_line,
         modals::{render_finder_modal_widget, render_help_modal_widget, render_note_modal_widget},
+        span::{render_line_to_buffer, render_lines_to_buffer},
         to_color,
     },
 };
-
-/// Blank secondary widget keeping the status background when empty.
-pub(crate) fn blank_status_widget(ui: &UiPalette) -> Paragraph<'static> {
-    Paragraph::new(ratatui::text::Line::default())
-        .style(Style::default().bg(to_color(ui.status_bar_bg)))
-}
 
 impl AppState {
     /// Render visual frame to a Ratatui [`Frame`] with structured layout
@@ -143,9 +136,11 @@ impl AppState {
             main_width,
         );
         let header_bg = to_color(self.theme.palette.ui.header_bar_bg);
-        f.render_widget(
-            Paragraph::new(header_line).style(Style::default().bg(header_bg)),
+        render_line_to_buffer(
+            &header_line,
             main_chunks[chunk_idx],
+            Style::default().bg(header_bg),
+            f.buffer_mut(),
         );
         chunk_idx += 1;
 
@@ -163,8 +158,7 @@ impl AppState {
             let bg = to_color(self.theme.palette.ui.bg_base);
             // Main area stays blank: the empty-state notice lives in the
             // secondary bar (persistent, no timeout).
-            let p = Paragraph::new(ratatui::text::Line::default()).style(Style::default().bg(bg));
-            f.render_widget(p, diff_area);
+            render_lines_to_buffer(&[], diff_area, Style::default().bg(bg), f.buffer_mut());
 
             if show_status {
                 let cur_hunk = self.current_hunk().unwrap_or(0);
@@ -196,18 +190,28 @@ impl AppState {
                     theme: self.theme,
                 });
                 let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
-                f.render_widget(
-                    Paragraph::new(status_line).style(Style::default().bg(status_bg)),
+                render_line_to_buffer(
+                    &status_line,
                     status_area,
+                    Style::default().bg(status_bg),
+                    f.buffer_mut(),
                 );
             } else {
-                f.render_widget(blank_status_widget(&self.theme.palette.ui), status_area);
+                let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
+                render_lines_to_buffer(
+                    &[],
+                    status_area,
+                    Style::default().bg(status_bg),
+                    f.buffer_mut(),
+                );
             }
 
             let rib_line = bottom_ribbon_line(main_width, &self.theme.palette.ui);
-            f.render_widget(
-                Paragraph::new(rib_line).style(Style::default().bg(bg)),
+            render_line_to_buffer(
+                &rib_line,
                 ribbon_area,
+                Style::default().bg(bg),
+                f.buffer_mut(),
             );
 
             self.last_viewport_start = diff_area.y as usize;
@@ -250,9 +254,11 @@ impl AppState {
         }
         let diff_bg = to_color(self.theme.palette.ui.bg_base);
         let diff_fg = to_color(self.theme.palette.ui.text);
-        f.render_widget(
-            Paragraph::new(grid_lines).style(Style::default().fg(diff_fg).bg(diff_bg)),
+        render_lines_to_buffer(
+            &grid_lines,
             diff_area,
+            Style::default().fg(diff_fg).bg(diff_bg),
+            f.buffer_mut(),
         );
 
         // 5. Full-height scrollbar column.
@@ -288,9 +294,11 @@ impl AppState {
                 })
                 .collect();
             let track_bg = to_color(self.theme.palette.ui.scrollbar_track);
-            f.render_widget(
-                Paragraph::new(bar_lines).style(Style::default().bg(track_bg)),
+            render_lines_to_buffer(
+                &bar_lines,
                 bar,
+                Style::default().bg(track_bg),
+                f.buffer_mut(),
             );
         }
         if show_status {
@@ -323,20 +331,30 @@ impl AppState {
                 theme: self.theme,
             });
             let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
-            f.render_widget(
-                Paragraph::new(status_line).style(Style::default().bg(status_bg)),
+            render_line_to_buffer(
+                &status_line,
                 status_area,
+                Style::default().bg(status_bg),
+                f.buffer_mut(),
             );
         } else {
-            f.render_widget(blank_status_widget(&self.theme.palette.ui), status_area);
+            let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
+            render_lines_to_buffer(
+                &[],
+                status_area,
+                Style::default().bg(status_bg),
+                f.buffer_mut(),
+            );
         }
 
         // 6. Bottom Ribbon
         let rib_line = bottom_ribbon_line(main_width, &self.theme.palette.ui);
         let rib_bg = to_color(self.theme.palette.ui.bg_base);
-        f.render_widget(
-            Paragraph::new(rib_line).style(Style::default().bg(rib_bg)),
+        render_line_to_buffer(
+            &rib_line,
             ribbon_area,
+            Style::default().bg(rib_bg),
+            f.buffer_mut(),
         );
 
         // Update viewport metrics for diff area

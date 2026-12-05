@@ -5,12 +5,147 @@
 //! fill their viewport exactly without an ANSI round-trip.
 
 use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
 };
+use unicode_segmentation::UnicodeSegmentation;
 use yansi::Color;
 
-use crate::render::span::{StyledSpan, pad_spans};
+use crate::render::{
+    span::{StyledSpan, pad_spans},
+    width::grapheme_width,
+};
+
+const PRINTABLE_ASCII: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+
+#[inline]
+fn ascii_symbol(b: u8) -> &'static str {
+    let idx = (b - 0x20) as usize;
+    &PRINTABLE_ASCII[idx..idx + 1]
+}
+
+#[inline]
+fn is_printable_ascii(s: &str) -> bool {
+    s.as_bytes().iter().all(|&b| (0x20..=0x7E).contains(&b))
+}
+
+#[inline]
+fn apply_style_fields(
+    cell: &mut ratatui::buffer::Cell,
+    fg: Option<ratatui::style::Color>,
+    bg: Option<ratatui::style::Color>,
+    add_mod: Modifier,
+    sub_mod: Modifier,
+) {
+    if let Some(c) = fg {
+        cell.fg = c;
+    }
+    if let Some(c) = bg {
+        cell.bg = c;
+    }
+    cell.modifier.insert(add_mod);
+    cell.modifier.remove(sub_mod);
+}
+
+/// Directly rasterize styled Ratatui [`Line`]s into `buf` over `area` using an
+/// ASCII fast path that avoids per-cell `unicode_segmentation` and
+/// `unicode_width` lookups on printable ASCII spans, while remaining
+/// cell-for-cell identical to `Paragraph::new(lines).style(base_style)`.
+pub fn render_lines_to_buffer(lines: &[Line<'_>], area: Rect, base_style: Style, buf: &mut Buffer) {
+    let area = area.intersection(buf.area);
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    let buf_w = buf.area.width as usize;
+    let buf_x0 = buf.area.x as usize;
+    let buf_y0 = buf.area.y as usize;
+    let x0 = area.x as usize - buf_x0;
+    let width = area.width as usize;
+    let max_rows = (area.height as usize).min(lines.len());
+
+    let base_fg = base_style.fg;
+    let base_bg = base_style.bg;
+    let base_add = base_style.add_modifier;
+    let base_sub = base_style.sub_modifier;
+
+    for (dy, line) in lines.iter().take(max_rows).enumerate() {
+        let y = (area.y as usize + dy) - buf_y0;
+        let row_start = y * buf_w + x0;
+        let row_cells = &mut buf.content[row_start..row_start + width];
+        let line_style = base_style.patch(line.style);
+        let mut x = 0usize;
+
+        for span in &line.spans {
+            if x >= width {
+                break;
+            }
+            let style = line_style.patch(span.style);
+            let s = span.content.as_ref();
+            if is_printable_ascii(s) {
+                let take = s.len().min(width - x);
+                let fg = style.fg;
+                let bg = style.bg;
+                let add_mod = style.add_modifier;
+                let sub_mod = style.sub_modifier;
+                for &b in &s.as_bytes()[..take] {
+                    let cell = &mut row_cells[x];
+                    cell.set_symbol(ascii_symbol(b));
+                    apply_style_fields(cell, fg, bg, add_mod, sub_mod);
+                    x += 1;
+                }
+            } else {
+                for g in s.graphemes(true) {
+                    if x >= width {
+                        break;
+                    }
+                    let gw = grapheme_width(g);
+                    if gw == 0 {
+                        continue;
+                    }
+                    if x + gw > width {
+                        break;
+                    }
+                    row_cells[x].set_symbol(g).set_style(style);
+                    for pad in 1..gw {
+                        let cell = &mut row_cells[x + pad];
+                        cell.reset();
+                        apply_style_fields(cell, base_fg, base_bg, base_add, base_sub);
+                    }
+                    x += gw;
+                }
+            }
+        }
+
+        let fg = line_style.fg;
+        let bg = line_style.bg;
+        let add_mod = line_style.add_modifier;
+        let sub_mod = line_style.sub_modifier;
+        while x < width {
+            let cell = &mut row_cells[x];
+            cell.reset();
+            apply_style_fields(cell, fg, bg, add_mod, sub_mod);
+            x += 1;
+        }
+    }
+
+    for dy in max_rows..area.height as usize {
+        let y = (area.y as usize + dy) - buf_y0;
+        let row_start = y * buf_w + x0;
+        for cell in &mut buf.content[row_start..row_start + width] {
+            cell.reset();
+            apply_style_fields(cell, base_fg, base_bg, base_add, base_sub);
+        }
+    }
+}
+
+/// Directly rasterize a single Ratatui [`Line`] into `buf` over `area`.
+#[inline]
+pub fn render_line_to_buffer(line: &Line<'_>, area: Rect, base_style: Style, buf: &mut Buffer) {
+    render_lines_to_buffer(std::slice::from_ref(line), area, base_style, buf);
+}
 
 /// Project a [`StyledSpan`] onto a Ratatui [`Style`]. Unset and
 /// [`Color::Primary`] colors stay unset so the span inherits the paragraph
@@ -164,5 +299,72 @@ mod tests {
         let line = fit_line(vec![StyledSpan::plain("💬")], 4, None);
         assert_eq!(line.width(), 4);
         assert_eq!(line.to_string(), "💬  ");
+    }
+
+    #[test]
+    fn test_render_lines_to_buffer_matches_paragraph_cell_for_cell() {
+        use ratatui::{
+            style::Color as RColor,
+            widgets::{Paragraph, Widget},
+        };
+
+        let base = Style::default()
+            .fg(RColor::Indexed(252))
+            .bg(RColor::Indexed(234));
+        let lines = vec![
+            // Pure printable ASCII with mixed styles + modifiers
+            Line::from(vec![
+                Span::styled(
+                    "fn main() ",
+                    Style::default()
+                        .fg(RColor::Indexed(81))
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    "{ let x = 42; }",
+                    Style::default()
+                        .bg(RColor::Indexed(236))
+                        .add_modifier(Modifier::ITALIC),
+                ),
+            ]),
+            // Mixed Unicode: CJK wide chars, emoji, combining mark, box drawing
+            Line::from(vec![
+                Span::styled("│ ", Style::default().fg(RColor::Indexed(240))),
+                Span::styled(
+                    "café 日本語 💬 ok",
+                    Style::default().fg(RColor::Indexed(114)),
+                ),
+            ]),
+            // Wide grapheme straddling the right edge (width 12: 11 ASCII +
+            // 2-col CJK)
+            Line::from(vec![Span::raw("12345678901日")]),
+            // Empty line
+            Line::default(),
+            // Overflowing ASCII span
+            Line::from(vec![Span::raw("abcdefghijklmnopqrstuvwxyz")]),
+        ];
+
+        for (w, h) in [(12u16, 7u16), (24, 6), (40, 5), (0, 5), (10, 0)] {
+            let full = Rect::new(0, 0, w.max(1), h.max(1));
+            let area = Rect::new(0, 0, w, h);
+
+            let mut buf_para = Buffer::empty(full);
+            Paragraph::new(lines.clone())
+                .style(base)
+                .render(area, &mut buf_para);
+
+            let mut buf_direct = Buffer::empty(full);
+            render_lines_to_buffer(&lines, area, base, &mut buf_direct);
+
+            for y in 0..full.height {
+                for x in 0..full.width {
+                    assert_eq!(
+                        buf_direct[(x, y)],
+                        buf_para[(x, y)],
+                        "cell mismatch at ({x},{y}) for area {w}x{h}"
+                    );
+                }
+            }
+        }
     }
 }

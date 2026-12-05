@@ -1,7 +1,7 @@
 //! Terminal Session RAII wrapper, Crossterm events & raw mode initialization.
 
 use std::{
-    io::{self, Stdout, Write, stdout},
+    io::{self, BufWriter, Stdout, Write, stdout},
     panic,
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
@@ -13,18 +13,22 @@ use crossterm::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
         Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
     },
-    execute,
+    execute, queue,
     terminal::{
-        EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
-        size as terminal_size,
+        BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
+        disable_raw_mode, enable_raw_mode, size as terminal_size,
     },
 };
 use ratatui::{Frame, Terminal, backend::CrosstermBackend, layout::Rect};
 
+/// Buffer capacity for batched terminal frame output (large enough to hold a
+/// full `220×60` ANSI repaint in a single `write(2)` syscall).
+const TERMINAL_BUF_CAPACITY: usize = 64 * 1024;
+
 /// RAII Guard that manages terminal raw mode, alternate screen buffer, and
-/// mouse capture using Ratatui with a Crossterm backend.
+/// mouse capture using Ratatui with a buffered Crossterm backend.
 pub struct TerminalGuard {
-    terminal: Terminal<CrosstermBackend<Stdout>>,
+    terminal: Terminal<CrosstermBackend<BufWriter<Stdout>>>,
     active: bool,
 }
 
@@ -43,6 +47,7 @@ pub fn install_panic_hook() {
         let mut stdout = stdout();
         let _ = execute!(
             stdout,
+            EndSynchronizedUpdate,
             PopKeyboardEnhancementFlags,
             LeaveAlternateScreen,
             DisableMouseCapture,
@@ -115,7 +120,9 @@ pub fn classify_poll(
 /// process for crossterm's two-second timeout before failing outright.
 /// Resizing to the current area clears the same region and resets the back
 /// buffer without asking the terminal anything.
-fn clear_for_repaint(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> io::Result<()> {
+fn clear_for_repaint(
+    terminal: &mut Terminal<CrosstermBackend<BufWriter<Stdout>>>,
+) -> io::Result<()> {
     let size = terminal.size()?;
     terminal.resize(Rect::new(0, 0, size.width, size.height))
 }
@@ -145,7 +152,8 @@ impl TerminalGuard {
             cursor::Hide
         )?;
         stdout.flush()?;
-        let backend = CrosstermBackend::new(stdout);
+        let backend =
+            CrosstermBackend::new(BufWriter::with_capacity(TERMINAL_BUF_CAPACITY, stdout));
         let mut terminal = Terminal::new(backend)?;
         clear_for_repaint(&mut terminal)?;
         Ok(Self {
@@ -218,13 +226,17 @@ impl TerminalGuard {
         classify_poll(timeout, started.elapsed(), result)
     }
 
-    /// Draw a frame using Ratatui.
+    /// Draw a frame using Ratatui inside a `DECSET 2026` synchronized update
+    /// block over the buffered backend.
     pub fn draw<F>(&mut self, f: F) -> io::Result<()>
     where
         F: FnOnce(&mut Frame),
     {
-        self.terminal.draw(f)?;
-        Ok(())
+        let _ = queue!(self.terminal.backend_mut(), BeginSynchronizedUpdate);
+        let draw_res = self.terminal.draw(f).map(|_| ());
+        let _ = queue!(self.terminal.backend_mut(), EndSynchronizedUpdate);
+        self.terminal.backend_mut().flush()?;
+        draw_res
     }
 
     /// Write raw ANSI bytes directly to the terminal stdout.
