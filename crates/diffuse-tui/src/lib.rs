@@ -277,6 +277,7 @@ pub fn run_session<S: Session + ?Sized>(
     let mut dirty = false;
     let mut last_size = session.size();
     let mut last_dot = state.streaming_dot();
+    let mut last_batch_at: Option<Instant> = None;
 
     // Present the first frame before any work whose cost scales with the
     // repository: ingesting a streamed file and registering the filesystem
@@ -574,15 +575,51 @@ pub fn run_session<S: Session + ?Sized>(
             Duration::from_millis(100)
         };
 
+        // Workaround for upstream crossterm 0.29.0 bug in
+        // `event/source/unix/tty.rs:126` (active under `use-dev-tty`):
+        // `while timeout.leftover().map_or(true, |t| !t.is_zero())` skips both
+        // `self.parser.next()` (already-buffered events in RAM!) and
+        // `libc::poll` whenever `timeout == Duration::ZERO`, unconditionally
+        // returning `Ok(false)` and breaking input-burst draining. Using a
+        // 1 ms timeout enters the loop immediately (returning already-buffered
+        // events in < 1 us and sleeping cleanly in `poll(2)` with zero
+        // busy-spin once the queue is empty).
+        // TODO(crossterm 0.30): Verify whether `poll(Duration::ZERO)` drains
+        // buffered tty events once crossterm 0.30 (or `termina`) is adopted
+        // (tracked in `TODO.md`).
+        const DRAIN_POLL_TIMEOUT: Duration = Duration::from_millis(1);
+
         match session.poll_outcome(poll_duration) {
             PollOutcome::Event(event) => {
+                let batch_started = Instant::now();
+                let since_last_batch_us = last_batch_at
+                    .map(|prev| batch_started.duration_since(prev).as_micros() as u64)
+                    .unwrap_or(0);
+                last_batch_at = Some(batch_started);
+
                 let mut batch = Vec::with_capacity(8);
+                let mut raw_events = 1usize;
                 event::push_coalesced_event(&mut batch, event);
-                while let PollOutcome::Event(next_event) = session.poll_outcome(Duration::ZERO) {
+                while let PollOutcome::Event(next_event) = session.poll_outcome(DRAIN_POLL_TIMEOUT)
+                {
+                    raw_events += 1;
                     event::push_coalesced_event(&mut batch, next_event);
                 }
-                event::dispatch_event_batch(&mut state, batch);
-                dirty = true;
+                let coalesced_events = batch.len();
+                let handled = event::dispatch_event_batch(&mut state, batch);
+                tracing::debug!(
+                    raw_events,
+                    coalesced_events,
+                    handled,
+                    since_last_batch_us,
+                    dispatch_us = batch_started.elapsed().as_micros() as u64,
+                    scroll = state.scroll,
+                    row_idx = state.row_idx,
+                    "tui_event_batch"
+                );
+                if handled {
+                    dirty = true;
+                }
             }
             PollOutcome::Idle => {}
             PollOutcome::Disconnected => {

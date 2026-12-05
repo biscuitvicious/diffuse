@@ -208,10 +208,27 @@ fn try_merge_coalesced(
 /// coalescable normal-mode commands according to
 /// [`TuiCommand::coalesce_policy`] while passing every modal, stateful, or
 /// non-coalescable event through verbatim in exact arrival order.
-pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) {
+///
+/// Returns `true` if at least one actionable event was processed, or `false` if
+/// the entire batch consisted solely of ignored no-op events (such as unbound
+/// `MouseEventKind::Moved` hover traffic), allowing the caller to skip a
+/// redundant repaint.
+pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) -> bool {
     let mut pending: Option<CoalescedCommand> = None;
+    let mut handled_any = false;
 
     for ev in events {
+        if matches!(
+            ev,
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Moved,
+                ..
+            })
+        ) {
+            continue;
+        }
+        handled_any = true;
+
         if state.is_in_modal() {
             if let Some(p) = pending.take() {
                 state.execute_repeated(p.cmd, p.repeat);
@@ -252,6 +269,7 @@ pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) {
     if let Some(p) = pending {
         state.execute_repeated(p.cmd, p.repeat);
     }
+    handled_any
 }
 
 fn resolve_normal_event(state: &AppState, event: &Event) -> Option<TuiCommand> {

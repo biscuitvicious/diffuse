@@ -27,7 +27,28 @@ use std::{io, time::Duration};
 
 use crossterm::event::Event;
 
-use super::{PollOutcome, classify_poll};
+use super::{CountingWriter, PollOutcome, classify_poll};
+
+#[test]
+fn test_counting_writer_tracks_and_resets_bytes() {
+    use std::{
+        io::Write,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+    let counter = Arc::new(AtomicUsize::new(0));
+    let mut cw = CountingWriter::new(Vec::new(), Arc::clone(&counter));
+    cw.write_all(b"hello ").unwrap();
+    cw.write_all(b"world").unwrap();
+    cw.flush().unwrap();
+    assert_eq!(counter.load(Ordering::Relaxed), 11);
+    counter.store(0, Ordering::Relaxed);
+    assert_eq!(counter.load(Ordering::Relaxed), 0);
+    cw.write_all(b"!").unwrap();
+    assert_eq!(counter.load(Ordering::Relaxed), 1);
+}
 
 #[test]
 fn test_classify_poll_passes_events_through() {

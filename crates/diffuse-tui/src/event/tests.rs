@@ -1065,6 +1065,19 @@ fn test_dispatch_event_batch_global_coalescing_policies() {
         Some("aa"),
         "modal typing must never coalesce repeated keys"
     );
+
+    // 8. Pure MouseEventKind::Moved batches return `false` so the event loop
+    //    skips redundant repaints on mouse hover.
+    let moved_ev = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Moved,
+        column: 20,
+        row: 10,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert!(
+        !dispatch_event_batch(&mut s, vec![moved_ev.clone(), moved_ev]),
+        "hover-only MouseEventKind::Moved batches must report handled=false"
+    );
 }
 
 #[test]

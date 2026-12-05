@@ -3,7 +3,10 @@
 use std::{
     io::{self, BufWriter, Stdout, Write, stdout},
     panic,
-    sync::atomic::AtomicBool,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -25,10 +28,36 @@ use ratatui::{Frame, Terminal, backend::CrosstermBackend, layout::Rect};
 /// full `220×60` ANSI repaint in a single `write(2)` syscall).
 const TERMINAL_BUF_CAPACITY: usize = 64 * 1024;
 
+/// Zero-overhead `io::Write` adapter counting bytes emitted per frame so
+/// tracing diagnostics can report exact wire volume without changing buffering.
+struct CountingWriter<W> {
+    inner: W,
+    bytes: Arc<AtomicUsize>,
+}
+
+impl<W> CountingWriter<W> {
+    fn new(inner: W, bytes: Arc<AtomicUsize>) -> Self {
+        Self { inner, bytes }
+    }
+}
+
+impl<W: Write> Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.bytes.fetch_add(n, Ordering::Relaxed);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// RAII Guard that manages terminal raw mode, alternate screen buffer, and
 /// mouse capture using Ratatui with a buffered Crossterm backend.
 pub struct TerminalGuard {
-    terminal: Terminal<CrosstermBackend<BufWriter<Stdout>>>,
+    terminal: Terminal<CrosstermBackend<CountingWriter<BufWriter<Stdout>>>>,
+    frame_bytes: Arc<AtomicUsize>,
     active: bool,
 }
 
@@ -121,7 +150,7 @@ pub fn classify_poll(
 /// Resizing to the current area clears the same region and resets the back
 /// buffer without asking the terminal anything.
 fn clear_for_repaint(
-    terminal: &mut Terminal<CrosstermBackend<BufWriter<Stdout>>>,
+    terminal: &mut Terminal<CrosstermBackend<CountingWriter<BufWriter<Stdout>>>>,
 ) -> io::Result<()> {
     let size = terminal.size()?;
     terminal.resize(Rect::new(0, 0, size.width, size.height))
@@ -152,12 +181,16 @@ impl TerminalGuard {
             cursor::Hide
         )?;
         stdout.flush()?;
-        let backend =
-            CrosstermBackend::new(BufWriter::with_capacity(TERMINAL_BUF_CAPACITY, stdout));
+        let frame_bytes = Arc::new(AtomicUsize::new(0));
+        let backend = CrosstermBackend::new(CountingWriter::new(
+            BufWriter::with_capacity(TERMINAL_BUF_CAPACITY, stdout),
+            Arc::clone(&frame_bytes),
+        ));
         let mut terminal = Terminal::new(backend)?;
         clear_for_repaint(&mut terminal)?;
         Ok(Self {
             terminal,
+            frame_bytes,
             active: true,
         })
     }
@@ -232,10 +265,25 @@ impl TerminalGuard {
     where
         F: FnOnce(&mut Frame),
     {
+        let t0 = Instant::now();
+        self.frame_bytes.store(0, Ordering::Relaxed);
         let _ = queue!(self.terminal.backend_mut(), BeginSynchronizedUpdate);
         let draw_res = self.terminal.draw(f).map(|_| ());
+        let t_draw = Instant::now();
         let _ = queue!(self.terminal.backend_mut(), EndSynchronizedUpdate);
         self.terminal.backend_mut().flush()?;
+        let t_flush = Instant::now();
+        let bytes = self.frame_bytes.load(Ordering::Relaxed);
+        let area = self.terminal.size().unwrap_or_default();
+        tracing::debug!(
+            cols = area.width,
+            rows = area.height,
+            bytes,
+            draw_us = (t_draw - t0).as_micros() as u64,
+            flush_us = (t_flush - t_draw).as_micros() as u64,
+            total_us = (t_flush - t0).as_micros() as u64,
+            "tui_frame_emit"
+        );
         draw_res
     }
 
