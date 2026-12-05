@@ -9,4 +9,4 @@ mod tests;
 
 #[allow(unused_imports)]
 pub(crate) use scrollbar::{ScrollbarCell, ScrollbarSubcellThumb, lower_block_glyph};
-pub(crate) use vis::CachedGeometry;
+pub(crate) use vis::{CachedGeometry, IntrinsicWidths};

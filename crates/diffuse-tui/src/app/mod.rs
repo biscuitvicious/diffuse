@@ -135,6 +135,9 @@ pub struct AppState {
     /// Cached visual geometry (see geometry.rs); cleared by bump_content /
     /// bump_notes on any content or notes mutation.
     pub(crate) geo_cache: [Option<Arc<geometry::CachedGeometry>>; 2],
+    /// Width-independent per-row and hunk-divider visual widths, preserved
+    /// across terminal resizes and note mutations; cleared by `bump_content`.
+    pub(crate) intrinsic_widths: Option<geometry::IntrinsicWidths>,
 }
 
 #[cfg(test)]

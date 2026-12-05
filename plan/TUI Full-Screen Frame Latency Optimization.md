@@ -5,8 +5,9 @@
 - [x] **Step 1 (Action)** — [Eliminate Quadratic Layout & Metadata Scans (`O(log N)` File/Hunk Indexing, Zero-Alloc Prefix, Fast-Path Notes)](#step-1-action--eliminate-quadratic-layout--metadata-scans-olog-n-filehunk-indexing-zero-alloc-prefix-fast-path-notes)
 - [x] **Step 2 (Action)** — [Eliminate Per-Frame Full-Changeset Allocations (`Arc<CachedGeometry>`, `O(1)` Band/Extent Predicates, Sorted Hunk Cursor)](#step-2-action--eliminate-per-frame-full-changeset-allocations-arccachedgeometry-o1-bandextent-predicates-sorted-hunk-cursor)
 - [x] **Step 3 (Action)** — [Zero-Allocation Streaming Row Width Measurement for Unified and Side-by-Side Geometry](#step-3-action--zero-allocation-streaming-row-width-measurement-for-unified-and-side-by-side-geometry)
-- [·] **Step 4 (Experiment)** — [Cold-Cache First-Frame & Live-Resize Geometry Acceleration (Intrinsic Width Cache vs. Parallel `compute_geometry` vs. Hybrid)](#step-4-experiment--cold-cache-first-frame--live-resize-geometry-acceleration-intrinsic-width-cache-vs-parallel-compute_geometry-vs-hybrid)
-- [ ] **Step 5 (Experiment)** — [Viewport Rasterization Floor & Terminal Flush Optimization (Buffered `DECSET 2026`, Direct `Buffer` Widget, Zero-Churn Spans)](#step-5-experiment--viewport-rasterization-floor--terminal-flush-optimization-buffered-decset-2026-direct-buffer-widget-zero-churn-spans)
+- [x] **Step 4 (Experiment)** — [Cold-Cache First-Frame & Live-Resize Geometry Acceleration (Intrinsic Width Cache vs. Parallel `compute_geometry` vs. Hybrid)](#step-4-experiment--cold-cache-first-frame--live-resize-geometry-acceleration-intrinsic-width-cache-vs-parallel-compute_geometry-vs-hybrid) *(promoted → Step 6)*
+- [·] **Step 5 (Experiment)** — [Viewport Rasterization Floor & Terminal Flush Optimization (Buffered `DECSET 2026`, Direct `Buffer` Widget, Zero-Churn Spans)](#step-5-experiment--viewport-rasterization-floor--terminal-flush-optimization-buffered-decset-2026-direct-buffer-widget-zero-churn-spans)
+- [x] **Step 6 (Action)** — [Rayon-Parallel Width-Independent `IntrinsicWidths` Cache in `diffuse-tui`](#step-6-action--rayon-parallel-width-independent-intrinsicwidths-cache-in-diffuse-tui)
 
 ---
 
@@ -123,6 +124,17 @@ Expected effect: Cold `compute_geometry` drops from `~48 ms` → **`~2–5 ms`**
   3. **Hybrid (Parallel Cold Fill + Cached `IntrinsicWidths` + Incremental `append_file`)**: Parallelize the initial cold fill of `IntrinsicWidths`, reuse it across all subsequent resizes, and append only the new file's widths during streaming ingestion.
 - **Probe**: Prototype all three variants uncommitted against the 384-file / 102k-row benchmark changeset; measure (a) very first cold frame, (b) 10 consecutive terminal-resize widths (160→180 unified and 200→240 split), (c) streaming `append_file` cadence, and (d) heap memory footprint. Verify 100% golden and unit test parity.
 
+- **Result — Promote → Step 6 (Action)**: Variant 3 (Hybrid: Rayon-parallel cold fill + cached width-independent `IntrinsicWidths` + salient hunk-divider width caching) won decisively with 100% element-for-element parity across all 102,320 rows in unified (`159`, `80`) and side-by-side (`219`, `140`):
+
+  | Metric (384 files / 102,320 flat rows) | Step 3 Baseline | V1 (Seq Cache) | V2 (Par No-Cache) | V3 (Hybrid Par + Cache) |
+  |---|---:|---:|---:|---:|
+  | First cold geometry build | `21.93 ms` | `26.40 ms` | `7.10 ms` | **`7.54 ms`** (both modes; `~4–5 ms` active-mode only) |
+  | Live-resize unified (`159`) | `21.93 ms` | `1.42 ms` | `7.10 ms` | **`1.42 ms`** (**15.4× vs Step 3; 57× vs baseline**) |
+  | Live-resize split (`219`) | `23.46 ms` | `1.48 ms` | `~7.5 ms` | **`1.48 ms`** (**15.9× vs Step 3; 52.6× vs baseline**) |
+  | Extra cache memory | `0 KB` | `1,204 KB` | `0 KB` | **`400–800 KB`** (active-mode only) |
+
+  - **Invariants learned**: (1) `hunk_divider_text` called `hunk.counts()` (scanning all 126k rows) and formatted UTF-8 `─` strings; caching `divider_salient_width` (exact by theorem: `salient_end.div_ceil(cw).max(1)`) eliminates `3.3 ms` per resize. (2) `file_badge` depends on `is_initial_streaming()`, so `IntrinsicWidths` must key on `(raw_diff, word_diff, side_by_side, col_offset, is_initial_streaming)`. (3) Caching only the active mode (`Unified` `Vec<u32>` = 400 KB or `Split` `Vec<(u32, u32)>` = 800 KB) cuts both memory and first-frame cold fill cost vs. populating both modes eagerly.
+
 ---
 
 ## Step 5 (Experiment) — Viewport Rasterization Floor & Terminal Flush Optimization (Buffered `DECSET 2026`, Direct `Buffer` Widget, Zero-Churn Spans)
@@ -133,3 +145,21 @@ Expected effect: Cold `compute_geometry` drops from `~48 ms` → **`~2–5 ms`**
   1. **Buffered `CrosstermBackend<BufWriter<Stdout>>` + `DECSET 2026` + `hunk_expand_icon` $O(1)$ Boundary Check + Single-Pass `fit_line`**: Keep Ratatui `Paragraph`, eliminate `pad_spans`'s double `Vec` copy and `hunk_expand_icon_for_segment`'s hunk scan on first/last hunk rows, and flush terminal output in one `write(2)` syscall inside a synchronized update frame.
   2. **Direct Ratatui `Buffer` Grid Widget**: Render visible `StyledSpan`s directly into `ratatui::buffer::Buffer` cells (`buf.set_stringn` / cell loop) without constructing `Vec<Line<'static>>` / `Vec<Span<'static>>` or going through `Paragraph` widget layout.
 - **Probe**: Profile the post-Step-4 frame breakdown with `perf` and release microbenchmarks (both `TestBackend` and `CrosstermBackend<Vec<u8>>` / real PTY write count via `strace -c`), compare Variants 1 and 2 head-to-head on dense Unicode/ANSI split-view frames (220×60), and verify 100% cell-for-cell equivalence across all TUI goldens.
+
+---
+
+## Step 6 (Action) — Rayon-Parallel Width-Independent `IntrinsicWidths` Cache in `diffuse-tui`
+
+Expected effect: First cold frame drops from `~28 ms` → **`~5–8 ms`** (Rayon-parallel fill), and every subsequent terminal resize / gutter-width / note-mutation geometry rebuild drops from `~28 ms` → **`~2.5 ms`** (`~1.4 ms` geometry + `~1.1 ms` viewport draw) with `400–800 KB` cache footprint for 100k rows.
+
+- **Where**:
+  - [`crates/diffuse-tui/Cargo.toml`](../crates/diffuse-tui/Cargo.toml) (add `rayon = { workspace = true }`).
+  - [`crates/diffuse-tui/src/app/mod.rs`](../crates/diffuse-tui/src/app/mod.rs) (`intrinsic_widths: Option<geometry::IntrinsicWidths>`).
+  - [`crates/diffuse-tui/src/app/geometry/vis.rs`](../crates/diffuse-tui/src/app/geometry/vis.rs) (`IntrinsicWidths`, `IntrinsicWidthsData`, parallel `build_intrinsic_widths`, fast integer-`div_ceil` `layout_from_intrinsic`, invalidated in `bump_content()` only — preserved across `bump_notes()` and width changes).
+  - [`crates/diffuse-tui/src/view/diff_grid/hunk.rs`](../crates/diffuse-tui/src/view/diff_grid/hunk.rs) (`divider_salient_width`).
+- **Algorithm**:
+  1. Key `IntrinsicWidths` on `(raw_diff, word_diff, side_by_side, col_offset, is_initial_streaming)`.
+  2. When missing or key-mismatched inside `cached_geometry`, populate `IntrinsicWidths` in parallel via `rayon::prelude::*` over `self.flat` (storing `Unified { row_w: Vec<u32>, raw_header_w: Vec<(usize, u32, u32)> }` or `Split { pane_w: Vec<(u32, u32)> }`) and over `self.hunk_starts` (`hunk_div_w: Vec<u32>` via `divider_salient_width`). Use sequential iteration when `self.flat.len() < 512` to avoid Rayon dispatch overhead on small diffs.
+  3. On every `cached_geometry` miss (terminal resize, scrollbar toggle, old-gutter toggle, note edit), derive `(starts, counts, seg_counts, nav_counts, total_vis_lines)` from `IntrinsicWidths` in a tight integer `div_ceil` + prefix-sum pass without touching `OutputRun`s or formatting divider strings.
+  4. Clear `self.intrinsic_widths` in `bump_content()` (content/collapse/expand/raw mutations); keep it intact across `bump_notes()` and viewport width changes.
+- **Invariant & tests**: Unit tests verifying `divider_salient_width(txt).div_ceil(cw).max(1) == divider_seg_count(txt, cw)` across `cw = 1..=200`, and exact equality between `cached_geometry(cw)` (cold and consecutive resized widths) and `visual_geometry(cw)` across unified, split, raw-diff, `word_diff = false`, `col_offset > 0`, collapsed files, bottom gap dividers, and notes.

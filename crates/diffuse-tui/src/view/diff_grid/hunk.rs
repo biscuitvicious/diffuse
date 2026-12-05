@@ -13,6 +13,19 @@ use crate::{
     view::span::line_from_spans,
 };
 
+/// Width-independent visual end column of the last salient (non-dash,
+/// non-whitespace) character in a hunk or bottom-gap divider.
+///
+/// For any `content_width >= 1`,
+/// `divider_salient_width(txt).div_ceil(cw).max(1)`
+/// equals [`divider_seg_count`] for dividers whose last salient glyph is
+/// single-column (digits, letters, punctuation).
+#[must_use]
+pub fn divider_salient_width(txt: &str) -> usize {
+    let trimmed = txt.trim_end_matches(|c: char| c == '─' || c.is_whitespace());
+    display_width(trimmed)
+}
+
 /// Visual segment count for a divider text: ceiling division, except a
 /// trailing segment holding only bar dashes (no salient content) never
 /// wraps alone — as long as the labels fit, the bar is dropped.

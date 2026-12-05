@@ -1270,3 +1270,109 @@ fn test_hunk_ctx_extent_matches_full_scan() {
         }
     }
 }
+
+#[test]
+fn test_divider_salient_width_matches_divider_seg_count() {
+    use crate::view::diff_grid::{divider_salient_width, divider_seg_count};
+
+    let cases = [
+        "──── H1 +1 -1 ────",
+        "──── H1/4 +12 -3 ~5 ⇄2 💬 1 · ▼ 42 ────",
+        "──── ▼ 128 ────",
+        "────────",
+        "",
+    ];
+    for txt in cases {
+        let salient = divider_salient_width(txt);
+        for cw in 1..=120 {
+            let fast = if salient == 0 {
+                1
+            } else {
+                salient.div_ceil(cw)
+            };
+            assert_eq!(
+                fast,
+                divider_seg_count(txt, cw),
+                "salient width mismatch for {txt:?} at cw={cw}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_intrinsic_widths_cache_matches_visual_geometry_across_modes_and_resizes() {
+    let diff = r#"diff --git a/crates/foo/a.rs b/crates/foo/a.rs
+--- a/crates/foo/a.rs
++++ b/crates/foo/a.rs
+@@ -1,4 +1,4 @@
+ fn alpha() {
+-    let old_value = "hello\tworld — café 日本語";
++    let new_value_much_longer_than_before = "hello\tworld — café 日本語 1234567890";
+     return;
+ }
+diff --git a/crates/foo/b.rs b/crates/foo/b.rs
+--- a/crates/foo/b.rs
++++ b/crates/foo/b.rs
+@@ -1,2 +1,2 @@
+-let short = 1;
++let short = 2;
+"#;
+    let out = run_pipeline_full(diff, None, None, PipelineOptions::default());
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+
+    let assert_matches = |state: &mut AppState, widths: &[usize], label: &str| {
+        for &cw in widths {
+            let expected = state.visual_geometry(cw);
+            let cached = state.cached_geometry(cw);
+            assert_eq!(
+                (
+                    cached.starts.clone(),
+                    cached.counts.clone(),
+                    cached.seg_counts.clone(),
+                    cached.total_vis_lines,
+                ),
+                expected,
+                "{label} mismatch at cw={cw}"
+            );
+        }
+    };
+
+    // Unified + consecutive resizes + note invalidation preserving intrinsic
+    // widths
+    assert_matches(
+        &mut state,
+        &[40, 60, 80, 120, 160],
+        "unified word_diff=true",
+    );
+    state.bump_notes();
+    assert!(
+        state.intrinsic_widths.is_some(),
+        "bump_notes must preserve width-independent intrinsic_widths"
+    );
+    assert_matches(&mut state, &[50, 100], "unified after bump_notes");
+
+    // Word-diff off + horizontal col_offset
+    state.word_diff = false;
+    state.col_offset = 4;
+    assert_matches(&mut state, &[40, 80, 120], "unified word_diff=false off=4");
+
+    // Side-by-side + consecutive resizes
+    state.word_diff = true;
+    state.col_offset = 0;
+    state.side_by_side = true;
+    assert_matches(&mut state, &[60, 100, 160, 220], "split");
+
+    // Raw diff mode + consecutive resizes
+    state.side_by_side = false;
+    state.raw_diff = true;
+    let (flat, hunks) = state.build_current_flat();
+    state.flat = flat;
+    state.hunk_starts = hunks;
+    state.bump_content();
+    assert_matches(&mut state, &[30, 60, 120], "raw_diff");
+}

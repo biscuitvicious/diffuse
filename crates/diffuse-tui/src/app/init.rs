@@ -117,6 +117,7 @@ impl AppState {
             scroll_pin: None,
             auto_scroll_on_load: None,
             geo_cache: Default::default(),
+            intrinsic_widths: None,
         };
         state.sync_all_notes();
         state.recalculate_line_num_width();
@@ -161,6 +162,7 @@ impl AppState {
             let (flat, hunk_starts) = self.build_current_flat();
             self.flat = flat;
             self.hunk_starts = hunk_starts;
+            self.bump_content();
         }
         self
     }
@@ -171,6 +173,7 @@ impl AppState {
         let (flat, hunk_starts) = self.build_current_flat();
         self.flat = flat;
         self.hunk_starts = hunk_starts;
+        self.bump_content();
         self
     }
 
@@ -181,6 +184,7 @@ impl AppState {
             let (flat, hunk_starts) = self.build_current_flat();
             self.flat = flat;
             self.hunk_starts = hunk_starts;
+            self.bump_content();
         }
         self
     }

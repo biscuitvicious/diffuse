@@ -9,8 +9,9 @@ pub use file::{
 };
 pub use hunk::{
     DividerArrowCols, bottom_gap_divider_arrow_cols, bottom_gap_divider_line,
-    bottom_gap_divider_segment_line, bottom_gap_divider_text, divider_seg_count,
-    hunk_divider_arrow_cols, hunk_divider_line, hunk_divider_segment_line, hunk_divider_text,
+    bottom_gap_divider_segment_line, bottom_gap_divider_text, divider_salient_width,
+    divider_seg_count, hunk_divider_arrow_cols, hunk_divider_line, hunk_divider_segment_line,
+    hunk_divider_text,
 };
 
 #[cfg(test)]

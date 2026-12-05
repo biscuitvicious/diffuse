@@ -3,12 +3,66 @@
 
 use std::{collections::HashMap, panic::Location, sync::Arc, time::Instant, vec::Vec};
 
+use rayon::prelude::*;
+
 use crate::{
     app::AppState,
     core::{counts::FileCounts, wire::OutputFile},
-    render::{row_display_visual_width, width::display_width},
+    render::{
+        Badge, RunProjection, is_left_active, is_right_active, row_display_visual_width,
+        runs_visual_width, width::display_width,
+    },
     types::{FlatRow, FlatRowKind, LineNumTracking},
+    view::diff_grid::{
+        bottom_gap_divider_text, divider_salient_width, file_header_text_with_prefix,
+        hunk_divider_text,
+    },
 };
+
+/// Minimum flat row count before populating [`IntrinsicWidths`] in parallel
+/// via Rayon; smaller diffs measure sequentially to avoid wakeup overhead.
+const PARALLEL_WIDTH_THRESHOLD: usize = 512;
+
+/// Sentinel stored in [`IntrinsicWidthsData::Split::pane_w`] left-width slot
+/// for non-diff rows (file headers, gap dividers), whose full-width value
+/// lives in the right-width slot.
+const SPLIT_NON_DIFF_SENTINEL: u32 = u32::MAX;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct IntrinsicWidthsKey {
+    raw_diff: bool,
+    word_diff: bool,
+    side_by_side: bool,
+    col_offset: usize,
+    is_initial_streaming: bool,
+    flat_len: usize,
+    hunk_starts_len: usize,
+}
+
+enum IntrinsicWidthsData {
+    Unified {
+        row_w: Vec<u32>,
+        /// For `raw_diff == true`, `(flat_idx, line1_width, line2_width)` in
+        /// ascending `flat_idx` order for every `FileHeader` row.
+        raw_header_w: Vec<(usize, u32, u32)>,
+    },
+    Split {
+        pane_w: Vec<(u32, u32)>,
+    },
+}
+
+/// Width-independent per-row and hunk-divider visual widths, reusable across
+/// terminal resizes, scrollbar toggles, line-number width changes, and note
+/// mutations. Invalidated only by [`AppState::bump_content`].
+pub(crate) struct IntrinsicWidths {
+    key: IntrinsicWidthsKey,
+    common_prefix: Option<String>,
+    total_counts: FileCounts,
+    data: IntrinsicWidthsData,
+    /// Salient visual width for each `hunk_starts[k]` divider (empty in raw
+    /// diff mode).
+    hunk_div_w: Vec<u32>,
+}
 
 /// Cached visual layout: prefix sums of per-row visual heights plus the
 /// note callouts folded into them. Any mutation of diff content, flat
@@ -48,10 +102,11 @@ pub const MIN_CONTENT_COLS_FOR_OLD_GUTTER: usize = 100;
 
 impl AppState {
     /// Bump after any mutation of diff content (files, hunks, rows, flat
-    /// layout): invalidates cached visual geometry.
+    /// layout): invalidates cached visual geometry and intrinsic widths.
     #[track_caller]
     pub(crate) fn bump_content(&mut self) {
         self.geo_cache.iter_mut().for_each(|slot| *slot = None);
+        self.intrinsic_widths = None;
         tracing::debug!(
             caller = %Location::caller(),
             "geometry cache invalidated (content)"
@@ -410,6 +465,305 @@ impl AppState {
         geo.nav_counts.get(row_idx).copied().unwrap_or(1)
     }
 
+    /// Build width-independent visual widths for the active display mode.
+    fn build_intrinsic_widths(&self, key: IntrinsicWidthsKey) -> IntrinsicWidths {
+        let output = &self.output;
+        let collapsed = &self.collapsed_files;
+        let common_prefix = output.common_directory_prefix();
+        let total_counts = output.total_counts();
+        let cp = common_prefix.as_deref();
+        let badge_total = (!key.is_initial_streaming).then_some(output.files.len());
+        let use_par = self.flat.len() >= PARALLEL_WIDTH_THRESHOLD;
+
+        let measure_non_diff = |item: &FlatRow| -> Option<u32> {
+            match item.kind {
+                FlatRowKind::FileHeader => {
+                    let file_obj = output.files.get(item.file_idx)?;
+                    if key.raw_diff {
+                        Some(0)
+                    } else {
+                        let is_collapsed = collapsed.contains(&item.file_idx);
+                        let txt = file_header_text_with_prefix(
+                            file_obj,
+                            Badge {
+                                idx: item.file_idx,
+                                total: badge_total,
+                            },
+                            is_collapsed,
+                            cp,
+                        );
+                        Some(display_width(&txt) as u32)
+                    }
+                }
+                FlatRowKind::HunkDivider { hunk_idx } => {
+                    let file = output.files.get(item.file_idx)?;
+                    let hunks = if !file.raw_hunks.is_empty() {
+                        &file.raw_hunks
+                    } else {
+                        &file.hunks
+                    };
+                    let h = &hunks[hunk_idx];
+                    let sep_text = format!(
+                        "@@ -{},{} +{},{} @@",
+                        h.old_start, h.old_count, h.new_start, h.new_count
+                    );
+                    Some(display_width(&sep_text) as u32)
+                }
+                FlatRowKind::BottomGapDivider { .. } => {
+                    let gap = output
+                        .files
+                        .get(item.file_idx)
+                        .map_or(0, crate::app::flat::file_trailing_gap);
+                    if gap == 0 {
+                        Some(0)
+                    } else {
+                        Some(divider_salient_width(&bottom_gap_divider_text(gap)) as u32)
+                    }
+                }
+                _ => None,
+            }
+        };
+
+        let data = if key.side_by_side {
+            let measure_split = |item: &FlatRow| -> (u32, u32) {
+                if let Some(w) = measure_non_diff(item) {
+                    return (SPLIT_NON_DIFF_SENTINEL, w);
+                }
+                let Some(r) = Self::row_from_output(output, key.raw_diff, item) else {
+                    return (0, 0);
+                };
+                let lw = if is_left_active(r.kind, r.mov_side) {
+                    runs_visual_width(&r.runs, RunProjection::Old, 4, key.col_offset, true) as u32
+                } else {
+                    0
+                };
+                let rw = if is_right_active(r.kind, r.mov_side) {
+                    runs_visual_width(&r.runs, RunProjection::New, 4, key.col_offset, true) as u32
+                } else {
+                    0
+                };
+                (lw, rw)
+            };
+            let pane_w = if use_par {
+                self.flat.par_iter().map(measure_split).collect()
+            } else {
+                self.flat.iter().map(measure_split).collect()
+            };
+            IntrinsicWidthsData::Split { pane_w }
+        } else {
+            let measure_unified = |item: &FlatRow| -> u32 {
+                if let Some(w) = measure_non_diff(item) {
+                    return w;
+                }
+                let Some(r) = Self::row_from_output(output, key.raw_diff, item) else {
+                    return 0;
+                };
+                let mod_side = match item.kind {
+                    FlatRowKind::ExpandedMod { side, .. } => Some(side),
+                    _ => None,
+                };
+                row_display_visual_width(r, mod_side, key.raw_diff, key.col_offset, key.word_diff)
+                    as u32
+            };
+            let row_w = if use_par {
+                self.flat.par_iter().map(measure_unified).collect()
+            } else {
+                self.flat.iter().map(measure_unified).collect()
+            };
+            let raw_header_w = if key.raw_diff {
+                self.flat
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, item)| {
+                        if !item.is_file_header() {
+                            return None;
+                        }
+                        let file_obj = output.files.get(item.file_idx)?;
+                        let (l1, l2) = crate::render::raw_file_header_lines(file_obj);
+                        Some((idx, display_width(&l1) as u32, display_width(&l2) as u32))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            IntrinsicWidthsData::Unified {
+                row_w,
+                raw_header_w,
+            }
+        };
+
+        let hunk_div_w = if key.raw_diff {
+            Vec::new()
+        } else {
+            let measure_hunk = |hs: &crate::types::HunkStart| -> u32 {
+                let Some(f) = output.files.get(hs.file) else {
+                    return 0;
+                };
+                let Some(hunk) = f.hunks.get(hs.hunk) else {
+                    return 0;
+                };
+                let hidden_gap = crate::render::hunk_leading_gap(f, hs.hunk);
+                let txt = hunk_divider_text(
+                    Badge {
+                        idx: hs.hunk,
+                        total: Some(f.hunks.len()),
+                    },
+                    hunk,
+                    hidden_gap,
+                );
+                divider_salient_width(&txt) as u32
+            };
+            if self.hunk_starts.len() >= 64 {
+                self.hunk_starts.par_iter().map(measure_hunk).collect()
+            } else {
+                self.hunk_starts.iter().map(measure_hunk).collect()
+            }
+        };
+
+        IntrinsicWidths {
+            key,
+            common_prefix,
+            total_counts,
+            data,
+            hunk_div_w,
+        }
+    }
+
+    /// Derive full visual geometry from cached width-independent widths via
+    /// integer ceiling division and a single prefix sum.
+    fn layout_from_intrinsic(
+        &self,
+        iw: &IntrinsicWidths,
+        content_width: usize,
+        callouts: &HashMap<usize, Vec<ratatui::text::Line<'static>>>,
+    ) -> (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>, usize) {
+        self.assert_content_width_fits_gutter(content_width);
+
+        let n = self.flat.len();
+        let mut starts = Vec::with_capacity(n);
+        let mut counts = Vec::with_capacity(n);
+        let mut seg_counts = Vec::with_capacity(n);
+        let mut nav_counts = Vec::with_capacity(n);
+        let mut total_vis_lines = 0usize;
+
+        let full_cols = content_width.max(1);
+        let gutter_w = self.gutter_width_for(content_width);
+        let text_cols = content_width.saturating_sub(gutter_w).max(1);
+        let (left_w, right_w) = diffuse_render::split_pane_widths(content_width);
+        let left_gutter_w =
+            EXPAND_GUTTER_WIDTH + diffuse_render::gutter_width(self.old_line_num.width);
+        let right_gutter_w = diffuse_render::gutter_width(self.new_line_num.width);
+        let left_cols = left_w.saturating_sub(left_gutter_w).max(1);
+        let right_cols = right_w.saturating_sub(right_gutter_w).max(1);
+
+        let mut hunk_cursor = if iw.key.raw_diff {
+            self.hunk_starts.len()
+        } else {
+            0
+        };
+        let mut rh_cursor = 0usize;
+        let has_callouts = !callouts.is_empty();
+
+        for (idx, item) in self.flat.iter().enumerate() {
+            starts.push(total_vis_lines);
+            let mut div_lines = 0usize;
+            if !iw.key.raw_diff {
+                while hunk_cursor < self.hunk_starts.len()
+                    && self.hunk_starts[hunk_cursor].flat < idx
+                {
+                    hunk_cursor += 1;
+                }
+                while hunk_cursor < self.hunk_starts.len()
+                    && self.hunk_starts[hunk_cursor].flat == idx
+                {
+                    let dw = iw.hunk_div_w[hunk_cursor] as usize;
+                    div_lines = if dw == 0 { 1 } else { dw.div_ceil(full_cols) };
+                    hunk_cursor += 1;
+                }
+            }
+
+            let row_segs = match &iw.data {
+                IntrinsicWidthsData::Unified {
+                    row_w,
+                    raw_header_w,
+                } => match item.kind {
+                    FlatRowKind::FileHeader if iw.key.raw_diff => {
+                        while rh_cursor < raw_header_w.len() && raw_header_w[rh_cursor].0 < idx {
+                            rh_cursor += 1;
+                        }
+                        if rh_cursor < raw_header_w.len() && raw_header_w[rh_cursor].0 == idx {
+                            let (_, w1, w2) = raw_header_w[rh_cursor];
+                            rh_cursor += 1;
+                            (w1 as usize).div_ceil(full_cols).max(1)
+                                + (w2 as usize).div_ceil(full_cols).max(1)
+                        } else {
+                            1
+                        }
+                    }
+                    FlatRowKind::BottomGapDivider { .. } => {
+                        let w = row_w[idx] as usize;
+                        if w == 0 { 0 } else { w.div_ceil(full_cols) }
+                    }
+                    FlatRowKind::FileHeader | FlatRowKind::HunkDivider { .. } => {
+                        let w = row_w[idx] as usize;
+                        if w == 0 { 1 } else { w.div_ceil(full_cols) }
+                    }
+                    _ => {
+                        let w = row_w[idx] as usize;
+                        if w == 0 { 1 } else { w.div_ceil(text_cols) }
+                    }
+                },
+                IntrinsicWidthsData::Split { pane_w } => {
+                    let (lw, rw) = pane_w[idx];
+                    if lw == SPLIT_NON_DIFF_SENTINEL {
+                        let w = rw as usize;
+                        match item.kind {
+                            FlatRowKind::BottomGapDivider { .. } => {
+                                if w == 0 {
+                                    0
+                                } else {
+                                    w.div_ceil(full_cols)
+                                }
+                            }
+                            _ => {
+                                if w == 0 {
+                                    1
+                                } else {
+                                    w.div_ceil(full_cols)
+                                }
+                            }
+                        }
+                    } else {
+                        let ls = if lw == 0 {
+                            1
+                        } else {
+                            (lw as usize).div_ceil(left_cols)
+                        };
+                        let rs = if rw == 0 {
+                            1
+                        } else {
+                            (rw as usize).div_ceil(right_cols)
+                        };
+                        ls.max(rs)
+                    }
+                }
+            };
+
+            let note_lines = if has_callouts {
+                callouts.get(&idx).map_or(0, Vec::len)
+            } else {
+                0
+            };
+            let item_total = div_lines + row_segs + note_lines;
+            counts.push(item_total);
+            seg_counts.push(row_segs.max(1));
+            nav_counts.push(item_total.max(1));
+            total_vis_lines += item_total;
+        }
+
+        (starts, counts, seg_counts, nav_counts, total_vis_lines)
+    }
+
     /// Cached visual layout for frame rendering: recomputed only when the
     /// viewport width, diff-affecting view flags, content, or notes changed
     /// since the last call; otherwise a zero-copy `Arc` handle to the stored
@@ -425,17 +779,38 @@ impl AppState {
                     && g.col_offset == self.col_offset
                     && g.word_diff == self.word_diff
                     && g.side_by_side == self.is_side_by_side()
+                    && g.starts.len() == self.flat.len()
             })
         }) {
             tracing::trace!(content_width, rows = self.flat.len(), "geometry cache hit");
             return Arc::clone(hit);
         }
         let started = Instant::now();
+        let iw_key = IntrinsicWidthsKey {
+            raw_diff: self.raw_diff,
+            word_diff: self.word_diff,
+            side_by_side: self.is_side_by_side(),
+            col_offset: self.col_offset,
+            is_initial_streaming: self.is_initial_streaming(),
+            flat_len: self.flat.len(),
+            hunk_starts_len: self.hunk_starts.len(),
+        };
+        if self
+            .intrinsic_widths
+            .as_ref()
+            .is_none_or(|iw| iw.key != iw_key)
+        {
+            self.intrinsic_widths = Some(self.build_intrinsic_widths(iw_key));
+        }
+        let iw = self
+            .intrinsic_widths
+            .as_ref()
+            .expect("intrinsic_widths populated above");
         let callouts = self.note_callouts(content_width);
-        let common_prefix = self.output.common_directory_prefix();
-        let total_counts = self.output.total_counts();
+        let common_prefix = iw.common_prefix.clone();
+        let total_counts = iw.total_counts;
         let (starts, counts, seg_counts, nav_counts, total_vis_lines) =
-            self.compute_geometry_with_prefix(content_width, &callouts, common_prefix.as_deref());
+            self.layout_from_intrinsic(iw, content_width, &callouts);
         tracing::debug!(
             content_width,
             rows = self.flat.len(),
