@@ -369,3 +369,45 @@ fn test_counting_termina_terminal_batches_writes_until_flush() {
     wrapped.flush().unwrap();
     assert_eq!(&*inner.borrow(), b"abcdefg");
 }
+
+#[test]
+fn test_extract_termina_osc11_mode_covers_light_dark_query_and_non_bg() {
+    use diffuse_render::theme::TerminalMode;
+    use ratatui::termina::{
+        escape::osc::{ColorOrQuery, DynamicColorNumber, Osc},
+        event::Event as TEvent,
+        style::RgbColor,
+    };
+
+    use super::termina_input::extract_termina_osc11_mode;
+
+    assert_eq!(
+        extract_termina_osc11_mode(&TEvent::Osc(Osc::ChangeDynamicColors(
+            DynamicColorNumber::TextBackgroundColor,
+            vec![ColorOrQuery::Color(RgbColor::new(250, 250, 250))],
+        ))),
+        Some(TerminalMode::Light)
+    );
+    assert_eq!(
+        extract_termina_osc11_mode(&TEvent::Osc(Osc::ChangeDynamicColors(
+            DynamicColorNumber::TextBackgroundColor,
+            vec![ColorOrQuery::Color(RgbColor::new(28, 28, 31))],
+        ))),
+        Some(TerminalMode::Dark)
+    );
+    assert_eq!(
+        extract_termina_osc11_mode(&TEvent::Osc(Osc::ChangeDynamicColors(
+            DynamicColorNumber::TextBackgroundColor,
+            vec![ColorOrQuery::Query],
+        ))),
+        None
+    );
+    assert_eq!(
+        extract_termina_osc11_mode(&TEvent::Osc(Osc::ChangeDynamicColors(
+            DynamicColorNumber::TextForegroundColor,
+            vec![ColorOrQuery::Color(RgbColor::new(255, 255, 255))],
+        ))),
+        None
+    );
+    assert_eq!(extract_termina_osc11_mode(&TEvent::FocusIn), None);
+}

@@ -7,6 +7,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// OSC 11 query requesting the terminal's default background color.
+pub const OSC11_QUERY: &[u8] = b"\x1b]11;?\x1b\\";
+
+/// Grace period to finish reading an OSC 11 reply once its `\x1b]` introducer
+/// has started arriving right at the deadline.
+#[cfg(unix)]
+const OSC11_FINISH_GRACE: Duration = Duration::from_millis(20);
+
 /// Budget for the interactive TUI's OSC 11 read: its first frame may not wait
 /// on the terminal.
 const TUI_QUERY_TIMEOUT: Duration = Duration::from_millis(30);
@@ -152,31 +160,38 @@ fn read_stdin_byte(byte: &mut [u8; 1]) -> bool {
 }
 
 #[cfg(unix)]
-fn query_terminal_mode_osc11(timeout: Duration, one_shot: bool) -> Option<TerminalMode> {
+fn read_osc11_in_raw_mode(timeout: Duration, one_shot: bool) -> Option<TerminalMode> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return None;
     }
 
-    let _guard = RawModeGuard::acquire()?;
-
     let mut stdout = io::stdout().lock();
-    stdout.write_all(b"\x1b]11;?\x1b\\").ok()?;
+    stdout.write_all(OSC11_QUERY).ok()?;
     stdout.flush().ok()?;
     if one_shot {
         PAGER_QUERIED_BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
-    let start = Instant::now();
+    let mut deadline = Instant::now() + timeout;
+    let mut granted_grace = false;
     let mut buf = Vec::with_capacity(64);
     let mut byte = [0u8; 1];
 
-    while start.elapsed() < timeout {
-        let remaining_ms = timeout.saturating_sub(start.elapsed()).as_millis() as i32;
-        if remaining_ms <= 0 || !poll_stdin(remaining_ms) {
+    loop {
+        let now = Instant::now();
+        let Some(remaining) = deadline.checked_duration_since(now) else {
+            break;
+        };
+        let remaining_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+        if !poll_stdin(remaining_ms) {
             break;
         }
         if read_stdin_byte(&mut byte) {
             buf.push(byte[0]);
+            if !granted_grace && buf.windows(2).any(|w| w == b"\x1b]") {
+                granted_grace = true;
+                deadline = deadline.max(Instant::now() + OSC11_FINISH_GRACE);
+            }
             if byte[0] == 0x07
                 || (buf.len() >= 2 && buf[buf.len() - 2] == 0x1b && buf[buf.len() - 1] == b'\\')
             {
@@ -198,6 +213,34 @@ fn query_terminal_mode_osc11(timeout: Duration, one_shot: bool) -> Option<Termin
     let text = str::from_utf8(&buf).ok()?;
     let (r, g, b) = parse_osc11_response(text)?;
     Some(classify_luminance(r, g, b))
+}
+
+/// Query the terminal background color via OSC 11 while the caller already
+/// holds raw mode (`ECHO` disabled).
+///
+/// Keeping raw mode active across the probe prevents a late reply over
+/// high-latency links (e.g. SSH/VPN) from being echoed onto the main screen
+/// during a cooked-mode gap before TUI initialization.
+#[must_use]
+#[cfg(unix)]
+pub fn query_terminal_mode_osc11_in_raw_mode(timeout: Duration) -> Option<TerminalMode> {
+    read_osc11_in_raw_mode(timeout, false)
+}
+
+#[must_use]
+#[cfg(not(unix))]
+pub fn query_terminal_mode_osc11_in_raw_mode(_timeout: Duration) -> Option<TerminalMode> {
+    None
+}
+
+#[cfg(unix)]
+fn query_terminal_mode_osc11(timeout: Duration, one_shot: bool) -> Option<TerminalMode> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return None;
+    }
+
+    let _guard = RawModeGuard::acquire()?;
+    read_osc11_in_raw_mode(timeout, one_shot)
 }
 
 #[cfg(not(unix))]

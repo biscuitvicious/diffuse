@@ -6,10 +6,15 @@ use crossterm::event::{
     KeyEventState as CtKeyEventState, KeyModifiers as CtModifiers, MouseButton as CtMouseButton,
     MouseEvent as CtMouseEvent, MouseEventKind as CtMouseEventKind,
 };
-use ratatui::termina::event::{
-    Event as TermEvent, KeyCode as TermKeyCode, KeyEvent as TermKeyEvent,
-    KeyEventKind as TermKeyEventKind, Modifiers as TermModifiers, MouseButton as TermMouseButton,
-    MouseEvent as TermMouseEvent, MouseEventKind as TermMouseEventKind,
+use diffuse_render::theme::{TerminalMode, classify_luminance};
+use ratatui::termina::{
+    escape::osc::{ColorOrQuery, DynamicColorNumber, Osc},
+    event::{
+        Event as TermEvent, KeyCode as TermKeyCode, KeyEvent as TermKeyEvent,
+        KeyEventKind as TermKeyEventKind, Modifiers as TermModifiers,
+        MouseButton as TermMouseButton, MouseEvent as TermMouseEvent,
+        MouseEventKind as TermMouseEventKind,
+    },
 };
 
 fn convert_modifiers(mods: TermModifiers) -> CtModifiers {
@@ -112,6 +117,26 @@ fn convert_mouse_event(mouse: TermMouseEvent) -> CtEvent {
         row,
         modifiers: convert_modifiers(mouse.modifiers),
     })
+}
+
+/// Extract the terminal background luminance mode from a `termina` OSC 11
+/// (`TextBackgroundColor`) dynamic-color response, if present.
+#[must_use]
+pub(crate) fn extract_termina_osc11_mode(event: &TermEvent) -> Option<TerminalMode> {
+    let TermEvent::Osc(Osc::ChangeDynamicColors(DynamicColorNumber::TextBackgroundColor, colors)) =
+        event
+    else {
+        return None;
+    };
+    let ColorOrQuery::Color(rgb) = colors.first()? else {
+        return None;
+    };
+    // Expand 8-bit channels (`0xRR`) to 16-bit (`0xRRRR`) matching `detect.rs`.
+    Some(classify_luminance(
+        u16::from(rgb.red) * 0x0101,
+        u16::from(rgb.green) * 0x0101,
+        u16::from(rgb.blue) * 0x0101,
+    ))
 }
 
 /// Convert a [`termina::Event`](TermEvent) into a [`crossterm::event::Event`],

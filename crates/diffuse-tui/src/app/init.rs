@@ -135,6 +135,19 @@ impl AppState {
         self
     }
 
+    /// Replace the active theme at runtime, refreshing any active note-editor
+    /// Markdown highlighter and bumping the content epoch.
+    pub fn set_theme(&mut self, theme: DiffuseTheme) {
+        if self.theme == theme {
+            return;
+        }
+        self.theme = theme;
+        if let Some(ref mut editor) = self.note_editor {
+            editor.set_highlighter(Some(crate::editor::markdown_highlighter(self.theme)));
+        }
+        self.bump_content();
+    }
+
     pub fn with_commit_range(mut self, commit_range: Option<String>) -> Self {
         self.commit_range = commit_range;
         self

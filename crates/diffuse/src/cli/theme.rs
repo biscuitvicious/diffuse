@@ -2,13 +2,49 @@
 
 use std::env;
 
-use diffuse::{prelude::DiffuseTheme, theme::load_theme};
+use diffuse::{
+    TuiTheme,
+    prelude::DiffuseTheme,
+    theme::{TerminalMode, detect_terminal_mode, load_theme},
+};
 
-/// Where the resolved theme will be rendered.
+/// Resolve the theme for an interactive TUI session without toggling raw mode
+/// before [`diffuse::tui::TerminalGuard::enter_with_osc11_probe`].
+///
+/// Explicit CLI overrides, `DIFFUSE_THEME`, `TERM_BACKGROUND`, `COLORFGBG`,
+/// and `TERM=dumb` resolve immediately to [`TuiTheme::Resolved`]. Only when
+/// all non-interactive tiers are silent does this return
+/// [`TuiTheme::AutoDetect`], instructing the TUI to send OSC 11 inside its own
+/// uninterrupted raw-mode session.
+#[must_use]
+pub fn resolve_tui_theme(cli_theme: Option<&str>) -> TuiTheme {
+    if let Some(spec) = cli_theme
+        && !spec.trim().eq_ignore_ascii_case("auto")
+    {
+        match load_theme(spec) {
+            Ok(theme) => return TuiTheme::Resolved(theme),
+            Err(err) => eprintln!("diffuse: {err}; falling back to default theme"),
+        }
+    }
+    if let Ok(val) = env::var("DIFFUSE_THEME")
+        && !val.trim().eq_ignore_ascii_case("auto")
+        && let Some(theme) = DiffuseTheme::from_name(&val)
+    {
+        return TuiTheme::Resolved(theme);
+    }
+    if env::var("TERM").as_deref() == Ok("dumb") {
+        return TuiTheme::Resolved(DiffuseTheme::dark());
+    }
+    match detect_terminal_mode() {
+        Some(TerminalMode::Light) => TuiTheme::Resolved(DiffuseTheme::light()),
+        Some(TerminalMode::Dark) => TuiTheme::Resolved(DiffuseTheme::dark()),
+        None => TuiTheme::AutoDetect(DiffuseTheme::dark()),
+    }
+}
+
+/// Where the resolved non-TUI theme will be rendered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeTarget {
-    /// The interactive TUI, which owns the terminal for its whole lifetime.
-    Tui,
     /// One-shot pager output printed to the terminal the user is reading.
     Pager,
     /// Pipes, redirects, and machine-readable output.
@@ -25,14 +61,14 @@ pub enum ThemeTarget {
 /// `~/.config/diffuse/themes/<name>.toml`). Unresolvable or malformed
 /// themes degrade gracefully to the default with an informative error.
 ///
-/// `auto` consults the environment in every target; only [`ThemeTarget::Tui`]
-/// and [`ThemeTarget::Pager`] may additionally ask the terminal for its
-/// background, and the pager asks only while its output is the terminal.
+/// `auto` consults the environment in every target; [`ThemeTarget::Pager`]
+/// may additionally ask the terminal for its background while its output is
+/// attached to the terminal. Interactive TUI sessions use
+/// [`resolve_tui_theme`] so OSC 11 runs inside their own raw-mode lifecycle.
 pub fn resolve_theme(cli_theme: Option<&str>, target: ThemeTarget) -> DiffuseTheme {
     if let Some(spec) = cli_theme {
         if spec.trim().eq_ignore_ascii_case("auto") {
             return match target {
-                ThemeTarget::Tui => DiffuseTheme::auto_detect_interactive(),
                 ThemeTarget::Pager => DiffuseTheme::auto_detect_pager(),
                 ThemeTarget::Batch => DiffuseTheme::auto_detect(),
             };
@@ -43,7 +79,6 @@ pub fn resolve_theme(cli_theme: Option<&str>, target: ThemeTarget) -> DiffuseThe
         }
     }
     match target {
-        ThemeTarget::Tui => DiffuseTheme::from_env_interactive(),
         ThemeTarget::Pager => DiffuseTheme::from_env_pager(),
         ThemeTarget::Batch => DiffuseTheme::from_env(),
     }

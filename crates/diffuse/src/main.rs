@@ -33,7 +33,7 @@ pub use cli::{
 pub use cli::{
     args::SubCommand,
     dispatch::{is_terminal_interactive, route_mode},
-    theme::{ThemeTarget, resolve_theme},
+    theme::{ThemeTarget, resolve_theme, resolve_tui_theme},
 };
 
 fn main() -> io::Result<()> {

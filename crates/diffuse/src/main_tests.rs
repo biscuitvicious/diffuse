@@ -169,27 +169,37 @@ fn test_resolve_theme_prefers_cli_flag() {
 #[test]
 fn test_resolve_theme_non_interactive_auto_matches_env_only() {
     let _guard = ENV_MUTEX.lock().unwrap();
+    let prev_term = env::var("TERM").ok();
     unsafe {
+        env::set_var("TERM", "xterm");
         env::remove_var("DIFFUSE_THEME");
         env::remove_var("COLORFGBG");
         env::remove_var("TERM_BACKGROUND");
     }
-    // Named themes resolve identically in both modes (no query either way).
+    // Named themes resolve identically across batch and TUI (no OSC 11 probe).
     assert_eq!(
-        super::resolve_theme(Some("dark"), ThemeTarget::Batch),
-        super::resolve_theme(Some("dark"), ThemeTarget::Tui)
+        super::resolve_tui_theme(Some("dark")),
+        diffuse::TuiTheme::Resolved(DiffuseTheme::dark())
     );
     assert_eq!(
-        super::resolve_theme(Some("light"), ThemeTarget::Batch),
-        super::resolve_theme(Some("light"), ThemeTarget::Tui)
+        super::resolve_tui_theme(Some("light")),
+        diffuse::TuiTheme::Resolved(DiffuseTheme::light())
     );
     // Explicit auto in a non-TTY test session falls back to the default;
-    // the interactive and pager arms may only add the query, never change
-    // env tiers.
+    // the pager arm may only add the query, never change env tiers, while
+    // the TUI defers OSC 11 probing to its active raw-mode session.
     let auto_safe = super::resolve_theme(Some("auto"), ThemeTarget::Batch);
     assert!(auto_safe == DiffuseTheme::dark() || auto_safe == DiffuseTheme::light());
     let auto_pager = super::resolve_theme(Some("auto"), ThemeTarget::Pager);
     assert_eq!(auto_pager, auto_safe);
+    assert_eq!(
+        super::resolve_tui_theme(Some("auto")),
+        diffuse::TuiTheme::AutoDetect(DiffuseTheme::dark())
+    );
+    assert_eq!(
+        super::resolve_tui_theme(None),
+        diffuse::TuiTheme::AutoDetect(DiffuseTheme::dark())
+    );
     unsafe {
         env::set_var("DIFFUSE_THEME", "light");
         assert_eq!(
@@ -197,14 +207,39 @@ fn test_resolve_theme_non_interactive_auto_matches_env_only() {
             DiffuseTheme::light()
         );
         assert_eq!(
-            super::resolve_theme(None, ThemeTarget::Tui),
-            DiffuseTheme::light()
+            super::resolve_tui_theme(None),
+            diffuse::TuiTheme::Resolved(DiffuseTheme::light())
         );
         assert_eq!(
             super::resolve_theme(None, ThemeTarget::Pager),
             DiffuseTheme::light()
         );
         env::remove_var("DIFFUSE_THEME");
+
+        // TERM_BACKGROUND resolves immediately without OSC 11.
+        env::set_var("TERM_BACKGROUND", "light");
+        assert_eq!(
+            super::resolve_tui_theme(None),
+            diffuse::TuiTheme::Resolved(DiffuseTheme::light())
+        );
+        env::set_var("TERM_BACKGROUND", "dark");
+        assert_eq!(
+            super::resolve_tui_theme(None),
+            diffuse::TuiTheme::Resolved(DiffuseTheme::dark())
+        );
+        env::remove_var("TERM_BACKGROUND");
+
+        // TERM=dumb never probes OSC 11.
+        env::set_var("TERM", "dumb");
+        assert_eq!(
+            super::resolve_tui_theme(None),
+            diffuse::TuiTheme::Resolved(DiffuseTheme::dark())
+        );
+        if let Some(t) = prev_term {
+            env::set_var("TERM", t);
+        } else {
+            env::remove_var("TERM");
+        }
     }
 }
 

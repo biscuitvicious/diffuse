@@ -28,7 +28,7 @@ use diffuse::{
 
 use super::{
     args::{Args, SubCommand},
-    theme::{ThemeTarget, init_color_mode, resolve_theme},
+    theme::{ThemeTarget, init_color_mode, resolve_theme, resolve_tui_theme},
 };
 use crate::notes_cli;
 
@@ -324,7 +324,7 @@ fn dispatch_path_diff(
             pipeline_opts,
             args.jobs,
         );
-        let theme = resolve_theme(args.theme.as_deref(), ThemeTarget::Tui);
+        let theme = resolve_tui_theme(args.theme.as_deref());
         let initial_out = PipelineOutput {
             files: Vec::new(),
             branch: String::new(),
@@ -453,7 +453,7 @@ fn dispatch_diff_stream(
                 args.new_dir.clone(),
             )
         };
-        let theme = resolve_theme(args.theme.as_deref(), ThemeTarget::Tui);
+        let theme = resolve_tui_theme(args.theme.as_deref());
         let initial_out = PipelineOutput {
             files: Vec::new(),
             branch: String::new(),
@@ -593,7 +593,7 @@ fn dispatch_git_review(
     let staged = args.staged;
 
     if !no_tui && stdout_tty && is_terminal_interactive(stdin_tty) {
-        let theme = resolve_theme(args.theme.as_deref(), ThemeTarget::Tui);
+        let theme = resolve_tui_theme(args.theme.as_deref());
         let (consumer, meta_rx) = spawn_git_stream_pipeline(
             repo_root,
             git_revs.to_vec(),

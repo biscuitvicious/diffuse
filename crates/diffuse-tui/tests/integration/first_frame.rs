@@ -20,7 +20,7 @@ use diffuse_tui::{
         DEFAULT_EXPAND_LINES, PipelineOptions, Repo, ReviewTarget, pipeline::run_pipeline_full,
         wire::PipelineOutput,
     },
-    render::DiffuseTheme,
+    render::{DiffuseTheme, theme::TerminalMode},
     run_session,
 };
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
@@ -42,10 +42,12 @@ fn sample_output() -> PipelineOutput {
 struct BufferedSession {
     terminal: RefCell<Terminal<TestBackend>>,
     polls_left: Cell<usize>,
-    events: RefCell<VecDeque<Option<Event>>>,
+    events: RefCell<VecDeque<PollOutcome>>,
+    initial_bg_mode: Option<TerminalMode>,
     drawn: usize,
     first_frame: Option<(Instant, String)>,
     frames: Vec<String>,
+    themes: Vec<DiffuseTheme>,
     width: Cell<u16>,
     height: Cell<u16>,
 }
@@ -63,20 +65,35 @@ impl BufferedSession {
             ),
             polls_left: Cell::new(polls_left),
             events: RefCell::new(VecDeque::new()),
+            initial_bg_mode: None,
             drawn: 0,
             first_frame: None,
             frames: Vec::new(),
+            themes: Vec::new(),
             width: Cell::new(width),
             height: Cell::new(height),
         }
     }
 
+    fn with_initial_bg_mode(mut self, mode: TerminalMode) -> Self {
+        self.initial_bg_mode = Some(mode);
+        self
+    }
+
     fn push_event(&self, event: Event) {
-        self.events.borrow_mut().push_back(Some(event));
+        self.events
+            .borrow_mut()
+            .push_back(PollOutcome::Event(event));
+    }
+
+    fn push_bg_mode(&self, mode: TerminalMode) {
+        self.events
+            .borrow_mut()
+            .push_back(PollOutcome::BackgroundMode(mode));
     }
 
     fn push_idle(&self) {
-        self.events.borrow_mut().push_back(None);
+        self.events.borrow_mut().push_back(PollOutcome::Idle);
     }
 
     /// Flatten the rendered buffer into text with one line per terminal row.
@@ -96,19 +113,20 @@ impl BufferedSession {
 }
 
 impl Session for BufferedSession {
+    fn initial_background_mode(&self) -> Option<TerminalMode> {
+        self.initial_bg_mode
+    }
+
     fn poll_outcome(&self, _timeout: Duration) -> PollOutcome {
-        if let Some(maybe_event) = self.events.borrow_mut().pop_front() {
-            if let Some(event) = maybe_event {
-                if let Event::Resize(w, h) = event {
-                    self.width.set(w);
-                    self.height.set(h);
-                    let mut term = self.terminal.borrow_mut();
-                    term.backend_mut().resize(w, h);
-                    let _ = term.resize(Rect::new(0, 0, w, h));
-                }
-                return PollOutcome::Event(event);
+        if let Some(outcome) = self.events.borrow_mut().pop_front() {
+            if let PollOutcome::Event(Event::Resize(w, h)) = outcome {
+                self.width.set(w);
+                self.height.set(h);
+                let mut term = self.terminal.borrow_mut();
+                term.backend_mut().resize(w, h);
+                let _ = term.resize(Rect::new(0, 0, w, h));
             }
-            return PollOutcome::Idle;
+            return outcome;
         }
         let remaining = self.polls_left.get();
         if remaining == 0 {
@@ -129,6 +147,7 @@ impl Session for BufferedSession {
             .map_err(io::Error::other)?;
         self.drawn += 1;
         let screen = self.screen_text();
+        self.themes.push(state.theme);
         if self.first_frame.is_none() {
             self.first_frame = Some((Instant::now(), screen.clone()));
         }
@@ -631,5 +650,77 @@ fn test_run_session_b_shortcut_toggles_side_by_side() {
         session.frames[1].contains('│'),
         "Frame 2 after 'b' must be split mode:\n{}",
         session.frames[1]
+    );
+}
+
+#[test]
+fn test_run_session_osc11_initial_late_and_manual_override() {
+    // 1. Synchronous initial_background_mode sets frame 0 directly to light.
+    let mut initial = BufferedSession::new(0).with_initial_bg_mode(TerminalMode::Light);
+    run_session(
+        &mut initial,
+        sample_output(),
+        None,
+        None,
+        ReviewTarget::from_repo(Repo::from_key("diffuse")),
+        PathBuf::from("/nonexistent/notes.json"),
+        DEFAULT_EXPAND_LINES,
+        DiffuseTheme::dark(),
+        false,
+        false,
+        false,
+        None,
+        None,
+        None,
+    )
+    .expect("session exits cleanly");
+    assert_eq!(initial.themes, vec![DiffuseTheme::light()]);
+
+    // 2. Late BackgroundMode updates theme live at idle AND mid-drain, while a
+    //    manual ToggleTheme (`T`) locks out any later BackgroundMode reply.
+    let mut late = BufferedSession::new(1);
+    // Idle poll receives a late Light reply -> redraws with light theme.
+    late.push_bg_mode(TerminalMode::Light);
+    // Mid-drain burst: 'j' followed by Dark reply during drain -> switches to
+    // dark.
+    late.push_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('j'),
+        KeyModifiers::NONE,
+    )));
+    late.push_bg_mode(TerminalMode::Dark);
+    late.push_idle();
+    // User explicitly toggles theme ('T') -> light, locking out subsequent
+    // replies.
+    late.push_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('T'),
+        KeyModifiers::SHIFT,
+    )));
+    late.push_idle();
+    late.push_bg_mode(TerminalMode::Dark);
+    run_session(
+        &mut late,
+        sample_output(),
+        None,
+        None,
+        ReviewTarget::from_repo(Repo::from_key("diffuse")),
+        PathBuf::from("/nonexistent/notes.json"),
+        DEFAULT_EXPAND_LINES,
+        DiffuseTheme::dark(),
+        false,
+        false,
+        false,
+        None,
+        None,
+        None,
+    )
+    .expect("session exits cleanly");
+    assert_eq!(
+        late.themes,
+        vec![
+            DiffuseTheme::dark(),  // Frame 0 fallback
+            DiffuseTheme::light(), // Late idle BackgroundMode(Light)
+            DiffuseTheme::dark(),  // Mid-drain BackgroundMode(Dark)
+            DiffuseTheme::light(), // Manual ToggleTheme ('T'); later Dark ignored
+        ]
     );
 }

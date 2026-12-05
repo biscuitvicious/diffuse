@@ -147,6 +147,59 @@ fn trigger_streaming_reload(
     }
 }
 
+/// Theme selection passed to [`run_tui`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TuiTheme {
+    /// Explicitly resolved theme (CLI flag, config, or environment); skip
+    /// in-session OSC 11 probing.
+    Resolved(crate::render::DiffuseTheme),
+    /// Probe the terminal's background luminance via OSC 11 inside the TUI's
+    /// active raw-mode session, starting with the supplied fallback if the
+    /// terminal has not replied before frame 0.
+    AutoDetect(crate::render::DiffuseTheme),
+}
+
+impl TuiTheme {
+    fn fallback(self) -> crate::render::DiffuseTheme {
+        match self {
+            Self::Resolved(theme) | Self::AutoDetect(theme) => theme,
+        }
+    }
+
+    fn probe_osc11(self) -> bool {
+        matches!(self, Self::AutoDetect(_))
+    }
+}
+
+impl From<crate::render::DiffuseTheme> for TuiTheme {
+    fn from(theme: crate::render::DiffuseTheme) -> Self {
+        Self::Resolved(theme)
+    }
+}
+
+fn theme_for_mode(mode: crate::render::theme::TerminalMode) -> crate::render::DiffuseTheme {
+    match mode {
+        crate::render::theme::TerminalMode::Light => crate::render::DiffuseTheme::light(),
+        crate::render::theme::TerminalMode::Dark => crate::render::DiffuseTheme::dark(),
+    }
+}
+
+fn apply_detected_background_mode(
+    state: &mut AppState,
+    mode: crate::render::theme::TerminalMode,
+    theme_overridden: bool,
+) -> bool {
+    if theme_overridden {
+        return false;
+    }
+    let detected = theme_for_mode(mode);
+    if state.theme == detected {
+        return false;
+    }
+    state.set_theme(detected);
+    true
+}
+
 /// The terminal surface the interactive run loop drives.
 ///
 /// [`TerminalGuard`] is the production implementation. Tests substitute a
@@ -157,6 +210,11 @@ pub trait Session {
     /// Poll timeout used when draining queued input bursts.
     fn drain_poll_timeout(&self) -> Duration {
         Duration::ZERO
+    }
+    /// Background luminance mode resolved synchronously during terminal
+    /// initialization, if an in-session OSC 11 probe succeeded before frame 0.
+    fn initial_background_mode(&self) -> Option<crate::render::theme::TerminalMode> {
+        None
     }
     /// Current terminal size as `(columns, rows)`.
     fn size(&self) -> (u16, u16);
@@ -175,6 +233,10 @@ impl Session for TerminalGuard {
 
     fn drain_poll_timeout(&self) -> Duration {
         TerminalGuard::drain_poll_timeout(self)
+    }
+
+    fn initial_background_mode(&self) -> Option<crate::render::theme::TerminalMode> {
+        TerminalGuard::initial_background_mode(self)
     }
 
     fn size(&self) -> (u16, u16) {
@@ -204,7 +266,7 @@ pub fn run_tui(
     target: diffuse_core::ReviewTarget,
     notes_path: PathBuf,
     expand_lines: usize,
-    theme: crate::render::DiffuseTheme,
+    theme: impl Into<TuiTheme>,
     show_resolved: bool,
     show_source: bool,
     watch: bool,
@@ -212,7 +274,8 @@ pub fn run_tui(
     line_num_width: Option<usize>,
     side_by_side: Option<bool>,
 ) -> io::Result<()> {
-    let mut guard = TerminalGuard::enter()?;
+    let theme = theme.into();
+    let mut guard = TerminalGuard::enter_with_osc11_probe(theme.probe_osc11())?;
     run_session(
         &mut guard,
         initial_output,
@@ -221,7 +284,7 @@ pub fn run_tui(
         target,
         notes_path,
         expand_lines,
-        theme,
+        theme.fallback(),
         show_resolved,
         show_source,
         watch,
@@ -250,6 +313,10 @@ pub fn run_session<S: Session + ?Sized>(
     line_num_width: Option<usize>,
     side_by_side: Option<bool>,
 ) -> io::Result<()> {
+    let theme = session
+        .initial_background_mode()
+        .map(theme_for_mode)
+        .unwrap_or(theme);
     let (term_w, _) = session.size();
     let mut state = AppState::new(
         initial_output,
@@ -286,6 +353,7 @@ pub fn run_session<S: Session + ?Sized>(
     let mut last_size = session.size();
     let mut last_dot = state.streaming_dot();
     let mut last_batch_at: Option<Instant> = None;
+    let mut theme_overridden = false;
 
     // Present the first frame before any work whose cost scales with the
     // repository: ingesting a streamed file and registering the filesystem
@@ -596,12 +664,30 @@ pub fn run_session<S: Session + ?Sized>(
                 let mut batch = Vec::with_capacity(8);
                 let mut raw_events = 1usize;
                 event::push_coalesced_event(&mut batch, event);
-                while let PollOutcome::Event(next_event) = session.poll_outcome(drain_timeout) {
-                    raw_events += 1;
-                    event::push_coalesced_event(&mut batch, next_event);
+                loop {
+                    match session.poll_outcome(drain_timeout) {
+                        PollOutcome::Event(next_event) => {
+                            raw_events += 1;
+                            event::push_coalesced_event(&mut batch, next_event);
+                        }
+                        PollOutcome::BackgroundMode(mode) => {
+                            if apply_detected_background_mode(&mut state, mode, theme_overridden) {
+                                dirty = true;
+                            }
+                        }
+                        PollOutcome::Idle => break,
+                        PollOutcome::Disconnected => {
+                            state.should_quit = true;
+                            break;
+                        }
+                    }
                 }
                 let coalesced_events = batch.len();
+                let prev_theme = state.theme;
                 let handled = event::dispatch_event_batch(&mut state, batch);
+                if state.theme != prev_theme {
+                    theme_overridden = true;
+                }
                 tracing::debug!(
                     raw_events,
                     coalesced_events,
@@ -613,6 +699,11 @@ pub fn run_session<S: Session + ?Sized>(
                     "tui_event_batch"
                 );
                 if handled {
+                    dirty = true;
+                }
+            }
+            PollOutcome::BackgroundMode(mode) => {
+                if apply_detected_background_mode(&mut state, mode, theme_overridden) {
                     dirty = true;
                 }
             }

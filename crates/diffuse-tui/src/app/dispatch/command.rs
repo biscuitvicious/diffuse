@@ -129,14 +129,11 @@ impl AppState {
             TuiCommand::ToggleTheme => {
                 // Resolve the opposite-mode pair from the theme's asset
                 // metadata (data-driven; user themes pair by declaration).
-                self.theme = self
+                let next = self
                     .theme
                     .paired()
                     .unwrap_or(crate::render::DiffuseTheme::dark());
-                if let Some(ref mut editor) = self.note_editor {
-                    editor.set_highlighter(Some(crate::editor::markdown_highlighter(self.theme)));
-                }
-                self.bump_content();
+                self.set_theme(next);
             }
             TuiCommand::ToggleStaged => {
                 let repo_root = self.repo_root.clone();

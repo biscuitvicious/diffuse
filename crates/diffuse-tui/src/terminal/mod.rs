@@ -4,8 +4,9 @@
 mod termina_input;
 
 use std::{
-    cell::RefCell,
-    io::{self, BufWriter, Stdout, Write, stdout},
+    cell::{Cell as StdCell, RefCell},
+    collections::VecDeque,
+    io::{self, BufWriter, IsTerminal, Stdout, Write, stdout},
     ops::Range,
     panic,
     rc::Rc,
@@ -28,6 +29,7 @@ use crossterm::{
         disable_raw_mode, enable_raw_mode, size as terminal_size,
     },
 };
+use diffuse_render::theme::{OSC11_QUERY, TerminalMode, query_terminal_mode_osc11_in_raw_mode};
 use ratatui::{
     Frame, Terminal,
     backend::{Backend, ClearType, CrosstermBackend, TerminaBackend, WindowSize},
@@ -41,11 +43,23 @@ use ratatui::{
     },
 };
 
-use self::termina_input::convert_termina_event;
+use self::termina_input::{convert_termina_event, extract_termina_osc11_mode};
 
 /// Buffer capacity for batched terminal frame output (large enough to hold a
 /// full `220×60` ANSI repaint in a single `write(2)` syscall).
 const TERMINAL_BUF_CAPACITY: usize = 64 * 1024;
+
+/// Maximum pre-first-frame wait for an OSC 11 reply on the `termina` backend.
+/// Replies arriving later over high-latency links (SSH/VPN) are delivered
+/// asynchronously via [`PollOutcome::BackgroundMode`] without ever blocking
+/// startup or leaving raw mode.
+const TUI_TERMINA_OSC11_INITIAL_TIMEOUT: Duration = Duration::from_millis(30);
+
+/// Maximum in-raw-mode wait for an OSC 11 reply on the `crossterm` backend.
+/// Local terminals answer in ~1 ms; 120 ms covers typical SSH/VPN round-trip
+/// times so late replies neither echo on the main screen nor leak into
+/// `crossterm`'s input parser (which lacks OSC support).
+const TUI_CROSSTERM_OSC11_TIMEOUT: Duration = Duration::from_millis(120);
 
 /// Active terminal communication backend selected via `DIFFUSE_BACKEND`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -397,6 +411,9 @@ pub struct TerminalGuard {
     terminal: Terminal<TerminalBackend>,
     input: TerminalInput,
     frame_bytes: Arc<AtomicUsize>,
+    initial_bg_mode: Option<TerminalMode>,
+    awaiting_osc11: StdCell<bool>,
+    pending_events: RefCell<VecDeque<Event>>,
     active: bool,
 }
 
@@ -446,6 +463,9 @@ const EARLY_RETURN_GRACE: Duration = Duration::from_millis(10);
 pub enum PollOutcome {
     /// A terminal event is ready.
     Event(Event),
+    /// Asynchronous OSC 11 background luminance reply received during the
+    /// session.
+    BackgroundMode(TerminalMode),
     /// The poll waited out its timeout with no event; the terminal is healthy.
     Idle,
     /// The terminal can no longer deliver input, so the session must end.
@@ -498,20 +518,30 @@ impl TerminalGuard {
     /// the backend selected by `DIFFUSE_BACKEND` (`crossterm` by default, or
     /// `termina`).
     pub fn enter() -> io::Result<Self> {
-        Self::enter_with_backend(BackendKind::from_env())
+        Self::enter_with_osc11_probe(false)
+    }
+
+    /// Enter raw mode using the configured backend, optionally probing the
+    /// terminal's background luminance via OSC 11 while raw mode is active.
+    pub fn enter_with_osc11_probe(probe_osc11: bool) -> io::Result<Self> {
+        Self::enter_with_backend(BackendKind::from_env(), probe_osc11)
     }
 
     /// Enter raw mode and initialize the specified [`BackendKind`].
-    pub fn enter_with_backend(kind: BackendKind) -> io::Result<Self> {
+    pub fn enter_with_backend(kind: BackendKind, probe_osc11: bool) -> io::Result<Self> {
         install_panic_hook();
-        tracing::info!(backend = kind.as_str(), "entering TUI terminal backend");
+        tracing::info!(
+            backend = kind.as_str(),
+            probe_osc11,
+            "entering TUI terminal backend"
+        );
         match kind {
-            BackendKind::Crossterm => Self::enter_crossterm(),
-            BackendKind::Termina => Self::enter_termina(),
+            BackendKind::Crossterm => Self::enter_crossterm(probe_osc11),
+            BackendKind::Termina => Self::enter_termina(probe_osc11),
         }
     }
 
-    fn enter_crossterm() -> io::Result<Self> {
+    fn enter_crossterm(probe_osc11: bool) -> io::Result<Self> {
         let mut stdout = stdout();
         enable_raw_mode()?;
         // Announce the flags without asking first: a terminal that does not
@@ -533,6 +563,11 @@ impl TerminalGuard {
             cursor::Hide
         )?;
         stdout.flush()?;
+        let initial_bg_mode = if probe_osc11 {
+            query_terminal_mode_osc11_in_raw_mode(TUI_CROSSTERM_OSC11_TIMEOUT)
+        } else {
+            None
+        };
         let frame_bytes = Arc::new(AtomicUsize::new(0));
         let backend = TerminalBackend::Crossterm(CrosstermBackend::new(CountingWriter::new(
             BufWriter::with_capacity(TERMINAL_BUF_CAPACITY, stdout),
@@ -544,11 +579,14 @@ impl TerminalGuard {
             terminal,
             input: TerminalInput::Crossterm,
             frame_bytes,
+            initial_bg_mode,
+            awaiting_osc11: StdCell::new(false),
+            pending_events: RefCell::new(VecDeque::new()),
             active: true,
         })
     }
 
-    fn enter_termina() -> io::Result<Self> {
+    fn enter_termina(probe_osc11: bool) -> io::Result<Self> {
         let mut raw_term = PlatformTerminal::new()?;
         raw_term.set_panic_hook(|out| {
             let _ = write_termina_leave_modes(out);
@@ -556,6 +594,31 @@ impl TerminalGuard {
         raw_term.enter_raw_mode()?;
         write_termina_enter_modes(&mut raw_term)?;
         let reader = raw_term.event_reader();
+
+        let mut initial_bg_mode = None;
+        let mut awaiting_osc11 = false;
+        let mut pending_events = VecDeque::new();
+        if probe_osc11 && io::stdin().is_terminal() && io::stdout().is_terminal() {
+            raw_term.write_all(OSC11_QUERY)?;
+            raw_term.flush()?;
+            awaiting_osc11 = true;
+            let deadline = Instant::now() + TUI_TERMINA_OSC11_INITIAL_TIMEOUT;
+            while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+                if remaining.is_zero() || !reader.poll(Some(remaining), |_| true)? {
+                    break;
+                }
+                let raw = reader.read(|_| true)?;
+                if let Some(mode) = extract_termina_osc11_mode(&raw) {
+                    initial_bg_mode = Some(mode);
+                    awaiting_osc11 = false;
+                    break;
+                }
+                if let Some(ev) = convert_termina_event(raw) {
+                    pending_events.push_back(ev);
+                }
+            }
+        }
+
         let shared = Rc::new(RefCell::new(raw_term));
         let frame_bytes = Arc::new(AtomicUsize::new(0));
         let backend = TerminalBackend::Termina(TerminaBackend::new(CountingTerminaTerminal::new(
@@ -571,8 +634,17 @@ impl TerminalGuard {
                 terminal: shared,
             },
             frame_bytes,
+            initial_bg_mode,
+            awaiting_osc11: StdCell::new(awaiting_osc11),
+            pending_events: RefCell::new(pending_events),
             active: true,
         })
+    }
+
+    /// Background luminance mode resolved synchronously during startup, if any.
+    #[must_use]
+    pub fn initial_background_mode(&self) -> Option<TerminalMode> {
+        self.initial_bg_mode
     }
 
     /// Active backend kind (`Crossterm` or `Termina`).
@@ -671,16 +743,28 @@ impl TerminalGuard {
     /// Poll for a terminal event, measuring how long the wait took so that a
     /// dead event source is reported as [`PollOutcome::Disconnected`].
     pub fn poll_outcome(&self, timeout: Duration) -> PollOutcome {
+        if let Some(ev) = self.pending_events.borrow_mut().pop_front() {
+            return PollOutcome::Event(ev);
+        }
         let started = Instant::now();
-        let result = match &self.input {
-            TerminalInput::Crossterm => match event::poll(timeout) {
-                Ok(true) => event::read().map(Some),
-                Ok(false) => Ok(None),
-                Err(err) => Err(err),
-            },
-            TerminalInput::Termina { reader, .. } => poll_termina_event(reader, timeout, started),
-        };
-        classify_poll(timeout, started.elapsed(), result)
+        match &self.input {
+            TerminalInput::Crossterm => {
+                let result = match event::poll(timeout) {
+                    Ok(true) => event::read().map(Some),
+                    Ok(false) => Ok(None),
+                    Err(err) => Err(err),
+                };
+                classify_poll(timeout, started.elapsed(), result)
+            }
+            TerminalInput::Termina { reader, .. } => {
+                match poll_termina_event(reader, timeout, started, &self.awaiting_osc11) {
+                    Ok(TerminaPoll::BackgroundMode(mode)) => PollOutcome::BackgroundMode(mode),
+                    Ok(TerminaPoll::Event(ev)) => PollOutcome::Event(ev),
+                    Ok(TerminaPoll::None) => classify_poll(timeout, started.elapsed(), Ok(None)),
+                    Err(err) => classify_poll(timeout, started.elapsed(), Err(err)),
+                }
+            }
+        }
     }
 
     /// Draw a frame using Ratatui inside a `DECSET 2026` synchronized update
@@ -721,25 +805,39 @@ impl TerminalGuard {
     }
 }
 
-/// Poll `termina`'s [`EventReader`] within `timeout`, consuming and discarding
-/// ignored protocol replies (`Csi`/`Osc`/`Dcs`) and key-release events so they
-/// never accumulate in the reader's buffer.
+enum TerminaPoll {
+    Event(Event),
+    BackgroundMode(TerminalMode),
+    None,
+}
+
+/// Poll `termina`'s [`EventReader`] within `timeout`, surfacing a pending
+/// OSC 11 background luminance reply when `awaiting_osc11` is set and
+/// discarding other protocol replies (`Csi`/`Osc`/`Dcs`) and key-release
+/// events so they never accumulate in the reader's buffer.
 fn poll_termina_event(
     reader: &EventReader,
     timeout: Duration,
     started: Instant,
-) -> io::Result<Option<Event>> {
+    awaiting_osc11: &StdCell<bool>,
+) -> io::Result<TerminaPoll> {
     loop {
         let remaining = timeout.saturating_sub(started.elapsed());
         if !reader.poll(Some(remaining), |_| true)? {
-            return Ok(None);
+            return Ok(TerminaPoll::None);
         }
         let raw = reader.read(|_| true)?;
+        if awaiting_osc11.get()
+            && let Some(mode) = extract_termina_osc11_mode(&raw)
+        {
+            awaiting_osc11.set(false);
+            return Ok(TerminaPoll::BackgroundMode(mode));
+        }
         if let Some(ev) = convert_termina_event(raw) {
-            return Ok(Some(ev));
+            return Ok(TerminaPoll::Event(ev));
         }
         if !timeout.is_zero() && started.elapsed() >= timeout {
-            return Ok(None);
+            return Ok(TerminaPoll::None);
         }
     }
 }

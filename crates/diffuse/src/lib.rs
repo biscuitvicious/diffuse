@@ -74,7 +74,7 @@ pub use diffuse_render::{
     render_raw_pipeline_output, render_raw_pipeline_output_with_width,
 };
 pub use diffuse_syntax::{TokenColor, profile::LangProfile, registry::lang_profile};
-pub use diffuse_tui::{run_interactive_tui, run_tui};
+pub use diffuse_tui::{TuiTheme, run_interactive_tui, run_tui};
 
 /// Common imports and prelude traits for diffuse consumers.
 pub mod prelude {
@@ -102,5 +102,5 @@ pub mod prelude {
         render_raw_pipeline_output, render_raw_pipeline_output_with_width, render_source_rows,
     };
     pub use diffuse_syntax::{TokenColor, profile::LangProfile, registry::lang_profile};
-    pub use diffuse_tui::{run_interactive_tui, run_tui};
+    pub use diffuse_tui::{TuiTheme, run_interactive_tui, run_tui};
 }
