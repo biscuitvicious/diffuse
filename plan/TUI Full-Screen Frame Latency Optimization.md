@@ -4,8 +4,8 @@
 
 - [x] **Step 1 (Action)** — [Eliminate Quadratic Layout & Metadata Scans (`O(log N)` File/Hunk Indexing, Zero-Alloc Prefix, Fast-Path Notes)](#step-1-action--eliminate-quadratic-layout--metadata-scans-olog-n-filehunk-indexing-zero-alloc-prefix-fast-path-notes)
 - [x] **Step 2 (Action)** — [Eliminate Per-Frame Full-Changeset Allocations (`Arc<CachedGeometry>`, `O(1)` Band/Extent Predicates, Sorted Hunk Cursor)](#step-2-action--eliminate-per-frame-full-changeset-allocations-arccachedgeometry-o1-bandextent-predicates-sorted-hunk-cursor)
-- [ ] **Step 3 (Action)** — [Zero-Allocation Streaming Row Width Measurement for Unified and Side-by-Side Geometry](#step-3-action--zero-allocation-streaming-row-width-measurement-for-unified-and-side-by-side-geometry)
-- [ ] **Step 4 (Experiment)** — [Cold-Cache First-Frame & Live-Resize Geometry Acceleration (Intrinsic Width Cache vs. Parallel `compute_geometry` vs. Hybrid)](#step-4-experiment--cold-cache-first-frame--live-resize-geometry-acceleration-intrinsic-width-cache-vs-parallel-compute_geometry-vs-hybrid)
+- [x] **Step 3 (Action)** — [Zero-Allocation Streaming Row Width Measurement for Unified and Side-by-Side Geometry](#step-3-action--zero-allocation-streaming-row-width-measurement-for-unified-and-side-by-side-geometry)
+- [·] **Step 4 (Experiment)** — [Cold-Cache First-Frame & Live-Resize Geometry Acceleration (Intrinsic Width Cache vs. Parallel `compute_geometry` vs. Hybrid)](#step-4-experiment--cold-cache-first-frame--live-resize-geometry-acceleration-intrinsic-width-cache-vs-parallel-compute_geometry-vs-hybrid)
 - [ ] **Step 5 (Experiment)** — [Viewport Rasterization Floor & Terminal Flush Optimization (Buffered `DECSET 2026`, Direct `Buffer` Widget, Zero-Churn Spans)](#step-5-experiment--viewport-rasterization-floor--terminal-flush-optimization-buffered-decset-2026-direct-buffer-widget-zero-churn-spans)
 
 ---

@@ -4,9 +4,169 @@ use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-    core::{parse::RowKind, wire::OutputRun},
-    width::{char_width, grapheme_width, is_printable_ascii},
+    core::{
+        merge::RunKind,
+        parse::RowKind,
+        wire::{ModSide, MovSide, OutputRow, OutputRun},
+    },
+    width::{char_width, display_width, grapheme_width, is_printable_ascii},
 };
+
+/// Which subset of an [`OutputRow`]'s runs contributes to a text projection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunProjection {
+    /// Every run (`Ctx`, `Del`, `Add`, `MovedSrc`, `MovedTgt`), matching
+    /// merged word-diff display.
+    All,
+    /// Old-side runs (`!kind.is_add_like()`), matching [`OutputRow::old_text`].
+    Old,
+    /// New-side runs (`!kind.is_del_like()`), matching [`OutputRow::new_text`].
+    New,
+}
+
+#[inline]
+fn run_matches_projection(kind: RunKind, proj: RunProjection) -> bool {
+    match proj {
+        RunProjection::All => true,
+        RunProjection::Old => !kind.is_add_like(),
+        RunProjection::New => !kind.is_del_like(),
+    }
+}
+
+/// Zero-allocation-fast-path visual column width across a projected subset of
+/// [`OutputRun`]s, matching `display_text` + `expand_tabs` + `display_width`
+/// (when `expand_tabs_first == false`) or `expand_tabs` + grapheme skip +
+/// `display_width` (when `expand_tabs_first == true`).
+pub fn runs_visual_width(
+    runs: &[OutputRun],
+    proj: RunProjection,
+    tab_width: usize,
+    col_offset: usize,
+    expand_tabs_first: bool,
+) -> usize {
+    let tab_w = tab_width.max(1);
+    let mut col = 0usize;
+    let mut saw_tab = false;
+    let mut fast_ok = true;
+    let mut non_empty_count = 0usize;
+    let mut total_bytes = 0usize;
+    let mut only_run = "";
+
+    for run in runs {
+        if !run_matches_projection(run.kind, proj) || run.text.is_empty() {
+            continue;
+        }
+        non_empty_count += 1;
+        only_run = &run.text;
+        total_bytes += run.text.len();
+        if !fast_ok {
+            continue;
+        }
+        let bytes = run.text.as_bytes();
+        if is_printable_ascii(&run.text) {
+            col += bytes.len();
+        } else {
+            for &b in bytes {
+                if b == b'\t' {
+                    saw_tab = true;
+                    col += tab_w - (col % tab_w);
+                } else if (0x20..=0x7E).contains(&b) {
+                    col += 1;
+                } else {
+                    fast_ok = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    if non_empty_count == 0 {
+        return 0;
+    }
+    if fast_ok {
+        if col_offset == 0 {
+            return col;
+        }
+        if !saw_tab {
+            return col.saturating_sub(col_offset);
+        }
+    }
+    if non_empty_count == 1 && col_offset == 0 && !only_run.contains('\t') {
+        return display_width(only_run);
+    }
+
+    let joined: Cow<'_, str> = if non_empty_count == 1 {
+        Cow::Borrowed(only_run)
+    } else {
+        let mut s = String::with_capacity(total_bytes);
+        for run in runs {
+            if run_matches_projection(run.kind, proj) {
+                s.push_str(&run.text);
+            }
+        }
+        Cow::Owned(s)
+    };
+
+    if expand_tabs_first {
+        let exp = expand_tabs(&joined, tab_w);
+        let rem: &str = if col_offset > 0 {
+            match exp.grapheme_indices(true).nth(col_offset) {
+                Some((start, _)) => &exp[start..],
+                None => "",
+            }
+        } else {
+            &exp
+        };
+        display_width(rem)
+    } else {
+        let rem: &str = if col_offset > 0 {
+            match joined.grapheme_indices(true).nth(col_offset) {
+                Some((start, _)) => &joined[start..],
+                None => "",
+            }
+        } else {
+            &joined
+        };
+        let exp = expand_tabs(rem, tab_w);
+        display_width(exp)
+    }
+}
+
+/// Visual column width of an [`OutputRow`] in unified or raw-diff mode,
+/// without allocating intermediate display strings on the common path.
+#[inline]
+pub fn row_display_visual_width(
+    row: &OutputRow,
+    mod_side: Option<ModSide>,
+    raw_diff: bool,
+    col_offset: usize,
+    word_diff: bool,
+) -> usize {
+    let proj = match mod_side {
+        Some(ModSide::Del) => RunProjection::Old,
+        Some(ModSide::Add) => RunProjection::New,
+        None => {
+            let use_merged = !raw_diff
+                && word_diff
+                && !row.runs.is_empty()
+                && (row.kind == RowKind::Mod
+                    || row.kind == RowKind::Mov
+                    || (row.kind == RowKind::Add && row.is_peer())
+                    || (row.kind == RowKind::Ctx && row.has_edit_runs()));
+            if use_merged {
+                RunProjection::All
+            } else {
+                match row.kind {
+                    RowKind::Del => RunProjection::Old,
+                    RowKind::Mov if row.mov_side == Some(MovSide::Src) => RunProjection::Old,
+                    _ => RunProjection::New,
+                }
+            }
+        }
+    };
+    let effective_offset = if raw_diff { 0 } else { col_offset };
+    runs_visual_width(&row.runs, proj, 4, effective_offset, false)
+}
 
 /// Extract display text of a row considering word diff and column offset.
 pub fn display_text(

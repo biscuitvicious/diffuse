@@ -4303,3 +4303,197 @@ fn test_write_row_segment_with_width_matches_strip_ansi_width() {
         );
     }
 }
+
+#[test]
+fn test_row_display_visual_width_and_side_by_side_parity() {
+    use crate::{
+        core::{
+            parse::{PeerGroup, RowKind},
+            wire::{ModSide, MovSide, OutputRow},
+        },
+        width::display_width,
+    };
+
+    let mk = |kind: RunKind, text: &str| OutputRun {
+        kind,
+        color: TokenColor::Default,
+        sgr: None,
+        text: text.into(),
+    };
+
+    let sample_rows = vec![
+        // Empty runs
+        OutputRow {
+            kind: RowKind::Ctx,
+            mov_side: None,
+            old_line: Some(1),
+            new_line: Some(1),
+            runs: vec![],
+            wholesale: false,
+            group: None,
+        },
+        // Pure printable ASCII multi-run Mod
+        OutputRow {
+            kind: RowKind::Mod,
+            mov_side: None,
+            old_line: Some(2),
+            new_line: Some(2),
+            runs: vec![
+                mk(RunKind::Ctx, "let "),
+                mk(RunKind::Del, "old_name"),
+                mk(RunKind::Add, "new_name_longer"),
+                mk(RunKind::Ctx, " = 42;"),
+            ],
+            wholesale: false,
+            group: None,
+        },
+        // Tabs spanning run boundaries (tests mod-4 tab stops across runs)
+        OutputRow {
+            kind: RowKind::Mod,
+            mov_side: None,
+            old_line: Some(3),
+            new_line: Some(3),
+            runs: vec![
+                mk(RunKind::Ctx, "a"),
+                mk(RunKind::Del, "\tb"),
+                mk(RunKind::Add, "c\td"),
+                mk(RunKind::Ctx, "\t\te"),
+            ],
+            wholesale: false,
+            group: None,
+        },
+        // Combining mark straddling a run boundary (e + \u{0301})
+        OutputRow {
+            kind: RowKind::Mod,
+            mov_side: None,
+            old_line: Some(4),
+            new_line: Some(4),
+            runs: vec![
+                mk(RunKind::Ctx, "cafe"),
+                mk(RunKind::Add, "\u{0301} 日本語 👨‍👩‍👧‍👦"),
+            ],
+            wholesale: false,
+            group: None,
+        },
+        // Single-run Unicode + control bytes (ANSI / bell / CRLF)
+        OutputRow {
+            kind: RowKind::Add,
+            mov_side: None,
+            old_line: None,
+            new_line: Some(5),
+            runs: vec![mk(RunKind::Add, "─── \x1b[31mhi\x07\r\n")],
+            wholesale: false,
+            group: None,
+        },
+        // Peer-group Add row with MovedTgt + Ctx
+        OutputRow {
+            kind: RowKind::Add,
+            mov_side: None,
+            old_line: None,
+            new_line: Some(6),
+            runs: vec![mk(RunKind::MovedTgt, "moved"), mk(RunKind::Add, "\tadded")],
+            wholesale: false,
+            group: Some(PeerGroup {
+                id: crate::core::parse::GroupId(1),
+                slot: 0,
+                n: 1,
+                m: 2,
+            }),
+        },
+        // MovSrc row
+        OutputRow {
+            kind: RowKind::Mov,
+            mov_side: Some(MovSide::Src),
+            old_line: Some(7),
+            new_line: None,
+            runs: vec![
+                mk(RunKind::MovedSrc, "fn "),
+                mk(RunKind::Del, "gone"),
+                mk(RunKind::Ctx, "()"),
+            ],
+            wholesale: false,
+            group: None,
+        },
+        // Indent-only Ctx row with edit runs
+        OutputRow {
+            kind: RowKind::Ctx,
+            mov_side: None,
+            old_line: Some(8),
+            new_line: Some(8),
+            runs: vec![
+                mk(RunKind::Del, "\t"),
+                mk(RunKind::Add, "    "),
+                mk(RunKind::Ctx, "body();"),
+            ],
+            wholesale: false,
+            group: None,
+        },
+    ];
+
+    for row in &sample_rows {
+        for raw_diff in [false, true] {
+            for word_diff in [false, true] {
+                for col_offset in [0, 1, 3, 8, 50] {
+                    for mod_side in [None, Some(ModSide::Del), Some(ModSide::Add)] {
+                        if raw_diff && mod_side.is_some() {
+                            continue;
+                        }
+                        let text = match mod_side {
+                            Some(ModSide::Del) => row.old_text(),
+                            Some(ModSide::Add) => row.new_text(),
+                            None => row.text(),
+                        };
+                        let expected = if raw_diff {
+                            display_width(expand_tabs(&text, 4))
+                        } else {
+                            let runs = if mod_side.is_some() {
+                                &[][..]
+                            } else {
+                                &row.runs[..]
+                            };
+                            let disp = display_text(
+                                &text,
+                                row.is_peer(),
+                                row.kind,
+                                runs,
+                                col_offset,
+                                word_diff,
+                            );
+                            display_width(expand_tabs(&disp, 4))
+                        };
+                        let actual = row_display_visual_width(
+                            row, mod_side, raw_diff, col_offset, word_diff,
+                        );
+                        assert_eq!(
+                            actual, expected,
+                            "unified width mismatch for kind={:?} raw={raw_diff} word={word_diff} off={col_offset} side={mod_side:?} runs={:?}",
+                            row.kind, row.runs
+                        );
+                    }
+
+                    // Side-by-side parity against pane_text_seg_count
+                    for (left_cols, right_cols) in [(10, 10), (17, 23), (80, 80)] {
+                        let exp_l = if is_left_active(row.kind, row.mov_side) {
+                            pane_text_seg_count(&row.old_text(), left_cols, col_offset)
+                        } else {
+                            0
+                        };
+                        let exp_r = if is_right_active(row.kind, row.mov_side) {
+                            pane_text_seg_count(&row.new_text(), right_cols, col_offset)
+                        } else {
+                            0
+                        };
+                        let expected_sbs = exp_l.max(exp_r).max(1);
+                        let actual_sbs =
+                            side_by_side_row_seg_count(row, left_cols, right_cols, col_offset);
+                        assert_eq!(
+                            actual_sbs, expected_sbs,
+                            "sbs seg_count mismatch for kind={:?} off={col_offset} cols=({left_cols},{right_cols}) runs={:?}",
+                            row.kind, row.runs
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

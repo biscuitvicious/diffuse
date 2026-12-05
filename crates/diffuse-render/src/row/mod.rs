@@ -46,4 +46,7 @@ pub use segment::{
 pub(crate) use segment::{
     is_plain_old_side, run_included_for_segment, write_row_segment_with_width,
 };
-pub use text::{display_text, expand_runs_tabs, expand_tabs, slice_by_visual_width};
+pub use text::{
+    RunProjection, display_text, expand_runs_tabs, expand_tabs, row_display_visual_width,
+    runs_visual_width, slice_by_visual_width,
+};

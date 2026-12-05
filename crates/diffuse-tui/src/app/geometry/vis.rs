@@ -6,10 +6,9 @@ use std::{collections::HashMap, panic::Location, sync::Arc, time::Instant, vec::
 use crate::{
     app::AppState,
     core::{counts::FileCounts, wire::OutputFile},
-    render::{display_text, width::display_width},
+    render::{row_display_visual_width, width::display_width},
     types::{FlatRow, FlatRowKind, LineNumTracking},
 };
-use diffuse_core::ModSide;
 
 /// Cached visual layout: prefix sums of per-row visual heights plus the
 /// note callouts folded into them. Any mutation of diff content, flat
@@ -359,39 +358,14 @@ impl AppState {
         let Some(r) = self.row_of(item) else {
             return 1;
         };
-        let text = match item.kind {
-            FlatRowKind::ExpandedMod {
-                side: ModSide::Del, ..
-            } => r.old_text(),
-            FlatRowKind::ExpandedMod {
-                side: ModSide::Add, ..
-            } => r.new_text(),
-            _ => r.text(),
+        let mod_side = match item.kind {
+            FlatRowKind::ExpandedMod { side, .. } => Some(side),
+            _ => None,
         };
-        if self.raw_diff {
-            let text_cols = content_width.saturating_sub(gutter_w).max(1);
-            let exp = crate::render::expand_tabs(&text, 4);
-            let len = display_width(exp);
-            if len == 0 { 1 } else { len.div_ceil(text_cols) }
-        } else {
-            let text_cols = content_width.saturating_sub(gutter_w).max(1);
-            let runs = if item.is_expanded_mod() {
-                &[][..]
-            } else {
-                &r.runs[..]
-            };
-            let disp = display_text(
-                &text,
-                r.is_peer(),
-                r.kind,
-                runs,
-                self.col_offset,
-                self.word_diff,
-            );
-            let exp = crate::render::expand_tabs(&disp, 4);
-            let len = display_width(exp);
-            if len == 0 { 1 } else { len.div_ceil(text_cols) }
-        }
+        let text_cols = content_width.saturating_sub(gutter_w).max(1);
+        let len =
+            row_display_visual_width(r, mod_side, self.raw_diff, self.col_offset, self.word_diff);
+        if len == 0 { 1 } else { len.div_ceil(text_cols) }
     }
 
     /// Visual wrapped line segment count for row `idx` in side-by-side

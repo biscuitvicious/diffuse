@@ -974,12 +974,34 @@ pub fn side_by_side_row_seg_count(
     col_offset: usize,
 ) -> usize {
     let l_segs = if is_left_active(r.kind, r.mov_side) {
-        pane_text_seg_count(&r.old_text(), left_cols, col_offset)
+        let len = super::text::runs_visual_width(
+            &r.runs,
+            super::text::RunProjection::Old,
+            4,
+            col_offset,
+            true,
+        );
+        if len == 0 {
+            1
+        } else {
+            len.div_ceil(left_cols.max(1))
+        }
     } else {
         0
     };
     let r_segs = if is_right_active(r.kind, r.mov_side) {
-        pane_text_seg_count(&r.new_text(), right_cols, col_offset)
+        let len = super::text::runs_visual_width(
+            &r.runs,
+            super::text::RunProjection::New,
+            4,
+            col_offset,
+            true,
+        );
+        if len == 0 {
+            1
+        } else {
+            len.div_ceil(right_cols.max(1))
+        }
     } else {
         0
     };
