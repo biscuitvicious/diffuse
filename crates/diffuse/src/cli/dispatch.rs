@@ -19,7 +19,7 @@ use diffuse::{
     },
     streaming::{
         self, GitRepoMeta, spawn_git_stream_pipeline, spawn_git_stream_pipeline_mapped,
-        stream_diff_reader, stream_diff_reader_mapped, stream_parsed_files,
+        stream_diff_reader, stream_diff_reader_batch_mapped, stream_parsed_files,
         stream_parsed_files_mapped,
     },
     theme::discard_pending_terminal_input,
@@ -492,7 +492,7 @@ fn dispatch_diff_stream(
     let mapper = one_shot.make_mapper();
     let (consumer, parse_outcome) = if let Some(path) = diff_opt {
         let file = fs::File::open(path)?;
-        stream_diff_reader_mapped(
+        stream_diff_reader_batch_mapped(
             io::BufReader::new(file),
             pipeline_opts,
             args.jobs,
@@ -501,7 +501,7 @@ fn dispatch_diff_stream(
             mapper,
         )
     } else if let Some(r) = reader {
-        stream_diff_reader_mapped(
+        stream_diff_reader_batch_mapped(
             r,
             pipeline_opts,
             args.jobs,
@@ -510,7 +510,7 @@ fn dispatch_diff_stream(
             mapper,
         )
     } else {
-        stream_diff_reader_mapped(
+        stream_diff_reader_batch_mapped(
             io::BufReader::new(io::stdin()),
             pipeline_opts,
             args.jobs,

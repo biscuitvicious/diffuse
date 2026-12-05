@@ -7,16 +7,23 @@
 use std::{
     cmp,
     collections::{BTreeMap, BinaryHeap, HashMap},
-    path::PathBuf,
+    fs, io,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
+        atomic::{AtomicUsize, Ordering},
         mpsc::{Receiver, channel},
     },
     thread::{JoinHandle, available_parallelism, spawn},
 };
 
+use diffuse_parse::{
+    FileStatus, ParseDiffOptions, hunk_path, parse_diff_git_paths, parse_diff_lines_with_options,
+    parse_hunk_header, unquote_git_path,
+};
+
 use crate::{
-    parse::DiffFile,
+    parse::{DiffFile, HunkCountMismatch},
     pipeline::{PipelineOptions, process_single_diff_file},
     wire::OutputFile,
 };
@@ -563,6 +570,308 @@ where
     });
 
     (consumer, err_rx)
+}
+
+/// Batch-mode variant of [`stream_diff_reader_mapped`] for non-interactive
+/// one-shot CLI pipelines (`--json`, `--jsonl`, `--color=always`, `--markdown`,
+/// `--raw`).
+///
+/// Reads the diff stream into memory, splits multi-file `diff --git ` inputs
+/// on file boundaries, parses and processes chunks in parallel using dynamic
+/// largest-first (`AtomicUsize`) work pulling across Rayon workers, and
+/// reassembles outputs in strict `0..N-1` order via [`Sequencer`]. Falls back
+/// transparently to sequential line streaming for empty, single-file, or
+/// non-git unified diffs.
+pub fn stream_diff_reader_batch_mapped<R, T, F>(
+    mut reader: R,
+    opts: PipelineOptions,
+    worker_count: Option<usize>,
+    old_dir: Option<PathBuf>,
+    new_dir: Option<PathBuf>,
+    map_fn: F,
+) -> (
+    StreamingConsumer<T>,
+    Receiver<Result<(), HunkCountMismatch>>,
+)
+where
+    R: io::BufRead + Send + 'static,
+    T: Send + 'static,
+    F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
+{
+    let parse_opts = ParseDiffOptions {
+        include_raw_hunks: opts.include_raw_hunks,
+        include_raw_text: opts.retain_content || opts.lazy_collapsed,
+    };
+    let num_workers = worker_count
+        .map(|c| c.max(1))
+        .unwrap_or_else(default_worker_count);
+    let (output_tx, output_rx) = channel::<T>();
+    let (err_tx, err_rx) = channel();
+    let opts_arc = Arc::new(opts);
+    let map_arc: FileMapFn<T> = Arc::new(map_fn);
+
+    let handle = spawn(move || {
+        let mut bytes = Vec::new();
+        if reader.read_to_end(&mut bytes).is_err() {
+            let _ = err_tx.send(Ok(()));
+            return;
+        }
+        let raw = match String::from_utf8(bytes) {
+            Ok(s) => s,
+            Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+        };
+
+        let Some(chunks) = split_git_diff_chunks(&raw) else {
+            // Empty, single-file, or non-git diff: run the exact sequential
+            // line parser over the already-buffered string.
+            let mut idx = 0usize;
+            let outcome = parse_diff_lines_with_options(raw.lines(), parse_opts, |f, raw_diff| {
+                let out_file = process_batch_diff_file(
+                    f,
+                    raw_diff,
+                    parse_opts.include_raw_text,
+                    old_dir.as_deref(),
+                    new_dir.as_deref(),
+                    &opts_arc,
+                );
+                let _ = output_tx.send(map_arc(idx, out_file));
+                idx += 1;
+            });
+            let _ = err_tx.send(outcome);
+            return;
+        };
+
+        // Schedule chunks by descending byte length (LPT) pulled one at a time
+        // via an atomic cursor so heavy tail files start immediately across
+        // workers without static half-splitting imbalance.
+        let mut order: Vec<(usize, usize, usize)> = chunks
+            .into_iter()
+            .enumerate()
+            .map(|(file_idx, (s, e))| (file_idx, s, e))
+            .collect();
+        order.sort_unstable_by(|a, b| (b.2 - b.1).cmp(&(a.2 - a.1)).then_with(|| a.0.cmp(&b.0)));
+
+        let (processed_tx, processed_rx) =
+            channel::<ProcessedItem<Result<Option<T>, HunkCountMismatch>>>();
+        let raw_arc = Arc::new(raw);
+        let order_arc = Arc::new(order);
+        let next_pos = Arc::new(AtomicUsize::new(0));
+        let active_workers = num_workers.min(order_arc.len()).max(1);
+
+        for _ in 0..active_workers {
+            let raw_w = Arc::clone(&raw_arc);
+            let order_w = Arc::clone(&order_arc);
+            let next_w = Arc::clone(&next_pos);
+            let opts_w = Arc::clone(&opts_arc);
+            let map_w = Arc::clone(&map_arc);
+            let old_d = old_dir.clone();
+            let new_d = new_dir.clone();
+            let tx = processed_tx.clone();
+
+            rayon::spawn(move || {
+                loop {
+                    let k = next_w.fetch_add(1, Ordering::Relaxed);
+                    if k >= order_w.len() {
+                        break;
+                    }
+                    let (file_idx, s, e) = order_w[k];
+                    let chunk = &raw_w[s..e];
+                    let mut produced: Option<T> = None;
+                    let res =
+                        parse_diff_lines_with_options(chunk.lines(), parse_opts, |f, raw_diff| {
+                            let out_file = process_batch_diff_file(
+                                f,
+                                raw_diff,
+                                parse_opts.include_raw_text,
+                                old_d.as_deref(),
+                                new_d.as_deref(),
+                                &opts_w,
+                            );
+                            debug_assert!(
+                                produced.is_none(),
+                                "each split git diff chunk must parse at most one file"
+                            );
+                            produced = Some(map_w(file_idx, out_file));
+                        })
+                        .map(|()| produced);
+
+                    if tx
+                        .send(ProcessedItem {
+                            idx: file_idx,
+                            item: res,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(processed_tx);
+
+        let mut seq = Sequencer::new();
+        while let Ok(item) = processed_rx.recv() {
+            for res in seq.push_item(item) {
+                match res {
+                    Ok(Some(out_item)) => {
+                        if output_tx.send(out_item).is_err() {
+                            let _ = err_tx.send(Ok(()));
+                            return;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        let _ = err_tx.send(Err(e));
+                        return;
+                    }
+                }
+            }
+        }
+        let _ = err_tx.send(Ok(()));
+    });
+
+    (
+        StreamingConsumer {
+            rx: output_rx,
+            _sequencer_handle: handle,
+        },
+        err_rx,
+    )
+}
+
+fn process_batch_diff_file(
+    mut file: DiffFile,
+    raw_diff: String,
+    include_raw_text: bool,
+    old_dir: Option<&Path>,
+    new_dir: Option<&Path>,
+    opts: &PipelineOptions,
+) -> OutputFile {
+    let new_content = new_dir.and_then(|dir| fs::read_to_string(dir.join(&file.path)).ok());
+    let old_lookup = file.old_path.as_deref().unwrap_or(&file.path);
+    let old_content = old_dir.and_then(|dir| fs::read_to_string(dir.join(old_lookup)).ok());
+    if new_content.is_none() && old_content.is_none() {
+        file.no_content = true;
+    }
+    let diff_fallback = include_raw_text.then(|| Arc::new(raw_diff));
+    process_single_diff_file(
+        file,
+        new_content.as_deref(),
+        old_content.as_deref(),
+        diff_fallback,
+        opts,
+    )
+}
+
+/// Splits a multi-file `diff --git ` stream into `(start, end)` byte ranges
+/// corresponding 1-to-1 with valid `DiffFile` entries.
+///
+/// Any preamble preceding the first `diff --git ` header (such as `git show`
+/// commit metadata) is ignored, matching `diffuse_parse::parse_diff_lines`.
+/// Returns `None` when the input has fewer than 2 valid files so callers fall
+/// back to the sequential line parser.
+fn split_git_diff_chunks(raw: &str) -> Option<Vec<(usize, usize)>> {
+    let first_start = if raw.starts_with("diff --git ") {
+        0
+    } else {
+        raw.find("\ndiff --git ").map(|pos| pos + 1)?
+    };
+    let mut starts = vec![first_start];
+    let mut pos = first_start + 11;
+    while let Some(rel) = raw[pos..].find("\ndiff --git ") {
+        let next_start = pos + rel + 1;
+        starts.push(next_start);
+        pos = next_start + 11;
+    }
+    if starts.len() < 2 {
+        return None;
+    }
+
+    let mut valid = Vec::with_capacity(starts.len());
+    for i in 0..starts.len() {
+        let s = starts[i];
+        let e = if i + 1 < starts.len() {
+            starts[i + 1]
+        } else {
+            raw.len()
+        };
+        if is_valid_git_chunk(&raw[s..e]) {
+            valid.push((s, e));
+        }
+    }
+    (valid.len() >= 2).then_some(valid)
+}
+
+/// Mirrors `diffuse_parse`'s `DiffLineParser` + `is_valid_diff_file` over a
+/// single `diff --git ` chunk's header lines so empty added/deleted chunks are
+/// skipped before assigning 0-based file indices.
+fn is_valid_git_chunk(chunk: &str) -> bool {
+    let mut lines = chunk.lines();
+    let Some(header) = lines.next() else {
+        return false;
+    };
+    let Some(rest) = header.strip_prefix("diff --git ") else {
+        return false;
+    };
+    let (_p_a, p_b) = parse_diff_git_paths(rest);
+    let mut has_path = p_b.is_some_and(|p| !p.is_empty());
+    let mut status = FileStatus::Modified;
+    let mut has_file_headers = false;
+    let mut is_binary = false;
+
+    for line in lines {
+        if line.starts_with("@@ ") {
+            if parse_hunk_header(line).is_some() {
+                return has_path;
+            }
+        } else if line.starts_with("+++ ") {
+            if let Some(p) = hunk_path("+++", line) {
+                has_path = !p.is_empty();
+            }
+            has_file_headers = true;
+        } else if line.starts_with("--- ") {
+            if !has_path && let Some(p) = hunk_path("---", line) {
+                has_path = !p.is_empty();
+            }
+            has_file_headers = true;
+        } else if line.starts_with("old mode ")
+            || line.starts_with("new mode ")
+            || line.starts_with("mode change ")
+        {
+            if status == FileStatus::Modified {
+                status = FileStatus::ModeChanged;
+            }
+        } else if line.starts_with("new file mode ") {
+            status = FileStatus::Added;
+        } else if line.starts_with("deleted file mode ") {
+            status = FileStatus::Deleted;
+        } else if line.starts_with("untracked file mode") {
+            status = FileStatus::Untracked;
+        } else if line.starts_with("unmodified file mode") || line == "unmodified file" {
+            status = FileStatus::Unmodified;
+        } else if let Some(to) = line.strip_prefix("rename to ") {
+            has_path = !unquote_git_path(to).is_empty();
+            status = FileStatus::Renamed;
+        } else if line.starts_with("rename from ") {
+            status = FileStatus::Renamed;
+        } else if line.starts_with("GIT binary patch")
+            || line.starts_with("Binary files ")
+            || line == "Binary files differ"
+        {
+            is_binary = true;
+        }
+    }
+
+    has_path
+        && (has_file_headers
+            || is_binary
+            || matches!(
+                status,
+                FileStatus::Renamed
+                    | FileStatus::Untracked
+                    | FileStatus::ModeChanged
+                    | FileStatus::Unmodified
+            ))
 }
 
 /// Spawns a streaming pipeline for pre-parsed `DiffFile` ASTs (e.g. from direct

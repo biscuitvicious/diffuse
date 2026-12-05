@@ -286,3 +286,278 @@ fn test_stream_diff_reader_populates_raw_diff_source_and_no_content() {
         other => panic!("expected RawFileSource::Raw, got: {other:?}"),
     }
 }
+
+#[test]
+fn test_stream_diff_reader_batch_mapped_matches_streaming_including_empty_added_chunks() {
+    // Include: normal file, empty added file (skipped by is_valid_diff_file),
+    // larger modified file, and pure rename file so LPT reorders execution
+    // while Sequencer preserves exact 0..N-1 file indices.
+    let diff = concat!(
+        "diff --git a/a.rs b/a.rs\n",
+        "--- a/a.rs\n",
+        "+++ b/a.rs\n",
+        "@@ -1,1 +1,1 @@\n",
+        "-let a = 1;\n",
+        "+let a = 2;\n",
+        "diff --git a/empty.txt b/empty.txt\n",
+        "new file mode 100644\n",
+        "index 0000000..e69de29\n",
+        "diff --git a/big.rs b/big.rs\n",
+        "--- a/big.rs\n",
+        "+++ b/big.rs\n",
+        "@@ -1,4 +1,4 @@\n",
+        "-fn one() {}\n",
+        "-fn two() {}\n",
+        "-fn three() {}\n",
+        "-fn four() {}\n",
+        "+fn one_v2() {}\n",
+        "+fn two_v2() {}\n",
+        "+fn three_v2() {}\n",
+        "+fn four_v2() {}\n",
+        "diff --git a/old_name.rs b/new_name.rs\n",
+        "similarity index 100%\n",
+        "rename from old_name.rs\n",
+        "rename to new_name.rs\n",
+    );
+
+    let (c_stream, err_stream) = stream_diff_reader_mapped(
+        std::io::Cursor::new(diff.as_bytes()),
+        PipelineOptions::default(),
+        Some(2),
+        None,
+        None,
+        |idx, f| (idx, f),
+    );
+    let expected: Vec<(usize, OutputFile)> = c_stream.collect();
+    err_stream.recv().unwrap().unwrap();
+
+    for jobs in [1usize, 4usize] {
+        let (c_batch, err_batch) = stream_diff_reader_batch_mapped(
+            std::io::Cursor::new(diff.as_bytes()),
+            PipelineOptions::default(),
+            Some(jobs),
+            None,
+            None,
+            |idx, f| (idx, f),
+        );
+        let actual: Vec<(usize, OutputFile)> = c_batch.collect();
+        err_batch.recv().unwrap().unwrap();
+        assert_eq!(actual, expected, "batch mismatch at jobs={jobs}");
+        let indices: Vec<(usize, &str)> =
+            actual.iter().map(|(i, f)| (*i, f.path.as_str())).collect();
+        assert_eq!(
+            indices,
+            vec![(0, "a.rs"), (1, "big.rs"), (2, "new_name.rs")],
+            "empty added chunk must not shift subsequent file indices"
+        );
+    }
+}
+
+#[test]
+fn test_stream_diff_reader_batch_mapped_fallbacks_and_corrupt_hunk_refusal() {
+    // 1. Empty input
+    let (c_empty, err_empty) = stream_diff_reader_batch_mapped(
+        std::io::Cursor::new(b""),
+        PipelineOptions::default(),
+        Some(2),
+        None,
+        None,
+        |idx, f| (idx, f.path),
+    );
+    assert!(c_empty.collect::<Vec<_>>().is_empty());
+    err_empty.recv().unwrap().unwrap();
+
+    // 2. Non-git unified diff (no `diff --git ` header) falls back cleanly and
+    //    matches `stream_diff_reader` (0 files emitted).
+    let non_git = "--- a/plain.txt\n+++ b/plain.txt\n@@ -1,1 +1,1 @@\n-old\n+new\n";
+    let (c_ng, err_ng) = stream_diff_reader_batch_mapped(
+        std::io::Cursor::new(non_git.as_bytes()),
+        PipelineOptions::default(),
+        Some(2),
+        None,
+        None,
+        |idx, f| (idx, f.path),
+    );
+    assert!(c_ng.collect::<Vec<_>>().is_empty());
+    err_ng.recv().unwrap().unwrap();
+
+    // 3. Single-file git diff falls back to the sequential path cleanly.
+    let single =
+        "diff --git a/only.rs b/only.rs\n--- a/only.rs\n+++ b/only.rs\n@@ -1,1 +1,1 @@\n-a\n+b\n";
+    let (c_single, err_single) = stream_diff_reader_batch_mapped(
+        std::io::Cursor::new(single.as_bytes()),
+        PipelineOptions::default(),
+        Some(2),
+        None,
+        None,
+        |idx, f| (idx, f.path),
+    );
+    assert_eq!(
+        c_single.collect::<Vec<_>>(),
+        vec![(0, "only.rs".to_string())]
+    );
+    err_single.recv().unwrap().unwrap();
+
+    // 4. `git show`-style preamble before the first `diff --git ` header still
+    //    splits and emits every file in order.
+    let with_preamble = concat!(
+        "commit 1234567890abcdef\n",
+        "Author: Test <test@example.com>\n\n",
+        "    Commit message\n\n",
+        "diff --git a/p1.rs b/p1.rs\n",
+        "--- a/p1.rs\n",
+        "+++ b/p1.rs\n",
+        "@@ -1,1 +1,1 @@\n",
+        "-a\n",
+        "+b\n",
+        "diff --git a/p2.rs b/p2.rs\n",
+        "old mode 100644\n",
+        "new mode 100755\n",
+        "diff --git a/bin.dat b/bin.dat\n",
+        "Binary files a/bin.dat and b/bin.dat differ\n",
+    );
+    let (c_pre, err_pre) = stream_diff_reader_batch_mapped(
+        std::io::Cursor::new(with_preamble.as_bytes()),
+        PipelineOptions::default(),
+        Some(2),
+        None,
+        None,
+        |idx, f| (idx, f.path),
+    );
+    assert_eq!(
+        c_pre.collect::<Vec<_>>(),
+        vec![
+            (0, "p1.rs".to_string()),
+            (1, "p2.rs".to_string()),
+            (2, "bin.dat".to_string()),
+        ]
+    );
+    err_pre.recv().unwrap().unwrap();
+
+    // 5. Paths with spaces (where `parse_diff_git_paths` leaves `p_b = None`
+    //    until `---`/`+++` populates it) still split in parallel without
+    //    falling back to sequential parsing.
+    let spaced = concat!(
+        "diff --git a/docs/Data Structures.md b/docs/Data Structures.md\n",
+        "--- a/docs/Data Structures.md\n",
+        "+++ b/docs/Data Structures.md\n",
+        "@@ -1,1 +1,1 @@\n",
+        "-1\n",
+        "+2\n",
+        "diff --git a/docs/Deleted File.md b/docs/Deleted File.md\n",
+        "deleted file mode 100644\n",
+        "--- a/docs/Deleted File.md\n",
+        "+++ /dev/null\n",
+        "@@ -1,1 +0,0 @@\n",
+        "-gone\n",
+        "diff --git a/ok.rs b/ok.rs\n",
+        "--- a/ok.rs\n",
+        "+++ b/ok.rs\n",
+        "@@ -1,1 +1,1 @@\n",
+        "-3\n",
+        "+4\n",
+    );
+    assert_eq!(
+        split_git_diff_chunks(spaced).map(|c| c.len()),
+        Some(3),
+        "paths containing spaces must remain on the parallel split path"
+    );
+    let (c_sp, err_sp) = stream_diff_reader_batch_mapped(
+        std::io::Cursor::new(spaced.as_bytes()),
+        PipelineOptions::default(),
+        Some(2),
+        None,
+        None,
+        |idx, f| (idx, f.path),
+    );
+    assert_eq!(
+        c_sp.collect::<Vec<_>>(),
+        vec![
+            (0, "docs/Data Structures.md".to_string()),
+            (1, "docs/Deleted File.md".to_string()),
+            (2, "ok.rs".to_string()),
+        ]
+    );
+    err_sp.recv().unwrap().unwrap();
+
+    // 6. Corrupt hunk on file #1 of 3 emits file #0, refuses file #1, and stops
+    //    before #2
+    let corrupt = concat!(
+        "diff --git a/good0.rs b/good0.rs\n",
+        "--- a/good0.rs\n",
+        "+++ b/good0.rs\n",
+        "@@ -1,1 +1,1 @@\n",
+        "-a\n",
+        "+b\n",
+        "diff --git a/bad1.rs b/bad1.rs\n",
+        "--- a/bad1.rs\n",
+        "+++ b/bad1.rs\n",
+        "@@ -1,5 +1,1 @@\n",
+        "-only_one_old\n",
+        "+only_one_new\n",
+        "diff --git a/good2.rs b/good2.rs\n",
+        "--- a/good2.rs\n",
+        "+++ b/good2.rs\n",
+        "@@ -1,1 +1,1 @@\n",
+        "-x\n",
+        "+y\n",
+    );
+    let (c_bad, err_bad) = stream_diff_reader_batch_mapped(
+        std::io::Cursor::new(corrupt.as_bytes()),
+        PipelineOptions::default(),
+        Some(4),
+        None,
+        None,
+        |idx, f| (idx, f.path),
+    );
+    let emitted: Vec<(usize, String)> = c_bad.collect();
+    assert_eq!(emitted, vec![(0, "good0.rs".to_string())]);
+    assert!(
+        err_bad.recv().unwrap().is_err(),
+        "corrupt hunk must surface HunkCountMismatch"
+    );
+}
+
+#[test]
+fn test_stream_diff_reader_batch_mapped_loads_old_and_new_dir_snapshots() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old_dir = tmp.path().join("old");
+    let new_dir = tmp.path().join("new");
+    std::fs::create_dir_all(&old_dir).unwrap();
+    std::fs::create_dir_all(&new_dir).unwrap();
+    std::fs::write(old_dir.join("a.rs"), "let a = 1;\nlet keep = 0;\n").unwrap();
+    std::fs::write(new_dir.join("a.rs"), "let a = 2;\nlet keep = 0;\n").unwrap();
+    std::fs::write(old_dir.join("b.rs"), "let b = 1;\n").unwrap();
+    std::fs::write(new_dir.join("b.rs"), "let b = 2;\n").unwrap();
+
+    let diff = concat!(
+        "diff --git a/a.rs b/a.rs\n",
+        "--- a/a.rs\n",
+        "+++ b/a.rs\n",
+        "@@ -1,1 +1,1 @@\n",
+        "-let a = 1;\n",
+        "+let a = 2;\n",
+        "diff --git a/b.rs b/b.rs\n",
+        "--- a/b.rs\n",
+        "+++ b/b.rs\n",
+        "@@ -1,1 +1,1 @@\n",
+        "-let b = 1;\n",
+        "+let b = 2;\n",
+    );
+
+    let (c_batch, err_batch) = stream_diff_reader_batch_mapped(
+        std::io::Cursor::new(diff.as_bytes()),
+        PipelineOptions::default().with_retain_content(true),
+        Some(2),
+        Some(old_dir),
+        Some(new_dir),
+        |idx, f| (idx, f),
+    );
+    let files: Vec<(usize, OutputFile)> = c_batch.collect();
+    err_batch.recv().unwrap().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0].1.old_content, vec!["let a = 1;", "let keep = 0;"]);
+    assert_eq!(files[0].1.new_content, vec!["let a = 2;", "let keep = 0;"]);
+    assert_eq!(files[1].1.old_content, vec!["let b = 1;"]);
+    assert_eq!(files[1].1.new_content, vec!["let b = 2;"]);
+}
