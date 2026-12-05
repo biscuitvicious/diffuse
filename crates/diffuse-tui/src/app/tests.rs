@@ -1776,9 +1776,11 @@ fn test_scrollbar_click_seeks_from_pointer_row() {
 
     // Clicking the track seeks exactly according to the formula: the mapping
     // uses the pointer row on the full-height scrollbar track.
-    let (thumb_off, _) = AppState::scrollbar_thumb_for(track_h, vh, total, scrolled, header_vis)
+    let sub = AppState::scrollbar_subcell_for(track_h, vh, total, scrolled, header_vis)
         .expect("scrollbar must apply");
-    let track_row = if thumb_off > 2 { 1 } else { track_h - 2 };
+    let track_row = (1..track_h - 1)
+        .find(|&r| sub.cell_at(r) == crate::app::geometry::ScrollbarCell::Track)
+        .expect("need an empty interior track row");
     let want = AppState::scrollbar_scroll_for_row(track_h, vh, total, header_vis, track_row);
     state.execute(TuiCommand::MouseClick {
         row: track_row,
@@ -1794,6 +1796,9 @@ fn test_scrollbar_click_seeks_from_pointer_row() {
         "bar-column click on empty track must seek to the pointer row"
     );
 
+    // Return to mid-file where row 0 is empty track and verify clicking row 0
+    // seeks to the top.
+    state.scroll_to_visual(scrolled);
     state.execute(TuiCommand::MouseClick {
         row: 0,
         col: cw,
@@ -1836,15 +1841,18 @@ fn test_scrollbar_click_on_thumb_does_not_snap() {
     let cw = state.last_content_width;
     let (counts, _, _, total) = state.visual_geometry(cw);
     let header_vis = counts.first().copied().unwrap_or(1);
-    let (thumb_off, thumb_size) =
-        AppState::scrollbar_thumb_for(track_h, vh, total, scrolled, header_vis)
-            .expect("scrollbar must apply");
-    assert!(thumb_size >= 3, "need thumb size of at least 3 rows");
+    let sub = AppState::scrollbar_subcell_for(track_h, vh, total, scrolled, header_vis)
+        .expect("scrollbar must apply");
+    assert!(sub.size_halves >= 6, "need thumb size of at least 3 rows");
 
-    // Click near the bottom of the thumb (low on the thumb)
-    let click_row = thumb_off + thumb_size - 1;
+    // Click on the lowest rendered thumb cell
+    let last_thumb_row = (0..track_h)
+        .rev()
+        .find(|&r| sub.cell_at(r) != crate::app::geometry::ScrollbarCell::Track)
+        .expect("thumb must cover at least one row");
+    let expected_grab = (last_thumb_row * 2) as isize - sub.start_halves as isize;
     state.execute(TuiCommand::MouseClick {
-        row: click_row,
+        row: last_thumb_row,
         col: cw,
         shift: false,
     });
@@ -1855,26 +1863,26 @@ fn test_scrollbar_click_on_thumb_does_not_snap() {
     );
     assert_eq!(
         state.scrollbar_drag_grab,
-        Some(thumb_size - 1),
-        "grab offset must record distance from thumb top"
+        Some(expected_grab),
+        "grab offset must record signed half-row distance from thumb start"
     );
     assert_eq!(
         state.scroll, 20,
         "clicking on the thumb must not adjust scroll position (no snap)"
     );
 
-    // Dragging down by 1 row moves thumb by 1 offset
+    // Dragging down by 1 row moves thumb by 2 halves while preserving sub-cell
+    // phase
     state.execute(TuiCommand::MouseDrag {
-        row: click_row + 1,
+        row: last_thumb_row + 1,
         col: cw,
         shift: false,
     });
-    let want_offset = thumb_off + 1;
     let want_scroll =
-        AppState::scrollbar_scroll_for_offset(track_h, vh, total, header_vis, want_offset);
+        AppState::scrollbar_scroll_for_halves(track_h, vh, total, sub.start_halves + 2);
     assert_eq!(
         state.scroll, want_scroll,
-        "dragging must move relative to grab offset"
+        "dragging must move relative to half-row grab offset"
     );
 
     // Releasing clears drag and grab state
@@ -1884,7 +1892,7 @@ fn test_scrollbar_click_on_thumb_does_not_snap() {
 
     // Clicking outside the thumb on the track (at top row 0) MUST snap
     // immediately
-    assert!(thumb_off > 0);
+    assert_eq!(sub.cell_at(0), crate::app::geometry::ScrollbarCell::Track);
     state.execute(TuiCommand::MouseClick {
         row: 0,
         col: cw,
@@ -1922,16 +1930,19 @@ fn test_scrollbar_drag_follows_formula_monotonically() {
     let max_scroll = total.saturating_sub(vh);
     assert!(max_scroll >= track_h, "need room for a strict sweep");
 
-    let (thumb_off, _) =
-        AppState::scrollbar_thumb_for(track_h, vh, total, state.scroll, header_vis)
-            .expect("scrollbar must apply");
+    let sub = AppState::scrollbar_subcell_for(track_h, vh, total, state.scroll, header_vis)
+        .expect("scrollbar must apply");
+    let top_thumb_row = (0..track_h)
+        .find(|&r| sub.cell_at(r) != crate::app::geometry::ScrollbarCell::Track)
+        .expect("thumb must cover at least one row");
+    let expected_grab = (top_thumb_row * 2) as isize - sub.start_halves as isize;
     state.execute(TuiCommand::MouseClick {
-        row: thumb_off,
+        row: top_thumb_row,
         col: cw,
         shift: false,
     });
     assert!(state.is_dragging_scrollbar);
-    assert_eq!(state.scrollbar_drag_grab, Some(0));
+    assert_eq!(state.scrollbar_drag_grab, Some(expected_grab));
 
     let mut prev = usize::MAX;
     let mut first = true;
@@ -1941,10 +1952,17 @@ fn test_scrollbar_drag_follows_formula_monotonically() {
             col: cw,
             shift: false,
         });
-        let want = AppState::scrollbar_scroll_for_offset(track_h, vh, total, header_vis, r);
+        let want = if r == 0 {
+            0
+        } else if r >= track_h - 1 {
+            max_scroll
+        } else {
+            let target_halves = ((r * 2) as isize - expected_grab).max(0) as usize;
+            AppState::scrollbar_scroll_for_halves(track_h, vh, total, target_halves)
+        };
         assert_eq!(
             state.scroll, want,
-            "drag to row {r} must follow the formula"
+            "drag to row {r} must follow the half-cell formula"
         );
         if first {
             assert_eq!(want, 0, "row 0 must yield scroll 0");
@@ -1987,33 +2005,43 @@ fn test_scrollbar_drag_extremes_from_any_grab() {
     let (counts, _, _, total) = state.visual_geometry(cw);
     let header_vis = counts.first().copied().unwrap_or(1);
     let max_scroll = total.saturating_sub(vh);
-    let (off, size) = AppState::scrollbar_thumb_for(track_h, vh, total, scrolled, header_vis)
+    let sub = AppState::scrollbar_subcell_for(track_h, vh, total, scrolled, header_vis)
         .expect("scrollbar must apply");
-    assert!(size >= 2, "need a small thumb for this scenario");
+    assert!(sub.size_halves >= 4, "need a valid thumb for this scenario");
+    let top_row = (0..track_h)
+        .find(|&r| sub.cell_at(r) != crate::app::geometry::ScrollbarCell::Track)
+        .expect("thumb top row");
+    let bot_row = (0..track_h)
+        .rev()
+        .find(|&r| sub.cell_at(r) != crate::app::geometry::ScrollbarCell::Track)
+        .expect("thumb bottom row");
 
-    // Grab the thumb's top edge, then drag to both extremes: the
-    // formula answers from the pointer row alone.
-    state.execute(TuiCommand::MouseClick {
-        row: off,
-        col: cw,
-        shift: false,
-    });
-    state.execute(TuiCommand::MouseDrag {
-        row: 0,
-        col: cw,
-        shift: false,
-    });
-    assert_eq!(state.scroll, 0, "row 0 must yield scroll 0 from any grab");
+    // Grab the thumb's top or bottom edge, then drag to both extremes.
+    for grab_row in [top_row, bot_row] {
+        state.scroll_to_visual(scrolled);
+        state.execute(TuiCommand::MouseClick {
+            row: grab_row,
+            col: cw,
+            shift: false,
+        });
+        state.execute(TuiCommand::MouseDrag {
+            row: 0,
+            col: cw,
+            shift: false,
+        });
+        assert_eq!(state.scroll, 0, "row 0 must yield scroll 0 from any grab");
 
-    state.execute(TuiCommand::MouseDrag {
-        row: track_h - 1,
-        col: cw,
-        shift: false,
-    });
-    assert_eq!(
-        state.scroll, max_scroll,
-        "last row must yield max scroll from any grab"
-    );
+        state.execute(TuiCommand::MouseDrag {
+            row: track_h - 1,
+            col: cw,
+            shift: false,
+        });
+        assert_eq!(
+            state.scroll, max_scroll,
+            "last row must yield max scroll from any grab"
+        );
+        state.execute(TuiCommand::EndMouseDrag);
+    }
 }
 
 #[test]
@@ -2089,6 +2117,104 @@ fn test_scrollbar_touch_scroll_inverts_and_scales_speed() {
         state.is_dragging_scrollbar,
         "clicking scrollbar column must activate scrollbar"
     );
+}
+
+#[test]
+fn test_scrollbar_touch_scroll_zero_cumulative_drift() {
+    // Choose a diff where `max_scroll / span` has a large fractional part so
+    // integer step rounding would accumulate several rows of drift over a full
+    // track sweep.
+    let mut diff =
+        String::from("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,1 +1,112 @@\n-old\n");
+    for i in 1..=112 {
+        diff.push_str(&format!("+line {i}\n"));
+    }
+    let out = run_pipeline_full(&diff, None, None, PipelineOptions::default());
+    let mut state = AppState::new(
+        out,
+        "test_repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    state.render_frame(50, 24);
+    let cw = state.last_content_width;
+    let track_h = state.screen_height;
+    let vh = state.viewport_height;
+    let total_vis = state.cached_geometry(cw).total_vis_lines;
+    let max_scroll = total_vis.saturating_sub(vh);
+    let thumb = AppState::scrollbar_thumb_size(track_h, vh, total_vis).expect("thumb");
+    let span = track_h - thumb;
+    assert_ne!(
+        max_scroll % span,
+        0,
+        "test requires non-integer max_scroll/span, got {max_scroll}/{span}"
+    );
+
+    // Sweeping down `span` touch-scroll events must land on exact `max_scroll`
+    // with the exact fractional position within floating-point epsilon of the
+    // true proportional position (zero cumulative drift).
+    for k in 1..=span {
+        state.execute(TuiCommand::MouseScrollUp {
+            n: 3,
+            row: 10,
+            col: cw,
+        });
+        let exact = (k as f64 / span as f64) * max_scroll as f64;
+        let tracked = state
+            .scrollbar_scroll_exact
+            .expect("touch scroll must track exact position");
+        assert!(
+            (tracked - exact).abs() < 1e-9,
+            "step {k}/{span} exact position drifted: got {tracked}, expected {exact}"
+        );
+        assert!(
+            (state.scroll as f64 - exact).abs() <= 0.5 + 1e-9,
+            "step {k}/{span} scroll {} drifted beyond 0.5 lines of {exact:.2}",
+            state.scroll
+        );
+    }
+    assert_eq!(
+        state.scroll, max_scroll,
+        "full downward sweep must hit max_scroll"
+    );
+
+    // Sweeping back up `span` events must return to exact 0.
+    for k in (0..span).rev() {
+        state.execute(TuiCommand::MouseScrollDown {
+            n: 3,
+            row: 10,
+            col: cw,
+        });
+        let exact = (k as f64 / span as f64) * max_scroll as f64;
+        let tracked = state
+            .scrollbar_scroll_exact
+            .expect("touch scroll must track exact position");
+        assert!(
+            (tracked - exact).abs() < 1e-9,
+            "return step {k}/{span} exact position drifted: got {tracked}, expected {exact}"
+        );
+        assert!(
+            (state.scroll as f64 - exact).abs() <= 0.5 + 1e-9,
+            "return step {k}/{span} scroll {} drifted beyond 0.5 lines of {exact:.2}",
+            state.scroll
+        );
+    }
+    assert_eq!(state.scroll, 0, "full upward sweep must return to 0");
+
+    // An intervening non-scrollbar scroll reseeds cleanly from `self.scroll`.
+    state.execute(TuiCommand::MouseScrollUp {
+        n: 3,
+        row: 10,
+        col: cw,
+    });
+    state.scroll_to_visual(10);
+    state.execute(TuiCommand::MouseScrollUp {
+        n: 3,
+        row: 10,
+        col: cw,
+    });
+    let expected_after_reseed = (10.0 + max_scroll as f64 / span as f64).round() as usize;
+    assert_eq!(state.scroll, expected_after_reseed);
 }
 
 #[test]

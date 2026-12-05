@@ -1,7 +1,21 @@
-use crate::app::AppState;
+use crate::app::{AppState, geometry::ScrollbarCell};
 
 impl AppState {
     pub(crate) fn on_mouse_scroll(&mut self, up: bool, n: usize, row: usize, col: usize) {
+        self.on_mouse_scroll_n(up, n, 1, row, col);
+    }
+
+    pub(crate) fn on_mouse_scroll_n(
+        &mut self,
+        up: bool,
+        n: usize,
+        repeat: usize,
+        row: usize,
+        col: usize,
+    ) {
+        if repeat == 0 {
+            return;
+        }
         let cw = self.last_content_width;
         let track_h = self.screen_height;
         let vh = self.viewport_height;
@@ -10,22 +24,30 @@ impl AppState {
             row,
             col,
             n,
+            repeat,
             is_dragging_scrollbar = self.is_dragging_scrollbar,
             "on_mouse_scroll"
         );
         let total_vis = self.cached_geometry(cw).total_vis_lines;
         let has_scrollbar = !self.raw_diff && total_vis > vh && vh > 2;
         if has_scrollbar && col >= cw.saturating_sub(1) && row < track_h {
-            let step = Self::scrollbar_step(track_h, vh, total_vis, n);
-            if up {
-                self.scroll_to_visual(self.scroll + step);
+            let max_scroll = total_vis.saturating_sub(vh) as f64;
+            let exact_step = Self::scrollbar_step_exact(track_h, vh, total_vis, n) * repeat as f64;
+            let base = self.effective_scrollbar_scroll();
+            let next = if up {
+                (base + exact_step).min(max_scroll)
             } else {
-                self.scroll_to_visual(self.scroll.saturating_sub(step));
-            }
-        } else if up {
-            self.scroll_to_visual(self.scroll.saturating_sub(n));
+                (base - exact_step).max(0.0)
+            };
+            self.scroll_to_visual(next.round() as usize);
+            self.scrollbar_scroll_exact = Some(next);
         } else {
-            self.scroll_to_visual(self.scroll + n);
+            let delta = n.saturating_mul(repeat);
+            if up {
+                self.scroll_to_visual(self.scroll.saturating_sub(delta));
+            } else {
+                self.scroll_to_visual(self.scroll.saturating_add(delta));
+            }
         }
     }
 
@@ -37,36 +59,35 @@ impl AppState {
         let geo = self.cached_geometry(cw);
         let total_vis = geo.total_vis_lines;
         let header_vis = geo.counts.first().copied().unwrap_or(1);
-        if let Some((thumb_off, thumb_size)) =
-            Self::scrollbar_thumb_for(track_h, vh, total_vis, self.scroll, header_vis)
+        let effective_scroll = self.effective_scrollbar_scroll();
+        if let Some(sub) =
+            Self::scrollbar_subcell_for_exact(track_h, vh, total_vis, effective_scroll)
         {
-            if row >= thumb_off && row < thumb_off + thumb_size {
-                // Clicked directly on the thumb: preserve current scroll
-                // position and record the relative grab offset within the
-                // thumb.
-                self.scrollbar_drag_grab = Some(row - thumb_off);
+            if sub.cell_at(row) != ScrollbarCell::Track {
+                // Clicked directly on the rendered thumb (including half-cell
+                // edge cells): preserve current scroll position and record the
+                // signed sub-cell grab offset in halves.
+                let grab_halves = (row * 2) as isize - sub.start_halves as isize;
+                self.scrollbar_drag_grab = Some(grab_halves);
                 tracing::debug!(
                     row,
                     col,
-                    thumb_off,
-                    thumb_size,
-                    grab = row - thumb_off,
+                    start_halves = sub.start_halves,
+                    size_halves = sub.size_halves,
+                    grab_halves,
                     "scrollbar thumb grab (no snap)"
                 );
             } else {
-                // Clicked on the track outside the thumb: snap immediately.
+                // Clicked on the track outside the thumb: seek immediately on
+                // the half-cell scale and anchor drag relative to the new thumb
+                // position.
                 let target_vis =
                     Self::scrollbar_scroll_for_row(track_h, vh, total_vis, header_vis, row);
                 tracing::debug!(row, col, target_vis, "scrollbar track seek");
                 self.scroll_to_visual(target_vis);
-                if let Some((new_off, new_size)) =
-                    Self::scrollbar_thumb_for(track_h, vh, total_vis, target_vis, header_vis)
-                {
-                    let grab = row.saturating_sub(new_off).min(new_size.saturating_sub(1));
-                    self.scrollbar_drag_grab = Some(grab);
-                } else {
-                    self.scrollbar_drag_grab = None;
-                }
+                self.scrollbar_drag_grab =
+                    Self::scrollbar_subcell_for_exact(track_h, vh, total_vis, self.scroll as f64)
+                        .map(|new_sub| (row * 2) as isize - new_sub.start_halves as isize);
             }
         } else {
             let target_vis =
@@ -84,9 +105,15 @@ impl AppState {
         let geo = self.cached_geometry(cw);
         let total_vis = geo.total_vis_lines;
         let header_vis = geo.counts.first().copied().unwrap_or(1);
-        let target_vis = if let Some(grab) = self.scrollbar_drag_grab {
-            let target_offset = row.saturating_sub(grab);
-            Self::scrollbar_scroll_for_offset(track_h, vh, total_vis, header_vis, target_offset)
+        let target_vis = if let Some(grab_halves) = self.scrollbar_drag_grab {
+            if row == 0 {
+                0
+            } else if row >= track_h.saturating_sub(1) {
+                total_vis.saturating_sub(vh)
+            } else {
+                let target_halves = ((row * 2) as isize - grab_halves).max(0) as usize;
+                Self::scrollbar_scroll_for_halves(track_h, vh, total_vis, target_halves)
+            }
         } else {
             Self::scrollbar_scroll_for_row(track_h, vh, total_vis, header_vis, row)
         };

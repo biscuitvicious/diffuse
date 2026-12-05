@@ -275,6 +275,7 @@ impl AppState {
     /// paging).
     pub fn scroll_to_visual(&mut self, target_vis: usize) {
         self.scroll_pin = None;
+        self.scrollbar_scroll_exact = None;
         let geo = self.cached_geometry(self.last_content_width);
         let starts = &geo.starts;
         let counts = &geo.counts;
@@ -319,7 +320,12 @@ impl AppState {
     }
 
     pub fn page_down(&mut self) {
-        if self.flat.is_empty() {
+        self.page_down_n(1);
+    }
+
+    /// Execute `count` sequential page-down steps in a single viewport update.
+    pub(crate) fn page_down_n(&mut self, count: usize) {
+        if self.flat.is_empty() || count == 0 {
             return;
         }
         let started = Instant::now();
@@ -344,11 +350,21 @@ impl AppState {
             }
         }
 
-        if self.row_idx == target_row && self.vis_line == target_vis_line {
-            // Already at bottom -> scroll 1/3 of viewport down and place cursor
-            // at new bottom
+        let scroll_steps = if self.row_idx == target_row && self.vis_line == target_vis_line {
+            count
+        } else {
+            // First press jumps cursor to bottom of visible page.
+            self.row_idx = target_row;
+            self.vis_line = target_vis_line;
+            count - 1
+        };
+
+        if scroll_steps > 0 {
             let step = ((max_rows * 2 + 3) / 6).max(1);
-            self.scroll_to_visual(self.scroll + step);
+            self.scroll_to_visual(
+                self.scroll
+                    .saturating_add(step.saturating_mul(scroll_steps)),
+            );
             let new_bottom_vis = (self.scroll + max_rows)
                 .saturating_sub(1)
                 .min(total_vis_lines.saturating_sub(1));
@@ -364,12 +380,9 @@ impl AppState {
             }
             self.row_idx = new_target_row;
             self.vis_line = new_target_vis_line;
-        } else {
-            // Jump cursor to bottom of visible page
-            self.row_idx = target_row;
-            self.vis_line = target_vis_line;
         }
         tracing::debug!(
+            count,
             from_scroll = scroll_before,
             to_scroll = self.scroll,
             row_idx = self.row_idx,
@@ -379,7 +392,12 @@ impl AppState {
     }
 
     pub fn page_up(&mut self) {
-        if self.flat.is_empty() {
+        self.page_up_n(1);
+    }
+
+    /// Execute `count` sequential page-up steps in a single viewport update.
+    pub(crate) fn page_up_n(&mut self, count: usize) {
+        if self.flat.is_empty() || count == 0 {
             return;
         }
         let started = Instant::now();
@@ -404,12 +422,22 @@ impl AppState {
             }
         }
 
-        if self.row_idx == target_row && self.vis_line == target_vis_line {
-            // Already at top -> scroll 1/3 of viewport up and place cursor at
-            // new top
+        let scroll_steps = if self.row_idx == target_row && self.vis_line == target_vis_line {
+            count
+        } else {
+            // First press jumps cursor to top of visible page.
+            self.row_idx = target_row;
+            self.vis_line = target_vis_line;
+            count - 1
+        };
+
+        if scroll_steps > 0 {
             let max_rows = self.viewport_height.max(4);
             let step = ((max_rows * 2 + 3) / 6).max(1);
-            self.scroll_to_visual(self.scroll.saturating_sub(step));
+            self.scroll_to_visual(
+                self.scroll
+                    .saturating_sub(step.saturating_mul(scroll_steps)),
+            );
             let new_sticky =
                 self.sticky_header_info_from_layout(starts, &geo.seg_counts, geo.content_width);
             let new_sticky_count = new_sticky.map_or(0, |s| s.total_sticky_lines());
@@ -426,12 +454,9 @@ impl AppState {
             }
             self.row_idx = new_target_row;
             self.vis_line = new_target_vis_line;
-        } else {
-            // Jump cursor to top of visible page
-            self.row_idx = target_row;
-            self.vis_line = target_vis_line;
         }
         tracing::debug!(
+            count,
             from_scroll = scroll_before,
             to_scroll = self.scroll,
             row_idx = self.row_idx,

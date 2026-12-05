@@ -106,6 +106,7 @@ impl AppState {
             terminal_width: 80,
             is_dragging_scrollbar: false,
             scrollbar_drag_grab: None,
+            scrollbar_scroll_exact: None,
             last_viewport_start: 2,
             is_streaming: false,
             pending_force_reload: false,

@@ -110,7 +110,13 @@ pub struct AppState {
     pub last_content_width: usize,
     pub terminal_width: usize,
     pub is_dragging_scrollbar: bool,
-    pub scrollbar_drag_grab: Option<usize>,
+    /// Signed sub-cell grab offset `(click_row * 2) - start_halves` recorded
+    /// when a scrollbar thumb drag begins, preserving half-cell phase.
+    pub scrollbar_drag_grab: Option<isize>,
+    /// Exact fractional visual scroll position accumulated across consecutive
+    /// relative scrollbar touch/wheel events so integer rounding cannot drift
+    /// over long drags. Cleared on any non-scrollbar scroll.
+    pub scrollbar_scroll_exact: Option<f64>,
     pub last_viewport_start: usize,
     pub is_streaming: bool,
     pub pending_force_reload: bool,
@@ -138,6 +144,19 @@ pub struct AppState {
     /// Width-independent per-row and hunk-divider visual widths, preserved
     /// across terminal resizes and note mutations; cleared by `bump_content`.
     pub(crate) intrinsic_widths: Option<geometry::IntrinsicWidths>,
+}
+
+impl AppState {
+    /// Returns `true` when any modal overlay (help, file finder, or note
+    /// editor/draft) owns keyboard input and must receive every keystroke
+    /// verbatim without command coalescing.
+    #[must_use]
+    pub fn is_in_modal(&self) -> bool {
+        self.show_help
+            || self.file_finder.is_some()
+            || self.note_editor.is_some()
+            || self.note_draft.is_some()
+    }
 }
 
 #[cfg(test)]

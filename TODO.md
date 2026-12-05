@@ -100,6 +100,7 @@ Outstanding work items, grouped by subsystem. Checked items are complete.
 ## 11. Code cleanup
 
 - [x] ~~**Remove unnecessary `split('\n')` on row text in apply module**~~: `apply/mod.rs` splits row text on `\n` before iterating, but rows are always single lines from the diff parser. Using the text directly avoids redundant iterations and allocations.
+- [ ] **Remove `crossterm 0.29.0` SGR mouse underflow workaround once `crossterm 0.30` is released**: `crossterm 0.29.0` performs unchecked `cx - 1` / `cy - 1` in `event/sys/unix/parse.rs` (`parse_csi_sgr_mouse`), panicking in dev builds (`attempt to subtract with overflow`) and wrapping to `u16::MAX` (`65535`) in release builds when a terminal or multiplexer (such as Ghostty + Zellij) emits 0-based coordinates during out-of-pane drags. Upstream `crossterm` switched to `.saturating_sub(1)` after `0.29.0`. Once `crossterm 0.30` (and compatible `ratatui`) is adopted, verify that out-of-pane drags emit `0` cleanly and remove `[profile.dev.package.crossterm] overflow-checks = false` from `Cargo.toml` along with the `(mouse.column as i16).max(0)` / `(mouse.row as i16).max(0)` clamp in `crates/diffuse-tui/src/event.rs`.
 
 ## 12. Row grouping, peer scope and reflow invariants
 

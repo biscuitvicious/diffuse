@@ -55,6 +55,21 @@ debug = "line-tables-only"
 opt-level = 2
 debug = 0
 
+# Workaround for upstream crossterm 0.29.0 bug in
+# `event/sys/unix/parse.rs` (`parse_csi_sgr_mouse`): `crossterm` performs
+# unchecked `cx - 1` / `cy - 1` on 1-based SGR mouse coordinates, which panics
+# in dev builds (`attempt to subtract with overflow`) and wraps to `u16::MAX`
+# (`65535`) in release builds when a terminal/multiplexer (e.g. Ghostty +
+# Zellij) emits `0` during out-of-pane drags. Disabling overflow checks on
+# `crossterm` makes dev builds wrap cleanly like release builds, and
+# `handle_mouse_event` in `crates/diffuse-tui/src/event.rs` clamps wrapped
+# negative `i16` values back to `0` before dispatch/render.
+# TODO(crossterm 0.30): Upstream switched to `.saturating_sub(1)` after 0.29.0;
+# try removing this profile override and the `i16` clamp once crossterm 0.30 is
+# released (tracked in `TODO.md`).
+[profile.dev.package.crossterm]
+overflow-checks = false
+
 [profile.release]
 debug = "line-tables-only"
 

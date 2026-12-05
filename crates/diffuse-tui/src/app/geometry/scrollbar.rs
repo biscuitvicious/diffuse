@@ -32,21 +32,23 @@ impl AppState {
         Some(prop_thumb.clamp(min_thumb, max_thumb))
     }
 
-    /// Scroll delta per touch / wheel step on the scrollbar track.
+    /// Exact fractional scroll delta per touch / wheel step on the scrollbar
+    /// track.
     ///
-    /// Computes the kinematic slope of the thumb travel range:
-    /// each event moves by `max_scroll / span`, so traversing the track
-    /// height in finger gestures navigates through the entire file at 1:1
-    /// physical speed. Clamped to at least `min_step`.
-    pub(crate) fn scrollbar_step(
+    /// Computes the 1:1 kinematic slope of the thumb travel range: each
+    /// row-step event moves by `max_scroll / span` (8 eighths = 1 terminal row
+    /// of thumb travel), so dragging a finger along the track on mobile tracks
+    /// at 1:1 physical speed without accumulating integer rounding drift.
+    /// Clamped to at least `min_step`.
+    pub(crate) fn scrollbar_step_exact(
         track_h: usize,
         vh: usize,
         total_vis_lines: usize,
         min_step: usize,
-    ) -> usize {
+    ) -> f64 {
         let max_scroll = total_vis_lines.saturating_sub(vh);
         if max_scroll == 0 || track_h <= 1 {
-            return min_step;
+            return min_step as f64;
         }
         let span =
             if let Some(thumb_size) = Self::scrollbar_thumb_size(track_h, vh, total_vis_lines) {
@@ -54,7 +56,19 @@ impl AppState {
             } else {
                 track_h.max(1)
             };
-        ((max_scroll + span / 2) / span).max(min_step)
+        (max_scroll as f64 / span as f64).max(min_step as f64)
+    }
+
+    /// Rounded integer scroll delta per touch / wheel step on the scrollbar
+    /// track (see [`Self::scrollbar_step_exact`]).
+    #[cfg(test)]
+    pub(crate) fn scrollbar_step(
+        track_h: usize,
+        vh: usize,
+        total_vis_lines: usize,
+        min_step: usize,
+    ) -> usize {
+        Self::scrollbar_step_exact(track_h, vh, total_vis_lines, min_step).round() as usize
     }
 
     /// Thumb `(offset, size)` for a scrollbar track of height `track_h`
@@ -102,8 +116,53 @@ impl AppState {
         Some((thumb_offset, thumb_size))
     }
 
-    /// Continuous eighth-block subcell thumb geometry over a scrollbar track
-    /// of height `track_h` for `scroll` within `total_vis_lines`.
+    /// Current effective fractional visual scroll position for scrollbar
+    /// rendering and hit-testing: returns [`Self::scrollbar_scroll_exact`]
+    /// while it still agrees with integer `self.scroll`, otherwise falls back
+    /// to `self.scroll as f64`.
+    #[inline]
+    pub(crate) fn effective_scrollbar_scroll(&self) -> f64 {
+        self.scrollbar_scroll_exact
+            .filter(|&v| (v.round() as usize) == self.scroll)
+            .unwrap_or(self.scroll as f64)
+    }
+
+    /// Continuous half-block subcell thumb geometry over a scrollbar track of
+    /// height `track_h` (`track_h * 2` vertical resolution) for an exact
+    /// fractional `scroll` position within `total_vis_lines`.
+    pub(crate) fn scrollbar_subcell_for_exact(
+        track_h: usize,
+        vh: usize,
+        total_vis_lines: usize,
+        scroll: f64,
+    ) -> Option<ScrollbarSubcellThumb> {
+        let thumb_size = Self::scrollbar_thumb_size(track_h, vh, total_vis_lines)?;
+        let max_scroll = total_vis_lines.saturating_sub(vh);
+        let span_halves = track_h.saturating_sub(thumb_size) * 2;
+        let size_halves = thumb_size * 2;
+
+        let start_halves = if max_scroll == 0 || span_halves == 0 || scroll <= 0.0 {
+            0
+        } else if scroll >= max_scroll as f64 {
+            span_halves
+        } else if span_halves >= 2 {
+            let raw = ((scroll / max_scroll as f64) * span_halves as f64).round() as usize;
+            raw.clamp(1, span_halves - 1)
+        } else {
+            1
+        };
+
+        Some(ScrollbarSubcellThumb {
+            start_halves,
+            size_halves,
+            track_h,
+        })
+    }
+
+    /// Continuous half-block subcell thumb geometry over a scrollbar track of
+    /// height `track_h` (`track_h * 2` vertical resolution) for `scroll` within
+    /// `total_vis_lines`.
+    #[cfg(test)]
     pub(crate) fn scrollbar_subcell_for(
         track_h: usize,
         vh: usize,
@@ -111,42 +170,16 @@ impl AppState {
         scroll: usize,
         _header_vis: usize,
     ) -> Option<ScrollbarSubcellThumb> {
-        let thumb_size = Self::scrollbar_thumb_size(track_h, vh, total_vis_lines)?;
-        let max_scroll = total_vis_lines.saturating_sub(vh);
-        let span = track_h.saturating_sub(thumb_size);
-        let span_eighths = span * 8;
-        let size_eighths = thumb_size * 8;
-
-        let start_eighths = if max_scroll == 0 || span_eighths == 0 {
-            0
-        } else if scroll >= max_scroll {
-            span_eighths
-        } else if scroll == 0 {
-            0
-        } else if span_eighths >= 2 && max_scroll > 1 {
-            let t = (scroll - 1) as f64 / (max_scroll - 1) as f64;
-            let num_interior = span_eighths - 2;
-            let step = (t * num_interior as f64).round() as usize;
-            1 + step
-        } else {
-            1
-        }
-        .min(span_eighths);
-
-        Some(ScrollbarSubcellThumb {
-            start_eighths,
-            size_eighths,
-            track_h,
-        })
+        Self::scrollbar_subcell_for_exact(track_h, vh, total_vis_lines, scroll as f64)
     }
 
-    /// Scroll position for a target thumb offset in `0..=span`.
-    pub(crate) fn scrollbar_scroll_for_offset(
+    /// Scroll position for a target thumb start position in `0..=span_halves`
+    /// (half-rows), exact inverse of [`Self::scrollbar_subcell_for_exact`].
+    pub(crate) fn scrollbar_scroll_for_halves(
         track_h: usize,
         vh: usize,
         total_vis_lines: usize,
-        header_vis: usize,
-        target_offset: usize,
+        target_halves: usize,
     ) -> usize {
         let max_scroll = total_vis_lines.saturating_sub(vh);
         if max_scroll == 0 || track_h <= 1 {
@@ -155,41 +188,31 @@ impl AppState {
         let Some(thumb_size) = Self::scrollbar_thumb_size(track_h, vh, total_vis_lines) else {
             return 0;
         };
-        let span = track_h.saturating_sub(thumb_size);
-        if span == 0 || target_offset == 0 {
+        let span_halves = track_h.saturating_sub(thumb_size) * 2;
+        if span_halves == 0 || target_halves == 0 {
             return 0;
         }
-        if target_offset >= span {
+        if target_halves >= span_halves {
             return max_scroll;
         }
-        let header_vis = header_vis.max(1);
-        let interior_min = header_vis;
-        let interior_max = max_scroll.saturating_sub(1);
-        if interior_max > interior_min {
-            let bucket = target_offset - 1;
-            let num_buckets = span - 1;
-            let t = (bucket as f64 + 0.5) / num_buckets as f64;
-            interior_min + (t * (interior_max - interior_min) as f64).round() as usize
-        } else {
-            interior_min
+        if max_scroll == 1 {
+            return usize::from(target_halves * 2 >= span_halves);
         }
+        let raw =
+            ((target_halves as f64 / span_halves as f64) * max_scroll as f64).round() as usize;
+        raw.clamp(1, max_scroll - 1)
     }
 
-    /// Scroll position for a scrollbar pointer at track row `row`: exact
-    /// invertible mapping used identically by click-seek and drag.
-    ///
-    /// Respects the physical travel range `span = track_h - thumb_size`,
-    /// ensuring that pointer row 0 yields scroll 0 (top of thumb at row 0),
-    /// pointer row 1 yields thumb offset 1, the penultimate row yields
-    /// `span - 1` (bottom of thumb at `track_h - 2`), and the last row
-    /// yields `max_scroll` (bottom of thumb at `track_h - 1`). The thumb
-    /// follows smoothly through [`Self::scrollbar_thumb_for`] with zero
-    /// edge snapping.
+    /// Scroll position for a scrollbar pointer at track row `row`: maps the
+    /// pointer directly onto the half-cell travel range `0..=span_halves` so
+    /// clicking or dragging in the track lands on symmetric 1/2-cell boundaries
+    /// with exact extremes at row `0` (`0`) and row `track_h - 1`
+    /// (`max_scroll`).
     pub(crate) fn scrollbar_scroll_for_row(
         track_h: usize,
         vh: usize,
         total_vis_lines: usize,
-        header_vis: usize,
+        _header_vis: usize,
         row: usize,
     ) -> usize {
         let max_scroll = total_vis_lines.saturating_sub(vh);
@@ -197,68 +220,49 @@ impl AppState {
             return 0;
         }
         if max_scroll == 1 {
-            return if row >= track_h / 2 { 1 } else { 0 };
+            return usize::from(row >= track_h / 2);
         }
         let Some(thumb_size) = Self::scrollbar_thumb_size(track_h, vh, total_vis_lines) else {
             return 0;
         };
-        let span = track_h.saturating_sub(thumb_size);
-        if span == 0 {
+        let span_halves = track_h.saturating_sub(thumb_size) * 2;
+        if span_halves == 0 {
             return 0;
         }
         let r = row.min(track_h - 1);
-        let target_offset = ((r as f64 / (track_h - 1) as f64) * span as f64).round() as usize;
-        Self::scrollbar_scroll_for_offset(track_h, vh, total_vis_lines, header_vis, target_offset)
+        let target_halves =
+            ((r as f64 / (track_h - 1) as f64) * span_halves as f64).round() as usize;
+        Self::scrollbar_scroll_for_halves(track_h, vh, total_vis_lines, target_halves)
     }
 }
 
-/// Standard Unicode lower block character for fraction `eighths` in 1..=8.
-#[inline]
-pub(crate) fn lower_block_glyph(eighths: u8) -> char {
-    match eighths {
-        1 => ' ', // U+2581 LOWER ONE EIGHTH BLOCK
-        2 => '▂', // U+2582 LOWER ONE QUARTER BLOCK
-        3 => '▃', // U+2583 LOWER THREE EIGHTHS BLOCK
-        4 => '▄', // U+2584 LOWER HALF BLOCK
-        5 => '▅', // U+2585 LOWER FIVE EIGHTHS BLOCK
-        6 => '▆', // U+2586 LOWER THREE QUARTERS BLOCK
-        7 => '▇', // U+2587 LOWER SEVEN EIGHTHS BLOCK
-        8 => '█', // U+2588 FULL BLOCK
-        _ => ' ',
-    }
-}
-
-/// Visual classification and fractional decomposition of a single scrollbar
-/// track cell.
+/// Visual classification and symmetric half-block decomposition of a single
+/// scrollbar track cell.
+///
+/// Uses only universal non-inverted Unicode 1.1 block elements (`▄`, `▀`, `█`)
+/// so every partial edge paints `fg = thumb, bg = track` with zero inverted
+/// background bleed across desktop and mobile terminals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScrollbarCell {
     /// Empty track cell (no thumb present).
     Track,
-    /// Solid full thumb cell (all 8 eighths occupied).
+    /// Solid full thumb cell (both halves occupied).
     Full,
-    /// Top edge of thumb entering from the bottom of this cell.
-    /// `eighths` (1..=7) is the fraction filled by thumb at the cell bottom.
-    TopEdge { eighths: u8 },
-    /// Bottom edge of thumb exiting at the top of this cell.
-    /// `eighths` (1..=7) is the fraction filled by thumb at the cell top.
-    BottomEdge { eighths: u8 },
+    /// Top edge of thumb entering in the lower half of this cell (`▄`).
+    TopHalf,
+    /// Bottom edge of thumb exiting in the upper half of this cell (`▀`).
+    BottomHalf,
 }
 
 impl ScrollbarCell {
-    /// Return the primary Unicode glyph representing this cell.
+    /// Return the universal Unicode glyph representing this cell.
     #[must_use]
     pub(crate) fn glyph(self) -> char {
         match self {
             Self::Track => '│',
             Self::Full => '█',
-            Self::TopEdge { eighths } => lower_block_glyph(eighths),
-            Self::BottomEdge { eighths } => {
-                if eighths == 4 {
-                    '▀' // U+2580 UPPER HALF BLOCK
-                } else {
-                    lower_block_glyph(8 - eighths)
-                }
-            }
+            Self::TopHalf => '▄',    // U+2584 LOWER HALF BLOCK
+            Self::BottomHalf => '▀', // U+2580 UPPER HALF BLOCK
         }
     }
 
@@ -275,14 +279,7 @@ impl ScrollbarCell {
         match self {
             Self::Track => format!("{track_fg}{track_bg}{ch}\x1b[0m"),
             Self::Full => format!("{thumb_fg}{thumb_bg}{ch}\x1b[0m"),
-            Self::TopEdge { .. } => format!("{thumb_fg}{track_bg}{ch}\x1b[0m"),
-            Self::BottomEdge { eighths } => {
-                if eighths == 4 {
-                    format!("{thumb_fg}{track_bg}{ch}\x1b[0m")
-                } else {
-                    format!("{track_fg}{thumb_bg}{ch}\x1b[0m")
-                }
-            }
+            Self::TopHalf | Self::BottomHalf => format!("{thumb_fg}{track_bg}{ch}\x1b[0m"),
         }
     }
 
@@ -306,61 +303,44 @@ impl ScrollbarCell {
                 ch,
                 Style::default().fg(thumb_color).bg(thumb_color),
             )),
-            Self::TopEdge { .. } => Line::from(Span::styled(
+            Self::TopHalf | Self::BottomHalf => Line::from(Span::styled(
                 ch,
                 Style::default().fg(thumb_color).bg(track_color),
             )),
-            Self::BottomEdge { eighths } => {
-                if eighths == 4 {
-                    Line::from(Span::styled(
-                        ch,
-                        Style::default().fg(thumb_color).bg(track_color),
-                    ))
-                } else {
-                    Line::from(Span::styled(
-                        ch,
-                        Style::default().fg(track_color).bg(thumb_color),
-                    ))
-                }
-            }
         }
     }
 }
 
-/// Continuous fractional geometry of the scrollbar thumb in eighths of a line.
+/// Symmetric half-row subcell geometry of the scrollbar thumb.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ScrollbarSubcellThumb {
-    /// Start position in eighths of a row (0 ..= span * 8).
-    pub start_eighths: usize,
-    /// Size of the thumb in eighths of a row (thumb_size * 8).
-    pub size_eighths: usize,
+    /// Start position in half-rows (`0..=span * 2`).
+    pub start_halves: usize,
+    /// Size of the thumb in half-rows (`thumb_size * 2`).
+    pub size_halves: usize,
     /// Total track height in terminal rows.
     pub track_h: usize,
 }
 
 impl ScrollbarSubcellThumb {
-    /// Classify the scrollbar state for track row `r` (0 .. track_h).
+    /// Classify the scrollbar state for track row `r` (`0..track_h`).
     #[must_use]
     pub(crate) fn cell_at(&self, r: usize) -> ScrollbarCell {
-        let c_start = r * 8;
-        let c_end = (r + 1) * 8;
-        let thumb_end = self.start_eighths + self.size_eighths;
+        let c_start = r * 2;
+        let c_end = (r + 1) * 2;
+        let thumb_end = self.start_halves + self.size_halves;
 
-        let ov_start = c_start.max(self.start_eighths);
+        let ov_start = c_start.max(self.start_halves);
         let ov_end = c_end.min(thumb_end);
 
         if ov_start >= ov_end {
             ScrollbarCell::Track
         } else if ov_start == c_start && ov_end == c_end {
             ScrollbarCell::Full
-        } else if self.start_eighths > c_start {
-            // Thumb begins inside this cell: thumb is in bottom fraction
-            let frac = (c_end - self.start_eighths) as u8;
-            ScrollbarCell::TopEdge { eighths: frac }
+        } else if self.start_halves > c_start {
+            ScrollbarCell::TopHalf
         } else {
-            // Thumb ends inside this cell: thumb is in top fraction
-            let frac = (thumb_end - c_start) as u8;
-            ScrollbarCell::BottomEdge { eighths: frac }
+            ScrollbarCell::BottomHalf
         }
     }
 }

@@ -268,13 +268,11 @@ impl AppState {
             let thumb_color = to_color(self.theme.palette.ui.scrollbar_thumb);
             let track_color = to_color(self.theme.palette.ui.scrollbar_track);
             let bar_geo = self.cached_geometry(content_width);
-            let header_vis = bar_geo.counts.first().copied().unwrap_or(1);
-            let subcell = Self::scrollbar_subcell_for(
+            let subcell = Self::scrollbar_subcell_for_exact(
                 track_h,
                 diff_area.height as usize,
                 bar_geo.total_vis_lines,
-                self.scroll,
-                header_vis,
+                self.effective_scrollbar_scroll(),
             );
             let bar_lines: Vec<ratatui::text::Line> = (0..track_h)
                 .map(|r| {

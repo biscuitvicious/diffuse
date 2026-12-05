@@ -614,17 +614,21 @@ fn test_scrollbar_step_kinematic_scaling() {
     assert_eq!(AppState::scrollbar_step(1, 20, 100, 3), 3);
     assert_eq!(AppState::scrollbar_step(0, 20, 100, 3), 3);
 
-    // 3. Medium diff: track_h=24, vh=20, total=100 -> thumb_size=3, span=21,
-    //    max_scroll=80 round(80 / 21) = 4
+    // 3. Track too short for thumb (track_h=2) uses fallback track_h = 2:
+    //    max_scroll=80, round(80 / 2) = 40
+    assert_eq!(AppState::scrollbar_step(2, 20, 100, 3), 40);
+
+    // 4. Medium diff: track_h=24, vh=20, total=100 -> thumb_size=5, span=19,
+    //    max_scroll=80 -> round(80 / 19) = 4 (1:1 row travel)
     assert_eq!(AppState::scrollbar_step(24, 20, 100, 3), 4);
 
-    // 4. Large diff: track_h=24, vh=20, total=500 -> thumb_size=3, span=21,
-    //    max_scroll=480 round(480 / 21) = 23
+    // 5. Large diff: track_h=24, vh=20, total=500 -> thumb_size=3, span=21,
+    //    max_scroll=480 -> round(480 / 21) = 23 (1:1 row travel)
     assert_eq!(AppState::scrollbar_step(24, 20, 500, 3), 23);
 
-    // 5. Short diff with small max_scroll clamps to min_step: track_h=24,
-    //    vh=20, total=25 -> max_scroll=5, span=21, round(5/21)=0 -> clamped to
-    //    3
+    // 6. Short diff with small max_scroll clamps to min_step: track_h=24,
+    //    vh=20, total=25 -> max_scroll=5, span=5, round(5 / 5) = 1 -> clamped
+    //    to 3
     assert_eq!(AppState::scrollbar_step(24, 20, 25, 3), 3);
 }
 
@@ -636,18 +640,19 @@ fn test_scrollbar_subcell_geometry_conservation() {
     for scroll in 0..=max_scroll {
         let sub = AppState::scrollbar_subcell_for(track_h, vh, total, scroll, header_vis)
             .expect("must produce subcell thumb");
-        let mut total_eighths = 0;
+        let mut total_halves = 0;
         for r in 0..track_h {
             match sub.cell_at(r) {
                 super::ScrollbarCell::Track => {}
-                super::ScrollbarCell::Full => total_eighths += 8,
-                super::ScrollbarCell::TopEdge { eighths } => total_eighths += eighths as usize,
-                super::ScrollbarCell::BottomEdge { eighths } => total_eighths += eighths as usize,
+                super::ScrollbarCell::Full => total_halves += 2,
+                super::ScrollbarCell::TopHalf | super::ScrollbarCell::BottomHalf => {
+                    total_halves += 1;
+                }
             }
         }
         assert_eq!(
-            total_eighths, sub.size_eighths,
-            "total eighths must exactly equal size_eighths at scroll {scroll}"
+            total_halves, sub.size_halves,
+            "total halves must exactly equal size_halves at scroll {scroll}"
         );
     }
 }
@@ -661,42 +666,28 @@ fn test_scrollbar_subcell_boundary_conditions() {
 
     // 1. Top boundary (scroll = 0):
     let top = AppState::scrollbar_subcell_for(track_h, vh, total, 0, header_vis).unwrap();
-    assert_eq!(top.start_eighths, 0);
+    assert_eq!(top.start_halves, 0);
     assert_eq!(top.cell_at(0), super::ScrollbarCell::Full);
     assert_eq!(top.cell_at(thumb_size - 1), super::ScrollbarCell::Full);
     assert_eq!(top.cell_at(thumb_size), super::ScrollbarCell::Track);
 
-    // 2. Immediate scroll feedback (scroll = 1):
+    // 2. Immediate scroll feedback (scroll = 1): With max_scroll = 80 and
+    //    span_halves = 38, round(1/80 * 38) = 0 -> clamped to 1 (TopHalf +
+    //    BottomHalf).
     let sc1 = AppState::scrollbar_subcell_for(track_h, vh, total, 1, header_vis).unwrap();
-    assert!(sc1.start_eighths >= 1);
-    match sc1.cell_at(0) {
-        super::ScrollbarCell::TopEdge { eighths } => {
-            assert_eq!(eighths, 7);
-        }
-        other => panic!("expected TopEdge at row 0, got {other:?}"),
-    }
-    match sc1.cell_at(thumb_size) {
-        super::ScrollbarCell::BottomEdge { eighths } => {
-            assert_eq!(eighths, 1);
-        }
-        other => panic!("expected BottomEdge at row {thumb_size}, got {other:?}"),
-    }
+    assert_eq!(sc1.start_halves, 1);
+    assert_eq!(sc1.cell_at(0), super::ScrollbarCell::TopHalf);
+    assert_eq!(sc1.cell_at(thumb_size), super::ScrollbarCell::BottomHalf);
 
     // 3. Penultimate scroll (scroll = max_scroll - 1):
     let pen =
         AppState::scrollbar_subcell_for(track_h, vh, total, max_scroll - 1, header_vis).unwrap();
-    assert!(pen.start_eighths < span * 8);
-    match pen.cell_at(track_h - 1) {
-        super::ScrollbarCell::BottomEdge { eighths } => {
-            assert!(eighths < 8, "bottom row must not be full");
-        }
-        super::ScrollbarCell::Track => {}
-        other => panic!("expected BottomEdge or Track at bottom row, got {other:?}"),
-    }
+    assert_eq!(pen.start_halves, span * 2 - 1);
+    assert_eq!(pen.cell_at(track_h - 1), super::ScrollbarCell::BottomHalf);
 
     // 4. Bottom boundary (scroll = max_scroll):
     let bot = AppState::scrollbar_subcell_for(track_h, vh, total, max_scroll, header_vis).unwrap();
-    assert_eq!(bot.start_eighths, span * 8);
+    assert_eq!(bot.start_halves, span * 2);
     assert_eq!(bot.cell_at(track_h - 1), super::ScrollbarCell::Full);
     assert_eq!(bot.cell_at(span), super::ScrollbarCell::Full);
     if span > 0 {
@@ -705,7 +696,7 @@ fn test_scrollbar_subcell_boundary_conditions() {
 }
 
 #[test]
-fn test_scrollbar_subcell_glyphs_and_inversion() {
+fn test_scrollbar_subcell_glyphs_non_inverted() {
     use super::ScrollbarCell;
     use crate::render::{ColorExt, DiffuseTheme};
 
@@ -724,48 +715,27 @@ fn test_scrollbar_subcell_glyphs_and_inversion() {
     assert!(ansi_full.contains('█'));
     assert!(ansi_full.contains(&p.scrollbar_thumb.fg_code()));
 
-    // TopEdge (bottom is thumb, top is track)
-    for frac in 1..=7 {
-        let cell = ScrollbarCell::TopEdge { eighths: frac };
-        let ch = cell.glyph();
-        let ansi = cell.render_ansi(p);
-        assert!(ansi.contains(ch));
-        // FG is thumb, BG is track
-        assert!(ansi.contains(&p.scrollbar_thumb.fg_code()));
-        assert!(ansi.contains(&p.scrollbar_track.bg_code()));
-    }
+    // TopHalf ('▄') and BottomHalf ('▀') are both non-inverted (FG = thumb, BG
+    // = track)
+    let top_half = ScrollbarCell::TopHalf;
+    assert_eq!(top_half.glyph(), '▄');
+    let ansi_top = top_half.render_ansi(p);
+    assert!(ansi_top.contains('▄'));
+    assert!(ansi_top.contains(&p.scrollbar_thumb.fg_code()));
+    assert!(ansi_top.contains(&p.scrollbar_track.bg_code()));
 
-    // BottomEdge (top is thumb, bottom is track)
-    // When eighths == 4: '▀' with FG = thumb, BG = track
-    let half = ScrollbarCell::BottomEdge { eighths: 4 };
-    assert_eq!(half.glyph(), '▀');
-    let ansi_half = half.render_ansi(p);
-    assert!(ansi_half.contains('▀'));
-    assert!(ansi_half.contains(&p.scrollbar_thumb.fg_code()));
-    assert!(ansi_half.contains(&p.scrollbar_track.bg_code()));
-
-    // Other BottomEdge eighths: lower block 8 - frac with FG = track, BG =
-    // thumb (inverted)
-    for frac in [1, 2, 3, 5, 6, 7] {
-        let cell = ScrollbarCell::BottomEdge { eighths: frac };
-        let ch = cell.glyph();
-        let ansi = cell.render_ansi(p);
-        assert!(ansi.contains(ch));
-        // Inverted: FG is track, BG is thumb
-        assert!(ansi.contains(&p.scrollbar_track.fg_code()));
-        assert!(ansi.contains(&p.scrollbar_thumb.bg_code()));
-    }
+    let bot_half = ScrollbarCell::BottomHalf;
+    assert_eq!(bot_half.glyph(), '▀');
+    let ansi_bot = bot_half.render_ansi(p);
+    assert!(ansi_bot.contains('▀'));
+    assert!(ansi_bot.contains(&p.scrollbar_thumb.fg_code()));
+    assert!(ansi_bot.contains(&p.scrollbar_track.bg_code()));
 }
 
 #[test]
 fn test_scrollbar_subcell_to_ratatui_line_and_edge_branches() {
-    use super::{ScrollbarCell, lower_block_glyph};
+    use super::ScrollbarCell;
     use ratatui::style::Color;
-
-    // Out-of-range lower block glyph falls back to space
-    assert_eq!(lower_block_glyph(0), ' ');
-    assert_eq!(lower_block_glyph(9), ' ');
-    assert_eq!(lower_block_glyph(8), '█');
 
     let thumb_c = Color::White;
     let track_c = Color::Black;
@@ -782,43 +752,104 @@ fn test_scrollbar_subcell_to_ratatui_line_and_edge_branches() {
     assert_eq!(l_full.spans[0].style.fg, Some(thumb_c));
     assert_eq!(l_full.spans[0].style.bg, Some(thumb_c));
 
-    // 3. TopEdge
-    for f in 1..=7 {
-        let l_top = ScrollbarCell::TopEdge { eighths: f }.to_ratatui_line(thumb_c, track_c);
-        assert_eq!(l_top.spans[0].content, lower_block_glyph(f).to_string());
-        assert_eq!(l_top.spans[0].style.fg, Some(thumb_c));
-        assert_eq!(l_top.spans[0].style.bg, Some(track_c));
-    }
+    // 3. TopHalf ('▄', non-inverted)
+    let l_top = ScrollbarCell::TopHalf.to_ratatui_line(thumb_c, track_c);
+    assert_eq!(l_top.spans[0].content, "▄");
+    assert_eq!(l_top.spans[0].style.fg, Some(thumb_c));
+    assert_eq!(l_top.spans[0].style.bg, Some(track_c));
 
-    // 4. BottomEdge: half (4)
-    let l_half = ScrollbarCell::BottomEdge { eighths: 4 }.to_ratatui_line(thumb_c, track_c);
-    assert_eq!(l_half.spans[0].content, "▀");
-    assert_eq!(l_half.spans[0].style.fg, Some(thumb_c));
-    assert_eq!(l_half.spans[0].style.bg, Some(track_c));
+    // 4. BottomHalf ('▀', non-inverted)
+    let l_bot = ScrollbarCell::BottomHalf.to_ratatui_line(thumb_c, track_c);
+    assert_eq!(l_bot.spans[0].content, "▀");
+    assert_eq!(l_bot.spans[0].style.fg, Some(thumb_c));
+    assert_eq!(l_bot.spans[0].style.bg, Some(track_c));
 
-    // 5. BottomEdge: other eighths (inverted)
-    for f in [1, 2, 3, 5, 6, 7] {
-        let l_bot = ScrollbarCell::BottomEdge { eighths: f }.to_ratatui_line(thumb_c, track_c);
-        assert_eq!(l_bot.spans[0].content, lower_block_glyph(8 - f).to_string());
-        assert_eq!(l_bot.spans[0].style.fg, Some(track_c));
-        assert_eq!(l_bot.spans[0].style.bg, Some(thumb_c));
-    }
-
-    // 6. Geometry edge branches:
+    // 5. Geometry edge branches:
     // None when max_scroll == 0
     assert!(AppState::scrollbar_subcell_for(20, 20, 20, 0, 1).is_none());
     // None when track_h <= 1
     assert!(AppState::scrollbar_subcell_for(1, 10, 100, 0, 1).is_none());
 
-    // Minimal max_scroll == 1: falls through to else branch
+    // Minimal max_scroll == 1: snaps to span_halves
     let sub_single = AppState::scrollbar_subcell_for(10, 5, 6, 1, 1).unwrap();
     assert_eq!(
-        sub_single.start_eighths,
-        (10 - sub_single.size_eighths / 8) * 8
+        sub_single.start_halves,
+        (10 - sub_single.size_halves / 2) * 2
     );
 
     // Track cell way past track height
     assert_eq!(sub_single.cell_at(99), ScrollbarCell::Track);
+}
+
+#[test]
+fn test_scrollbar_scroll_for_halves_exact_inverse_and_branches() {
+    // Degenerate / boundary branches:
+    assert_eq!(AppState::scrollbar_scroll_for_halves(24, 20, 20, 2), 0);
+    assert_eq!(AppState::scrollbar_scroll_for_halves(1, 20, 100, 2), 0);
+    assert_eq!(AppState::scrollbar_scroll_for_halves(2, 1, 10, 2), 0);
+    assert_eq!(AppState::scrollbar_scroll_for_halves(24, 20, 100, 0), 0);
+    assert_eq!(AppState::scrollbar_scroll_for_halves(24, 20, 100, 9999), 80);
+
+    // max_scroll == 1 splits cleanly at the midpoint of span_halves:
+    let (track_h, vh, total_1) = (10, 5, 6);
+    let thumb_1 = AppState::scrollbar_thumb_size(track_h, vh, total_1).unwrap();
+    let span_1 = (track_h - thumb_1) * 2;
+    assert_eq!(
+        AppState::scrollbar_scroll_for_halves(track_h, vh, total_1, 1),
+        0
+    );
+    assert_eq!(
+        AppState::scrollbar_scroll_for_halves(track_h, vh, total_1, span_1 / 2),
+        1
+    );
+    assert_eq!(
+        AppState::scrollbar_scroll_for_row(track_h, vh, total_1, 1, 0),
+        0
+    );
+    assert_eq!(
+        AppState::scrollbar_scroll_for_row(track_h, vh, total_1, 1, track_h - 1),
+        1
+    );
+    // Track too short for thumb in scrollbar_scroll_for_row:
+    assert_eq!(AppState::scrollbar_scroll_for_row(2, 1, 10, 1, 1), 0);
+
+    // max_scroll == 2 maps interior scroll = 1 to the exact visual midpoint:
+    let mid = AppState::scrollbar_subcell_for(10, 5, 7, 1, 1).unwrap();
+    let mid_span = (10 - mid.size_halves / 2) * 2;
+    assert_eq!(mid.start_halves, mid_span / 2);
+
+    // Exact left-inverse across EVERY 1/2-cell position when max_scroll >=
+    // span_halves:
+    let (th, vh, total) = (25, 20, 1000);
+    let thumb = AppState::scrollbar_thumb_size(th, vh, total).unwrap();
+    let span_halves = (th - thumb) * 2;
+    for h in 0..=span_halves {
+        let s = AppState::scrollbar_scroll_for_halves(th, vh, total, h);
+        let sub = AppState::scrollbar_subcell_for(th, vh, total, s, 1).unwrap();
+        assert_eq!(
+            sub.start_halves, h,
+            "scrollbar_subcell_for(scrollbar_scroll_for_halves({h})) must round-trip exactly"
+        );
+    }
+
+    // Track row click lands on half-cell boundaries when thumb takes half the
+    // track (span < track_h - 1):
+    let (th_tall, vh_tall, total_tall) = (25, 20, 40);
+    let mut prev_h = 0;
+    let mut seen_half = false;
+    for r in 1..th_tall {
+        let s = AppState::scrollbar_scroll_for_row(th_tall, vh_tall, total_tall, 1, r);
+        let sub = AppState::scrollbar_subcell_for(th_tall, vh_tall, total_tall, s, 1).unwrap();
+        assert!(
+            sub.start_halves >= prev_h,
+            "row {r} must be monotonic in halves"
+        );
+        if !sub.start_halves.is_multiple_of(2) {
+            seen_half = true;
+        }
+        prev_h = sub.start_halves;
+    }
+    assert!(seen_half, "track clicks must land on half-cell boundaries");
 }
 
 #[test]

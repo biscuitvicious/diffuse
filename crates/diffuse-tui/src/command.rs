@@ -1,5 +1,22 @@
 //! TUI Command Model — declarative representation of user actions and intents.
 
+/// Algebraic coalescing behavior when consecutive commands arrive in the same
+/// drained input batch (outside modal dialogs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoalescePolicy {
+    /// Accumulate repeat counts (`N` consecutive events fold into one execution
+    /// of count `N`; opposite directional pairs cancel to their net delta).
+    Additive,
+    /// Absolute-state overwrite: retain only the latest event in a consecutive
+    /// run (e.g. `MouseDrag`, `MoveToTop`, `MoveToBottom`, `ForceReload`).
+    ReplaceLast,
+    /// Self-inverse toggle (`A + A = ∅`): adjacent identical toggles cancel in
+    /// pairs so `2k` repeats perform zero work and `2k + 1` perform one toggle.
+    Toggle,
+    /// Never coalesce (modal transitions, clicks/releases, git/note mutations).
+    Never,
+}
+
 /// High-level user commands dispatched to update application state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TuiCommand {
@@ -92,4 +109,77 @@ pub enum TuiCommand {
         shift: bool,
     },
     EndMouseDrag,
+}
+
+impl TuiCommand {
+    /// Declarative coalescing policy for this command.
+    ///
+    /// Exhaustively matches every variant so any new command must explicitly
+    /// declare whether and how it coalesces.
+    #[must_use]
+    pub const fn coalesce_policy(&self) -> CoalescePolicy {
+        match self {
+            // Additive navigation & scrolling:
+            Self::MoveUp(_)
+            | Self::MoveDown(_)
+            | Self::PageUp
+            | Self::PageDown
+            | Self::HalfPageUp
+            | Self::HalfPageDown
+            | Self::ScrollLeft(_)
+            | Self::ScrollRight(_)
+            | Self::JumpHunkPrev
+            | Self::JumpHunkNext
+            | Self::JumpFilePrev
+            | Self::JumpFileNext
+            | Self::MouseScrollUp { .. }
+            | Self::MouseScrollDown { .. } => CoalescePolicy::Additive,
+
+            // Absolute-state overwrite:
+            Self::MouseDrag { .. } | Self::MoveToTop | Self::MoveToBottom | Self::ForceReload => {
+                CoalescePolicy::ReplaceLast
+            }
+
+            // Self-inverse toggles:
+            Self::ToggleSyntax
+            | Self::ToggleWordDiff
+            | Self::ToggleRawDiff
+            | Self::ToggleOldLineGutter
+            | Self::ToggleSideBySide
+            | Self::ToggleTheme
+            | Self::ToggleExpandAllMods
+            | Self::ToggleShowResolvedNotes
+            | Self::ToggleShowNoteSource
+            | Self::ToggleCollapseFile(_)
+            | Self::JumpOpposingSide => CoalescePolicy::Toggle,
+
+            // Non-coalescable (modals, git mutations, clicks/releases, notes):
+            Self::Quit
+            | Self::Dismiss
+            | Self::JumpToLine(_)
+            | Self::ToggleHelp
+            | Self::ToggleStaged
+            | Self::ExpandAllHidden
+            | Self::ResetCurrentHunkContext
+            | Self::ResetAllContext
+            | Self::OpenFileFinder
+            | Self::CloseFileFinder
+            | Self::ConfirmFileFinder
+            | Self::UpdateFileFinderQuery(_)
+            | Self::StartSelection
+            | Self::ConfirmSelection
+            | Self::ClearSelection
+            | Self::OpenEditor
+            | Self::Stage
+            | Self::Unstage
+            | Self::Discard
+            | Self::StartNoteDraft
+            | Self::CommitNoteDraft
+            | Self::CancelNoteDraft
+            | Self::DeleteNote
+            | Self::CycleNoteStatus
+            | Self::MouseClick { .. }
+            | Self::EndMouseDrag => CoalescePolicy::Never,
+        }
+    }
 }

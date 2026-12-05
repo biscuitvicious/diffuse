@@ -4,7 +4,307 @@ use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 
-use super::{app::AppState, command::TuiCommand};
+use super::{
+    app::AppState,
+    command::{CoalescePolicy, TuiCommand},
+};
+
+/// A pending normal-mode command accumulated from consecutive coalescable
+/// events in a single drained input batch.
+struct CoalescedCommand {
+    cmd: TuiCommand,
+    repeat: usize,
+}
+
+impl CoalescedCommand {
+    fn new(cmd: TuiCommand) -> Self {
+        Self { cmd, repeat: 1 }
+    }
+}
+
+/// Returns `true` when `(row, col)` targets the scrollbar track scroll zone
+/// rather than the diff viewport.
+fn is_scrollbar_scroll_zone(state: &AppState, row: usize, col: usize) -> bool {
+    let cw = state.last_content_width;
+    let track_h = state.screen_height;
+    let vh = state.viewport_height;
+    !state.raw_diff && vh > 2 && col >= cw.saturating_sub(1) && row < track_h
+}
+
+/// Effective coalescing policy for `cmd` given the current cursor context.
+fn effective_coalesce_policy(state: &AppState, cmd: &TuiCommand) -> CoalescePolicy {
+    // Pressing Enter on a hunk or bottom divider expands hidden context lines
+    // rather than toggling collapse, so two consecutive presses must both run.
+    if matches!(cmd, TuiCommand::ToggleCollapseFile(None))
+        && (state.is_cursor_on_hunk_divider().is_some()
+            || state.is_cursor_on_bottom_divider().is_some())
+    {
+        return CoalescePolicy::Never;
+    }
+    cmd.coalesce_policy()
+}
+
+/// Result of attempting to merge `next` into `pending`.
+enum MergeOutcome {
+    /// `next` was absorbed into `pending` (or cancelled it to `None`).
+    Merged,
+    /// `next` could not merge with `pending`; caller must flush `pending` and
+    /// handle `next` fresh.
+    Incompatible(TuiCommand),
+}
+
+fn try_merge_coalesced(
+    pending: &mut Option<CoalescedCommand>,
+    next: TuiCommand,
+    policy: CoalescePolicy,
+    state: &AppState,
+) -> MergeOutcome {
+    let Some(cur) = pending.as_mut() else {
+        *pending = Some(CoalescedCommand::new(next));
+        return MergeOutcome::Merged;
+    };
+
+    match policy {
+        CoalescePolicy::Never => MergeOutcome::Incompatible(next),
+        CoalescePolicy::ReplaceLast => {
+            if std::mem::discriminant(&cur.cmd) == std::mem::discriminant(&next) {
+                cur.cmd = next;
+                cur.repeat = 1;
+                MergeOutcome::Merged
+            } else {
+                MergeOutcome::Incompatible(next)
+            }
+        }
+        CoalescePolicy::Toggle => {
+            if cur.cmd == next {
+                *pending = None;
+                MergeOutcome::Merged
+            } else {
+                MergeOutcome::Incompatible(next)
+            }
+        }
+        CoalescePolicy::Additive => match (&mut cur.cmd, next) {
+            (TuiCommand::MoveDown(a), TuiCommand::MoveDown(b)) => {
+                *a = a.saturating_add(b);
+                MergeOutcome::Merged
+            }
+            (TuiCommand::MoveUp(a), TuiCommand::MoveUp(b)) => {
+                *a = a.saturating_add(b);
+                MergeOutcome::Merged
+            }
+            (TuiCommand::MoveDown(a), TuiCommand::MoveUp(b)) => {
+                let total_a = a.saturating_mul(cur.repeat);
+                cur.repeat = 1;
+                if total_a > b {
+                    *a = total_a - b;
+                } else if b > total_a {
+                    cur.cmd = TuiCommand::MoveUp(b - total_a);
+                } else {
+                    *pending = None;
+                }
+                MergeOutcome::Merged
+            }
+            (TuiCommand::MoveUp(a), TuiCommand::MoveDown(b)) => {
+                let total_a = a.saturating_mul(cur.repeat);
+                cur.repeat = 1;
+                if total_a > b {
+                    *a = total_a - b;
+                } else if b > total_a {
+                    cur.cmd = TuiCommand::MoveDown(b - total_a);
+                } else {
+                    *pending = None;
+                }
+                MergeOutcome::Merged
+            }
+            (TuiCommand::ScrollLeft(a), TuiCommand::ScrollLeft(b)) => {
+                *a = a.saturating_add(b);
+                MergeOutcome::Merged
+            }
+            (TuiCommand::ScrollRight(a), TuiCommand::ScrollRight(b)) => {
+                *a = a.saturating_add(b);
+                MergeOutcome::Merged
+            }
+            (TuiCommand::ScrollLeft(a), TuiCommand::ScrollRight(b)) => {
+                let total_a = a.saturating_mul(cur.repeat);
+                cur.repeat = 1;
+                if total_a > b {
+                    *a = total_a - b;
+                } else if b > total_a {
+                    cur.cmd = TuiCommand::ScrollRight(b - total_a);
+                } else {
+                    *pending = None;
+                }
+                MergeOutcome::Merged
+            }
+            (TuiCommand::ScrollRight(a), TuiCommand::ScrollLeft(b)) => {
+                let total_a = a.saturating_mul(cur.repeat);
+                cur.repeat = 1;
+                if total_a > b {
+                    *a = total_a - b;
+                } else if b > total_a {
+                    cur.cmd = TuiCommand::ScrollLeft(b - total_a);
+                } else {
+                    *pending = None;
+                }
+                MergeOutcome::Merged
+            }
+            (
+                TuiCommand::MouseScrollUp {
+                    n: n1,
+                    row: r1,
+                    col: c1,
+                },
+                TuiCommand::MouseScrollUp {
+                    n: n2,
+                    row: r2,
+                    col: c2,
+                },
+            ) if *n1 == n2
+                && is_scrollbar_scroll_zone(state, *r1, *c1)
+                    == is_scrollbar_scroll_zone(state, r2, c2) =>
+            {
+                *r1 = r2;
+                *c1 = c2;
+                cur.repeat = cur.repeat.saturating_add(1);
+                MergeOutcome::Merged
+            }
+            (
+                TuiCommand::MouseScrollDown {
+                    n: n1,
+                    row: r1,
+                    col: c1,
+                },
+                TuiCommand::MouseScrollDown {
+                    n: n2,
+                    row: r2,
+                    col: c2,
+                },
+            ) if *n1 == n2
+                && is_scrollbar_scroll_zone(state, *r1, *c1)
+                    == is_scrollbar_scroll_zone(state, r2, c2) =>
+            {
+                *r1 = r2;
+                *c1 = c2;
+                cur.repeat = cur.repeat.saturating_add(1);
+                MergeOutcome::Merged
+            }
+            (TuiCommand::PageUp, TuiCommand::PageUp)
+            | (TuiCommand::PageDown, TuiCommand::PageDown)
+            | (TuiCommand::HalfPageUp, TuiCommand::HalfPageUp)
+            | (TuiCommand::HalfPageDown, TuiCommand::HalfPageDown)
+            | (TuiCommand::JumpHunkPrev, TuiCommand::JumpHunkPrev)
+            | (TuiCommand::JumpHunkNext, TuiCommand::JumpHunkNext)
+            | (TuiCommand::JumpFilePrev, TuiCommand::JumpFilePrev)
+            | (TuiCommand::JumpFileNext, TuiCommand::JumpFileNext) => {
+                cur.repeat = cur.repeat.saturating_add(1);
+                MergeOutcome::Merged
+            }
+            (_, other) => MergeOutcome::Incompatible(other),
+        },
+    }
+}
+
+/// Dispatch a drained batch of terminal events, coalescing consecutive
+/// coalescable normal-mode commands according to
+/// [`TuiCommand::coalesce_policy`] while passing every modal, stateful, or
+/// non-coalescable event through verbatim in exact arrival order.
+pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) {
+    let mut pending: Option<CoalescedCommand> = None;
+
+    for ev in events {
+        if state.is_in_modal() {
+            if let Some(p) = pending.take() {
+                state.execute_repeated(p.cmd, p.repeat);
+            }
+            handle_event(state, ev);
+            continue;
+        }
+
+        let Some(cmd) = resolve_normal_event(state, &ev) else {
+            if let Some(p) = pending.take() {
+                state.execute_repeated(p.cmd, p.repeat);
+            }
+            handle_event(state, ev);
+            continue;
+        };
+
+        let policy = effective_coalesce_policy(state, &cmd);
+        match try_merge_coalesced(&mut pending, cmd, policy, state) {
+            MergeOutcome::Merged => {}
+            MergeOutcome::Incompatible(next_cmd) => {
+                if let Some(p) = pending.take() {
+                    state.execute_repeated(p.cmd, p.repeat);
+                }
+                if state.is_in_modal() {
+                    handle_event(state, ev);
+                } else {
+                    let next_policy = effective_coalesce_policy(state, &next_cmd);
+                    if next_policy == CoalescePolicy::Never {
+                        state.execute(next_cmd);
+                    } else {
+                        pending = Some(CoalescedCommand::new(next_cmd));
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(p) = pending {
+        state.execute_repeated(p.cmd, p.repeat);
+    }
+}
+
+fn resolve_normal_event(state: &AppState, event: &Event) -> Option<TuiCommand> {
+    if state.is_in_modal() {
+        return None;
+    }
+    match event {
+        Event::Key(key) => resolve_normal_key_command(state, *key),
+        Event::Mouse(mouse) => resolve_mouse_command(*mouse),
+        _ => None,
+    }
+}
+
+/// Append `event` to a drained input batch, coalescing consecutive idempotent
+/// absolute-position events (`MouseEventKind::Drag` for the same button,
+/// `MouseEventKind::Moved`, and `Event::Resize`) so rapid bursts jump straight
+/// to the latest coordinate without replaying stale intermediate positions.
+///
+/// Relative events (scroll ticks, keypresses, clicks, releases) are never
+/// dropped.
+pub(crate) fn push_coalesced_event(batch: &mut Vec<Event>, event: Event) {
+    let replaces_prev = match (batch.last(), &event) {
+        (
+            Some(Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Drag(prev_btn),
+                ..
+            })),
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Drag(cur_btn),
+                ..
+            }),
+        ) => prev_btn == cur_btn,
+        (
+            Some(Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Moved,
+                ..
+            })),
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Moved,
+                ..
+            }),
+        )
+        | (Some(Event::Resize(_, _)), Event::Resize(_, _)) => true,
+        _ => false,
+    };
+    if replaces_prev {
+        if let Some(last) = batch.last_mut() {
+            *last = event;
+        }
+    } else {
+        batch.push(event);
+    }
+}
 
 /// Handle incoming crossterm terminal events.
 pub fn handle_event(state: &mut AppState, event: Event) {
@@ -134,39 +434,12 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
     }
 
     // Normal Reviewer Navigation & Commands
+    if let Some(cmd) = resolve_normal_key_command(state, key) {
+        state.execute(cmd);
+        return;
+    }
+
     match (key.modifiers, key.code) {
-        (KeyModifiers::NONE, KeyCode::Char('q')) | (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
-            state.execute(TuiCommand::Quit);
-        }
-        (KeyModifiers::NONE, KeyCode::Esc) => {
-            state.execute(TuiCommand::Dismiss);
-        }
-        (KeyModifiers::NONE, KeyCode::Enter) => {
-            state.execute(TuiCommand::ToggleCollapseFile(None));
-        }
-        (KeyModifiers::NONE, KeyCode::Char('j')) | (KeyModifiers::NONE, KeyCode::Down) => {
-            state.execute(TuiCommand::MoveDown(1));
-        }
-        (KeyModifiers::NONE, KeyCode::Char('k')) | (KeyModifiers::NONE, KeyCode::Up) => {
-            state.execute(TuiCommand::MoveUp(1));
-        }
-        (KeyModifiers::SHIFT, KeyCode::Char('J')) | (KeyModifiers::NONE, KeyCode::Char('}')) => {
-            state.execute(TuiCommand::JumpHunkNext);
-        }
-        (KeyModifiers::SHIFT, KeyCode::Char('K')) | (KeyModifiers::NONE, KeyCode::Char('{')) => {
-            state.execute(TuiCommand::JumpHunkPrev);
-        }
-        (KeyModifiers::NONE, KeyCode::PageDown)
-        | (KeyModifiers::CONTROL, KeyCode::Char('d'))
-        | (KeyModifiers::CONTROL, KeyCode::Char('f'))
-        | (KeyModifiers::NONE, KeyCode::Char(' ')) => {
-            state.execute(TuiCommand::PageDown);
-        }
-        (KeyModifiers::NONE, KeyCode::PageUp)
-        | (KeyModifiers::CONTROL, KeyCode::Char('u'))
-        | (KeyModifiers::CONTROL, KeyCode::Char('b')) => {
-            state.execute(TuiCommand::PageUp);
-        }
         (KeyModifiers::NONE, KeyCode::Char(c @ '0'..='9')) => {
             if c == '0' && state.num_buffer.is_empty() {
                 state.col_offset = 0;
@@ -185,130 +458,21 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
             }
         }
         (KeyModifiers::NONE, KeyCode::Home) | (KeyModifiers::NONE, KeyCode::Char('g')) => {
-            if !state.num_buffer.is_empty() {
-                let line = state.num_buffer.parse::<u32>().ok();
-                state.num_buffer.clear();
-                if let Some(l) = line {
-                    state.execute(TuiCommand::JumpToLine(l));
-                }
-            } else {
-                state.execute(TuiCommand::MoveToTop);
+            let line = state.num_buffer.parse::<u32>().ok();
+            state.num_buffer.clear();
+            if let Some(l) = line {
+                state.execute(TuiCommand::JumpToLine(l));
             }
         }
         (KeyModifiers::NONE, KeyCode::End) | (KeyModifiers::SHIFT, KeyCode::Char('G')) => {
-            if !state.num_buffer.is_empty() {
-                let line = state.num_buffer.parse::<u32>().ok();
-                state.num_buffer.clear();
-                if let Some(l) = line {
-                    state.execute(TuiCommand::JumpToLine(l));
-                }
-            } else {
-                state.execute(TuiCommand::MoveToBottom);
+            let line = state.num_buffer.parse::<u32>().ok();
+            state.num_buffer.clear();
+            if let Some(l) = line {
+                state.execute(TuiCommand::JumpToLine(l));
             }
-        }
-        (KeyModifiers::NONE, KeyCode::Char('n'))
-        | (KeyModifiers::NONE, KeyCode::Char(']'))
-        | (KeyModifiers::NONE, KeyCode::Tab) => {
-            state.execute(TuiCommand::JumpFileNext);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('p'))
-        | (KeyModifiers::NONE, KeyCode::Char('['))
-        | (KeyModifiers::SHIFT, KeyCode::BackTab)
-        | (KeyModifiers::NONE, KeyCode::BackTab) => {
-            state.execute(TuiCommand::JumpFilePrev);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('h')) | (KeyModifiers::NONE, KeyCode::Left) => {
-            state.execute(TuiCommand::ScrollLeft(4));
-        }
-        (KeyModifiers::NONE, KeyCode::Char('l')) | (KeyModifiers::NONE, KeyCode::Right) => {
-            state.execute(TuiCommand::ScrollRight(4));
         }
         (KeyModifiers::NONE, KeyCode::Char('^')) => {
             state.col_offset = 0;
-        }
-        (KeyModifiers::NONE, KeyCode::Char('$')) => {
-            state.execute(TuiCommand::ScrollRight(16));
-        }
-        (KeyModifiers::NONE, KeyCode::Char('w')) => {
-            state.execute(TuiCommand::ToggleWordDiff);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('e')) => {
-            if !state.is_side_by_side() {
-                state.execute(TuiCommand::ToggleExpandAllMods);
-            }
-        }
-        (KeyModifiers::NONE, KeyCode::Char('a'))
-        | (KeyModifiers::SHIFT, KeyCode::Char('A'))
-        | (KeyModifiers::NONE, KeyCode::Char('+'))
-        | (KeyModifiers::SHIFT, KeyCode::Char('E')) => {
-            state.execute(TuiCommand::ExpandAllHidden);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('c')) => {
-            state.execute(TuiCommand::ResetCurrentHunkContext);
-        }
-        (KeyModifiers::SHIFT, KeyCode::Char('C')) | (KeyModifiers::SHIFT, KeyCode::Char('Z')) => {
-            state.execute(TuiCommand::ResetAllContext);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('z')) => {
-            state.execute(TuiCommand::ToggleShowResolvedNotes);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('y')) => {
-            state.execute(TuiCommand::ToggleSyntax);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('R')) | (KeyModifiers::SHIFT, KeyCode::Char('R')) => {
-            state.execute(TuiCommand::ToggleRawDiff);
-        }
-        (_, KeyCode::Char('#')) => {
-            state.execute(TuiCommand::ToggleOldLineGutter);
-        }
-        (_, KeyCode::Char('\\'))
-        | (_, KeyCode::Char('|'))
-        | (KeyModifiers::NONE, KeyCode::Char('b'))
-        | (KeyModifiers::SHIFT, KeyCode::Char('B'))
-        | (_, KeyCode::F(3)) => {
-            state.execute(TuiCommand::ToggleSideBySide);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('r')) | (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
-            state.execute(TuiCommand::ForceReload);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('?')) => {
-            state.execute(TuiCommand::ToggleHelp);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('@')) | (KeyModifiers::SHIFT, KeyCode::Char('@')) => {
-            state.execute(TuiCommand::OpenFileFinder);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('m')) => {
-            state.execute(TuiCommand::StartNoteDraft);
-        }
-        (KeyModifiers::SHIFT, KeyCode::Char('M')) | (KeyModifiers::NONE, KeyCode::Char('%')) => {
-            state.execute(TuiCommand::JumpOpposingSide);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('v')) | (KeyModifiers::NONE, KeyCode::Char('V')) => {
-            state.execute(TuiCommand::StartSelection);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('d')) | (KeyModifiers::NONE, KeyCode::Char('D')) => {
-            state.execute(TuiCommand::DeleteNote);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('o')) | (KeyModifiers::SHIFT, KeyCode::Char('O')) => {
-            state.execute(TuiCommand::OpenEditor);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('s')) => {
-            state.execute(TuiCommand::Stage);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('t')) => {
-            state.execute(TuiCommand::ToggleStaged);
-        }
-        (KeyModifiers::SHIFT, KeyCode::Char('T'))
-        | (KeyModifiers::CONTROL, KeyCode::Char('t'))
-        | (KeyModifiers::NONE, KeyCode::F(2)) => {
-            state.execute(TuiCommand::ToggleTheme);
-        }
-
-        (KeyModifiers::SHIFT, KeyCode::Char('S')) => {
-            state.execute(TuiCommand::ToggleShowNoteSource);
-        }
-        (KeyModifiers::NONE, KeyCode::Char('u')) => {
-            state.execute(TuiCommand::Unstage);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('U')) => {
             let repo_root = state.repo_root.clone();
@@ -346,30 +510,144 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
     }
 }
 
-fn handle_mouse_event(state: &mut AppState, mouse: MouseEvent) {
-    let col = mouse.column as usize;
-    let row = mouse.row as usize;
+/// Resolve a normal-mode key event into its declarative [`TuiCommand`],
+/// returning `None` for stateful digit-buffer / direct git-action keys.
+fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiCommand> {
+    match (key.modifiers, key.code) {
+        (KeyModifiers::NONE, KeyCode::Char('q')) | (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
+            Some(TuiCommand::Quit)
+        }
+        (KeyModifiers::NONE, KeyCode::Esc) => Some(TuiCommand::Dismiss),
+        (KeyModifiers::NONE, KeyCode::Enter) => Some(TuiCommand::ToggleCollapseFile(None)),
+        (KeyModifiers::NONE, KeyCode::Char('j')) | (KeyModifiers::NONE, KeyCode::Down) => {
+            Some(TuiCommand::MoveDown(1))
+        }
+        (KeyModifiers::NONE, KeyCode::Char('k')) | (KeyModifiers::NONE, KeyCode::Up) => {
+            Some(TuiCommand::MoveUp(1))
+        }
+        (KeyModifiers::SHIFT, KeyCode::Char('J')) | (KeyModifiers::NONE, KeyCode::Char('}')) => {
+            Some(TuiCommand::JumpHunkNext)
+        }
+        (KeyModifiers::SHIFT, KeyCode::Char('K')) | (KeyModifiers::NONE, KeyCode::Char('{')) => {
+            Some(TuiCommand::JumpHunkPrev)
+        }
+        (KeyModifiers::NONE, KeyCode::PageDown)
+        | (KeyModifiers::CONTROL, KeyCode::Char('d'))
+        | (KeyModifiers::CONTROL, KeyCode::Char('f'))
+        | (KeyModifiers::NONE, KeyCode::Char(' ')) => Some(TuiCommand::PageDown),
+        (KeyModifiers::NONE, KeyCode::PageUp)
+        | (KeyModifiers::CONTROL, KeyCode::Char('u'))
+        | (KeyModifiers::CONTROL, KeyCode::Char('b')) => Some(TuiCommand::PageUp),
+        (KeyModifiers::NONE, KeyCode::Home) | (KeyModifiers::NONE, KeyCode::Char('g'))
+            if state.num_buffer.is_empty() =>
+        {
+            Some(TuiCommand::MoveToTop)
+        }
+        (KeyModifiers::NONE, KeyCode::End) | (KeyModifiers::SHIFT, KeyCode::Char('G'))
+            if state.num_buffer.is_empty() =>
+        {
+            Some(TuiCommand::MoveToBottom)
+        }
+        (KeyModifiers::NONE, KeyCode::Char('n'))
+        | (KeyModifiers::NONE, KeyCode::Char(']'))
+        | (KeyModifiers::NONE, KeyCode::Tab) => Some(TuiCommand::JumpFileNext),
+        (KeyModifiers::NONE, KeyCode::Char('p'))
+        | (KeyModifiers::NONE, KeyCode::Char('['))
+        | (KeyModifiers::SHIFT, KeyCode::BackTab)
+        | (KeyModifiers::NONE, KeyCode::BackTab) => Some(TuiCommand::JumpFilePrev),
+        (KeyModifiers::NONE, KeyCode::Char('h')) | (KeyModifiers::NONE, KeyCode::Left) => {
+            Some(TuiCommand::ScrollLeft(4))
+        }
+        (KeyModifiers::NONE, KeyCode::Char('l')) | (KeyModifiers::NONE, KeyCode::Right) => {
+            Some(TuiCommand::ScrollRight(4))
+        }
+        (KeyModifiers::NONE, KeyCode::Char('$')) => Some(TuiCommand::ScrollRight(16)),
+        (KeyModifiers::NONE, KeyCode::Char('w')) => Some(TuiCommand::ToggleWordDiff),
+        (KeyModifiers::NONE, KeyCode::Char('e')) if !state.is_side_by_side() => {
+            Some(TuiCommand::ToggleExpandAllMods)
+        }
+        (KeyModifiers::NONE, KeyCode::Char('a'))
+        | (KeyModifiers::SHIFT, KeyCode::Char('A'))
+        | (KeyModifiers::NONE, KeyCode::Char('+'))
+        | (KeyModifiers::SHIFT, KeyCode::Char('E')) => Some(TuiCommand::ExpandAllHidden),
+        (KeyModifiers::NONE, KeyCode::Char('c')) => Some(TuiCommand::ResetCurrentHunkContext),
+        (KeyModifiers::SHIFT, KeyCode::Char('C')) | (KeyModifiers::SHIFT, KeyCode::Char('Z')) => {
+            Some(TuiCommand::ResetAllContext)
+        }
+        (KeyModifiers::NONE, KeyCode::Char('z')) => Some(TuiCommand::ToggleShowResolvedNotes),
+        (KeyModifiers::NONE, KeyCode::Char('y')) => Some(TuiCommand::ToggleSyntax),
+        (KeyModifiers::NONE, KeyCode::Char('R')) | (KeyModifiers::SHIFT, KeyCode::Char('R')) => {
+            Some(TuiCommand::ToggleRawDiff)
+        }
+        (_, KeyCode::Char('#')) => Some(TuiCommand::ToggleOldLineGutter),
+        (_, KeyCode::Char('\\'))
+        | (_, KeyCode::Char('|'))
+        | (KeyModifiers::NONE, KeyCode::Char('b'))
+        | (KeyModifiers::SHIFT, KeyCode::Char('B'))
+        | (_, KeyCode::F(3)) => Some(TuiCommand::ToggleSideBySide),
+        (KeyModifiers::NONE, KeyCode::Char('r')) | (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
+            Some(TuiCommand::ForceReload)
+        }
+        (KeyModifiers::NONE, KeyCode::Char('?')) => Some(TuiCommand::ToggleHelp),
+        (KeyModifiers::NONE, KeyCode::Char('@')) | (KeyModifiers::SHIFT, KeyCode::Char('@')) => {
+            Some(TuiCommand::OpenFileFinder)
+        }
+        (KeyModifiers::NONE, KeyCode::Char('m')) => Some(TuiCommand::StartNoteDraft),
+        (KeyModifiers::SHIFT, KeyCode::Char('M')) | (KeyModifiers::NONE, KeyCode::Char('%')) => {
+            Some(TuiCommand::JumpOpposingSide)
+        }
+        (KeyModifiers::NONE, KeyCode::Char('v')) | (KeyModifiers::NONE, KeyCode::Char('V')) => {
+            Some(TuiCommand::StartSelection)
+        }
+        (KeyModifiers::NONE, KeyCode::Char('d')) | (KeyModifiers::NONE, KeyCode::Char('D')) => {
+            Some(TuiCommand::DeleteNote)
+        }
+        (KeyModifiers::NONE, KeyCode::Char('o')) | (KeyModifiers::SHIFT, KeyCode::Char('O')) => {
+            Some(TuiCommand::OpenEditor)
+        }
+        (KeyModifiers::NONE, KeyCode::Char('s')) => Some(TuiCommand::Stage),
+        (KeyModifiers::NONE, KeyCode::Char('t')) => Some(TuiCommand::ToggleStaged),
+        (KeyModifiers::SHIFT, KeyCode::Char('T'))
+        | (KeyModifiers::CONTROL, KeyCode::Char('t'))
+        | (KeyModifiers::NONE, KeyCode::F(2)) => Some(TuiCommand::ToggleTheme),
+        (KeyModifiers::SHIFT, KeyCode::Char('S')) => Some(TuiCommand::ToggleShowNoteSource),
+        (KeyModifiers::NONE, KeyCode::Char('u')) => Some(TuiCommand::Unstage),
+        _ => None,
+    }
+}
+
+fn resolve_mouse_command(mouse: MouseEvent) -> Option<TuiCommand> {
+    // Workaround for upstream crossterm 0.29.0 bug in
+    // `event/sys/unix/parse.rs` (`parse_csi_sgr_mouse`): `crossterm` performs
+    // unchecked `cx - 1` / `cy - 1` on 1-based SGR mouse coordinates, which
+    // wraps `0u16 - 1` to `u16::MAX` (`65535`) in release builds (and in dev
+    // builds via `[profile.dev.package.crossterm] overflow-checks = false` in
+    // `Cargo.toml`) when a terminal/multiplexer (e.g. Ghostty + Zellij) emits
+    // `0` during out-of-pane drags. Reinterpreting as `i16` clamps wrapped
+    // negative coordinates back to `0` immediately before command dispatch or
+    // rendering, preventing top-to-bottom drag teleports and dev panics.
+    // TODO(crossterm 0.30): Upstream switched to `.saturating_sub(1)` after
+    // 0.29.0; try removing this clamp and the `Cargo.toml` profile override
+    // once crossterm 0.30 is released (tracked in `TODO.md`).
+    let col = (mouse.column as i16).max(0) as usize;
+    let row = (mouse.row as i16).max(0) as usize;
     let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);
 
     tracing::debug!(kind = ?mouse.kind, row, col, shift, "tui raw mouse event");
 
     match mouse.kind {
-        MouseEventKind::ScrollDown => {
-            state.execute(TuiCommand::MouseScrollDown { n: 3, row, col });
-        }
-        MouseEventKind::ScrollUp => {
-            state.execute(TuiCommand::MouseScrollUp { n: 3, row, col });
-        }
-        MouseEventKind::Down(MouseButton::Left) => {
-            state.execute(TuiCommand::MouseClick { row, col, shift });
-        }
-        MouseEventKind::Drag(MouseButton::Left) => {
-            state.execute(TuiCommand::MouseDrag { row, col, shift });
-        }
-        MouseEventKind::Up(MouseButton::Left) => {
-            state.execute(TuiCommand::EndMouseDrag);
-        }
-        _ => {}
+        MouseEventKind::ScrollDown => Some(TuiCommand::MouseScrollDown { n: 3, row, col }),
+        MouseEventKind::ScrollUp => Some(TuiCommand::MouseScrollUp { n: 3, row, col }),
+        MouseEventKind::Down(MouseButton::Left) => Some(TuiCommand::MouseClick { row, col, shift }),
+        MouseEventKind::Drag(MouseButton::Left) => Some(TuiCommand::MouseDrag { row, col, shift }),
+        MouseEventKind::Up(MouseButton::Left) => Some(TuiCommand::EndMouseDrag),
+        _ => None,
+    }
+}
+
+fn handle_mouse_event(state: &mut AppState, mouse: MouseEvent) {
+    if let Some(cmd) = resolve_mouse_command(mouse) {
+        state.execute(cmd);
     }
 }
 

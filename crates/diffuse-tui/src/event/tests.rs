@@ -737,6 +737,337 @@ fn test_mouse_scrollbar_drag() {
 }
 
 #[test]
+fn test_mouse_wrapped_negative_coords_clamp_to_zero() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let mut diff =
+        String::from("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,1 +1,60 @@\n-old\n");
+    for i in 1..=60 {
+        diff.push_str(&format!("+line {i}\n"));
+    }
+    let out = crate::core::pipeline::run_pipeline_full(
+        &diff,
+        None,
+        None,
+        crate::core::PipelineOptions::default(),
+    );
+    let mut s = AppState::new(
+        out,
+        "test_repo".into(),
+        crate::app::temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    s.render_frame(80, 20);
+    s.scroll_to_visual(20);
+    s.render_frame(80, 20);
+    let cw = s.last_content_width as u16;
+
+    // Start dragging scrollbar at row 5, then receive a wrapped `u16::MAX` row
+    // (crossterm 0.29.0's `0u16.wrapping_sub(1)` when dragging above pane top).
+    handle_event(
+        &mut s,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: cw,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert!(s.is_dragging_scrollbar);
+
+    handle_event(
+        &mut s,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: cw,
+            row: u16::MAX,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert_eq!(
+        s.scroll, 0,
+        "wrapped u16::MAX row from above-pane drag must clamp to top (0), not teleport to bottom"
+    );
+
+    // Release and click with wrapped `column = u16::MAX` (left of pane): must
+    // clamp to column 0 and NOT activate scrollbar dragging.
+    handle_event(
+        &mut s,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: cw,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    handle_event(
+        &mut s,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: u16::MAX,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert!(
+        !s.is_dragging_scrollbar,
+        "wrapped u16::MAX column must clamp to 0, not hit the right-edge scrollbar"
+    );
+}
+
+#[test]
+fn test_push_coalesced_event_collapses_drag_moved_resize_and_preserves_order() {
+    use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+
+    let drag = |button, row| {
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Drag(button),
+            column: 79,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let moved = |row| {
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 10,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let scroll_up = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: 79,
+        row: 5,
+        modifiers: KeyModifiers::NONE,
+    });
+    let key_j = Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+
+    let mut batch = Vec::new();
+    // Consecutive same-button Drag events collapse to the final position.
+    push_coalesced_event(&mut batch, drag(MouseButton::Left, 1));
+    push_coalesced_event(&mut batch, drag(MouseButton::Left, 5));
+    push_coalesced_event(&mut batch, drag(MouseButton::Left, 12));
+    assert_eq!(batch, vec![drag(MouseButton::Left, 12)]);
+
+    // Different drag button does NOT coalesce.
+    push_coalesced_event(&mut batch, drag(MouseButton::Right, 14));
+    assert_eq!(batch.len(), 2);
+
+    // Consecutive Moved events collapse.
+    push_coalesced_event(&mut batch, moved(1));
+    push_coalesced_event(&mut batch, moved(9));
+    assert_eq!(batch.len(), 3);
+    assert_eq!(batch[2], moved(9));
+
+    // Consecutive Resize events collapse to the latest dimensions.
+    push_coalesced_event(&mut batch, Event::Resize(80, 24));
+    push_coalesced_event(&mut batch, Event::Resize(120, 40));
+    assert_eq!(batch.len(), 4);
+    assert_eq!(batch[3], Event::Resize(120, 40));
+
+    // Relative scroll ticks and keypresses are NEVER coalesced/dropped.
+    push_coalesced_event(&mut batch, scroll_up.clone());
+    push_coalesced_event(&mut batch, scroll_up);
+    push_coalesced_event(&mut batch, key_j.clone());
+    push_coalesced_event(&mut batch, key_j);
+    assert_eq!(batch.len(), 8);
+
+    // Drag after a non-drag event starts a fresh entry rather than merging
+    // back.
+    push_coalesced_event(&mut batch, drag(MouseButton::Left, 20));
+    assert_eq!(batch.len(), 9);
+    assert_eq!(batch[8], drag(MouseButton::Left, 20));
+}
+
+#[test]
+fn test_dispatch_event_batch_global_coalescing_policies() {
+    use crate::command::CoalescePolicy;
+    use crossterm::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
+
+    // Policy classification spot-checks across all 4 algebraic classes:
+    assert_eq!(
+        TuiCommand::MoveDown(1).coalesce_policy(),
+        CoalescePolicy::Additive
+    );
+    assert_eq!(
+        TuiCommand::PageDown.coalesce_policy(),
+        CoalescePolicy::Additive
+    );
+    assert_eq!(
+        TuiCommand::MouseDrag {
+            row: 0,
+            col: 0,
+            shift: false
+        }
+        .coalesce_policy(),
+        CoalescePolicy::ReplaceLast
+    );
+    assert_eq!(
+        TuiCommand::ToggleCollapseFile(None).coalesce_policy(),
+        CoalescePolicy::Toggle
+    );
+    assert_eq!(
+        TuiCommand::OpenFileFinder.coalesce_policy(),
+        CoalescePolicy::Never
+    );
+    assert_eq!(
+        TuiCommand::ToggleHelp.coalesce_policy(),
+        CoalescePolicy::Never
+    );
+
+    let mut diff =
+        String::from("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,1 +1,80 @@\n-old\n");
+    for i in 1..=80 {
+        diff.push_str(&format!("+line {i}\n"));
+    }
+    let out = crate::core::pipeline::run_pipeline_full(
+        &diff,
+        None,
+        None,
+        crate::core::PipelineOptions::default(),
+    );
+    let mut s = AppState::new(
+        out.clone(),
+        "test_repo".into(),
+        crate::app::temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    s.render_frame(80, 20);
+    let cw = s.last_content_width;
+
+    let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+
+    // 1. Additive `j` + opposite `k` net cancellation: 8 downs + 3 ups == 5
+    //    downs.
+    let start_row = s.row_idx;
+    let mut seq = vec![key(KeyCode::Char('j')); 8];
+    seq.extend(vec![key(KeyCode::Char('k')); 3]);
+    dispatch_event_batch(&mut s, seq);
+    assert_eq!(s.row_idx, start_row + 5);
+
+    // Full cancellation (2 ups + 2 downs) leaves position unchanged.
+    dispatch_event_batch(
+        &mut s,
+        vec![
+            key(KeyCode::Char('k')),
+            key(KeyCode::Char('k')),
+            key(KeyCode::Char('j')),
+            key(KeyCode::Char('j')),
+        ],
+    );
+    assert_eq!(s.row_idx, start_row + 5);
+
+    // 2. Additive horizontal scroll `l`/`h` with net cancellation.
+    dispatch_event_batch(
+        &mut s,
+        vec![
+            key(KeyCode::Char('l')),
+            key(KeyCode::Char('l')),
+            key(KeyCode::Char('l')),
+            key(KeyCode::Char('h')),
+        ],
+    );
+    assert_eq!(s.col_offset, 8);
+    dispatch_event_batch(
+        &mut s,
+        vec![key(KeyCode::Char('h')), key(KeyCode::Char('h'))],
+    );
+    assert_eq!(s.col_offset, 0);
+
+    // 3. Additive PageDown / PageUp batching matches sequential presses
+    //    exactly.
+    let mut seq_ref = AppState::new(
+        out,
+        "test_repo".into(),
+        crate::app::temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    seq_ref.render_frame(80, 20);
+    s.move_top();
+    for _ in 0..4 {
+        seq_ref.page_down();
+    }
+    dispatch_event_batch(&mut s, vec![key(KeyCode::PageDown); 4]);
+    assert_eq!((s.scroll, s.row_idx), (seq_ref.scroll, seq_ref.row_idx));
+
+    for _ in 0..3 {
+        seq_ref.page_up();
+    }
+    dispatch_event_batch(&mut s, vec![key(KeyCode::PageUp); 3]);
+    assert_eq!((s.scroll, s.row_idx), (seq_ref.scroll, seq_ref.row_idx));
+
+    // 4. Additive viewport mouse scroll accumulates cleanly in 1 scroll update.
+    s.move_top();
+    s.render_frame(80, 20);
+    let scroll_down_vp = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 10,
+        row: 5,
+        modifiers: KeyModifiers::NONE,
+    });
+    dispatch_event_batch(&mut s, vec![scroll_down_vp; 5]);
+    assert_eq!(
+        s.scroll, 15,
+        "5 viewport scroll ticks must advance 15 lines"
+    );
+
+    // 5. Scrollbar touch-scroll accumulates exact fractional steps without
+    //    drift.
+    s.scroll_to_visual(0);
+    let track_h = s.screen_height;
+    let vh = s.viewport_height;
+    let total = s.cached_geometry(cw).total_vis_lines;
+    let exact_step = AppState::scrollbar_step_exact(track_h, vh, total, 3);
+    let scroll_up_bar = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: cw as u16,
+        row: 5,
+        modifiers: KeyModifiers::NONE,
+    });
+    dispatch_event_batch(&mut s, vec![scroll_up_bar; 4]);
+    assert_eq!(
+        s.scroll,
+        (exact_step * 4.0).round() as usize,
+        "4 coalesced scrollbar scroll ticks must advance 4x exact_step"
+    );
+
+    // 6. Involutive toggle cancellation on file header (`Enter`): 4 Enters
+    //    cancel out (file remains expanded); 3 Enters collapse once.
+    s.move_top();
+    assert!(!s.collapsed_files.contains(&0));
+    dispatch_event_batch(&mut s, vec![key(KeyCode::Enter); 4]);
+    assert!(
+        !s.collapsed_files.contains(&0),
+        "even number of Enters on file header must cancel"
+    );
+    dispatch_event_batch(&mut s, vec![key(KeyCode::Enter); 3]);
+    assert!(
+        s.collapsed_files.contains(&0),
+        "odd number of Enters on file header must toggle once"
+    );
+    // Expand back for modal test
+    dispatch_event_batch(&mut s, vec![key(KeyCode::Enter)]);
+    assert!(!s.collapsed_files.contains(&0));
+
+    // 7. Modal bypass: opening file finder (`@`) then typing repeated `'a'`
+    //    must NEVER coalesce modal keystrokes.
+    dispatch_event_batch(
+        &mut s,
+        vec![
+            key(KeyCode::Char('@')),
+            key(KeyCode::Char('a')),
+            key(KeyCode::Char('a')),
+        ],
+    );
+    assert!(s.is_in_modal());
+    assert_eq!(
+        s.file_finder.as_ref().map(|f| f.query.as_str()),
+        Some("aa"),
+        "modal typing must never coalesce repeated keys"
+    );
+}
+
+#[test]
 fn test_mouse_drag_selection_and_click_reset_and_esc_dismiss() {
     let mut s = state_with_rows();
     s.render_frame(80, 24);

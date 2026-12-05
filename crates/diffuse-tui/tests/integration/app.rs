@@ -3212,3 +3212,162 @@ fn test_hunk_and_bottom_gap_divider_expansion_arrows_and_clicks() {
         "trailing gap must shrink after clicking ▼ on bottom gap divider"
     );
 }
+
+#[test]
+fn test_scrollbar_subcell_half_block_across_all_interactions() {
+    let Some(out) = load_scrollbar_grab_drag() else {
+        return;
+    };
+    let theme = diffuse_render::DiffuseTheme::dark();
+    let thumb_color = diffuse_tui::view::to_color(theme.palette.ui.scrollbar_thumb);
+    let track_color = diffuse_tui::view::to_color(theme.palette.ui.scrollbar_track);
+    let mut state = AppState::new(out, "test".into(), temp_notes_path(), theme);
+
+    let (w, h) = (100u16, 30u16);
+    let bar_x = w - 1;
+    let buf0 = state.render_to_buffer(w, h);
+    let cw = state.last_content_width;
+    let vh = state.viewport_height;
+    let total = state.visual_geometry(cw).3;
+    let max_scroll = total.saturating_sub(vh);
+    assert!(
+        max_scroll > (h as usize) * 2,
+        "need enough lines for half-cell coverage, got max_scroll={max_scroll}"
+    );
+    assert_eq!(buf0[(bar_x, 0)].symbol(), "█");
+
+    // 1. Viewport scrolling uses ONLY universal non-inverted Unicode 1.1 glyphs
+    //    (`█`, `▄`, `▀`, `│`) with `fg = thumb, bg = track` on both half edges.
+    let mut seen_top_half = false;
+    let mut seen_bottom_half = false;
+    let mut half_row_scrolls = Vec::new();
+    for s in 1..=max_scroll {
+        state.scroll_to_visual(s);
+        let buf = state.render_to_buffer(w, h);
+        let sym0 = buf[(bar_x, 0)].symbol();
+        if sym0 == "│" {
+            break;
+        }
+        for y in 0..h {
+            let cell = &buf[(bar_x, y)];
+            let sym = cell.symbol();
+            assert!(
+                matches!(sym, "█" | "▄" | "▀" | "│"),
+                "scrollbar cell ({bar_x}, {y}) at scroll {s} must only use universal non-inverted glyphs, got {sym:?}"
+            );
+            if matches!(sym, "▄" | "▀") {
+                assert_eq!(
+                    cell.fg, thumb_color,
+                    "half-block glyph {sym:?} must paint thumb on fg"
+                );
+                assert_eq!(
+                    cell.bg, track_color,
+                    "half-block glyph {sym:?} must never invert thumb onto bg"
+                );
+            }
+            if sym == "▄" {
+                seen_top_half = true;
+                if y == 0 {
+                    half_row_scrolls.push(s);
+                }
+            }
+            if sym == "▀" {
+                seen_bottom_half = true;
+            }
+        }
+    }
+    assert!(seen_top_half, "viewport scroll must render '▄' on top edge");
+    assert!(
+        seen_bottom_half,
+        "viewport scroll must render '▀' on bottom edge"
+    );
+
+    // 2. Touch/wheel scroll over the scrollbar track moves at 1:1 physical row
+    //    speed while preserving half-cell phase. Pick a scroll at the midpoint
+    //    of the `0.5`-row band (`start_halves == 1` unclamped) so advancing by
+    //    1 row lands cleanly at `1.5` rows (`▄` on row 1).
+    let half_scroll = half_row_scrolls[half_row_scrolls.len() / 2];
+    state.scroll_to_visual(half_scroll);
+    let _ = state.render_to_buffer(w, h);
+    state.execute(TuiCommand::MouseScrollUp {
+        n: 3,
+        row: 10,
+        col: cw,
+    });
+    let buf_wheel = state.render_to_buffer(w, h);
+    assert_eq!(
+        buf_wheel[(bar_x, 1)].symbol(),
+        "▄",
+        "touch/wheel step on scrollbar must move 1:1 by 1 row while preserving half-cell phase"
+    );
+
+    // 3. Clicking in the scrollbar track lands on symmetric half-cell
+    //    boundaries.
+    let mut track_click_half = false;
+    for r in 1..(h as usize - 1) {
+        state.scroll_to_visual(0);
+        let _ = state.render_to_buffer(w, h);
+        state.execute(TuiCommand::MouseClick {
+            row: r,
+            col: cw,
+            shift: false,
+        });
+        state.execute(TuiCommand::EndMouseDrag);
+        let buf_click = state.render_to_buffer(w, h);
+        if (0..h).any(|y| matches!(buf_click[(bar_x, y)].symbol(), "▄" | "▀")) {
+            track_click_half = true;
+            break;
+        }
+    }
+    assert!(
+        track_click_half,
+        "clicking on scrollbar track must land on half-cell boundaries"
+    );
+
+    // 4. Grabbing the thumb while at a half-cell position does not snap,
+    //    preserves half-cell phase across drag, and reaches both extremes.
+    state.scroll_to_visual(half_scroll);
+    let buf_half = state.render_to_buffer(w, h);
+    assert_eq!(buf_half[(bar_x, 0)].symbol(), "▄");
+
+    state.execute(TuiCommand::MouseClick {
+        row: 0,
+        col: cw,
+        shift: false,
+    });
+    assert!(state.is_dragging_scrollbar);
+    assert_eq!(
+        state.scroll, half_scroll,
+        "clicking TopHalf cell must grab thumb without snapping"
+    );
+
+    state.execute(TuiCommand::MouseDrag {
+        row: 1,
+        col: cw,
+        shift: false,
+    });
+    let buf_drag1 = state.render_to_buffer(w, h);
+    assert_eq!(
+        buf_drag1[(bar_x, 1)].symbol(),
+        "▄",
+        "dragging half-aligned thumb down 1 row must preserve half-cell phase"
+    );
+
+    state.execute(TuiCommand::MouseDrag {
+        row: 0,
+        col: cw,
+        shift: false,
+    });
+    assert_eq!(state.scroll, 0, "dragging to row 0 must reach scroll 0");
+
+    state.execute(TuiCommand::MouseDrag {
+        row: (h - 1) as usize,
+        col: cw,
+        shift: false,
+    });
+    assert_eq!(
+        state.scroll, max_scroll,
+        "dragging to bottom row must reach max_scroll"
+    );
+    state.execute(TuiCommand::EndMouseDrag);
+}

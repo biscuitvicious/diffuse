@@ -576,10 +576,12 @@ pub fn run_session<S: Session + ?Sized>(
 
         match session.poll_outcome(poll_duration) {
             PollOutcome::Event(event) => {
-                handle_event(&mut state, event);
+                let mut batch = Vec::with_capacity(8);
+                event::push_coalesced_event(&mut batch, event);
                 while let PollOutcome::Event(next_event) = session.poll_outcome(Duration::ZERO) {
-                    handle_event(&mut state, next_event);
+                    event::push_coalesced_event(&mut batch, next_event);
                 }
+                event::dispatch_event_batch(&mut state, batch);
                 dirty = true;
             }
             PollOutcome::Idle => {}

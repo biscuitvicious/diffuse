@@ -1,6 +1,53 @@
 use crate::{app::AppState, command::TuiCommand};
 
 impl AppState {
+    /// Execute a coalesced command `repeat` times in a single state update
+    /// when the command supports multi-step execution.
+    pub(crate) fn execute_repeated(&mut self, cmd: TuiCommand, repeat: usize) {
+        if repeat == 0 {
+            return;
+        }
+        if repeat == 1 {
+            self.execute(cmd);
+            return;
+        }
+        if !matches!(cmd, TuiCommand::EndMouseDrag) {
+            self.scroll_pin = None;
+            self.auto_scroll_on_load = None;
+        }
+        match cmd {
+            TuiCommand::MoveUp(n) => self.execute(TuiCommand::MoveUp(n.saturating_mul(repeat))),
+            TuiCommand::MoveDown(n) => self.execute(TuiCommand::MoveDown(n.saturating_mul(repeat))),
+            TuiCommand::ScrollLeft(n) => {
+                self.execute(TuiCommand::ScrollLeft(n.saturating_mul(repeat)));
+            }
+            TuiCommand::ScrollRight(n) => {
+                self.execute(TuiCommand::ScrollRight(n.saturating_mul(repeat)));
+            }
+            TuiCommand::PageUp => self.page_up_n(repeat),
+            TuiCommand::PageDown => self.page_down_n(repeat),
+            TuiCommand::HalfPageUp => {
+                let delta = (self.viewport_height / 2).max(1).saturating_mul(repeat);
+                self.scroll_to_visual(self.scroll.saturating_sub(delta));
+            }
+            TuiCommand::HalfPageDown => {
+                let delta = (self.viewport_height / 2).max(1).saturating_mul(repeat);
+                self.scroll_to_visual(self.scroll.saturating_add(delta));
+            }
+            TuiCommand::MouseScrollUp { n, row, col } => {
+                self.on_mouse_scroll_n(true, n, repeat, row, col);
+            }
+            TuiCommand::MouseScrollDown { n, row, col } => {
+                self.on_mouse_scroll_n(false, n, repeat, row, col);
+            }
+            other => {
+                for _ in 0..repeat {
+                    self.execute(other.clone());
+                }
+            }
+        }
+    }
+
     /// Execute a high-level user command to mutate application state.
     pub fn execute(&mut self, cmd: TuiCommand) {
         // New user input invalidates a viewport pin and any pending auto-scroll
