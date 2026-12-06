@@ -1013,5 +1013,68 @@ where
     (consumer, meta_rx)
 }
 
+/// Spawns an asynchronous git streaming pipeline for a typed
+/// [`diffuse_git::GitCompare`] and pathspec slice.
+pub fn spawn_git_compare_stream_pipeline(
+    repo_root: PathBuf,
+    compare: diffuse_git::GitCompare,
+    paths: Vec<String>,
+    context: usize,
+    opts: PipelineOptions,
+    worker_count: Option<usize>,
+) -> (
+    StreamingConsumer<OutputFile>,
+    Receiver<Result<GitRepoMeta, String>>,
+) {
+    spawn_git_compare_stream_pipeline_mapped(
+        repo_root,
+        compare,
+        paths,
+        context,
+        opts,
+        worker_count,
+        |_idx, file| file,
+    )
+}
+
+/// Like [`spawn_git_compare_stream_pipeline`], applying `map_fn` to each
+/// `(idx, OutputFile)` directly on the worker thread before in-order
+/// reassembly.
+pub fn spawn_git_compare_stream_pipeline_mapped<T, F>(
+    repo_root: PathBuf,
+    compare: diffuse_git::GitCompare,
+    paths: Vec<String>,
+    context: usize,
+    opts: PipelineOptions,
+    worker_count: Option<usize>,
+    map_fn: F,
+) -> (StreamingConsumer<T>, Receiver<Result<GitRepoMeta, String>>)
+where
+    T: Send + 'static,
+    F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
+{
+    let notes_db = opts.notes_db.clone();
+    let target_repo_key = opts.target_repo_key.clone();
+    let target_rev_key = opts.target_rev_key.clone();
+    let (producer, consumer) = spawn_streaming_pipeline_mapped(worker_count, opts, map_fn);
+    let (meta_tx, meta_rx) = channel::<Result<GitRepoMeta, String>>();
+
+    spawn(move || {
+        crate::git::stream_git_compare_to_producer(
+            &repo_root,
+            &compare,
+            &paths,
+            context,
+            producer,
+            &meta_tx,
+            notes_db.as_ref(),
+            target_repo_key.as_deref(),
+            target_rev_key.as_deref(),
+        );
+    });
+
+    (consumer, meta_rx)
+}
+
 #[cfg(test)]
 mod tests;

@@ -51,6 +51,51 @@ pub fn load_git_repo_subset_with_notes(
     repo_key: Option<&str>,
     rev_key: Option<&str>,
 ) -> Result<LoadGitResult, String> {
+    let compare = diffuse_git::GitCompare::from_args(base_args, staged);
+    load_git_compare_subset_with_notes(
+        repo_root,
+        &compare,
+        paths,
+        explicit_pathspecs,
+        context,
+        notes_db,
+        repo_key,
+        rev_key,
+    )
+}
+
+/// Load a git repository diff for a typed [`diffuse_git::GitCompare`] and
+/// pathspec filter, attaching notes-scoped unmodified files.
+#[allow(clippy::too_many_arguments)]
+pub fn load_git_compare_with_notes(
+    repo_root: &Path,
+    compare: &diffuse_git::GitCompare,
+    paths: &[String],
+    context: usize,
+    notes_db: Option<&crate::notes::NotesDB>,
+    repo_key: Option<&str>,
+    rev_key: Option<&str>,
+) -> Result<LoadGitResult, String> {
+    load_git_compare_subset_with_notes(
+        repo_root, compare, paths, paths, context, notes_db, repo_key, rev_key,
+    )
+}
+
+/// Like [`load_git_compare_with_notes`], separating the diff filter `paths`
+/// (e.g. watcher-dirty files) from `explicit_pathspecs` (user-supplied
+/// pathspecs whose exact unchanged files materialize as
+/// [`crate::parse::FileStatus::Unmodified`]).
+#[allow(clippy::too_many_arguments)]
+pub fn load_git_compare_subset_with_notes(
+    repo_root: &Path,
+    compare: &diffuse_git::GitCompare,
+    paths: &[String],
+    explicit_pathspecs: &[String],
+    context: usize,
+    notes_db: Option<&crate::notes::NotesDB>,
+    repo_key: Option<&str>,
+    rev_key: Option<&str>,
+) -> Result<LoadGitResult, String> {
     if !is_inside_work_tree(repo_root) {
         return Err(format!(
             "not a git repository (or any of the parent directories): {}",
@@ -59,22 +104,16 @@ pub fn load_git_repo_subset_with_notes(
     }
 
     let branch = get_current_branch(repo_root);
-
-    let refs = resolve_refs(repo_root, base_args, staged);
+    let refs = compare.to_ref_pair();
+    let staged = compare.is_staged();
     let git_repo = diffuse_git::Repository::open(repo_root)
         .or_else(|_| diffuse_git::Repository::discover(repo_root))
         .map_err(|e| format!("cannot open repository: {e}"))?;
 
-    let target = diffuse_git::ReviewTarget::new(
-        diffuse_git::Repo::from_root(repo_root),
-        refs.revision_range(),
-        base_args.to_vec(),
-        paths.to_vec(),
-        staged,
-    );
-    let repo_diff = diffuse_git::diff_repository(
+    let repo_diff = diffuse_git::diff_repository_compare(
         &git_repo,
-        &target,
+        compare,
+        paths,
         context as u32,
         diffuse_git::WhitespaceMode::Exact,
     )
@@ -143,20 +182,20 @@ pub fn load_git_repo_subset_with_notes(
 
     // Unmodified files carrying review notes.
     if let Some(db) = notes_db {
-        let effective_repo_key = repo_key.or_else(|| target.repo_key());
-        let effective_rev_key = rev_key.or_else(|| target.rev_key());
+        let default_repo_key = repo_root
+            .canonicalize()
+            .unwrap_or_else(|_| repo_root.to_path_buf());
+        let default_repo_key_str = default_repo_key.to_string_lossy();
+        let effective_repo_key = repo_key.or(Some(default_repo_key_str.as_ref()));
+        let default_rev_key = compare.notes_rev_key(&git_repo);
+        let effective_rev_key = rev_key.or(default_rev_key.as_deref());
         let note_files =
             crate::notes::note_files_for_repo(db, effective_repo_key, effective_rev_key);
         for file_path in note_files {
             if seen_paths.contains(&file_path) {
                 continue;
             }
-            if !paths.is_empty()
-                && !paths.iter().any(|p| {
-                    let clean = p.strip_suffix('/').unwrap_or(p);
-                    file_path == clean || file_path.starts_with(&format!("{clean}/"))
-                })
-            {
+            if !paths.is_empty() && !diffuse_parse::pathspec::pathspecs_match(&file_path, paths) {
                 continue;
             }
 
@@ -193,7 +232,7 @@ pub fn load_git_repo_subset_with_notes(
         }
     }
 
-    let commit_range = git_repo.resolve_commit_range(base_args);
+    let commit_range = compare.commit_range(&git_repo);
     Ok(LoadGitResult {
         diff,
         new_content,

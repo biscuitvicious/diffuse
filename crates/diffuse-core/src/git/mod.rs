@@ -14,13 +14,15 @@ use std::{
 
 pub use blob::{load_git_blob, load_git_blobs_batch, load_git_blobs_native};
 pub use diffuse_git::{
-    RefPair, Repository, RevisionCandidate, RevisionKind, WhitespaceMode, diff_paths,
-    diff_repository, generate_file_diff, pathspecs_match,
+    GitCompare, RefPair, Repository, RevisionCandidate, RevisionKind, WhitespaceMode, diff_paths,
+    diff_paths_with_pathspecs, diff_repository, diff_repository_compare, generate_file_diff,
+    pathspecs_match,
 };
 pub use load::{
-    load_git_repo, load_git_repo_subset_with_notes, load_git_repo_with_notes, load_single_file_diff,
+    load_git_compare_subset_with_notes, load_git_compare_with_notes, load_git_repo,
+    load_git_repo_subset_with_notes, load_git_repo_with_notes, load_single_file_diff,
 };
-pub use stream::stream_git_repo_to_producer;
+pub use stream::{stream_git_compare_to_producer, stream_git_repo_to_producer};
 
 /// Fixed unified-diff context width used when generating diffs from git (`-U`).
 ///
@@ -85,20 +87,14 @@ pub(crate) fn load_explicit_unchanged_file(
     active_filter_paths: &[String],
     seen_paths: &HashSet<String>,
 ) -> Option<ExplicitUnmodifiedFile> {
-    if raw_pathspec.starts_with(":!")
-        || raw_pathspec.starts_with(":(exclude)")
-        || raw_pathspec.starts_with('^')
-        || raw_pathspec.ends_with('/')
-        || raw_pathspec.ends_with('\\')
-        || raw_pathspec.contains(['*', '?', '['])
+    if diffuse_parse::pathspec::pathspec_is_exclude(raw_pathspec)
+        || diffuse_parse::pathspec::pathspec_has_dir_suffix(raw_pathspec)
+        || diffuse_parse::pathspec::pathspec_is_glob(raw_pathspec)
     {
         return None;
     }
 
-    let clean = raw_pathspec
-        .strip_prefix("./")
-        .unwrap_or(raw_pathspec)
-        .replace('\\', "/");
+    let clean = diffuse_parse::pathspec::pathspec_clean(raw_pathspec);
     if clean.is_empty() || clean == "." {
         return None;
     }

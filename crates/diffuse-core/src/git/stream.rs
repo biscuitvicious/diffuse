@@ -2,7 +2,7 @@ use std::{collections::HashSet, fs, path::Path, sync::Arc};
 
 use super::{
     blob::load_git_blob, get_current_branch, is_inside_work_tree, load_explicit_unchanged_file,
-    resolve_refs, synthetic_unmodified_diff, synthetic_unmodified_diff_for_file,
+    synthetic_unmodified_diff, synthetic_unmodified_diff_for_file,
 };
 
 ///// Progressive streaming producer for git diff and blob retrieval.
@@ -32,6 +32,36 @@ pub fn stream_git_repo_to_producer(
     repo_key: Option<&str>,
     rev_key: Option<&str>,
 ) {
+    let compare = diffuse_git::GitCompare::from_args(base_args, staged);
+    stream_git_compare_to_producer(
+        repo_root, &compare, paths, context, producer, meta_tx, notes_db, repo_key, rev_key,
+    );
+}
+
+/// Progressive streaming producer for a typed [`diffuse_git::GitCompare`] and
+/// pathspec slice.
+#[expect(clippy::too_many_arguments)]
+#[tracing::instrument(
+    level = "trace",
+    skip(paths, producer, meta_tx, notes_db),
+    fields(
+        repo_root = %repo_root.display(),
+        compare = ?compare,
+        path_count = paths.len(),
+        context
+    )
+)]
+pub fn stream_git_compare_to_producer(
+    repo_root: &Path,
+    compare: &diffuse_git::GitCompare,
+    paths: &[String],
+    context: usize,
+    producer: crate::streaming::StreamingProducer,
+    meta_tx: &std::sync::mpsc::Sender<Result<crate::streaming::GitRepoMeta, String>>,
+    notes_db: Option<&crate::notes::NotesDB>,
+    repo_key: Option<&str>,
+    rev_key: Option<&str>,
+) {
     if !is_inside_work_tree(repo_root) {
         let _ = meta_tx.send(Err(format!(
             "not a git repository (or any of the parent directories): {}",
@@ -45,7 +75,8 @@ pub fn stream_git_repo_to_producer(
     tracing::info!(branch = %branch, "Streaming git repository diff");
 
     let mut seen_paths: HashSet<String> = HashSet::new();
-    let refs = resolve_refs(repo_root, base_args, staged);
+    let refs = compare.to_ref_pair();
+    let staged = compare.is_staged();
 
     let git_repo = match diffuse_git::Repository::open(repo_root)
         .or_else(|_| diffuse_git::Repository::discover(repo_root))
@@ -58,17 +89,11 @@ pub fn stream_git_repo_to_producer(
         }
     };
 
-    let target = diffuse_git::ReviewTarget::new(
-        diffuse_git::Repo::from_root(repo_root),
-        refs.revision_range(),
-        base_args.to_vec(),
-        paths.to_vec(),
-        staged,
-    );
     let mut file_idx = 0;
-    let summary = match diffuse_git::stream_repository_diffs_with_options(
+    let summary = match diffuse_git::stream_repository_diffs_compare_with_options(
         &git_repo,
-        &target,
+        compare,
+        paths,
         context as u32,
         diffuse_git::WhitespaceMode::Exact,
         false,
@@ -128,20 +153,20 @@ pub fn stream_git_repo_to_producer(
 
     // Unmodified files carrying review notes.
     if let Some(db) = notes_db {
-        let effective_repo_key = repo_key.or_else(|| target.repo_key());
-        let effective_rev_key = rev_key.or_else(|| target.rev_key());
+        let default_repo_key = repo_root
+            .canonicalize()
+            .unwrap_or_else(|_| repo_root.to_path_buf());
+        let default_repo_key_str = default_repo_key.to_string_lossy();
+        let effective_repo_key = repo_key.or(Some(default_repo_key_str.as_ref()));
+        let default_rev_key = compare.notes_rev_key(&git_repo);
+        let effective_rev_key = rev_key.or(default_rev_key.as_deref());
         let note_files =
             crate::notes::note_files_for_repo(db, effective_repo_key, effective_rev_key);
         for file_path in note_files {
             if seen_paths.contains(&file_path) {
                 continue;
             }
-            if !paths.is_empty()
-                && !paths.iter().any(|p| {
-                    let clean = p.strip_suffix('/').unwrap_or(p);
-                    file_path == clean || file_path.starts_with(&format!("{clean}/"))
-                })
-            {
+            if !paths.is_empty() && !diffuse_parse::pathspec::pathspecs_match(&file_path, paths) {
                 continue;
             }
 
@@ -205,7 +230,7 @@ pub fn stream_git_repo_to_producer(
         }
     }
 
-    let commit_range = git_repo.resolve_commit_range(base_args);
+    let commit_range = compare.commit_range(&git_repo);
     let _ = meta_tx.send(Ok(crate::streaming::GitRepoMeta {
         branch,
         untracked_skipped: summary.untracked_skipped,
