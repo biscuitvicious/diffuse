@@ -6,7 +6,7 @@
 - [x] **Step 2 (Action)** — [Introduce `ReviewSpec`, `ReviewSubject`, and `NotesScope` in `diffuse-core`](#step-2-action--introduce-reviewspec-reviewsubject-and-notesscope-in-diffuse-core)
 - [x] **Step 3 (Action)** — [Add uniform pathspec filtering, unmodified materialization, and fail-fast / end-of-stream pathspec validation](#step-3-action--add-uniform-pathspec-filtering-unmodified-materialization-and-fail-fast--end-of-stream-pathspec-validation)
 - [x] **Step 4 (Action)** — [Migrate `diffuse-tui` `AppState`, reloads, and actions onto `ReviewSpec`](#step-4-action--migrate-diffuse-tui-appstate-reloads-and-actions-onto-reviewspec)
-- [·] **Step 5 (Action)** — [Migrate `diffuse` CLI, completion, and `notes_cli` onto `ReviewSpec` and retire `ReviewTarget`](#step-5-action--migrate-diffuse-cli-completion-and-notes_cli-onto-reviewspec-and-retire-reviewtarget)
+- [x] **Step 5 (Action)** — [Migrate `diffuse` CLI, completion, and `notes_cli` onto `ReviewSpec` and retire `ReviewTarget`](#step-5-action--migrate-diffuse-cli-completion-and-notes_cli-onto-reviewspec-and-retire-reviewtarget)
 
 ---
 

@@ -20,10 +20,7 @@ use clap_complete::{
     CompleteEnv,
     engine::{ArgValueCompleter, CompletionCandidate, PathCompleter, ValueCompleter as _},
 };
-use diffuse::{
-    core::{Repo, ReviewTarget},
-    git::{Repository, RevisionCandidate, RevisionKind},
-};
+use diffuse::git::{GitCompare, Repository, RevisionCandidate, RevisionKind};
 
 use crate::cli::args::{Args, SubCommand};
 
@@ -193,13 +190,8 @@ fn complete_revision_pathspecs(
         return PathCompleter::any().complete(current);
     };
     let repo_root = repo.work_dir().unwrap_or_else(|| repo.git_dir());
-    let target = ReviewTarget::from_parts(
-        Repo::from_root(repo_root),
-        ctx.git_revs.clone(),
-        Vec::new(),
-        ctx.staged,
-    );
-    let Ok(candidates) = repo.pathspec_candidates(&target) else {
+    let compare = GitCompare::resolve(&repo, &ctx.git_revs, ctx.staged);
+    let Ok(candidates) = repo.pathspec_candidates(&compare) else {
         return PathCompleter::any().complete(current);
     };
 

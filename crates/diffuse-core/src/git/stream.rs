@@ -90,7 +90,7 @@ pub fn stream_git_compare_to_producer(
     };
 
     let mut file_idx = 0;
-    let summary = match diffuse_git::stream_repository_diffs_compare_with_options(
+    let summary = match diffuse_git::stream_repository_diffs_with_options(
         &git_repo,
         compare,
         paths,

@@ -110,7 +110,7 @@ pub fn load_git_compare_subset_with_notes(
         .or_else(|_| diffuse_git::Repository::discover(repo_root))
         .map_err(|e| format!("cannot open repository: {e}"))?;
 
-    let repo_diff = diffuse_git::diff_repository_compare(
+    let repo_diff = diffuse_git::diff_repository(
         &git_repo,
         compare,
         paths,

@@ -114,13 +114,22 @@ fn main() {
         .unwrap_or_else(diffuse::core::notes::default_notes_path);
 
     let (harvested_notes, repo_key, rev_key) = if notes_path.is_file() {
-        use diffuse::core::repo::ReviewTargetNotesExt;
         let db = diffuse::core::notes::load_notes(&notes_path);
-        let repo = diffuse::core::repo::Repo::from_root(&repo_root);
-        let target =
-            diffuse::core::repo::ReviewTarget::from_repo_args(repo, base_args.clone(), false);
-        let rk = target.repo_key().unwrap_or("diffuse");
-        let matched_revs = target.matched_rev_keys(&db);
+        let canonical_root = repo_root
+            .canonicalize()
+            .unwrap_or_else(|_| repo_root.clone());
+        let compare = Repository::open(&canonical_root).map_or_else(
+            |_| diffuse::core::GitCompare::from_args(&base_args, false),
+            |r| diffuse::core::GitCompare::resolve(&r, &base_args, false),
+        );
+        let subject = diffuse::core::ReviewSubject::Git {
+            root: canonical_root,
+            compare,
+        };
+        let scope =
+            diffuse::core::ReviewSpec::resolve_notes_scope(&subject, notes_path, None, None);
+        let rk = scope.repo_key.as_str();
+        let matched_revs = scope.matched_rev_keys(&db);
         let mut notes_map: diffuse::core::notes::NotesDB = HashMap::new();
         if let Some(rev_map) = db.get(rk) {
             let mut harvested_revs = HashMap::new();
@@ -138,7 +147,7 @@ fn main() {
         if notes_map.is_empty() {
             (None, None, None)
         } else {
-            let target_rev = target.rev_key().unwrap_or("");
+            let target_rev = scope.rev_key.as_deref().unwrap_or("");
             (
                 Some(notes_map),
                 Some(rk.to_string()),

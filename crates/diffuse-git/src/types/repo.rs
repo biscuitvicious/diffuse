@@ -2,8 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{range::RevisionRange, target::ReviewTarget};
-
 pub(crate) fn canonicalize_path(path: &Path) -> PathBuf {
     match path.canonicalize() {
         Ok(p) => {
@@ -147,16 +145,5 @@ impl Repo {
         gix::open(root)
             .map(|r| r.workdir().is_some())
             .unwrap_or(false)
-    }
-
-    /// Convenience: combine this repository with a revision range into a
-    /// [`ReviewTarget`].
-    pub fn with_target(
-        self,
-        range: Option<RevisionRange>,
-        git_revs: Vec<String>,
-        staged: bool,
-    ) -> ReviewTarget {
-        ReviewTarget::new(self, range, git_revs, Vec::new(), staged)
     }
 }

@@ -178,9 +178,19 @@ pub fn handle_add(
     } else {
         args.revision.git_revs.clone()
     };
-    let add_target = ReviewTarget::from_repo_args(repo, effective_revs.clone(), args.staged)
-        .with_rev_key_opt(args.rev_key.clone());
-    let add_rev_key = add_target.rev_key().unwrap_or("").to_string();
+    let (parsed_revs, _) = diffuse::core::parse_git_rev_and_pathspecs(repo.root(), &effective_revs);
+    let add_rev_key = args
+        .rev_key
+        .clone()
+        .or_else(|| {
+            let root = repo.root()?;
+            let git_repo = diffuse::git::Repository::open(root)
+                .or_else(|_| diffuse::git::Repository::discover(root))
+                .ok()?;
+            let compare = GitCompare::resolve(&git_repo, &parsed_revs, args.staged);
+            compare.notes_rev_key(&git_repo)
+        })
+        .unwrap_or_default();
 
     // 4. The note stores the diff rows it was created against. When the file is
     //    part of the reviewed diff, the pipeline runs with the provisional note
@@ -318,7 +328,7 @@ pub fn handle_add(
         reviewed_content.is_some().then_some(reviewed).flatten()
     {
         let mut prov_db = db.clone();
-        let prov_rev = add_target.rev_key().unwrap_or("");
+        let prov_rev = add_rev_key.as_str();
         add_note(&mut prov_db, repo_key, prov_rev, provisional_note);
         let opts = PipelineOptions::default().with_notes(
             Some(prov_db),

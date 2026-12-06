@@ -15,8 +15,7 @@ use std::{
 pub use blob::{load_git_blob, load_git_blobs_batch, load_git_blobs_native};
 pub use diffuse_git::{
     GitCompare, RefPair, Repository, RevisionCandidate, RevisionKind, WhitespaceMode, diff_paths,
-    diff_paths_with_pathspecs, diff_repository, diff_repository_compare, generate_file_diff,
-    pathspecs_match,
+    diff_paths_with_pathspecs, diff_repository, generate_file_diff, pathspecs_match,
 };
 pub use load::{
     load_git_compare_subset_with_notes, load_git_compare_with_notes, load_git_repo,

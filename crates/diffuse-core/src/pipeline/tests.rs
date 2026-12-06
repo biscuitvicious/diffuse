@@ -3085,13 +3085,10 @@ fn test_cross_cluster_strong_move_group_guards_against_spurious_mod() {
     let Ok(repo) = diffuse_git::Repository::open(&repo_root) else {
         return;
     };
-    let target = diffuse_git::ReviewTarget::from_repo_args(
-        diffuse_git::Repo::from_root(&repo_root),
-        vec!["scrollbar-grab-drag^!".to_string()],
-        false,
-    );
+    let compare =
+        diffuse_git::GitCompare::resolve(&repo, &["scrollbar-grab-drag^!".to_string()], false);
     let Ok(repo_diff) =
-        diffuse_git::diff_repository(&repo, &target, 4, diffuse_git::WhitespaceMode::Exact)
+        diffuse_git::diff_repository(&repo, &compare, &[], 4, diffuse_git::WhitespaceMode::Exact)
     else {
         return;
     };
@@ -3198,13 +3195,10 @@ fn test_dispatch_move_block_absorbs_uniform_tail() {
     let Ok(repo) = diffuse_git::Repository::open(&repo_root) else {
         return;
     };
-    let target = diffuse_git::ReviewTarget::from_repo_args(
-        diffuse_git::Repo::from_root(&repo_root),
-        vec!["scrollbar-grab-drag^!".to_string()],
-        false,
-    );
+    let compare =
+        diffuse_git::GitCompare::resolve(&repo, &["scrollbar-grab-drag^!".to_string()], false);
     let Ok(repo_diff) =
-        diffuse_git::diff_repository(&repo, &target, 4, diffuse_git::WhitespaceMode::Exact)
+        diffuse_git::diff_repository(&repo, &compare, &[], 4, diffuse_git::WhitespaceMode::Exact)
     else {
         return;
     };
@@ -3383,13 +3377,10 @@ fn test_touching_move_halves_collapse_to_mod() {
     let Ok(repo) = diffuse_git::Repository::open(&repo_root) else {
         return;
     };
-    let target = diffuse_git::ReviewTarget::from_repo_args(
-        diffuse_git::Repo::from_root(&repo_root),
-        vec!["scrollbar-grab-drag^!".to_string()],
-        false,
-    );
+    let compare =
+        diffuse_git::GitCompare::resolve(&repo, &["scrollbar-grab-drag^!".to_string()], false);
     let Ok(repo_diff) =
-        diffuse_git::diff_repository(&repo, &target, 4, diffuse_git::WhitespaceMode::Exact)
+        diffuse_git::diff_repository(&repo, &compare, &[], 4, diffuse_git::WhitespaceMode::Exact)
     else {
         return;
     };

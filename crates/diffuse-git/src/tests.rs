@@ -3,7 +3,7 @@
 use std::{fs, path::Path};
 
 use crate::{
-    GitBlob, GitDiffOptions, RefPair, Repo, Repository, ReviewTarget, RevisionRange,
+    GitBlob, GitCompare, GitDiffOptions, RefPair, Repo, Repository, RevisionRange,
     parse_git_rev_and_pathspecs,
 };
 
@@ -195,24 +195,19 @@ fn test_review_target_native() {
     let dir = tmp.path();
     let (c1, c2, _, c4) = init_test_git_repo(dir);
 
-    let repo = Repo::from_root(dir);
+    let repo = Repository::open(dir).unwrap();
     // Single-commit range c1..c2 displays c2^!
-    let target = ReviewTarget::from_repo_args(repo.clone(), vec![format!("{c1}..{c2}")], false);
-    assert!(target.is_range());
-    assert_eq!(target.branch(), "main");
-    assert!(target.is_work_tree());
-    assert!(!target.is_staged());
-    assert_eq!(target.commit_range(), Some(format!("{}^!", &c2[..7])));
+    let cmp = GitCompare::resolve(&repo, &[format!("{c1}..{c2}")], false);
+    assert!(cmp.is_range());
+    assert!(!cmp.is_staged());
+    assert_eq!(cmp.commit_range(&repo), Some(format!("{}^!", &c2[..7])));
 
     // Multi-commit range c1..c4 remains c1..c4
-    let multi_target = ReviewTarget::from_repo_args(repo, vec![format!("{c1}..{c4}")], false);
+    let multi_cmp = GitCompare::resolve(&repo, &[format!("{c1}..{c4}")], false);
     assert_eq!(
-        multi_target.commit_range(),
+        multi_cmp.commit_range(&repo),
         Some(format!("{}..{}", &c1[..7], &c4[..7]))
     );
-
-    // Path matching
-    assert!(target.matches_path("src/lib.rs", dir));
 }
 
 #[test]
@@ -464,15 +459,7 @@ fn test_repository_file_statuses_unstaged_staged_and_range() {
     fs::write(dir.join("file1.txt"), "hello 1 modified\n").unwrap();
     fs::remove_file(dir.join("file2.txt")).unwrap();
 
-    let unstaged_target = ReviewTarget {
-        repo: Repo::from_root(dir),
-        range: None,
-        git_revs: vec![],
-        pathspecs: vec![],
-        staged: false,
-        rev_key: None,
-    };
-    let statuses = repo.file_statuses(&unstaged_target).unwrap();
+    let statuses = repo.file_statuses(&GitCompare::Worktree, &[]).unwrap();
     let f1 = statuses
         .iter()
         .find(|s| s.path == "file1.txt")
@@ -496,15 +483,7 @@ fn test_repository_file_statuses_unstaged_staged_and_range() {
     crate::mutation::stage_file(&repo, "file3.txt").unwrap();
     crate::mutation::stage_file(&repo, "renamed3.txt").unwrap();
 
-    let staged_target = ReviewTarget {
-        repo: Repo::from_root(dir),
-        range: None,
-        git_revs: vec![],
-        pathspecs: vec![],
-        staged: true,
-        rev_key: None,
-    };
-    let staged_statuses = repo.file_statuses(&staged_target).unwrap();
+    let staged_statuses = repo.file_statuses(&GitCompare::Staged, &[]).unwrap();
 
     let sf1 = staged_statuses
         .iter()
@@ -530,15 +509,11 @@ fn test_repository_file_statuses_unstaged_staged_and_range() {
         .unwrap()
         .to_string();
 
-    let range_target = ReviewTarget {
-        repo: Repo::from_root(dir),
-        range: Some(RevisionRange(c1.clone(), c2.clone())),
-        git_revs: vec![],
-        pathspecs: vec![],
-        staged: false,
-        rev_key: None,
+    let range_cmp = GitCompare::Range {
+        range: RevisionRange(c1.clone(), c2.clone()),
+        raw: vec![],
     };
-    let range_statuses = repo.file_statuses(&range_target).unwrap();
+    let range_statuses = repo.file_statuses(&range_cmp, &[]).unwrap();
     assert_eq!(range_statuses.len(), 3);
     assert!(
         range_statuses
@@ -1146,18 +1121,14 @@ fn test_diff_repository_unstaged_staged_and_range() {
     // Untracked file
     std::fs::write(dir.join("untracked.txt"), "new content\n").unwrap();
 
-    let target = ReviewTarget {
-        repo: Repo::from_root(dir),
-        range: None,
-        git_revs: vec![],
-        pathspecs: vec![],
-        staged: false,
-        rev_key: None,
-    };
-
-    let res =
-        crate::diff::diff_repository(&repo, &target, 3, crate::diff::WhitespaceMode::TrimEquality)
-            .unwrap();
+    let res = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[],
+        3,
+        crate::diff::WhitespaceMode::TrimEquality,
+    )
+    .unwrap();
     assert_eq!(res.files.len(), 2);
     assert!(res.diff.contains("--- a/file1.txt\n+++ b/file1.txt\n"));
     assert!(res.diff.contains("-line2\n+line2_mod\n"));
@@ -1187,18 +1158,14 @@ fn test_diff_repository_on_cli_setup_repo() {
     std::fs::write(dir.path().join("a.txt"), "one\ntwo\nthree\n").unwrap();
     std::fs::write(dir.path().join("b.txt"), "hello\nworld\n").unwrap();
 
-    let target = ReviewTarget {
-        repo: Repo::from_root(dir.path()),
-        range: None,
-        git_revs: vec![],
-        pathspecs: vec![],
-        staged: false,
-        rev_key: None,
-    };
-
-    let res =
-        crate::diff::diff_repository(&repo, &target, 3, crate::diff::WhitespaceMode::TrimEquality)
-            .unwrap();
+    let res = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[],
+        3,
+        crate::diff::WhitespaceMode::TrimEquality,
+    )
+    .unwrap();
     assert_eq!(res.files.len(), 2);
     let a_file = res.files.iter().find(|f| f.path == "a.txt").unwrap();
     assert!(!a_file.hunks.is_empty(), "a.txt must have hunks");
@@ -1244,21 +1211,19 @@ fn test_submodule_gitlink_diff() {
     .unwrap();
 
     let repo = Repository::open(parent.path()).unwrap();
-    let target = ReviewTarget {
-        repo: Repo::from_root(parent.path()),
-        range: Some(crate::types::RevisionRange(
-            "HEAD~1".to_string(),
-            "HEAD".to_string(),
-        )),
-        git_revs: vec!["HEAD~1..HEAD".to_string()],
-        pathspecs: vec![],
-        staged: false,
-        rev_key: None,
+    let cmp = GitCompare::Range {
+        range: crate::types::RevisionRange("HEAD~1".to_string(), "HEAD".to_string()),
+        raw: vec!["HEAD~1..HEAD".to_string()],
     };
 
-    let res =
-        crate::diff::diff_repository(&repo, &target, 3, crate::diff::WhitespaceMode::TrimEquality)
-            .unwrap();
+    let res = crate::diff::diff_repository(
+        &repo,
+        &cmp,
+        &[],
+        3,
+        crate::diff::WhitespaceMode::TrimEquality,
+    )
+    .unwrap();
     assert_eq!(res.files.len(), 1);
     let sub_file = &res.files[0];
     assert_eq!(sub_file.path, "my_sub");
@@ -1368,16 +1333,14 @@ fn two() {
     let repo = Repository::open(dir.path()).unwrap();
 
     // Generate diff between index and worktree
-    let target = ReviewTarget {
-        repo: Repo::from_root(dir.path()),
-        range: None,
-        git_revs: vec![],
-        pathspecs: vec![],
-        staged: false,
-        rev_key: None,
-    };
-    let res = crate::diff::diff_repository(&repo, &target, 0, crate::diff::WhitespaceMode::Exact)
-        .unwrap();
+    let res = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[],
+        0,
+        crate::diff::WhitespaceMode::Exact,
+    )
+    .unwrap();
     assert_eq!(res.files.len(), 1);
     let f = &res.files[0];
     assert_eq!(f.hunks.len(), 2);
@@ -1467,12 +1430,8 @@ fn test_testing_fixtures_builder() {
     assert!(repo.load_blob("HEAD", "sub/b.txt").is_none());
 
     // Diff commit 1 to commit 2 natively
-    let target = crate::types::ReviewTarget::from_repo_args(
-        crate::types::Repo::from_root(tmp.path()),
-        vec![format!("{c1}..{c2}")],
-        false,
-    );
-    let res = crate::diff::diff_repository(&repo, &target, 3, crate::diff::WhitespaceMode::Exact)
+    let cmp = GitCompare::resolve(&repo, &[format!("{c1}..{c2}")], false);
+    let res = crate::diff::diff_repository(&repo, &cmp, &[], 3, crate::diff::WhitespaceMode::Exact)
         .expect("diff succeeds");
     assert_eq!(res.files.len(), 2);
     let a_file = res.files.iter().find(|f| f.path == "a.txt").unwrap();
@@ -1629,12 +1588,8 @@ fn test_repository_create_tag() {
     assert_eq!(repo.rev_to_full_hash("tag-head").unwrap(), c2.to_string());
 
     // Diff using tag^!
-    let target = crate::types::ReviewTarget::from_repo_args(
-        crate::types::Repo::from_root(tmp.path()),
-        vec!["tag-head^!".to_string()],
-        false,
-    );
-    let res = crate::diff::diff_repository(&repo, &target, 3, crate::diff::WhitespaceMode::Exact)
+    let cmp = GitCompare::resolve(&repo, &["tag-head^!".to_string()], false);
+    let res = crate::diff::diff_repository(&repo, &cmp, &[], 3, crate::diff::WhitespaceMode::Exact)
         .expect("diff with tag^!");
     assert_eq!(res.files.len(), 1);
     assert_eq!(res.files[0].path, "a.txt");
@@ -1814,18 +1769,20 @@ fn test_stream_repository_diffs_matches_diff_repository() {
     .expect("c2");
 
     // Commit-range parity
-    let range_target = crate::types::ReviewTarget::from_repo_args(
-        crate::types::Repo::from_root(tmp.path()),
-        vec![format!("{c1}..HEAD")],
-        false,
-    );
-    let full =
-        crate::diff::diff_repository(&repo, &range_target, 3, crate::diff::WhitespaceMode::Exact)
-            .expect("diff_repository");
+    let range_cmp = GitCompare::resolve(&repo, &[format!("{c1}..HEAD")], false);
+    let full = crate::diff::diff_repository(
+        &repo,
+        &range_cmp,
+        &[],
+        3,
+        crate::diff::WhitespaceMode::Exact,
+    )
+    .expect("diff_repository");
     let mut streamed = Vec::new();
     let summary = crate::diff::stream_repository_diffs(
         &repo,
-        &range_target,
+        &range_cmp,
+        &[],
         3,
         crate::diff::WhitespaceMode::Exact,
         |item| streamed.push(item),
@@ -1853,18 +1810,19 @@ fn test_stream_repository_diffs_matches_diff_repository() {
     std::fs::write(tmp.path().join("untracked.txt"), "hello\nworld\n").unwrap();
     std::fs::write(tmp.path().join("bin.dat"), b"\x00\x01\x02\x03").unwrap();
 
-    let wt_target = crate::types::ReviewTarget::from_repo_args(
-        crate::types::Repo::from_root(tmp.path()),
-        vec![],
-        false,
-    );
-    let full_wt =
-        crate::diff::diff_repository(&repo, &wt_target, 3, crate::diff::WhitespaceMode::Exact)
-            .expect("diff_repository worktree");
+    let full_wt = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[],
+        3,
+        crate::diff::WhitespaceMode::Exact,
+    )
+    .expect("diff_repository worktree");
     let mut streamed_wt = Vec::new();
     let summary_wt = crate::diff::stream_repository_diffs(
         &repo,
-        &wt_target,
+        &GitCompare::Worktree,
+        &[],
         3,
         crate::diff::WhitespaceMode::Exact,
         |item| streamed_wt.push(item),
@@ -1896,22 +1854,17 @@ fn test_pathspec_candidates_staged_and_single_rev_worktree() {
     std::fs::write(tmp.path().join("keep.rs"), "fn keep_staged() {}\n").unwrap();
     crate::stage_file(&repo, "keep.rs").unwrap();
 
-    let staged_target =
-        crate::ReviewTarget::from_parts(crate::Repo::from_root(tmp.path()), vec![], vec![], true);
-    let staged_cand = repo.pathspec_candidates(&staged_target).unwrap();
+    let staged_cand = repo.pathspec_candidates(&GitCompare::Staged).unwrap();
     assert_eq!(staged_cand.changed, vec!["keep.rs"]);
     assert_eq!(staged_cand.unchanged, vec!["base.rs"]);
 
     // Single-rev vs working tree (`diffuse base-tag -- <TAB>`) marks both the
     // committed change since base-tag (`base.rs`) and staged change
     // (`keep.rs`).
-    let single_rev_target = crate::ReviewTarget::from_parts(
-        crate::Repo::from_root(tmp.path()),
-        vec!["base-tag".to_string()],
-        vec![],
-        false,
-    );
-    let single_cand = repo.pathspec_candidates(&single_rev_target).unwrap();
+    let single_rev_cmp = GitCompare::RevToWorktree {
+        base: "base-tag".to_string(),
+    };
+    let single_cand = repo.pathspec_candidates(&single_rev_cmp).unwrap();
     assert_eq!(single_cand.changed, vec!["base.rs", "keep.rs"]);
     assert!(single_cand.unchanged.is_empty());
 }

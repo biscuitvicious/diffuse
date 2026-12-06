@@ -7,9 +7,7 @@ pub use lcs::DEFAULT_TOKEN_PRODUCT_CAP;
 pub use notes::{LineHash, NoteStatus, NotesDB, ReviewNote};
 pub use parse::{FileStatus, PeerGroup};
 pub use pipeline::{FlatRowsMode, PipelineInput, PipelineOptions};
-pub use repo::{
-    Repo, ReviewTarget, ReviewTargetNotesExt, RevisionRange, parse_git_rev_and_pathspecs,
-};
+pub use repo::{Repo, RevisionRange, parse_git_rev_and_pathspecs};
 pub use spec::{
     GitCompare, NotesScope, ReviewSpec, ReviewSubject, pathspec_clean, pathspec_has_dir_suffix,
     pathspec_is_exclude, pathspec_is_glob, pathspec_matches_single, pathspec_strip_exclude,

@@ -59,21 +59,44 @@ pub fn handle_list(
         combined_revision.git_revs.push(r.clone());
     }
 
-    let list_target = ReviewTarget::from_parts(
-        repo,
-        combined_revision.git_revs,
-        combined_revision.pathspecs,
-        args.staged,
-    )
-    .with_rev_key_opt(args.rev_key.clone());
-    let rev_keys = list_target.matched_rev_keys(db);
+    let (revs, mut paths) =
+        diffuse::core::parse_git_rev_and_pathspecs(repo.root(), &combined_revision.git_revs);
+    paths.extend(combined_revision.pathspecs);
+    let subject = if let Some(root) = repo.root() {
+        let compare = diffuse::git::Repository::open(root)
+            .or_else(|_| diffuse::git::Repository::discover(root))
+            .map_or_else(
+                |_| GitCompare::from_args(&revs, args.staged),
+                |r| GitCompare::resolve(&r, &revs, args.staged),
+            );
+        ReviewSubject::Git {
+            root: root.to_path_buf(),
+            compare,
+        }
+    } else {
+        ReviewSubject::DiffStream {
+            label: repo_key.to_string(),
+        }
+    };
+    let notes_scope = ReviewSpec::resolve_notes_scope(
+        &subject,
+        default_notes_path(),
+        Some(repo_key.to_string()),
+        args.rev_key.clone(),
+    );
+    let rev_keys = notes_scope.matched_rev_keys(db);
+    let list_spec = ReviewSpec {
+        subject,
+        paths,
+        notes: Some(notes_scope),
+    };
 
     let mut all_notes: Vec<(&str, &ReviewNote)> = Vec::new();
     if let Some(rev_map) = db.get(repo_key) {
         for rk in &rev_keys {
             if let Some(file_map) = rev_map.get(*rk) {
                 for (file, notes) in file_map {
-                    if !list_target.matches_path(file, current_dir) {
+                    if !list_spec.matches_path(file, current_dir) {
                         continue;
                     }
                     for note in notes {

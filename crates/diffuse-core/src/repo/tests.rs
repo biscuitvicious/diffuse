@@ -2,7 +2,10 @@ use std::path::Path;
 
 use diffuse_git::testing::{commit_files, init_repo};
 
-use crate::repo::{Repo, ReviewTarget, ReviewTargetNotesExt, RevisionRange};
+use crate::{
+    GitCompare, NotesScope, ReviewSpec, ReviewSubject,
+    repo::{Repo, RevisionRange, parse_git_rev_and_pathspecs},
+};
 
 fn init_test_git_repo(dir: &Path) -> (String, String, String, String) {
     let repo = init_repo(dir).unwrap();
@@ -106,66 +109,80 @@ fn test_revision_range_resolution() {
 }
 
 #[test]
-fn test_review_target_queries() {
+fn test_review_spec_queries() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let (c1, c2, c3, c4) = init_test_git_repo(dir);
     let (s1, s4) = (&c1[..7], &c4[..7]);
+    let git_repo = diffuse_git::Repository::open(dir).unwrap();
+    let notes_path = dir.join("notes.json");
 
-    let repo = Repo::from_root(dir).with_key("myrepo");
+    let make_spec = |revs: Vec<String>, staged: bool| {
+        let compare = GitCompare::resolve(&git_repo, &revs, staged);
+        let subject = ReviewSubject::Git {
+            root: dir.canonicalize().unwrap(),
+            compare,
+        };
+        let scope = ReviewSpec::resolve_notes_scope(
+            &subject,
+            notes_path.clone(),
+            Some("myrepo".into()),
+            None,
+        );
+        ReviewSpec {
+            subject,
+            paths: vec![],
+            notes: Some(scope),
+        }
+    };
 
     // 1. Reviewing a commit range c1..c4
-    let range_args = vec![format!("{c1}..{c4}")];
-    let target_range = ReviewTarget::from_repo_args(repo.clone(), range_args, false);
-    assert!(target_range.is_range());
+    let spec_range = make_spec(vec![format!("{c1}..{c4}")], false);
+    assert!(spec_range.is_range());
     assert_eq!(
-        target_range.range(),
+        spec_range.compare().and_then(GitCompare::range),
         Some(&RevisionRange(s1.to_string(), s4.to_string()))
     );
-    assert_eq!(target_range.commit_range(), Some(format!("{s1}..{s4}")));
-    assert_eq!(target_range.display_name(), "myrepo");
-    assert!(target_range.repo_root().is_some());
-    // Notes rev_key for range c1..c4 (next newest) is c1..c3
-    assert_eq!(target_range.rev_key(), Some(format!("{c1}..{c3}").as_str()));
-    assert_eq!(target_range.repo_key(), Some("myrepo"));
-    assert!(!target_range.is_staged());
-    assert!(!target_range.is_cached());
+    assert_eq!(spec_range.commit_range(), Some(format!("{s1}..{s4}")));
+    assert_eq!(spec_range.display_name(), "myrepo");
+    assert!(spec_range.repo_root().is_some());
+    assert_eq!(spec_range.rev_key(), Some(format!("{c1}..{c3}").as_str()));
+    assert_eq!(spec_range.repo_key(), Some("myrepo"));
+    assert!(!spec_range.is_staged());
 
     // 1b. Single-commit range c1..c2 enters single-commit path
-    let target_single_range =
-        ReviewTarget::from_repo_args(repo.clone(), vec![format!("{c1}..{c2}")], false);
-    assert_eq!(target_single_range.rev_key(), Some(c1.as_str()));
-    assert_eq!(target_single_range.repo_key(), Some("myrepo"));
+    let spec_single_range = make_spec(vec![format!("{c1}..{c2}")], false);
+    assert_eq!(spec_single_range.rev_key(), Some(c1.as_str()));
+    assert_eq!(spec_single_range.repo_key(), Some("myrepo"));
 
     // 2. Reviewing working tree (empty args)
-    let target_wt = ReviewTarget::from_repo_args(repo, vec![], false);
-    assert!(!target_wt.is_range());
-    assert_eq!(target_wt.range(), None);
-    assert_eq!(target_wt.commit_range(), None);
-    assert_eq!(target_wt.rev_key(), Some(c4.as_str()));
-    assert_eq!(target_wt.repo_key(), Some("myrepo"));
-    assert!(!target_wt.is_staged());
+    let spec_wt = make_spec(vec![], false);
+    assert!(!spec_wt.is_range());
+    assert_eq!(spec_wt.commit_range(), None);
+    assert_eq!(spec_wt.rev_key(), Some(c4.as_str()));
+    assert_eq!(spec_wt.repo_key(), Some("myrepo"));
+    assert!(!spec_wt.is_staged());
 
-    // 3. Staged target
-    let target_staged = ReviewTarget::from_repo_args(Repo::from_root(dir), vec![], true);
-    assert!(target_staged.is_staged());
-    assert!(target_staged.is_cached());
+    // 3. Staged spec
+    let spec_staged = make_spec(vec![], true);
+    assert!(spec_staged.is_staged());
 
-    // 4. Unrooted review target
-    let unrooted_repo = Repo::from_key("piped-repo");
-    let target_unrooted = ReviewTarget::from_repo(unrooted_repo);
-    assert!(!target_unrooted.is_range());
-    assert_eq!(target_unrooted.rev_key(), None);
-    assert_eq!(target_unrooted.repo_key(), Some("piped-repo"));
-    assert_eq!(target_unrooted.repo_root(), None);
-    assert_eq!(target_unrooted.branch(), "");
-    assert!(!target_unrooted.is_work_tree());
+    // 4. Unrooted / diff-stream review spec
+    let spec_stream = ReviewSpec::diff_stream(
+        "piped-repo",
+        vec![],
+        Some(NotesScope::new(notes_path, "piped-repo", None)),
+    );
+    assert!(!spec_stream.is_range());
+    assert_eq!(spec_stream.rev_key(), None);
+    assert_eq!(spec_stream.repo_key(), Some("piped-repo"));
+    assert_eq!(spec_stream.repo_root(), None);
+    assert_eq!(spec_stream.branch(), "");
 
-    // 5. from_root constructor and branch / worktree forwarding
-    let target_from_root = ReviewTarget::from_root(dir);
-    assert!(target_from_root.repo_root().is_some());
-    assert!(target_from_root.is_work_tree());
-    assert!(!target_from_root.branch().is_empty());
+    // 5. Git spec branch forwarding
+    let spec_from_root = ReviewSpec::git(dir, GitCompare::Worktree, vec![], None);
+    assert!(spec_from_root.repo_root().is_some());
+    assert!(!spec_from_root.branch().is_empty());
 }
 
 #[test]
@@ -184,15 +201,6 @@ fn test_repo_edge_cases_and_branches() {
     let unrooted_empty = Repo::from_key("");
     assert_eq!(unrooted_empty.display_name(), "<unnamed>");
 
-    // with_target
-    let target = unrooted_empty.with_target(
-        Some(RevisionRange::new("a", "b")),
-        vec!["a..b".into()],
-        false,
-    );
-    assert!(target.is_range());
-    assert_eq!(target.commit_range(), Some("a..b".into()));
-
     // Triple-dot resolution
     let (c1, _, _, c4) = init_test_git_repo(dir);
     let s1 = &c1[..7];
@@ -206,50 +214,71 @@ fn test_repo_edge_cases_and_branches() {
 }
 
 #[test]
-fn test_review_target_revisions_and_pathspecs() {
+fn test_review_spec_revisions_and_pathspecs() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let (c1, c2, c3, c4) = init_test_git_repo(dir);
-    let repo = Repo::from_root(dir).with_key("myrepo");
+    let git_repo = diffuse_git::Repository::open(dir).unwrap();
+    let notes_path = dir.join("notes.json");
 
-    // 1. Single commit argument `c1`:
-    //    - git_revs = [c1], pathspecs = []
-    //    - rev_key = c1, repo_key = myrepo
-    let target_c1 = ReviewTarget::from_repo_args(repo.clone(), vec![c1.clone()], false);
-    assert_eq!(target_c1.git_revs, vec![c1.clone()]);
-    assert!(target_c1.pathspecs.is_empty());
-    assert_eq!(target_c1.rev_key(), Some(c1.as_str()));
-    assert_eq!(target_c1.repo_key(), Some("myrepo"));
+    let build_from_args = |raw: Vec<String>| {
+        let (revs, paths) = parse_git_rev_and_pathspecs(Some(dir), &raw);
+        let compare = GitCompare::resolve(&git_repo, &revs, false);
+        let subject = ReviewSubject::Git {
+            root: dir.canonicalize().unwrap(),
+            compare,
+        };
+        let scope = ReviewSpec::resolve_notes_scope(
+            &subject,
+            notes_path.clone(),
+            Some("myrepo".into()),
+            None,
+        );
+        ReviewSpec {
+            subject,
+            paths,
+            notes: Some(scope),
+        }
+    };
 
-    // 2. Pathspec argument `file.txt` only:
-    //    - git_revs = [], pathspecs = [file.txt]
-    //    - rev_key = c4 (live HEAD), repo_key = myrepo
-    let target_path = ReviewTarget::from_repo_args(repo.clone(), vec!["file.txt".into()], false);
-    assert!(target_path.git_revs.is_empty());
-    assert_eq!(target_path.pathspecs, vec!["file.txt"]);
-    assert_eq!(target_path.rev_key(), Some(c4.as_str()));
-    assert_eq!(target_path.repo_key(), Some("myrepo"));
-    assert!(target_path.matches_path("file.txt", dir));
-    assert!(!target_path.matches_path("other.rs", dir));
-
-    // 3. Commit + pathspec `c1 file.txt`:
-    let target_both =
-        ReviewTarget::from_repo_args(repo.clone(), vec![c1.clone(), "file.txt".into()], false);
-    assert_eq!(target_both.git_revs, vec![c1.clone()]);
-    assert_eq!(target_both.pathspecs, vec!["file.txt"]);
-    assert_eq!(target_both.rev_key(), Some(c1.as_str()));
-    assert!(target_both.matches_path("file.txt", dir));
-
-    // 4. Using `--` separator syntax:
-    let target_sep = ReviewTarget::from_repo_args(
-        repo.clone(),
-        vec![c1.clone(), "--".into(), "file.txt".into()],
-        false,
+    // 1. Single commit argument `c1`
+    let spec_c1 = build_from_args(vec![c1.clone()]);
+    assert_eq!(
+        spec_c1.compare().map(GitCompare::raw_args),
+        Some(vec![c1.clone()])
     );
-    assert_eq!(target_sep.git_revs, vec![c1.clone()]);
-    assert_eq!(target_sep.pathspecs, vec!["file.txt"]);
+    assert!(spec_c1.paths.is_empty());
+    assert_eq!(spec_c1.rev_key(), Some(c1.as_str()));
+    assert_eq!(spec_c1.repo_key(), Some("myrepo"));
 
-    // 5. Database keys matching:
+    // 2. Pathspec argument `file.txt` only
+    let spec_path = build_from_args(vec!["file.txt".into()]);
+    assert_eq!(spec_path.compare(), Some(&GitCompare::Worktree));
+    assert_eq!(spec_path.paths, vec!["file.txt"]);
+    assert_eq!(spec_path.rev_key(), Some(c4.as_str()));
+    assert_eq!(spec_path.repo_key(), Some("myrepo"));
+    assert!(spec_path.matches_path("file.txt", dir));
+    assert!(!spec_path.matches_path("other.rs", dir));
+
+    // 3. Commit + pathspec `c1 file.txt`
+    let spec_both = build_from_args(vec![c1.clone(), "file.txt".into()]);
+    assert_eq!(
+        spec_both.compare().map(GitCompare::raw_args),
+        Some(vec![c1.clone()])
+    );
+    assert_eq!(spec_both.paths, vec!["file.txt"]);
+    assert_eq!(spec_both.rev_key(), Some(c1.as_str()));
+    assert!(spec_both.matches_path("file.txt", dir));
+
+    // 4. Using `--` separator syntax
+    let spec_sep = build_from_args(vec![c1.clone(), "--".into(), "file.txt".into()]);
+    assert_eq!(
+        spec_sep.compare().map(GitCompare::raw_args),
+        Some(vec![c1.clone()])
+    );
+    assert_eq!(spec_sep.paths, vec!["file.txt"]);
+
+    // 5. Database keys matching via NotesScope
     let mut db = crate::notes::NotesDB::new();
     let note = crate::notes::ReviewNote {
         id: "n1".into(),
@@ -263,28 +292,31 @@ fn test_review_target_revisions_and_pathspecs() {
     crate::notes::add_note(&mut db, "myrepo", &format!("{c1}..{c3}"), note.clone());
     crate::notes::add_note(&mut db, "myrepo", "", note);
 
-    let keys_c1 = target_c1.matched_rev_keys(&db);
+    let keys_c1 = spec_c1.notes.as_ref().unwrap().matched_rev_keys(&db);
     assert_eq!(keys_c1, vec![c1.as_str()]);
 
-    let keys_head = target_path.matched_rev_keys(&db);
+    let keys_head = spec_path.notes.as_ref().unwrap().matched_rev_keys(&db);
     assert_eq!(keys_head, vec![c4.as_str()]);
 
-    // Range review matches range note rev_key
-    let target_range =
-        ReviewTarget::from_repo_args(repo.clone(), vec![format!("{c1}..{c4}")], false);
-    let keys_range = target_range.matched_rev_keys(&db);
+    let spec_range = build_from_args(vec![format!("{c1}..{c4}")]);
+    let keys_range = spec_range.notes.as_ref().unwrap().matched_rev_keys(&db);
     assert_eq!(keys_range, vec![format!("{c1}..{c3}").as_str()]);
 
-    // Target with no notes on its commit returns empty keys (no fallback)
-    let target_empty = ReviewTarget::from_repo_args(repo.clone(), vec![c2.clone()], false);
-    assert!(target_empty.matched_rev_keys(&db).is_empty());
+    let spec_empty = build_from_args(vec![c2.clone()]);
+    assert!(
+        spec_empty
+            .notes
+            .as_ref()
+            .unwrap()
+            .matched_rev_keys(&db)
+            .is_empty()
+    );
 
-    // Unrooted target without rev_key matches all rev keys in db["myrepo"]
-    let unrooted_target = ReviewTarget::from_repo(Repo::from_key("myrepo"));
+    let unrooted_scope = NotesScope::new(notes_path, "myrepo", None);
     let range_key = format!("{c1}..{c3}");
     let mut expected_all = vec!["", c1.as_str(), c4.as_str(), range_key.as_str()];
     expected_all.sort_unstable();
-    let mut actual_unrooted = unrooted_target.matched_rev_keys(&db);
+    let mut actual_unrooted = unrooted_scope.matched_rev_keys(&db);
     actual_unrooted.sort_unstable();
     assert_eq!(actual_unrooted, expected_all);
 }

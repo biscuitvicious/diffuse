@@ -173,3 +173,46 @@ impl GitCompare {
         repo.notes_commit(&self.raw_args())
     }
 }
+
+/// Separate git CLI arguments into revisions and pathspecs.
+pub fn parse_git_rev_and_pathspecs(
+    repo_root: Option<&std::path::Path>,
+    git_args: &[String],
+) -> (Vec<String>, Vec<String>) {
+    if let Some(pos) = git_args.iter().position(|a| a == "--") {
+        let revs = git_args[..pos]
+            .iter()
+            .filter(|a| !a.starts_with('-'))
+            .cloned()
+            .collect();
+        let paths = git_args[pos + 1..].to_vec();
+        return (revs, paths);
+    }
+
+    let mut revs = Vec::new();
+    let mut paths = Vec::new();
+
+    let repo = repo_root.and_then(|r| crate::repository::Repository::open(r).ok());
+
+    for arg in git_args {
+        if arg.starts_with('-') {
+            continue;
+        }
+        if arg.contains("..") || arg.contains("...") || arg.ends_with("^!") {
+            revs.push(arg.clone());
+            continue;
+        }
+        if let Some(ref r) = repo {
+            let is_commit = r.is_commit(arg);
+            if is_commit && revs.len() < 2 && !r.work_dir().is_some_and(|w| w.join(arg).exists()) {
+                revs.push(arg.clone());
+            } else {
+                paths.push(arg.clone());
+            }
+        } else {
+            paths.push(arg.clone());
+        }
+    }
+
+    (revs, paths)
+}

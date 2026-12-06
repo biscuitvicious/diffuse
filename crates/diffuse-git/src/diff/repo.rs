@@ -189,7 +189,7 @@ where
     F: FnMut(WorkerDiffItem),
 {
     let statuses: Vec<GitFileStatus> = repo
-        .file_statuses_for(compare, pathspecs)?
+        .file_statuses(compare, pathspecs)?
         .into_iter()
         .filter(|s| {
             pathspecs_match(&s.path, pathspecs)
@@ -386,7 +386,7 @@ where
 
 /// Stream structured file diffs for a repository using a [`crate::GitCompare`]
 /// and separate pathspec slice.
-pub fn stream_repository_diffs_compare<F>(
+pub fn stream_repository_diffs<F>(
     repo: &crate::Repository,
     compare: &crate::GitCompare,
     pathspecs: &[String],
@@ -397,15 +397,13 @@ pub fn stream_repository_diffs_compare<F>(
 where
     F: FnMut(StreamedFileDiff),
 {
-    stream_repository_diffs_compare_with_options(
-        repo, compare, pathspecs, context, mode, true, on_file,
-    )
+    stream_repository_diffs_with_options(repo, compare, pathspecs, context, mode, true, on_file)
 }
 
 /// Stream structured file diffs for a repository using a [`crate::GitCompare`]
 /// and separate pathspec slice, controlling whether `DiffFile::raw_hunks` is
 /// populated.
-pub fn stream_repository_diffs_compare_with_options<F>(
+pub fn stream_repository_diffs_with_options<F>(
     repo: &crate::Repository,
     compare: &crate::GitCompare,
     pathspecs: &[String],
@@ -437,7 +435,7 @@ where
 
 /// Compute unified diff for a repository using a [`crate::GitCompare`] and
 /// separate pathspec slice.
-pub fn diff_repository_compare(
+pub fn diff_repository(
     repo: &crate::Repository,
     compare: &crate::GitCompare,
     pathspecs: &[String],
@@ -482,58 +480,6 @@ pub fn diff_repository_compare(
         branch: summary.branch,
         untracked_skipped: summary.untracked_skipped,
     })
-}
-
-/// Stream structured file diffs for a repository in deterministic order as
-/// parallel workers complete them, without formatting unified patch text.
-pub fn stream_repository_diffs<F>(
-    repo: &crate::Repository,
-    target: &crate::ReviewTarget,
-    context: u32,
-    mode: WhitespaceMode,
-    on_file: F,
-) -> Result<StreamedRepoSummary, crate::GitError>
-where
-    F: FnMut(StreamedFileDiff),
-{
-    let compare = crate::status::compare_from_review_target(target);
-    stream_repository_diffs_compare(repo, &compare, &target.pathspecs, context, mode, on_file)
-}
-
-/// Stream structured file diffs for a repository with explicit control over
-/// whether `DiffFile::raw_hunks` is populated alongside `DiffFile::hunks`.
-pub fn stream_repository_diffs_with_options<F>(
-    repo: &crate::Repository,
-    target: &crate::ReviewTarget,
-    context: u32,
-    mode: WhitespaceMode,
-    include_raw_hunks: bool,
-    on_file: F,
-) -> Result<StreamedRepoSummary, crate::GitError>
-where
-    F: FnMut(StreamedFileDiff),
-{
-    let compare = crate::status::compare_from_review_target(target);
-    stream_repository_diffs_compare_with_options(
-        repo,
-        &compare,
-        &target.pathspecs,
-        context,
-        mode,
-        include_raw_hunks,
-        on_file,
-    )
-}
-
-/// Compute unified diff for a repository against a review target natively.
-pub fn diff_repository(
-    repo: &crate::Repository,
-    target: &crate::ReviewTarget,
-    context: u32,
-    mode: WhitespaceMode,
-) -> Result<RepoDiffResult, crate::GitError> {
-    let compare = crate::status::compare_from_review_target(target);
-    diff_repository_compare(repo, &compare, &target.pathspecs, context, mode)
 }
 
 /// Compute unified diff between two files or two directory trees directly on

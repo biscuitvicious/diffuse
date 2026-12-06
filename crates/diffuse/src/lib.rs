@@ -54,9 +54,9 @@ pub use diffuse_core::logging::init_tracing_subscriber as init_logging;
 pub use diffuse_algo::{DiffEngine, LcsEngine, MyersOnD, PrefixMatcher};
 pub use diffuse_core::{
     DEFAULT_CLUSTER_BUDGET, DEFAULT_CLUSTER_PRODUCT_CAP, DEFAULT_CONTEXT_LINES,
-    DEFAULT_EXPAND_LINES, DEFAULT_TOKEN_PRODUCT_CAP, ENGINE_CONTEXT, FlatRowsMode, LineHash,
-    NoteStatus, NotesDB, PipelineInput, PipelineOptions, Repo, ReviewNote, ReviewTarget,
-    ReviewTargetNotesExt, RevisionRange,
+    DEFAULT_EXPAND_LINES, DEFAULT_TOKEN_PRODUCT_CAP, ENGINE_CONTEXT, FlatRowsMode, GitCompare,
+    LineHash, NoteStatus, NotesDB, NotesScope, PipelineInput, PipelineOptions, Repo, ReviewNote,
+    ReviewSpec, ReviewSubject, RevisionRange,
     notes::{add_note, default_notes_path, load_notes, save_notes},
     parse::{Hunk, HunkCountMismatch, Row, RowKind},
     pipeline::{run_pipeline, run_pipeline_full},
@@ -81,9 +81,9 @@ pub mod prelude {
     pub use diffuse_algo::{DiffEngine, LcsEngine, MyersOnD, PrefixMatcher};
     pub use diffuse_core::{
         DEFAULT_CLUSTER_BUDGET, DEFAULT_CLUSTER_PRODUCT_CAP, DEFAULT_CONTEXT_LINES,
-        DEFAULT_EXPAND_LINES, DEFAULT_TOKEN_PRODUCT_CAP, ENGINE_CONTEXT, FlatRowsMode, LineHash,
-        NoteStatus, NotesDB, PipelineInput, PipelineOptions, Repo, ReviewNote, ReviewTarget,
-        ReviewTargetNotesExt, RevisionRange,
+        DEFAULT_EXPAND_LINES, DEFAULT_TOKEN_PRODUCT_CAP, ENGINE_CONTEXT, FlatRowsMode, GitCompare,
+        LineHash, NoteStatus, NotesDB, NotesScope, PipelineInput, PipelineOptions, Repo,
+        ReviewNote, ReviewSpec, ReviewSubject, RevisionRange,
         merge::RunKind,
         notes::{add_note, default_notes_path, load_notes, save_notes},
         parse::{Hunk, HunkCountMismatch, Row, RowKind},

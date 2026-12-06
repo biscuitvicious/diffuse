@@ -13,7 +13,7 @@ use diffuse_parse::pathspec::pathspec_clean;
 pub use diffuse_parse::pathspec::pathspecs_match;
 use gix::bstr::{BString, ByteSlice};
 
-use crate::{GitCompare, GitError, Repository, ReviewTarget, objects::peel_to_tree};
+use crate::{GitCompare, GitError, Repository, objects::peel_to_tree};
 
 /// Canonical 8,000-byte null-byte binary check matching Git and Gitoxide.
 pub fn is_binary_buf(buf: &[u8]) -> bool {
@@ -21,7 +21,7 @@ pub fn is_binary_buf(buf: &[u8]) -> bool {
     check.contains(&0)
 }
 
-/// Completion candidates for git pathspecs scoped to a [`ReviewTarget`],
+/// Completion candidates for git pathspecs scoped to a [`GitCompare`],
 /// partitioned into changed files (highest priority) and unchanged files that
 /// still exist in the target's tree(s) or working tree.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -182,7 +182,7 @@ impl Repository {
 
     /// Query high-level file status entries for a given [`GitCompare`] and
     /// pathspec filter.
-    pub fn file_statuses_for(
+    pub fn file_statuses(
         &self,
         compare: &GitCompare,
         pathspecs: &[String],
@@ -196,12 +196,6 @@ impl Repository {
                 self.status_unstaged(pathspecs)
             }
         }
-    }
-
-    /// Query high-level file status entries for a given [`ReviewTarget`].
-    pub fn file_statuses(&self, target: &ReviewTarget) -> Result<Vec<GitFileStatus>, GitError> {
-        let compare = compare_from_review_target(target);
-        self.file_statuses_for(&compare, &target.pathspecs)
     }
 
     /// Return whether a positive literal pathspec (file or directory) exists in
@@ -258,7 +252,7 @@ impl Repository {
     ///
     /// For commit-to-commit ranges (`a..b`, `c^!`, etc.), local working-tree
     /// files that do not exist in either endpoint tree are excluded.
-    pub fn pathspec_candidates_for(
+    pub fn pathspec_candidates(
         &self,
         compare: &GitCompare,
     ) -> Result<PathspecCandidates, GitError> {
@@ -347,15 +341,6 @@ impl Repository {
             changed: changed.into_iter().collect(),
             unchanged,
         })
-    }
-
-    /// List pathspec completion candidates for a [`ReviewTarget`].
-    pub fn pathspec_candidates(
-        &self,
-        target: &ReviewTarget,
-    ) -> Result<PathspecCandidates, GitError> {
-        let compare = compare_from_review_target(target);
-        self.pathspec_candidates_for(&compare)
     }
 
     /// Diff two historical commits or refspecs and report file modifications,
@@ -789,19 +774,4 @@ fn collect_tree_changes(
         }
     }
     statuses
-}
-
-pub(crate) fn compare_from_review_target(target: &ReviewTarget) -> GitCompare {
-    if let Some(ref range) = target.range {
-        GitCompare::Range {
-            range: range.clone(),
-            raw: target.git_revs.clone(),
-        }
-    } else if target.staged {
-        GitCompare::Staged
-    } else if let Some(base) = target.git_revs.iter().find(|r| !r.starts_with('-')) {
-        GitCompare::RevToWorktree { base: base.clone() }
-    } else {
-        GitCompare::Worktree
-    }
 }

@@ -36,15 +36,13 @@ pub fn run_notes_command(notes_args: &NotesArgs, args: &Args) -> io::Result<()> 
     } else {
         Repo::default()
     };
-    let target =
-        ReviewTarget::from_repo_args(repo.clone(), args.revision.git_revs.clone(), args.staged)
-            .with_rev_key_opt(args.rev_key.clone());
-    let Some(repo_key) = target.repo_key() else {
+    let Some(repo_key) = repo.key().map(ToString::to_string) else {
         eprintln!(
             "diffuse: not in a git repository; specify --repo-key <KEY> to manage notes outside a repository"
         );
         process::exit(1);
     };
+    let repo_key = repo_key.as_str();
 
     match &notes_args.action {
         None | Some(NotesAction::List { .. }) => list::handle_list(

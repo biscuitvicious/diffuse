@@ -86,13 +86,9 @@ fn create_synthetic_multilang_repo(
         fs::write(&file_path, new_body).unwrap();
     }
 
-    let target = diffuse_git::ReviewTarget::from_repo_args(
-        diffuse_git::Repo::from_root(dir.path()),
-        vec!["HEAD".into()],
-        false,
-    );
+    let compare = diffuse_git::GitCompare::resolve(&repo, &["HEAD".into()], false);
     let diff_res =
-        diffuse_git::diff_repository(&repo, &target, 6, diffuse_git::WhitespaceMode::Exact)
+        diffuse_git::diff_repository(&repo, &compare, &[], 6, diffuse_git::WhitespaceMode::Exact)
             .unwrap();
     let diff = diff_res.diff;
 
@@ -429,13 +425,16 @@ fn test_harvest_cli_tool_harvests_associated_notes() {
         original_source_rows: vec![],
         status: diffuse::core::notes::NoteStatus::Open,
     };
-    let target = diffuse::core::repo::ReviewTarget::from_repo_args(
-        diffuse::core::repo::Repo::from_root(dir.path()),
-        vec!["HEAD^!".to_string()],
-        false,
-    );
-    let repo_k = target.repo_key().unwrap();
-    let rev_k = target.rev_key().unwrap();
+    let canonical = dir.path().canonicalize().unwrap();
+    let compare = diffuse_git::GitCompare::resolve(&repo, &["HEAD^!".to_string()], false);
+    let subject = diffuse::core::ReviewSubject::Git {
+        root: canonical,
+        compare,
+    };
+    let scope =
+        diffuse::core::ReviewSpec::resolve_notes_scope(&subject, notes_path.clone(), None, None);
+    let repo_k = scope.repo_key.as_str();
+    let rev_k = scope.rev_key.as_deref().unwrap();
     diffuse::core::notes::add_note(&mut db, repo_k, rev_k, note);
     diffuse::core::notes::save_notes(&notes_path, &db).unwrap();
 
