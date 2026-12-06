@@ -2513,7 +2513,8 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
     assert_eq!(span_text(&unboxed_add), "   20 +");
 
     // 3. Del row segment: filters out "new", styles "old" with del_bg &
-    //    strikethrough
+    //    strikethrough, and renders unchanged Ctx runs ("let ", " = 1;") in
+    //    uniform del_fg on del tint_bg without syntax coloring.
     let del_line = row_segment_spans(
         "let old = 1;",
         false,
@@ -2523,7 +2524,7 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
         &runs,
         0,
         usize::MAX,
-        del_prefix,
+        del_prefix.clone(),
         false,
         false,
         0,
@@ -2534,6 +2535,14 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
     assert_eq!(del_line.line_bg, Some(s_del.tint_bg));
     let has_new_in_del = del_line.spans.iter().any(|s| s.text.contains("new"));
     assert!(!has_new_in_del, "del half must not contain add spans");
+    let let_del_span = del_line
+        .spans
+        .iter()
+        .find(|s| s.text == "let ")
+        .expect("let span on del half");
+    assert_eq!(let_del_span.fg, Some(s_del.fg));
+    assert_eq!(let_del_span.bg, Some(s_del.tint_bg));
+    assert!(!let_del_span.strikethrough);
     let old_span = del_line
         .spans
         .iter()
@@ -2542,7 +2551,36 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
     assert!(old_span.strikethrough);
     assert_eq!(old_span.bg, s_del.fill_bg);
 
-    // 4. Add row segment: filters out "old", styles "new" with word_bg
+    // 3b. ANSI full-row fast path matches row_segment_spans for ModSide::Del.
+    let del_ansi = super::segment::render_row_segment_with_mod_side(
+        "let old = 1;",
+        false,
+        RowKind::Mod,
+        None,
+        Some(ModSide::Del),
+        &runs,
+        0,
+        usize::MAX,
+        &del_prefix,
+        false,
+        false,
+        false,
+        0,
+        true,
+        true,
+        &theme,
+    );
+    assert!(
+        del_ansi.contains("\x1b[38;5;203mlet "),
+        "ANSI fast path must render ModSide::Del Ctx tokens in uniform del_fg: {del_ansi:?}"
+    );
+    assert!(
+        !del_ansi.contains("\x1b[38;5;147mlet "),
+        "ANSI fast path must not apply keyword syntax color on ModSide::Del: {del_ansi:?}"
+    );
+
+    // 4. Add row segment: filters out "old", styles "new" with word_bg and
+    //    resolves Ctx runs on the Add syntax channel (e.g. TokenColor::Url).
     let add_line = row_segment_spans(
         "let new = 1;",
         false,
@@ -2570,6 +2608,63 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
         .expect("new span");
     assert!(!new_span.strikethrough);
     assert_eq!(new_span.bg, s_mod.fill_bg);
+
+    // 4b. TokenColor::Url on ModSide::Add resolves through RowKind::Add syntax
+    //     channel (add_url, distinct from ctx_url) on both span and ANSI paths.
+    let url_runs = vec![
+        span_run(RunKind::Ctx, TokenColor::Url, None, "https://a.test"),
+        span_run(RunKind::Del, TokenColor::Default, None, "/old"),
+        span_run(RunKind::Add, TokenColor::Default, None, "/new"),
+    ];
+    let url_add_line = row_segment_spans(
+        "https://a.test/new",
+        false,
+        RowKind::Mod,
+        None,
+        Some(ModSide::Add),
+        &url_runs,
+        0,
+        usize::MAX,
+        vec![],
+        false,
+        false,
+        0,
+        true,
+        true,
+        &theme,
+    );
+    let url_span = url_add_line
+        .spans
+        .iter()
+        .find(|s| s.text == "https://a.test")
+        .expect("url span");
+    assert_eq!(
+        url_span.fg,
+        theme.token_color(TokenColor::Url, RowKind::Add),
+        "ModSide::Add Ctx runs must use Add syntax channel"
+    );
+    let url_add_ansi = super::segment::render_row_segment_with_mod_side(
+        "https://a.test/new",
+        false,
+        RowKind::Mod,
+        None,
+        Some(ModSide::Add),
+        &url_runs,
+        0,
+        usize::MAX,
+        &[],
+        false,
+        false,
+        false,
+        0,
+        true,
+        true,
+        &theme,
+    );
+    assert!(
+        url_add_ansi.contains("\x1b[38;5;250mhttps://a.test"),
+        "ANSI fast path must use Add syntax channel for ModSide::Add Ctx runs: {url_add_ansi:?}"
+    );
 }
 
 #[test]

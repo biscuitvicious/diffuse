@@ -47,6 +47,7 @@ discipline for any change in golden output.
 | `viewport-scroll-boundaries` | ✅ | ✅ | Provisional | Viewport scroll boundaries and reflow expansion (pending full review) |
 | `container-compatibility` | ✅ | ✅ | **Validated** | Fully hand-reviewed clean rendering baseline (container compatibility in Gotoh alignment and submodule commit pairing); strong signal against changes |
 | `diffcoord-anchoring` | ✅ | ✅ | Provisional | Two-sided coordinate anchoring, multi-line ranges, rich markdown formatting, and unanchored source line preservation (pending full review) |
+| `expanded-diff-badge` | ✅ | ✅ | Provisional | Expanded-diff toggle with zero mods and simplified status bar badge (pending full review) |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`, and

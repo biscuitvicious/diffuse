@@ -2406,6 +2406,7 @@ corpus_tests!(scrollbar_grab_drag, "scrollbar-grab-drag", 7);
 corpus_tests!(viewport_scroll_boundaries, "viewport-scroll-boundaries", 6);
 corpus_tests!(container_compatibility, "container-compatibility", 8);
 corpus_tests!(diffcoord_anchoring, "diffcoord-anchoring", 38);
+corpus_tests!(expanded_diff_badge, "expanded-diff-badge", 6);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {

@@ -3316,3 +3316,167 @@ fn test_scrollbar_subcell_half_block_across_all_interactions() {
     );
     state.execute(TuiCommand::EndMouseDrag);
 }
+
+#[test]
+fn test_expanded_mod_del_row_renders_common_runs_in_del_fg() {
+    use diffuse_core::ModSide;
+    use diffuse_render::{
+        ansi::Color as YColor,
+        theme::{Cursor, DiffKind, DiffuseTheme},
+    };
+    use ratatui::style::{Color as RColor, Modifier};
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+
+    let to_ratatui = |c: YColor| match c {
+        YColor::Fixed(idx) => RColor::Indexed(idx),
+        YColor::Rgb(r, g, b) => RColor::Rgb(r, g, b),
+        _ => RColor::Reset,
+    };
+
+    let theme = DiffuseTheme::dark();
+    let del_surface = &theme.palette[Cursor::Rest][DiffKind::Del].surface;
+    let add_surface = &theme.palette[Cursor::Rest][DiffKind::Add].surface;
+    let mod_surface = &theme.palette[Cursor::Rest][DiffKind::Mod].surface;
+    let add_text_fg = theme.palette[Cursor::Rest][DiffKind::Add].syntax.text;
+
+    let del_fg = to_ratatui(del_surface.fg);
+    let del_tint = to_ratatui(del_surface.bg);
+    let del_fill = to_ratatui(del_surface.fill.unwrap());
+    let add_tint = to_ratatui(add_surface.bg);
+    let add_fill = to_ratatui(mod_surface.fill.unwrap());
+    let add_fg = to_ratatui(add_text_fg);
+
+    // 1. Unified mode + expanded diff: ratatui.rs old line 178
+    //    (`self.expanded_mods.len()`) must render `expanded_` in uniform del_fg
+    //    on del_tint (not white ctx), while struck `self.` / `mods.len()` keep
+    //    del_fill + strikethrough; corresponding new line 177 renders
+    //    `expanded_` in add syntax on add_tint and `diff` on add_fill.
+    let mut state = AppState::new(out.clone(), "test".into(), temp_notes_path(), theme)
+        .with_side_by_side(false);
+    state.execute(TuiCommand::ToggleExpandAllMods);
+    assert_eq!(state.expand_mods, Some(true));
+
+    let del_flat_idx = state
+        .flat
+        .iter()
+        .position(|it| {
+            it.mod_side() == Some(ModSide::Del)
+                && state.row_of(it).is_some_and(|r| {
+                    r.old_line == Some(178) && r.old_text().contains("self.expanded_mods.len()")
+                })
+        })
+        .expect(
+            "expanded-diff-badge must contain expanded ModSide::Del for ratatui.rs old line 178",
+        );
+
+    // Place cursor below the group so both the del and add rows render at Rest.
+    state.row_idx = (del_flat_idx + 4).min(state.flat.len().saturating_sub(1));
+    let (w, h) = (120u16, 36u16);
+    let buf = state.render_to_buffer(w, h);
+
+    let mut found_del = false;
+    let mut found_add = false;
+    for y in 0..h {
+        let line: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+        if let Some(pos) = line.find("self.expanded_mods.len()") {
+            let start = line[..pos].chars().count() as u16;
+            // `self.` is struck with del_fill
+            for offset in 0..5u16 {
+                let c = &buf[(start + offset, y)];
+                assert_eq!(c.fg, del_fg, "del struck fg: {line}");
+                assert_eq!(c.bg, del_fill, "del struck bg: {line}");
+                assert!(
+                    c.modifier.contains(Modifier::CROSSED_OUT),
+                    "del struck mod: {line}"
+                );
+            }
+            // `expanded_` is unchanged Ctx on a ModSide::Del row -> uniform
+            // del_fg on del_tint, no strike
+            for offset in 5..14u16 {
+                let c = &buf[(start + offset, y)];
+                assert_eq!(
+                    c.fg, del_fg,
+                    "expanded_ on ModSide::Del must render in del_fg (not white ctx): {line}"
+                );
+                assert_eq!(c.bg, del_tint, "expanded_ bg on ModSide::Del: {line}");
+                assert!(
+                    !c.modifier.contains(Modifier::CROSSED_OUT),
+                    "expanded_ must not be struck through: {line}"
+                );
+            }
+            // `mods.len()` is struck with del_fill
+            for offset in 14..24u16 {
+                let c = &buf[(start + offset, y)];
+                assert_eq!(c.fg, del_fg, "mods.len() fg: {line}");
+                assert_eq!(c.bg, del_fill, "mods.len() bg: {line}");
+                assert!(
+                    c.modifier.contains(Modifier::CROSSED_OUT),
+                    "mods.len() struck: {line}"
+                );
+            }
+            found_del = true;
+        } else if line.contains("177")
+            && let Some(pos) = line.find("expanded_diff,")
+        {
+            let start = line[..pos].chars().count() as u16;
+            for offset in 0..9u16 {
+                let c = &buf[(start + offset, y)];
+                assert_eq!(c.fg, add_fg, "expanded_ on ModSide::Add fg: {line}");
+                assert_eq!(c.bg, add_tint, "expanded_ on ModSide::Add bg: {line}");
+            }
+            for offset in 9..13u16 {
+                let c = &buf[(start + offset, y)];
+                assert_eq!(c.bg, add_fill, "diff on ModSide::Add fill bg: {line}");
+            }
+            found_add = true;
+        }
+    }
+    assert!(
+        found_del,
+        "must find rendered expanded ModSide::Del row for line 178"
+    );
+    assert!(
+        found_add,
+        "must find rendered expanded ModSide::Add row for line 177"
+    );
+
+    // 2. Side-by-side split mode: left pane of the same Mod row must also
+    //    render `expanded_` in uniform del_fg on del_tint.
+    let mut split_state =
+        AppState::new(out, "test".into(), temp_notes_path(), theme).with_side_by_side(true);
+    let split_idx = split_state
+        .flat
+        .iter()
+        .position(|it| {
+            split_state.row_of(it).is_some_and(|r| {
+                r.old_line == Some(178) && r.old_text().contains("self.expanded_mods.len()")
+            })
+        })
+        .expect("split view must contain ratatui.rs Mod row 178");
+    split_state.row_idx = (split_idx + 4).min(split_state.flat.len().saturating_sub(1));
+    let (sw, sh) = (200u16, 36u16);
+    let sbuf = split_state.render_to_buffer(sw, sh);
+
+    let mut found_split_left = false;
+    for y in 0..sh {
+        let line: String = (0..sw).map(|x| sbuf[(x, y)].symbol()).collect();
+        if let Some(pos) = line.find("self.expanded_mods.len()") {
+            let start = line[..pos].chars().count() as u16;
+            for offset in 5..14u16 {
+                let c = &sbuf[(start + offset, y)];
+                assert_eq!(
+                    c.fg, del_fg,
+                    "split left pane `expanded_` on Mod row must render in del_fg: {line}"
+                );
+                assert_eq!(c.bg, del_tint, "split left pane `expanded_` bg: {line}");
+                assert!(!c.modifier.contains(Modifier::CROSSED_OUT));
+            }
+            found_split_left = true;
+            break;
+        }
+    }
+    assert!(found_split_left, "must find split-view Mod row 178");
+}

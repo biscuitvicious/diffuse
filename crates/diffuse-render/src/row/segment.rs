@@ -135,6 +135,19 @@ pub fn is_pure_deletion_mod(spans: &Spans, text: &str) -> bool {
     })
 }
 
+/// Effective row kind for styling: an expanded or side-by-side half of a
+/// [`RowKind::Mod`] row styles as [`RowKind::Del`] or [`RowKind::Add`] rather
+/// than [`RowKind::Mod`]. Indentation-only [`RowKind::Ctx`] rows retain
+/// [`RowKind::Ctx`] even when split across panes with a `mod_side` filter.
+#[inline]
+const fn effective_row_kind(kind: RowKind, mod_side: Option<ModSide>) -> RowKind {
+    match (kind, mod_side) {
+        (RowKind::Mod, Some(ModSide::Del)) => RowKind::Del,
+        (RowKind::Mod, Some(ModSide::Add)) => RowKind::Add,
+        _ => kind,
+    }
+}
+
 /// Whether a token run is included in a row segment given its move/mod side.
 #[inline]
 pub(crate) fn run_included_for_segment(
@@ -159,7 +172,7 @@ pub(crate) fn is_plain_old_side(
     mod_side: Option<ModSide>,
     runs: &[OutputRun],
 ) -> bool {
-    (kind == RowKind::Del || mov_side == Some(MovSide::Src) || mod_side == Some(ModSide::Del))
+    (effective_row_kind(kind, mod_side) == RowKind::Del || mov_side == Some(MovSide::Src))
         && !runs
             .iter()
             .any(|t| matches!(t.kind, RunKind::Ctx | RunKind::MovedSrc))
@@ -249,9 +262,10 @@ pub(crate) fn write_row_segment_with_width<W: Write>(
         || band
         || ctx_tinted;
     let is_ctx = matches!(kind, RowKind::Ctx) || is_common_only_row(kind, runs);
+    let effective_kind = effective_row_kind(kind, mod_side);
     let has_trail_bg = selected || band || !is_ctx || ctx_tinted;
     let is_mov_src = mov_side == Some(MovSide::Src);
-    let is_del_num = kind == RowKind::Del || is_mov_src || mod_side == Some(ModSide::Del);
+    let is_del_num = effective_kind == RowKind::Del || is_mov_src;
     let mid_italic_off = is_del_num && !is_continuation;
     let mut cur_bg: Option<Color> = None;
 
@@ -261,8 +275,8 @@ pub(crate) fn write_row_segment_with_width<W: Write>(
     let is_full_row = seg_start == 0 && seg_end == usize::MAX && col_offset == 0;
     if is_full_row {
         let is_mov_tgt = mov_side == Some(MovSide::Tgt);
-        let is_del_row = kind == RowKind::Del || mod_side == Some(ModSide::Del);
-        let is_mod_row = kind == RowKind::Mod && mod_side.is_none();
+        let is_del_row = !is_ctx && effective_kind == RowKind::Del;
+        let is_mod_row = effective_kind == RowKind::Mod;
 
         let band_bg = theme.palette[Cursor::Row].band.bg;
         let ctx_cursor_bg = theme.palette[Cursor::Row][DiffKind::Ctx].surface.bg;
@@ -410,7 +424,7 @@ pub(crate) fn write_row_segment_with_width<W: Write>(
                     del_fg
                 };
                 (Some(struck_fg), true, None)
-            } else if kind == RowKind::Del && tok.kind == RunKind::Del {
+            } else if is_del_row && tok.kind != RunKind::Add {
                 (Some(del_fg), false, None)
             } else if is_mov_src && tok.kind != RunKind::Add {
                 (Some(movsrc_fg), false, None)
@@ -423,7 +437,11 @@ pub(crate) fn write_row_segment_with_width<W: Write>(
                     tok.sgr,
                 )
             } else {
-                (theme.token_fg(tok.color, kind, tok.kind), false, tok.sgr)
+                (
+                    theme.token_fg(tok.color, effective_kind, tok.kind),
+                    false,
+                    tok.sgr,
+                )
             };
 
             write_opt_bg_tracked(out, bg, dedup_bg, &mut cur_bg)?;
@@ -635,10 +653,11 @@ pub fn row_segment_spans(
     theme: &DiffuseTheme,
 ) -> RowSegmentLine {
     let is_ctx = matches!(kind, RowKind::Ctx) || is_common_only_row(kind, runs);
+    let effective_kind = effective_row_kind(kind, mod_side);
     let is_mov_src = mov_side == Some(MovSide::Src);
     let is_mov_tgt = mov_side == Some(MovSide::Tgt);
-    let is_del_row = kind == RowKind::Del || mod_side == Some(ModSide::Del);
-    let is_mod_row = kind == RowKind::Mod && mod_side.is_none();
+    let is_del_row = !is_ctx && effective_kind == RowKind::Del;
+    let is_mod_row = effective_kind == RowKind::Mod;
 
     let band_bg = theme.palette[Cursor::Row].band.bg;
     let ctx_cursor_bg = theme.palette[Cursor::Row][DiffKind::Ctx].surface.bg;
@@ -766,7 +785,7 @@ pub fn row_segment_spans(
         if is_mov_tgt && (!has_subwords || tok.kind != RunKind::Add) {
             theme.token_span_for_diff(tok.color, piece, DiffKind::MovTgt, tok.sgr)
         } else {
-            theme.token_span(tok.color, piece, kind, tok.kind, tok.sgr)
+            theme.token_span(tok.color, piece, effective_kind, tok.kind, tok.sgr)
         }
     };
 
@@ -789,7 +808,7 @@ pub fn row_segment_spans(
                 strikethrough: true,
                 sgrs: None,
             }
-        } else if kind == RowKind::Del && tok.kind == RunKind::Del {
+        } else if is_del_row && tok.kind != RunKind::Add {
             StyledSpan::styled(piece, Some(del_fg), bg)
         } else if is_mov_src && tok.kind != RunKind::Add {
             StyledSpan::styled(piece, Some(movsrc_fg), bg)
