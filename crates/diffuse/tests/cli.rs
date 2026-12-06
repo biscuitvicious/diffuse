@@ -2132,6 +2132,252 @@ fn test_dynamic_completion_git_revisions_and_ranges() {
 }
 
 #[test]
+fn test_dynamic_completion_pathspecs_after_double_dash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo_dir = tmp.path();
+    let repo = diffuse_git::testing::init_repo(repo_dir).unwrap();
+
+    // Commit v1: top-level file, unchanged directory, nested subdir, and files
+    // that will change or be deleted in v2.
+    let c1 = diffuse_git::testing::commit_files(
+        &repo,
+        "v1",
+        &[
+            ("top_unchanged.md", "# top\n"),
+            ("docs/guide.md", "# guide\n"),
+            ("src/unchanged.rs", "fn stay() {}\n"),
+            ("src/sub/deep.rs", "fn deep() {}\n"),
+            ("src/changed.rs", "fn old() {}\n"),
+            ("src/removed.rs", "fn gone() {}\n"),
+        ],
+    )
+    .unwrap();
+    diffuse_git::testing::create_tag(&repo, "v1", c1).unwrap();
+
+    // Commit v2: deletes src/removed.rs, modifies src/changed.rs, adds
+    // src/added.rs.
+    diffuse_git::testing::delete_files(&repo, "remove", &["src/removed.rs"]).unwrap();
+    let c2 = diffuse_git::testing::commit_files(
+        &repo,
+        "v2",
+        &[
+            ("src/changed.rs", "fn new() {}\n"),
+            ("src/added.rs", "fn brand_new() {}\n"),
+        ],
+    )
+    .unwrap();
+    diffuse_git::testing::create_tag(&repo, "v2", c2).unwrap();
+
+    // Commit v3 (after v2): adds a file that does NOT exist in v1..v2.
+    diffuse_git::testing::commit_files(&repo, "v3", &[("later_only.rs", "fn later() {}\n")])
+        .unwrap();
+
+    // Local working-tree modification + untracked file.
+    fs::write(repo_dir.join("src/unchanged.rs"), "fn stay_dirty() {}\n").unwrap();
+    fs::write(repo_dir.join("local_untracked.txt"), "scratch\n").unwrap();
+
+    let run_complete = |cwd: &std::path::Path, words: &[&str], index: usize| -> Vec<String> {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
+        cmd.arg("--")
+            .args(words)
+            .current_dir(cwd)
+            .env("COMPLETE", "bash")
+            .env("_CLAP_COMPLETE_INDEX", index.to_string());
+        let out = cmd.output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "completion stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(ToString::to_string)
+            .collect()
+    };
+
+    // 1. `diffuse v1..v2 -- <TAB>` at root: single-level entries only,
+    //    directories containing changes first, unchanged entries after, and no
+    //    nested paths, subcommands, git refs, or files absent from v1..v2.
+    let range_root = run_complete(repo_dir, &["diffuse", "v1..v2", "--", ""], 3);
+    assert_eq!(
+        range_root,
+        vec![
+            "src/".to_string(),
+            "docs/".to_string(),
+            "top_unchanged.md".to_string(),
+        ],
+        "root completion must only list top-level entries with changed dirs first"
+    );
+
+    // 2. Drill into `src/`: direct children only, changed files before
+    //    unchanged files and subdirs, no deeply nested `src/sub/deep.rs`.
+    let range_src = run_complete(repo_dir, &["diffuse", "v1..v2", "--", "src/"], 3);
+    assert_eq!(
+        range_src,
+        vec![
+            "src/added.rs".to_string(),
+            "src/changed.rs".to_string(),
+            "src/removed.rs".to_string(),
+            "src/sub/".to_string(),
+            "src/unchanged.rs".to_string(),
+        ],
+        "directory completion must show direct children with changed files first"
+    );
+
+    // 3. Drill one level deeper into `src/sub/`.
+    let range_sub = run_complete(repo_dir, &["diffuse", "v1..v2", "--", "src/sub/"], 3);
+    assert_eq!(range_sub, vec!["src/sub/deep.rs".to_string()]);
+
+    // 4. Subdirectory CWD + prefix filtering + deduplication of already-given.
+    let sub_items = run_complete(
+        &repo_dir.join("src"),
+        &["diffuse", "v1..v2", "--", "added.rs", "ch"],
+        4,
+    );
+    assert_eq!(sub_items, vec!["changed.rs".to_string()]);
+
+    // 5. Working-tree `diffuse -- <TAB>`: single-level root entries with
+    //    changed/untracked entries before unchanged entries.
+    let wt_root = run_complete(repo_dir, &["diffuse", "--", ""], 2);
+    assert_eq!(
+        wt_root,
+        vec![
+            "local_untracked.txt".to_string(),
+            "src/".to_string(),
+            "docs/".to_string(),
+            "later_only.rs".to_string(),
+            "top_unchanged.md".to_string(),
+        ],
+        "working-tree root completion must stay single-level with dirty/untracked first"
+    );
+}
+
+#[test]
+fn test_explicit_unmodified_file_pathspec_vs_directory_pathspec() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo_dir = tmp.path();
+    let repo = diffuse_git::testing::init_repo(repo_dir).unwrap();
+
+    let c1 = diffuse_git::testing::commit_files(
+        &repo,
+        "v1",
+        &[
+            ("docs/guide.md", "# Guide\nLine two\n"),
+            ("src/changed.rs", "fn old() {}\n"),
+            ("src/unchanged.rs", "fn stay() {}\n"),
+        ],
+    )
+    .unwrap();
+    diffuse_git::testing::create_tag(&repo, "v1", c1).unwrap();
+
+    let c2 = diffuse_git::testing::commit_files(
+        &repo,
+        "v2",
+        &[
+            ("src/changed.rs", "fn new() {}\n"),
+            ("src/added.rs", "fn added() {}\n"),
+        ],
+    )
+    .unwrap();
+    diffuse_git::testing::create_tag(&repo, "v2", c2).unwrap();
+
+    // Dirty working tree + untracked file to ensure worktree pathspecs also
+    // isolate strictly to the requested file(s).
+    fs::write(repo_dir.join("src/changed.rs"), "fn dirty() {}\n").unwrap();
+    fs::write(repo_dir.join("scratch.txt"), "untracked\n").unwrap();
+
+    let run_json = |args: &[&str]| -> diffuse::core::wire::PipelineOutput {
+        let out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .args(args)
+            .current_dir(repo_dir)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "diffuse {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("valid PipelineOutput JSON")
+    };
+
+    // 1. Exact unchanged file in commit range -> ONLY that file, marked
+    //    Unmodified, with its content synthesized as common context.
+    let single_unmod = run_json(&["--json", "v1..v2", "--", "docs/guide.md"]);
+    assert_eq!(single_unmod.files.len(), 1);
+    assert_eq!(single_unmod.files[0].path, "docs/guide.md");
+    assert_eq!(
+        single_unmod.files[0].status,
+        diffuse::core::FileStatus::Unmodified
+    );
+    assert!(
+        !single_unmod.files[0].hunks.is_empty(),
+        "unmodified file must synthesize context hunk so user can inspect content"
+    );
+
+    // 2. Directory pathspec containing only unchanged files -> 0 files (never
+    //    expands unmodified files for directories).
+    let dir_unchanged = run_json(&["--json", "v1..v2", "--", "docs/"]);
+    assert!(
+        dir_unchanged.files.is_empty(),
+        "directory pathspec with no changes must remain empty: {:?}",
+        dir_unchanged
+            .files
+            .iter()
+            .map(|f| &f.path)
+            .collect::<Vec<_>>()
+    );
+    let dir_no_slash = run_json(&["--json", "v1..v2", "--", "docs"]);
+    assert!(
+        dir_no_slash.files.is_empty(),
+        "directory pathspec without trailing slash must also remain empty"
+    );
+
+    // 3. Directory pathspec containing mixed changed & unchanged files -> ONLY
+    //    changed files in that directory.
+    let dir_mixed = run_json(&["--json", "v1..v2", "--", "src/"]);
+    let mut dir_paths: Vec<&str> = dir_mixed.files.iter().map(|f| f.path.as_str()).collect();
+    dir_paths.sort_unstable();
+    assert_eq!(dir_paths, vec!["src/added.rs", "src/changed.rs"]);
+
+    // 4. Combined changed + unchanged exact file pathspecs -> both shown,
+    //    nothing else.
+    let combined = run_json(&["--json", "v1..v2", "--", "src/changed.rs", "docs/guide.md"]);
+    assert_eq!(combined.files.len(), 2);
+    assert_eq!(combined.files[0].path, "src/changed.rs");
+    assert_eq!(
+        combined.files[0].status,
+        diffuse::core::FileStatus::Modified
+    );
+    assert_eq!(combined.files[1].path, "docs/guide.md");
+    assert_eq!(
+        combined.files[1].status,
+        diffuse::core::FileStatus::Unmodified
+    );
+
+    // 5. Working-tree exact unchanged file -> ONLY that file, Unmodified.
+    let wt_unmod = run_json(&["--json", "--", "docs/guide.md"]);
+    assert_eq!(wt_unmod.files.len(), 1);
+    assert_eq!(wt_unmod.files[0].path, "docs/guide.md");
+    assert_eq!(
+        wt_unmod.files[0].status,
+        diffuse::core::FileStatus::Unmodified
+    );
+
+    // 6. Staged exact unchanged file -> ONLY that file, Unmodified.
+    let staged_unmod = run_json(&["--json", "--staged", "--", "docs/guide.md"]);
+    assert_eq!(staged_unmod.files.len(), 1);
+    assert_eq!(staged_unmod.files[0].path, "docs/guide.md");
+    assert_eq!(
+        staged_unmod.files[0].status,
+        diffuse::core::FileStatus::Unmodified
+    );
+}
+
+#[test]
 fn piped_diff_with_redirected_stdout_never_enters_tui() {
     let diff =
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-one\n+ONE\n";

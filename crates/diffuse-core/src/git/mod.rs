@@ -6,14 +6,20 @@ pub mod blob;
 pub mod load;
 pub mod stream;
 
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+};
 
 pub use blob::{load_git_blob, load_git_blobs_batch, load_git_blobs_native};
 pub use diffuse_git::{
     RefPair, Repository, RevisionCandidate, RevisionKind, WhitespaceMode, diff_paths,
-    diff_repository, generate_file_diff,
+    diff_repository, generate_file_diff, pathspecs_match,
 };
-pub use load::{load_git_repo, load_git_repo_with_notes, load_single_file_diff};
+pub use load::{
+    load_git_repo, load_git_repo_subset_with_notes, load_git_repo_with_notes, load_single_file_diff,
+};
 pub use stream::stream_git_repo_to_producer;
 
 /// Fixed unified-diff context width used when generating diffs from git (`-U`).
@@ -39,12 +45,138 @@ pub fn is_inside_work_tree(cwd: &Path) -> bool {
 }
 
 /// Bare unified-diff header (no hunks) for a file surfaced solely so review
-/// notes can be attached to it; used for unmodified reference files that carry
-/// review notes without an anchorable hunk.
+/// notes or explicit unmodified pathspecs can be displayed.
 pub(crate) fn synthetic_unmodified_diff(file_path: &str) -> String {
-    format!(
+    synthetic_unmodified_diff_for_file(file_path, false)
+}
+
+/// Bare unified-diff header for an unmodified file, appending a binary marker
+/// when `is_binary` is true so diff parsers classify the file as binary.
+pub(crate) fn synthetic_unmodified_diff_for_file(file_path: &str, is_binary: bool) -> String {
+    let mut s = format!(
         "diff --git a/{file_path} b/{file_path}\nunmodified file mode 100644\n--- a/{file_path}\n+++ b/{file_path}\n"
-    )
+    );
+    if is_binary {
+        s.push_str(&format!(
+            "Binary files a/{file_path} and b/{file_path} differ\n"
+        ));
+    }
+    s
+}
+
+/// Resolved snapshot of an explicitly named pathspec that exists in the active
+/// target without any diff changes.
+pub(crate) struct ExplicitUnmodifiedFile {
+    pub path: String,
+    pub content: Option<String>,
+    pub byte_len: usize,
+    pub is_binary: bool,
+}
+
+/// Resolve an exact file pathspec (not a directory, glob, or exclusion) to an
+/// [`ExplicitUnmodifiedFile`] when it exists in the active target and has not
+/// already been emitted in `seen_paths`.
+pub(crate) fn load_explicit_unchanged_file(
+    repo_root: &Path,
+    git_repo: &diffuse_git::Repository,
+    refs: &RefPair,
+    staged: bool,
+    raw_pathspec: &str,
+    active_filter_paths: &[String],
+    seen_paths: &HashSet<String>,
+) -> Option<ExplicitUnmodifiedFile> {
+    if raw_pathspec.starts_with(":!")
+        || raw_pathspec.starts_with(":(exclude)")
+        || raw_pathspec.starts_with('^')
+        || raw_pathspec.ends_with('/')
+        || raw_pathspec.ends_with('\\')
+        || raw_pathspec.contains(['*', '?', '['])
+    {
+        return None;
+    }
+
+    let clean = raw_pathspec
+        .strip_prefix("./")
+        .unwrap_or(raw_pathspec)
+        .replace('\\', "/");
+    if clean.is_empty() || clean == "." {
+        return None;
+    }
+
+    let work_dir = git_repo.work_dir().unwrap_or(repo_root);
+    let mut candidate_paths = vec![clean.clone()];
+    if let (Ok(canon_root), Ok(canon_work)) = (repo_root.canonicalize(), work_dir.canonicalize())
+        && let Ok(rel_dir) = canon_root.strip_prefix(&canon_work)
+    {
+        let rel_prefix = rel_dir.to_string_lossy().replace('\\', "/");
+        if !rel_prefix.is_empty() {
+            let prefix = format!("{}/", rel_prefix.trim_end_matches('/'));
+            if !clean.starts_with(&prefix) {
+                candidate_paths.push(format!("{prefix}{clean}"));
+            }
+        }
+    }
+
+    for candidate in candidate_paths {
+        if seen_paths.contains(&candidate) || !pathspecs_match(&candidate, active_filter_paths) {
+            continue;
+        }
+        if let Some(loaded) =
+            load_target_file_snapshot(work_dir, git_repo, refs, staged, &candidate)
+        {
+            return Some(loaded);
+        }
+    }
+    None
+}
+
+fn load_target_file_snapshot(
+    work_dir: &Path,
+    git_repo: &diffuse_git::Repository,
+    refs: &RefPair,
+    staged: bool,
+    path: &str,
+) -> Option<ExplicitUnmodifiedFile> {
+    if staged {
+        let blob = git_repo
+            .load_blob("", path)
+            .or_else(|| git_repo.load_blob("HEAD", path))?;
+        return Some(blob_to_unmodified_file(path, blob));
+    }
+
+    if !refs.worktree_new {
+        let tree_ref = refs.new_ref.as_deref().or(refs.old_ref.as_deref())?;
+        let blob = git_repo.load_blob(tree_ref, path)?;
+        return Some(blob_to_unmodified_file(path, blob));
+    }
+
+    let abs = work_dir.join(path);
+    if !abs.is_file() {
+        return None;
+    }
+    let bytes = fs::read(&abs).ok()?;
+    let byte_len = bytes.len();
+    let is_binary =
+        diffuse_git::status::is_binary_buf(&bytes) || git_repo.is_path_binary(path, &bytes);
+    let content = (!is_binary).then(|| String::from_utf8_lossy(&bytes).into_owned());
+    Some(ExplicitUnmodifiedFile {
+        path: path.to_string(),
+        content,
+        byte_len,
+        is_binary,
+    })
+}
+
+fn blob_to_unmodified_file(path: &str, blob: diffuse_git::GitBlob) -> ExplicitUnmodifiedFile {
+    let byte_len = blob.data.len();
+    let is_binary = blob.is_binary || diffuse_git::status::is_binary_buf(&blob.data);
+    let content = (!is_binary).then(|| String::from_utf8_lossy(&blob.data).into_owned());
+    ExplicitUnmodifiedFile {
+        path: path.to_string(),
+        content,
+        byte_len,
+        is_binary,
+    }
 }
 
 /// Get current repository branch name via native gix.

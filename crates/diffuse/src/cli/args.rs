@@ -1,7 +1,7 @@
 //! Command-line argument definitions and Clap schema.
 
 use clap::{Parser, Subcommand};
-use clap_complete::engine::ArgValueCompleter;
+use clap_complete::engine::{ArgValueCompleter, PathCompleter};
 use diffuse::prelude::*;
 use std::path::PathBuf;
 
@@ -499,6 +499,7 @@ pub struct RevisionArgs {
     #[arg(
         value_name = "PATHSPEC",
         last = true,
+        add = ArgValueCompleter::new(PathCompleter::any()),
         help_heading = "Revision & Path Controls",
         help = "File pathspecs scoping the diff (after `--`)",
         long_help = "File pathspecs (e.g. src/lib.rs) scoping the review. Everything after `--` \

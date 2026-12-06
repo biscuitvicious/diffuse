@@ -63,7 +63,14 @@ fn affected_notes_files(state: &AppState, previously: &[String]) -> Vec<String> 
             affected.insert(f.path.clone());
         }
     }
-    affected.into_iter().collect()
+    if state.target.pathspecs.is_empty() {
+        affected.into_iter().collect()
+    } else {
+        affected
+            .into_iter()
+            .filter(|p| diffuse_core::git::pathspecs_match(p, &state.target.pathspecs))
+            .collect()
+    }
 }
 
 /// Re-stream exactly the files affected by a notes change and reflect the
@@ -108,6 +115,7 @@ fn trigger_streaming_reload(
 ) {
     let repo_root = state.repo_root.clone();
     let git_revs = state.git_revs.clone();
+    let pathspecs = state.target.pathspecs.clone();
     let staged = state.target.is_staged();
     let _ = state.reload_notes_from_disk();
     let notes_db = state.visible_notes_db();
@@ -124,7 +132,7 @@ fn trigger_streaming_reload(
     let (consumer, new_meta_rx) = diffuse_core::streaming::spawn_git_stream_pipeline(
         repo_root,
         git_revs,
-        Vec::new(),
+        pathspecs,
         staged,
         diffuse_core::git::ENGINE_CONTEXT,
         pipeline_opts,
@@ -491,21 +499,38 @@ pub fn run_session<S: Session + ?Sized>(
                     if let Some(diff) = diff_action {
                         match diff {
                             crate::watcher::FsDiffEvent::Paths(paths) => {
-                                let rr = state.repo_root.clone();
-                                let ga = state.git_revs.clone();
-                                match actions::reload_specific_files(&mut state, &rr, &ga, &paths) {
-                                    Ok(n) => {
-                                        let msg = format!(
-                                            "↻ live reload ({} file{})",
-                                            n,
-                                            if n == 1 { "" } else { "s" }
-                                        );
-                                        state.set_status_message(msg, true);
-                                        dirty = true;
-                                    }
-                                    Err(e) => {
-                                        state.set_status_message(e, false);
-                                        dirty = true;
+                                let paths: Vec<String> = if state.target.pathspecs.is_empty() {
+                                    paths
+                                } else {
+                                    paths
+                                        .into_iter()
+                                        .filter(|p| {
+                                            diffuse_core::git::pathspecs_match(
+                                                p,
+                                                &state.target.pathspecs,
+                                            )
+                                        })
+                                        .collect()
+                                };
+                                if !paths.is_empty() {
+                                    let rr = state.repo_root.clone();
+                                    let ga = state.git_revs.clone();
+                                    match actions::reload_specific_files(
+                                        &mut state, &rr, &ga, &paths,
+                                    ) {
+                                        Ok(n) => {
+                                            let msg = format!(
+                                                "↻ live reload ({} file{})",
+                                                n,
+                                                if n == 1 { "" } else { "s" }
+                                            );
+                                            state.set_status_message(msg, true);
+                                            dirty = true;
+                                        }
+                                        Err(e) => {
+                                            state.set_status_message(e, false);
+                                            dirty = true;
+                                        }
                                     }
                                 }
                             }

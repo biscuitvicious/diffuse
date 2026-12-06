@@ -1878,3 +1878,40 @@ fn test_stream_repository_diffs_matches_diff_repository() {
         assert_eq!(s.file, *f);
     }
 }
+
+#[test]
+fn test_pathspec_candidates_staged_and_single_rev_worktree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = crate::testing::init_repo(tmp.path()).unwrap();
+    let c1 = crate::testing::commit_files(
+        &repo,
+        "c1",
+        &[("keep.rs", "fn keep() {}\n"), ("base.rs", "fn v1() {}\n")],
+    )
+    .unwrap();
+    crate::testing::create_tag(&repo, "base-tag", c1).unwrap();
+    crate::testing::commit_files(&repo, "c2", &[("base.rs", "fn v2() {}\n")]).unwrap();
+
+    // Stage a modification to keep.rs.
+    std::fs::write(tmp.path().join("keep.rs"), "fn keep_staged() {}\n").unwrap();
+    crate::stage_file(&repo, "keep.rs").unwrap();
+
+    let staged_target =
+        crate::ReviewTarget::from_parts(crate::Repo::from_root(tmp.path()), vec![], vec![], true);
+    let staged_cand = repo.pathspec_candidates(&staged_target).unwrap();
+    assert_eq!(staged_cand.changed, vec!["keep.rs"]);
+    assert_eq!(staged_cand.unchanged, vec!["base.rs"]);
+
+    // Single-rev vs working tree (`diffuse base-tag -- <TAB>`) marks both the
+    // committed change since base-tag (`base.rs`) and staged change
+    // (`keep.rs`).
+    let single_rev_target = crate::ReviewTarget::from_parts(
+        crate::Repo::from_root(tmp.path()),
+        vec!["base-tag".to_string()],
+        vec![],
+        false,
+    );
+    let single_cand = repo.pathspec_candidates(&single_rev_target).unwrap();
+    assert_eq!(single_cand.changed, vec!["base.rs", "keep.rs"]);
+    assert!(single_cand.unchanged.is_empty());
+}

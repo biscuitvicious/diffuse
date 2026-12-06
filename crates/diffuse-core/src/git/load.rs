@@ -2,7 +2,8 @@ use std::{collections::HashSet, fs, path::Path, sync::Arc};
 
 use super::{
     GitFileItem, LoadGitResult, blob::load_git_blob, get_current_branch, is_inside_work_tree,
-    resolve_refs, synthetic_unmodified_diff,
+    load_explicit_unchanged_file, resolve_refs, synthetic_unmodified_diff,
+    synthetic_unmodified_diff_for_file,
 };
 
 #[tracing::instrument(
@@ -23,6 +24,27 @@ pub fn load_git_repo_with_notes(
     repo_root: &Path,
     base_args: &[String],
     paths: &[String],
+    staged: bool,
+    context: usize,
+    notes_db: Option<&crate::notes::NotesDB>,
+    repo_key: Option<&str>,
+    rev_key: Option<&str>,
+) -> Result<LoadGitResult, String> {
+    load_git_repo_subset_with_notes(
+        repo_root, base_args, paths, paths, staged, context, notes_db, repo_key, rev_key,
+    )
+}
+
+/// Like [`load_git_repo_with_notes`], separating the diff filter `paths` (for
+/// example, a subset of files flagged by a filesystem watcher) from
+/// `explicit_pathspecs` (user-supplied pathspecs whose exact unchanged files
+/// should still be materialized as [`crate::parse::FileStatus::Unmodified`]).
+#[allow(clippy::too_many_arguments)]
+pub fn load_git_repo_subset_with_notes(
+    repo_root: &Path,
+    base_args: &[String],
+    paths: &[String],
+    explicit_pathspecs: &[String],
     staged: bool,
     context: usize,
     notes_db: Option<&crate::notes::NotesDB>,
@@ -83,9 +105,41 @@ pub fn load_git_repo_with_notes(
         });
     }
 
-    let mut seen_paths: HashSet<String> = files.iter().map(|f| f.path.clone()).collect();
+    let mut seen_paths: HashSet<String> = HashSet::with_capacity(files.len());
+    for f in &files {
+        seen_paths.insert(f.path.clone());
+        if let Some(ref old) = f.old_path {
+            seen_paths.insert(old.clone());
+        }
+    }
     let mut new_content = repo_diff.new_content;
     let mut old_content = repo_diff.old_content;
+
+    // Explicitly named exact file pathspecs that exist unchanged in the target.
+    for raw_ps in explicit_pathspecs {
+        if let Some(unmod) = load_explicit_unchanged_file(
+            repo_root,
+            &git_repo,
+            &refs,
+            staged,
+            raw_ps,
+            paths,
+            &seen_paths,
+        ) {
+            if !diff.is_empty() && !diff.ends_with('\n') {
+                diff.push('\n');
+            }
+            diff.push_str(&synthetic_unmodified_diff_for_file(
+                &unmod.path,
+                unmod.is_binary,
+            ));
+            if let Some(c) = unmod.content {
+                new_content.insert(unmod.path.clone(), c.clone());
+                old_content.insert(unmod.path.clone(), c);
+            }
+            seen_paths.insert(unmod.path);
+        }
+    }
 
     // Unmodified files carrying review notes.
     if let Some(db) = notes_db {

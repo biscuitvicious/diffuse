@@ -1,8 +1,8 @@
 use std::{collections::HashSet, fs, path::Path, sync::Arc};
 
 use super::{
-    blob::load_git_blob, get_current_branch, is_inside_work_tree, resolve_refs,
-    synthetic_unmodified_diff,
+    blob::load_git_blob, get_current_branch, is_inside_work_tree, load_explicit_unchanged_file,
+    resolve_refs, synthetic_unmodified_diff, synthetic_unmodified_diff_for_file,
 };
 
 ///// Progressive streaming producer for git diff and blob retrieval.
@@ -74,6 +74,9 @@ pub fn stream_git_repo_to_producer(
         false,
         |item| {
             seen_paths.insert(item.file.path.clone());
+            if let Some(ref old) = item.file.old_path {
+                seen_paths.insert(old.clone());
+            }
             producer.push(crate::streaming::FileJob {
                 idx: file_idx,
                 file: item.file,
@@ -91,6 +94,37 @@ pub fn stream_git_repo_to_producer(
             return;
         }
     };
+
+    // Explicitly named exact file pathspecs that exist unchanged in the target.
+    for raw_ps in paths {
+        if let Some(unmod) = load_explicit_unchanged_file(
+            repo_root,
+            &git_repo,
+            &refs,
+            staged,
+            raw_ps,
+            paths,
+            &seen_paths,
+        ) {
+            let mut f = crate::parse::DiffFile::new(&unmod.path);
+            f.status = crate::parse::FileStatus::Unmodified;
+            f.has_file_headers = true;
+            f.is_binary = unmod.is_binary;
+            f.new_bytes = Some(unmod.byte_len);
+            f.old_bytes = Some(unmod.byte_len);
+            let synthetic_diff = synthetic_unmodified_diff_for_file(&unmod.path, unmod.is_binary);
+            let arc_c = unmod.content.map(Arc::new);
+            producer.push(crate::streaming::FileJob {
+                idx: file_idx,
+                file: f,
+                new_content: arc_c.as_ref().map(Arc::clone),
+                old_content: arc_c,
+                diff_fallback: Some(Arc::new(synthetic_diff)),
+            });
+            seen_paths.insert(unmod.path);
+            file_idx += 1;
+        }
+    }
 
     // Unmodified files carrying review notes.
     if let Some(db) = notes_db {

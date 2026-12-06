@@ -512,3 +512,62 @@ fn ws_only_changed_file_pairs_through_single_file_diff() {
 fn git_rows_pair(rows: &[&crate::wire::OutputRow], old: u32, new: u32) -> bool {
     crate::wire::test_rows_pair_with(rows, old, new)
 }
+
+#[test]
+fn test_load_explicit_unchanged_file_edge_branches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let repo = init_repo(dir).unwrap();
+
+    commit_files(&repo, "init", &[("sub/text.rs", "fn hi() {}\n")]).unwrap();
+    // Commit a binary file too.
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    fs::write(dir.join("sub/data.bin"), b"\x00\x01\x02bin").unwrap();
+    diffuse_git::stage_file(&repo, "sub/data.bin").unwrap();
+    // Leave data.bin staged-only (or commit via git) — check worktree binary
+    // resolution against clean working tree file.
+    commit_files(&repo, "more", &[("other.rs", "fn other() {}\n")]).unwrap();
+
+    let git_repo = diffuse_git::Repository::open(dir).unwrap();
+    let refs = resolve_refs(dir, &[], false);
+    let seen = std::collections::HashSet::new();
+
+    // Exclusions, globs, directories, empty/dot, and nonexistent paths return
+    // None.
+    for pat in [
+        ":!sub/text.rs",
+        ":(exclude)sub/text.rs",
+        "^sub/text.rs",
+        "sub/",
+        "sub/*",
+        "sub/text.r?",
+        "sub/[t]ext.rs",
+        ".",
+        "",
+        "sub",
+        "does_not_exist.rs",
+    ] {
+        assert!(
+            load_explicit_unchanged_file(dir, &git_repo, &refs, false, pat, &[], &seen).is_none(),
+            "pattern `{pat}` must not resolve as an explicit unmodified file"
+        );
+    }
+
+    // Binary file resolves with `is_binary = true` and `content = None`.
+    let bin =
+        load_explicit_unchanged_file(dir, &git_repo, &refs, false, "./sub/data.bin", &[], &seen)
+            .expect("binary file must resolve");
+    assert_eq!(bin.path, "sub/data.bin");
+    assert!(bin.is_binary);
+    assert!(bin.content.is_none());
+    assert_eq!(bin.byte_len, 6);
+
+    // Subdirectory CWD resolves repo-relative path automatically.
+    let sub_cwd = dir.join("sub");
+    let from_sub =
+        load_explicit_unchanged_file(&sub_cwd, &git_repo, &refs, false, "text.rs", &[], &seen)
+            .expect("file relative to subdir CWD must resolve");
+    assert_eq!(from_sub.path, "sub/text.rs");
+    assert!(!from_sub.is_binary);
+    assert_eq!(from_sub.content.as_deref(), Some("fn hi() {}\n"));
+}

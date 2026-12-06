@@ -7,7 +7,7 @@
 
 use std::{env, io, process};
 
-use clap::{CommandFactory as _, Parser};
+use clap::Parser;
 
 use diffuse::init_logging;
 
@@ -37,7 +37,7 @@ pub use cli::{
 };
 
 fn main() -> io::Result<()> {
-    clap_complete::CompleteEnv::with_factory(Args::command).complete();
+    cli::complete::handle_dynamic_completion();
 
     let _ = init_logging();
     let args = Args::parse();

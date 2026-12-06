@@ -5,7 +5,9 @@ use std::path::Path;
 use diffuse_git::mutation;
 
 use crate::core::{
-    ENGINE_CONTEXT, PipelineOptions, git::load_git_repo_with_notes, pipeline::run_pipeline_full,
+    ENGINE_CONTEXT, PipelineOptions,
+    git::{load_git_repo_subset_with_notes, load_git_repo_with_notes},
+    pipeline::run_pipeline_full,
 };
 
 use super::app::AppState;
@@ -135,7 +137,7 @@ pub fn reload_diff(
     let git_res = load_git_repo_with_notes(
         repo_root,
         git_revs,
-        &[],
+        &state.target.pathspecs,
         staged,
         ENGINE_CONTEXT,
         Some(&notes_db),
@@ -179,10 +181,11 @@ pub fn reload_specific_files(
     let staged = state.target.is_staged();
     let notes_db = state.visible_notes_db();
 
-    let git_res = load_git_repo_with_notes(
+    let git_res = load_git_repo_subset_with_notes(
         repo_root,
         git_revs,
         paths,
+        &state.target.pathspecs,
         staged,
         ENGINE_CONTEXT,
         Some(&notes_db),
@@ -239,7 +242,7 @@ pub fn toggle_staged_action(
     let git_res = load_git_repo_with_notes(
         repo_root,
         git_revs,
-        &[],
+        &state.target.pathspecs,
         target_staged,
         ENGINE_CONTEXT,
         Some(&notes_db),

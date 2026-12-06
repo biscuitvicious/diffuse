@@ -21,7 +21,7 @@ pub use mutation::{
     stage_hunk, unstage_file, unstage_hunk,
 };
 pub use repository::{Repository, RevisionCandidate, RevisionKind};
-pub use status::{GitFileStatus, UntrackedOutput};
+pub use status::{GitFileStatus, PathspecCandidates, UntrackedOutput, pathspecs_match};
 pub use types::{
     GitBlob, GitDiffOptions, GitError, RefPair, Repo, ReviewTarget, RevisionRange,
     parse_git_rev_and_pathspecs,

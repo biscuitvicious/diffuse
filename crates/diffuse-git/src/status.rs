@@ -2,6 +2,7 @@
 //! reconciliation.
 
 use std::{
+    collections::BTreeSet,
     fs,
     ops::ControlFlow,
     path::{Path, PathBuf},
@@ -20,7 +21,7 @@ pub fn is_binary_buf(buf: &[u8]) -> bool {
 
 /// Helper to test if a relative path matches command-line pathspecs,
 /// honoring exclusion patterns (e.g. `:(exclude)<pat>`, `:!<pat>`, `^<pat>`).
-pub(crate) fn pathspecs_match(path: &str, pathspecs: &[String]) -> bool {
+pub fn pathspecs_match(path: &str, pathspecs: &[String]) -> bool {
     if pathspecs.is_empty() {
         return true;
     }
@@ -57,6 +58,20 @@ pub(crate) fn pathspecs_match(path: &str, pathspecs: &[String]) -> bool {
     }
 
     !has_includes || matched_include
+}
+
+/// Completion candidates for git pathspecs scoped to a [`ReviewTarget`],
+/// partitioned into changed files (highest priority) and unchanged files that
+/// still exist in the target's tree(s) or working tree.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PathspecCandidates {
+    /// Repository-relative paths modified, added, deleted, or renamed in the
+    /// target, sorted lexicographically.
+    pub changed: Vec<String>,
+    /// Repository-relative paths that exist in the target's tree(s) (or index
+    /// for working-tree / staged reviews) and are not in [`Self::changed`],
+    /// sorted lexicographically.
+    pub unchanged: Vec<String>,
 }
 
 /// Result of untracked file discovery.
@@ -213,6 +228,97 @@ impl Repository {
             return self.status_staged(&target.pathspecs);
         }
         self.status_unstaged(&target.pathspecs)
+    }
+
+    /// List pathspec completion candidates for a [`ReviewTarget`]: files
+    /// changed in the target come first in [`PathspecCandidates::changed`],
+    /// followed by unchanged files that exist in the target's revision tree(s)
+    /// (or index/HEAD for working-tree and staged reviews).
+    ///
+    /// For commit-to-commit ranges (`a..b`, `c^!`, etc.), local working-tree
+    /// files that do not exist in either endpoint tree are excluded.
+    pub fn pathspec_candidates(
+        &self,
+        target: &ReviewTarget,
+    ) -> Result<PathspecCandidates, GitError> {
+        let mut changed = BTreeSet::new();
+        let mut all = BTreeSet::new();
+
+        if let Some(range) = &target.range {
+            let old_id = self.inner.rev_parse_single(range.0.trim())?.detach();
+            let new_id = self.inner.rev_parse_single(range.1.trim())?.detach();
+            let old_tree = peel_to_tree(&self.inner, old_id).ok_or_else(|| {
+                GitError::InvalidRef(format!("failed to peel {} to tree", range.0))
+            })?;
+            let new_tree = peel_to_tree(&self.inner, new_id).ok_or_else(|| {
+                GitError::InvalidRef(format!("failed to peel {} to tree", range.1))
+            })?;
+
+            collect_tree_diff_paths(&self.inner, &old_tree, &new_tree, &mut changed)?;
+            collect_tree_file_paths(&old_tree, &mut all);
+            collect_tree_file_paths(&new_tree, &mut all);
+        } else if target.staged {
+            for st in self.status_staged(&[])? {
+                changed.insert(st.path);
+                if let Some(old) = st.old_path {
+                    changed.insert(old);
+                }
+            }
+            if let Ok(head_id) = self.inner.head_tree_id()
+                && let Some(head_tree) = peel_to_tree(&self.inner, head_id.detach())
+            {
+                collect_tree_file_paths(&head_tree, &mut all);
+            }
+            collect_index_file_paths(&self.inner, &mut all);
+        } else {
+            // Working tree review, optionally against a single base commit.
+            if let Some(rev) = target.git_revs.iter().find(|r| !r.starts_with('-'))
+                && let Ok(oid) = self.inner.rev_parse_single(rev.trim())
+                && let Some(base_tree) = peel_to_tree(&self.inner, oid.detach())
+            {
+                collect_tree_file_paths(&base_tree, &mut all);
+                if let Ok(head_id) = self.inner.head_tree_id()
+                    && let Some(head_tree) = peel_to_tree(&self.inner, head_id.detach())
+                {
+                    let _ =
+                        collect_tree_diff_paths(&self.inner, &base_tree, &head_tree, &mut changed);
+                }
+                if let Ok(staged) = self.status_staged(&[]) {
+                    for st in staged {
+                        changed.insert(st.path);
+                        if let Some(old) = st.old_path {
+                            changed.insert(old);
+                        }
+                    }
+                }
+            } else if let Ok(head_id) = self.inner.head_tree_id()
+                && let Some(head_tree) = peel_to_tree(&self.inner, head_id.detach())
+            {
+                collect_tree_file_paths(&head_tree, &mut all);
+            }
+
+            for st in self.status_unstaged(&[])? {
+                changed.insert(st.path);
+                if let Some(old) = st.old_path {
+                    changed.insert(old);
+                }
+            }
+            if let Ok(untracked) = self.untracked_paths(&[]) {
+                for p in untracked {
+                    let s = p.to_string_lossy().replace('\\', "/");
+                    if !s.is_empty() {
+                        changed.insert(s);
+                    }
+                }
+            }
+            collect_index_file_paths(&self.inner, &mut all);
+        }
+
+        let unchanged = all.into_iter().filter(|p| !changed.contains(p)).collect();
+        Ok(PathspecCandidates {
+            changed: changed.into_iter().collect(),
+            unchanged,
+        })
     }
 
     /// Diff two historical commits or refspecs and report file modifications,
@@ -457,6 +563,79 @@ impl Repository {
         }
 
         Ok(statuses)
+    }
+}
+
+/// Collect every changed non-tree path between `old_tree` and `new_tree`
+/// without running expensive rename similarity scoring (fast path for shell
+/// completion).
+fn collect_tree_diff_paths(
+    repo: &gix::Repository,
+    old_tree: &gix::Tree<'_>,
+    new_tree: &gix::Tree<'_>,
+    out: &mut BTreeSet<String>,
+) -> Result<(), GitError> {
+    let changes = repo.diff_tree_to_tree(
+        Some(old_tree),
+        Some(new_tree),
+        Some(gix::diff::Options::default()),
+    )?;
+    for change in changes {
+        match change {
+            gix::object::tree::diff::ChangeDetached::Addition {
+                location,
+                entry_mode,
+                ..
+            }
+            | gix::object::tree::diff::ChangeDetached::Deletion {
+                location,
+                entry_mode,
+                ..
+            } if !entry_mode.is_tree() => {
+                out.insert(location.to_string());
+            }
+            gix::object::tree::diff::ChangeDetached::Modification {
+                location,
+                entry_mode,
+                previous_entry_mode,
+                ..
+            } if !entry_mode.is_tree() && !previous_entry_mode.is_tree() => {
+                out.insert(location.to_string());
+            }
+            gix::object::tree::diff::ChangeDetached::Rewrite {
+                source_location,
+                location,
+                entry_mode,
+                ..
+            } if !entry_mode.is_tree() => {
+                out.insert(location.to_string());
+                out.insert(source_location.to_string());
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Collect every non-tree file path present in `tree`.
+fn collect_tree_file_paths(tree: &gix::Tree<'_>, out: &mut BTreeSet<String>) {
+    let mut recorder = gix::traverse::tree::Recorder::default();
+    if tree.traverse().breadthfirst(&mut recorder).is_ok() {
+        for entry in recorder.records {
+            if !entry.mode.is_tree() {
+                out.insert(String::from_utf8_lossy(entry.filepath.as_ref()).into_owned());
+            }
+        }
+    }
+}
+
+/// Collect every path currently tracked in the repository index.
+fn collect_index_file_paths(repo: &gix::Repository, out: &mut BTreeSet<String>) {
+    if let Ok(index) = repo.index_or_empty() {
+        for entry in index.entries() {
+            let p = entry.path(&index);
+            out.insert(String::from_utf8_lossy(p.as_ref()).into_owned());
+        }
     }
 }
 
