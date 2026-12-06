@@ -38,7 +38,6 @@ use serde::{Deserialize, Serialize};
 
 use diffuse::{
     core::{
-        Repo, ReviewTarget,
         apply::apply_hunk_rows,
         lcs::char_len,
         merge::{RunKind, display_text_with_profile, is_wholesale_mod},
@@ -1473,8 +1472,15 @@ fn assert_tui_render_matches(name: &str, fixture: &Fixture, output: &PipelineOut
         .notes_file
         .clone()
         .unwrap_or_else(|| PathBuf::from("/nonexistent/notes.json"));
-    let target = ReviewTarget::from_repo(Repo::from_key(repo_name.clone()))
-        .with_rev_key_opt(fixture.rev_key.clone());
+    let spec = diffuse::core::ReviewSpec::diff_stream(
+        repo_name.clone(),
+        Vec::new(),
+        Some(diffuse::core::NotesScope::new(
+            notes_path,
+            repo_name,
+            fixture.rev_key.clone(),
+        )),
+    );
 
     let themes = [("dark", default_theme()), ("light", DiffuseTheme::light())];
 
@@ -1489,18 +1495,14 @@ fn assert_tui_render_matches(name: &str, fixture: &Fixture, output: &PipelineOut
                 branch: output.branch.clone(),
                 untracked_skipped: output.untracked_skipped.clone(),
             };
-            let mut init_state =
-                AppState::new(init_output, repo_name.clone(), notes_path.clone(), theme)
-                    .with_target(target.clone());
+            let mut init_state = AppState::from_spec(init_output, spec.clone(), theme);
             init_state.is_streaming = true;
             let init_raw = init_state.render_frame(w, h);
             let init_encoded = encode_sgr(&init_raw);
             assert_tui_render_flavor_matches(&init_encoded, name, "init", dim_name, flavor);
 
             // 2. top: post-streaming, cursor at top
-            let mut view_state =
-                AppState::new(output.clone(), repo_name.clone(), notes_path.clone(), theme)
-                    .with_target(target.clone());
+            let mut view_state = AppState::from_spec(output.clone(), spec.clone(), theme);
             let top_raw = view_state.render_frame(w, h);
             let top_encoded = encode_sgr(&top_raw);
             assert_tui_render_flavor_matches(&top_encoded, name, "top", dim_name, flavor);

@@ -8,7 +8,6 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     io,
-    path::PathBuf,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -17,7 +16,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use diffuse_tui::{
     AppState, PollOutcome, Session,
     core::{
-        DEFAULT_EXPAND_LINES, PipelineOptions, Repo, ReviewTarget, pipeline::run_pipeline_full,
+        DEFAULT_EXPAND_LINES, PipelineOptions, ReviewSpec, pipeline::run_pipeline_full,
         wire::PipelineOutput,
     },
     render::{DiffuseTheme, theme::TerminalMode},
@@ -179,7 +178,7 @@ fn large_streamed_file() -> diffuse_tui::core::wire::OutputFile {
 #[test]
 fn first_frame_is_presented_promptly() {
     let mut session = BufferedSession::new(0);
-    let target = ReviewTarget::from_repo(Repo::from_key("diffuse"));
+    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
 
     let started = Instant::now();
     run_session(
@@ -188,7 +187,6 @@ fn first_frame_is_presented_promptly() {
         None,
         None,
         target,
-        PathBuf::from("/nonexistent/notes.json"),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -232,7 +230,7 @@ fn first_frame_is_presented_promptly() {
 #[test]
 fn empty_state_notice_waits_for_the_stream() {
     let mut session = BufferedSession::new(2);
-    let target = ReviewTarget::from_repo(Repo::from_key("diffuse"));
+    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     let (streaming_tx, streaming_rx) = mpsc::channel::<diffuse_tui::core::wire::OutputFile>();
     drop(streaming_tx);
 
@@ -246,7 +244,6 @@ fn empty_state_notice_waits_for_the_stream() {
         Some(streaming_rx),
         None,
         target,
-        PathBuf::from("/nonexistent/notes.json"),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -280,7 +277,7 @@ fn empty_state_notice_waits_for_the_stream() {
 #[test]
 fn first_frame_precedes_streamed_files() {
     let mut session = BufferedSession::new(1);
-    let target = ReviewTarget::from_repo(Repo::from_key("diffuse"));
+    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     let (streaming_tx, streaming_rx) = mpsc::channel();
     streaming_tx
         .send(large_streamed_file())
@@ -297,7 +294,6 @@ fn first_frame_precedes_streamed_files() {
         Some(streaming_rx),
         None,
         target,
-        PathBuf::from("/nonexistent/notes.json"),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -328,7 +324,7 @@ fn first_frame_precedes_streamed_files() {
 #[test]
 fn test_run_session_with_expand_mods_expands_mod_rows() {
     let mut session = BufferedSession::new(1);
-    let target = ReviewTarget::from_repo(Repo::from_key("diffuse"));
+    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     let (streaming_tx, streaming_rx) = mpsc::channel();
     let diff = "diff --git a/test.rs b/test.rs\n--- a/test.rs\n+++ b/test.rs\n@@ -1,3 +1,3 @@\n fn main() {\n-    let a = 1;\n+    let a = 10;\n }\n";
     let file = run_pipeline_full(diff, None, None, PipelineOptions::default())
@@ -349,7 +345,6 @@ fn test_run_session_with_expand_mods_expands_mod_rows() {
         Some(streaming_rx),
         None,
         target,
-        PathBuf::from("/nonexistent/notes.json"),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -370,14 +365,13 @@ fn test_run_session_with_expand_mods_expands_mod_rows() {
 #[test]
 fn test_run_session_auto_defaults_side_by_side_on_wide_terminal() {
     let mut session = BufferedSession::with_dimensions(180, 24, 0);
-    let target = ReviewTarget::from_repo(Repo::from_key("diffuse"));
+    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     run_session(
         &mut session,
         sample_output(),
         None,
         None,
         target,
-        PathBuf::from("/nonexistent/notes.json"),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -399,14 +393,13 @@ fn test_run_session_auto_defaults_side_by_side_on_wide_terminal() {
 #[test]
 fn test_run_session_defaults_to_unified_on_narrow_terminal() {
     let mut session = BufferedSession::with_dimensions(120, 24, 0);
-    let target = ReviewTarget::from_repo(Repo::from_key("diffuse"));
+    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     run_session(
         &mut session,
         sample_output(),
         None,
         None,
         target,
-        PathBuf::from("/nonexistent/notes.json"),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -434,14 +427,13 @@ fn test_run_session_auto_adapts_to_resize() {
     session.push_idle();
 
     let mut session = session;
-    let target = ReviewTarget::from_repo(Repo::from_key("diffuse"));
+    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     run_session(
         &mut session,
         sample_output(),
         None,
         None,
         target,
-        PathBuf::from("/nonexistent/notes.json"),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -477,14 +469,13 @@ fn test_run_session_explicit_cli_side_by_side_does_not_adapt() {
     session.push_event(Event::Resize(120, 24));
 
     let mut session = session;
-    let target = ReviewTarget::from_repo(Repo::from_key("diffuse"));
+    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     run_session(
         &mut session,
         sample_output(),
         None,
         None,
         target,
-        PathBuf::from("/nonexistent/notes.json"),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -511,14 +502,13 @@ fn test_run_session_explicit_cli_unified_does_not_adapt() {
     session.push_event(Event::Resize(190, 24));
 
     let mut session = session;
-    let target = ReviewTarget::from_repo(Repo::from_key("diffuse"));
+    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     run_session(
         &mut session,
         sample_output(),
         None,
         None,
         target,
-        PathBuf::from("/nonexistent/notes.json"),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -551,14 +541,13 @@ fn test_run_session_explicit_shortcut_locks_mode_across_resize() {
     session.push_idle();
 
     let mut session = session;
-    let target = ReviewTarget::from_repo(Repo::from_key("diffuse"));
+    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     run_session(
         &mut session,
         sample_output(),
         None,
         None,
         target,
-        PathBuf::from("/nonexistent/notes.json"),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -587,14 +576,13 @@ fn test_run_session_f3_shortcut_toggles_side_by_side() {
     session.push_event(Event::Key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE)));
 
     let mut session = session;
-    let target = ReviewTarget::from_repo(Repo::from_key("diffuse"));
+    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     run_session(
         &mut session,
         sample_output(),
         None,
         None,
         target,
-        PathBuf::from("/nonexistent/notes.json"),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -625,14 +613,13 @@ fn test_run_session_b_shortcut_toggles_side_by_side() {
     )));
 
     let mut session = session;
-    let target = ReviewTarget::from_repo(Repo::from_key("diffuse"));
+    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     run_session(
         &mut session,
         sample_output(),
         None,
         None,
         target,
-        PathBuf::from("/nonexistent/notes.json"),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -662,8 +649,7 @@ fn test_run_session_osc11_initial_late_and_manual_override() {
         sample_output(),
         None,
         None,
-        ReviewTarget::from_repo(Repo::from_key("diffuse")),
-        PathBuf::from("/nonexistent/notes.json"),
+        ReviewSpec::diff_stream("diffuse", vec![], None),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -702,8 +688,7 @@ fn test_run_session_osc11_initial_late_and_manual_override() {
         sample_output(),
         None,
         None,
-        ReviewTarget::from_repo(Repo::from_key("diffuse")),
-        PathBuf::from("/nonexistent/notes.json"),
+        ReviewSpec::diff_stream("diffuse", vec![], None),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,

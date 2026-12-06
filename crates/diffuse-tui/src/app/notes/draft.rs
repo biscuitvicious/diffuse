@@ -43,7 +43,7 @@ impl AppState {
     /// persist it through the notes DB. Mirrors the reference
     /// `commitNoteAction`.
     pub fn commit_note_draft(&mut self) -> Result<NoteLocation, &'static str> {
-        let Some(repo_key) = self.repo_key.clone() else {
+        let Some(notes_scope) = self.spec.notes.clone() else {
             self.note_editor = None;
             self.note_draft = None;
             self.editing_note_id = None;
@@ -54,6 +54,8 @@ impl AppState {
             );
             return Err("notes disabled: no repository key");
         };
+        let repo_key = notes_scope.repo_key;
+        let notes_path = notes_scope.db_path;
 
         let text = if let Some(ref draft) = self.note_draft {
             if let Some(ref ed) = self.note_editor {
@@ -88,7 +90,7 @@ impl AppState {
                 let rev = rev_k.to_string();
                 let updated = update_note_text(&mut self.notes, &repo_key, &rev, &file, &id, text);
                 if updated {
-                    let _ = save_notes(&self.notes_path, &self.notes);
+                    let _ = save_notes(&notes_path, &self.notes);
                     if let Some(fi) = self.output.files.iter().position(|f| f.path == file) {
                         self.sync_file_notes(fi);
                     }
@@ -177,9 +179,9 @@ impl AppState {
             // source the note was written against.
             original_source_rows: selected_rows,
         };
-        let rev_key = self.rev_key.as_deref().unwrap_or("");
+        let rev_key = notes_scope.rev_key.as_deref().unwrap_or("");
         add_note(&mut self.notes, &repo_key, rev_key, note);
-        let _ = save_notes(&self.notes_path, &self.notes);
+        let _ = save_notes(&notes_path, &self.notes);
         if let Some(fi) = self.output.files.iter().position(|f| f.path == note_file) {
             self.sync_file_notes(fi);
         }

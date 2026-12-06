@@ -151,7 +151,7 @@ fn test_fs_watcher_live_notification_and_reload() {
     assert!(saw_file1, "watcher should report file1.txt change");
 
     // Execute reload_specific_files
-    let count = reload_specific_files(&mut state, &root, &[], &["file1.txt".to_string()]).unwrap();
+    let count = reload_specific_files(&mut state, &["file1.txt".to_string()]).unwrap();
     assert_eq!(count, 1);
 
     let updated_text = state.output.files[0].hunks[0]

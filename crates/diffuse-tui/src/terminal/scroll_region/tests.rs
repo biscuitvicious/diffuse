@@ -327,10 +327,8 @@ fn test_skips_scroll_region_on_mismatched_dimensions_or_tiny_screen() {
 
 #[test]
 fn test_real_diffuse_render_scroll_is_pixel_identical_and_cuts_cells() {
-    use std::path::PathBuf;
-
     use diffuse_core::{
-        DEFAULT_EXPAND_LINES, PipelineOptions, Repo, ReviewTarget, pipeline::run_pipeline_full,
+        DEFAULT_EXPAND_LINES, PipelineOptions, ReviewSpec, pipeline::run_pipeline_full,
     };
     use diffuse_render::DiffuseTheme;
 
@@ -356,13 +354,11 @@ fn test_real_diffuse_render_scroll_is_pixel_identical_and_cuts_cells() {
         }
     }
     let output = run_pipeline_full(&diff, None, None, PipelineOptions::default());
-    let mut state = AppState::new(
+    let mut state = AppState::from_spec(
         output,
-        "diffuse".to_string(),
-        PathBuf::from("/nonexistent/notes.json"),
+        ReviewSpec::diff_stream("diffuse", vec![], None),
         DiffuseTheme::dark(),
     )
-    .with_target(ReviewTarget::from_repo(Repo::from_key("diffuse")))
     .with_expand_lines(DEFAULT_EXPAND_LINES);
 
     let mut term = Terminal::new(TestBackend::new(140, 36)).unwrap();
@@ -432,10 +428,8 @@ fn test_real_diffuse_render_scroll_is_pixel_identical_and_cuts_cells() {
 
 #[test]
 fn test_wide_screen_page_down_selects_scroll_region_and_cuts_wire_bytes() {
-    use std::path::PathBuf;
-
     use diffuse_core::{
-        DEFAULT_EXPAND_LINES, PipelineOptions, Repo, ReviewTarget, pipeline::run_pipeline_full,
+        DEFAULT_EXPAND_LINES, PipelineOptions, ReviewSpec, pipeline::run_pipeline_full,
     };
     use diffuse_render::DiffuseTheme;
     use ratatui::backend::{Backend, CrosstermBackend};
@@ -464,13 +458,11 @@ fn test_wide_screen_page_down_selects_scroll_region_and_cuts_wire_bytes() {
         }
     }
     let output = run_pipeline_full(&diff, None, None, PipelineOptions::default());
-    let mut state = AppState::new(
+    let mut state = AppState::from_spec(
         output,
-        "diffuse".to_string(),
-        PathBuf::from("/nonexistent/notes.json"),
+        ReviewSpec::diff_stream("diffuse", vec![], None),
         DiffuseTheme::dark(),
     )
-    .with_target(ReviewTarget::from_repo(Repo::from_key("diffuse")))
     .with_expand_lines(DEFAULT_EXPAND_LINES);
 
     let mut term = Terminal::new(TestBackend::new(425, 97)).unwrap();

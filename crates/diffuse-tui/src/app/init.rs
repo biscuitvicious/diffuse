@@ -2,7 +2,10 @@ use std::{collections::HashSet, path::PathBuf, time::Instant};
 
 use super::AppState;
 use crate::{
-    core::{DEFAULT_EXPAND_LINES, notes::load_notes, wire::PipelineOutput},
+    core::{
+        DEFAULT_EXPAND_LINES, GitCompare, NotesScope, ReviewSpec, ReviewSubject, notes::load_notes,
+        wire::PipelineOutput,
+    },
     render::DiffuseTheme,
 };
 
@@ -13,6 +16,14 @@ impl AppState {
         notes_path: PathBuf,
         theme: DiffuseTheme,
     ) -> Self {
+        let notes = (!repo.is_empty() && repo != "<unnamed>")
+            .then(|| NotesScope::new(notes_path, repo.clone(), None));
+        let spec = ReviewSpec::diff_stream(repo, Vec::new(), notes);
+        Self::from_spec(output, spec, theme)
+    }
+
+    /// Construct an [`AppState`] directly from a canonical [`ReviewSpec`].
+    pub fn from_spec(output: PipelineOutput, spec: ReviewSpec, theme: DiffuseTheme) -> Self {
         let mut collapsed_files = HashSet::new();
         for (fi, f) in output.files.iter().enumerate() {
             let has_content_changes = f.counts.adds > 0 || f.counts.dels > 0 || f.counts.mods > 0;
@@ -43,15 +54,9 @@ impl AppState {
 
         let hunk_meta = Self::build_hunk_meta(&output);
 
-        let loaded_notes = load_notes(&notes_path);
-        let target = if repo.is_empty() || repo == "<unnamed>" {
-            diffuse_core::ReviewTarget::from_repo(diffuse_core::Repo::default())
-        } else {
-            diffuse_core::ReviewTarget::from_repo(diffuse_core::Repo::from_key(repo.clone()))
-        };
-        let repo_display = target.display_name().to_string();
-        let repo_key = target.repo_key().map(ToString::to_string);
-        let rev_key = target.rev_key().map(ToString::to_string);
+        let loaded_notes = spec.notes_db_path().map(load_notes).unwrap_or_default();
+        let repo_display = spec.display_name();
+        let commit_range = spec.commit_range();
         let mut state = Self {
             output,
             flat,
@@ -72,9 +77,7 @@ impl AppState {
             confirmed_sel: None,
             theme,
             repo: repo_display,
-            repo_key,
-            rev_key,
-            target,
+            spec,
             should_quit: false,
             status_message: None,
             viewport_height: 20,
@@ -82,12 +85,9 @@ impl AppState {
             show_resolved_notes: false,
             show_note_source: false,
             notes: loaded_notes,
-            notes_path,
             hunk_starts,
             hunk_meta,
             note_id_counter: 0,
-            repo_root: PathBuf::new(),
-            git_revs: Vec::new(),
             pending_editor: None,
             file_finder: None,
             collapsed_files,
@@ -111,7 +111,7 @@ impl AppState {
             is_streaming: false,
             pending_force_reload: false,
             pending_notes_reload: None,
-            commit_range: None,
+            commit_range,
             last_stream_activity: None,
             start_time: Instant::now(),
             expand_lines: DEFAULT_EXPAND_LINES,
@@ -203,20 +203,17 @@ impl AppState {
         self
     }
 
-    /// Set the review target, synchronizing repo, repo_key, rev_key, repo_root,
-    /// commit_range, and git_revs fields.
-    pub fn with_target(mut self, target: diffuse_core::ReviewTarget) -> Self {
-        self.repo = target.display_name().to_string();
-        self.repo_key = target.repo_key().map(ToString::to_string);
-        self.rev_key = target.rev_key().map(ToString::to_string);
-        if let Some(root) = target.repo_root() {
-            self.repo_root = root.to_path_buf();
-        } else {
-            self.repo_root = PathBuf::new();
+    /// Replace the active [`ReviewSpec`], synchronizing cached display name,
+    /// commit range, and notes state.
+    pub fn with_spec(mut self, spec: ReviewSpec) -> Self {
+        let prev_db = self.spec.notes_db_path().map(PathBuf::from);
+        let next_db = spec.notes_db_path().map(PathBuf::from);
+        if prev_db != next_db {
+            self.notes = next_db.as_deref().map(load_notes).unwrap_or_default();
         }
-        self.commit_range = target.commit_range();
-        self.git_revs = target.git_revs.clone();
-        self.target = target;
+        self.repo = spec.display_name();
+        self.commit_range = spec.commit_range();
+        self.spec = spec;
         self.sync_all_notes();
         self
     }
@@ -227,12 +224,38 @@ impl AppState {
         git_revs: Vec<String>,
         staged: bool,
     ) -> Self {
-        let repo = diffuse_core::Repo::from_root(repo_root).with_key_opt(self.repo_key.clone());
-        let mut target = diffuse_core::ReviewTarget::from_repo_args(repo, git_revs, staged);
-        if let Some(rev_key) = self.rev_key.clone() {
-            target = target.with_rev_key(rev_key);
-        }
-        self.with_target(target)
+        let (revs, paths) = diffuse_core::parse_git_rev_and_pathspecs(Some(&repo_root), &git_revs);
+        let compare = diffuse_git::Repository::open(&repo_root)
+            .or_else(|_| diffuse_git::Repository::discover(&repo_root))
+            .map_or_else(
+                |_| GitCompare::from_args(&revs, staged),
+                |r| GitCompare::resolve(&r, &revs, staged),
+            );
+        let canonical_root = repo_root
+            .canonicalize()
+            .unwrap_or_else(|_| repo_root.clone());
+        let subject = ReviewSubject::Git {
+            root: canonical_root,
+            compare,
+        };
+        let notes = self.spec.notes.as_ref().map(|existing| {
+            let repo_key = if existing.repo_key.is_empty() || existing.repo_key == "test" {
+                subject.default_repo_key()
+            } else {
+                existing.repo_key.clone()
+            };
+            let rev_key = existing
+                .rev_key
+                .clone()
+                .or_else(|| subject.default_rev_key());
+            NotesScope::new(existing.db_path.clone(), repo_key, rev_key)
+        });
+        let spec = ReviewSpec {
+            subject,
+            paths,
+            notes,
+        };
+        self.with_spec(spec)
     }
 
     /// Returns true if the user is in an active interaction modal or drafting
@@ -249,14 +272,27 @@ impl AppState {
 
     /// Explicitly override the repository key for review notes.
     pub fn with_repo_key(mut self, repo_key: Option<String>) -> Self {
-        self.repo_key = repo_key;
+        match repo_key.filter(|k| !k.is_empty()) {
+            Some(key) => {
+                if let Some(ref mut notes) = self.spec.notes {
+                    notes.repo_key = key;
+                } else {
+                    self.spec.notes = Some(NotesScope::with_default_path(key, None));
+                }
+            }
+            None => {
+                self.spec.notes = None;
+            }
+        }
         self.sync_all_notes();
         self
     }
 
     /// Explicitly override the revision key for review notes.
     pub fn with_rev_key(mut self, rev_key: Option<String>) -> Self {
-        self.rev_key = rev_key;
+        if let Some(ref mut notes) = self.spec.notes {
+            notes.rev_key = rev_key;
+        }
         self.sync_all_notes();
         self
     }

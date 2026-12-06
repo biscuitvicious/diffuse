@@ -29,7 +29,7 @@ impl AppState {
     /// directly from spans: no ANSI round-trip.
     pub(crate) fn note_callouts(&self, content_width: usize) -> HashMap<usize, Vec<Line<'static>>> {
         let mut out: HashMap<usize, Vec<Line<'static>>> = HashMap::new();
-        let Some(repo_k) = self.repo_key.as_deref() else {
+        let Some(repo_k) = self.spec.repo_key() else {
             return out;
         };
         if !self.notes.contains_key(repo_k) {
@@ -39,8 +39,8 @@ impl AppState {
             let banner_idx = self.first_row_of_file(file_idx);
             for n in query_notes_for_file(
                 &self.notes,
-                self.repo_key.as_deref(),
-                self.rev_key.as_deref(),
+                self.spec.repo_key(),
+                self.spec.rev_key(),
                 &f.path,
             ) {
                 if !self.show_resolved_notes && n.status.is_resolved() {
@@ -88,8 +88,8 @@ impl AppState {
         let banner_idx = self.first_row_of_file(file_idx);
         for n in query_notes_for_file(
             &self.notes,
-            self.repo_key.as_deref(),
-            self.rev_key.as_deref(),
+            self.spec.repo_key(),
+            self.spec.rev_key(),
             &f.path,
         ) {
             if !self.show_resolved_notes && n.status.is_resolved() {
@@ -143,8 +143,8 @@ impl AppState {
         let banner_idx = self.first_row_of_file(file_idx);
         for n in query_notes_for_file(
             &self.notes,
-            self.repo_key.as_deref(),
-            self.rev_key.as_deref(),
+            self.spec.repo_key(),
+            self.spec.rev_key(),
             &f.path,
         ) {
             if !self.show_resolved_notes && n.status.is_resolved() {

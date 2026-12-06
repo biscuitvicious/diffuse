@@ -549,7 +549,8 @@ fn collect_unmatched_pathspecs(positive_specs: &[String], matched: &[bool]) -> V
     positive_specs
         .iter()
         .zip(matched.iter())
-        .filter(|&(_ps, &hit)| !hit).map(|(ps, &_hit)| ps.clone())
+        .filter(|&(_ps, &hit)| !hit)
+        .map(|(ps, &_hit)| ps.clone())
         .collect()
 }
 

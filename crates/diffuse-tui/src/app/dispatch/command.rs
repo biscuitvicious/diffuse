@@ -135,14 +135,10 @@ impl AppState {
                     .unwrap_or(crate::render::DiffuseTheme::dark());
                 self.set_theme(next);
             }
-            TuiCommand::ToggleStaged => {
-                let repo_root = self.repo_root.clone();
-                let git_revs = self.git_revs.clone();
-                match crate::actions::toggle_staged_action(self, &repo_root, &git_revs) {
-                    Ok(()) => self.status_message = None,
-                    Err(e) => self.set_status_message(e, false),
-                }
-            }
+            TuiCommand::ToggleStaged => match crate::actions::toggle_staged_action(self) {
+                Ok(()) => self.status_message = None,
+                Err(e) => self.set_status_message(e, false),
+            },
             TuiCommand::ForceReload => {
                 self.pending_force_reload = true;
             }
@@ -218,44 +214,32 @@ impl AppState {
                     });
                 }
             }
-            TuiCommand::Stage => {
-                let repo_root = self.repo_root.clone();
-                let git_revs = self.git_revs.clone();
-                match crate::actions::stage_action(self, &repo_root, false) {
-                    Ok(()) => {
-                        self.set_status_message("staged hunk".into(), true);
-                        let _ = crate::actions::reload_diff(self, &repo_root, &git_revs);
-                    }
-                    Err(e) => self.set_status_message(e, false),
+            TuiCommand::Stage => match crate::actions::stage_action(self, false) {
+                Ok(()) => {
+                    self.set_status_message("staged hunk".into(), true);
+                    let _ = crate::actions::reload_diff(self);
                 }
-            }
-            TuiCommand::Unstage => {
-                let repo_root = self.repo_root.clone();
-                let git_revs = self.git_revs.clone();
-                match crate::actions::unstage_action(self, &repo_root, false) {
-                    Ok(()) => {
-                        self.set_status_message("unstaged hunk".into(), true);
-                        let _ = crate::actions::reload_diff(self, &repo_root, &git_revs);
-                    }
-                    Err(e) => self.set_status_message(e, false),
+                Err(e) => self.set_status_message(e, false),
+            },
+            TuiCommand::Unstage => match crate::actions::unstage_action(self, false) {
+                Ok(()) => {
+                    self.set_status_message("unstaged hunk".into(), true);
+                    let _ = crate::actions::reload_diff(self);
                 }
-            }
-            TuiCommand::Discard => {
-                let repo_root = self.repo_root.clone();
-                let git_revs = self.git_revs.clone();
-                match crate::actions::discard_action(self, &repo_root, false) {
-                    Ok(stash_ref) => {
-                        let msg = if let Some(sr) = stash_ref {
-                            format!("discarded hunk (stash: {sr})")
-                        } else {
-                            "discarded hunk".into()
-                        };
-                        self.set_status_message(msg, true);
-                        let _ = crate::actions::reload_diff(self, &repo_root, &git_revs);
-                    }
-                    Err(e) => self.set_status_message(e, false),
+                Err(e) => self.set_status_message(e, false),
+            },
+            TuiCommand::Discard => match crate::actions::discard_action(self, false) {
+                Ok(stash_ref) => {
+                    let msg = if let Some(sr) = stash_ref {
+                        format!("discarded hunk (stash: {sr})")
+                    } else {
+                        "discarded hunk".into()
+                    };
+                    self.set_status_message(msg, true);
+                    let _ = crate::actions::reload_diff(self);
                 }
-            }
+                Err(e) => self.set_status_message(e, false),
+            },
             TuiCommand::StartNoteDraft => self.start_note_draft(),
             TuiCommand::CommitNoteDraft => match self.commit_note_draft() {
                 Ok(_) => {}

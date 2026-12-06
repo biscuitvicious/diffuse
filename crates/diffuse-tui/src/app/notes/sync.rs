@@ -90,8 +90,8 @@ impl AppState {
         if let Some(f) = self.output.files.get_mut(file_idx) {
             let notes: Vec<OutputNote> = query_notes_for_file(
                 &self.notes,
-                self.repo_key.as_deref(),
-                self.rev_key.as_deref(),
+                self.spec.repo_key(),
+                self.spec.rev_key(),
                 &f.path,
             )
             .into_iter()
@@ -204,12 +204,13 @@ impl AppState {
     /// re-synchronize note callouts and counts across all files, and preserve
     /// the current cursor and viewport screen-Y position.
     pub fn reload_notes_from_disk(&mut self) -> Option<String> {
-        let new_notes = crate::core::notes::load_notes(&self.notes_path);
+        let notes_path = self.spec.notes_db_path()?;
+        let new_notes = crate::core::notes::load_notes(notes_path);
         if new_notes == self.notes {
             return None;
         }
 
-        let summary = Self::diff_notes_db(&self.notes, &new_notes, self.repo_key.as_deref());
+        let summary = Self::diff_notes_db(&self.notes, &new_notes, self.spec.repo_key());
 
         let old_vis = self.cursor_visual_line();
         let screen_y = old_vis.saturating_sub(self.scroll);

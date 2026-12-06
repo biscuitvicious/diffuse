@@ -32,19 +32,18 @@ impl AppState {
         let opts = diffuse_core::PipelineOptions::default()
             .with_notes(
                 Some(self.notes.clone()),
-                self.repo_key.clone(),
-                self.rev_key.clone(),
+                self.spec.repo_key().map(ToString::to_string),
+                self.spec.rev_key().map(ToString::to_string),
             )
             .with_expand_lines(self.expand_lines);
-        let repo_root_opt = if self.repo_root.as_os_str().is_empty() {
-            None
-        } else {
-            Some(self.repo_root.as_path())
+        let (repo_root_opt, git_revs) = match self.spec.git_subject() {
+            Some((root, compare)) => (Some(root), compare.raw_args()),
+            None => (None, Vec::new()),
         };
         diffuse_core::pipeline::render_file_from_source(
             source,
             repo_root_opt,
-            &self.git_revs,
+            &git_revs,
             diffuse_core::ENGINE_CONTEXT,
             &opts,
         )
@@ -92,25 +91,22 @@ impl AppState {
             self.is_streaming = true;
             self.record_stream_activity();
 
-            let repo_root = self.repo_root.clone();
-            let git_revs = self.git_revs.clone();
+            let (repo_root, git_revs) = match self.spec.git_subject() {
+                Some((root, compare)) => (Some(root.to_path_buf()), compare.raw_args()),
+                None => (None, Vec::new()),
+            };
             let notes = self.notes.clone();
-            let repo_key = self.repo_key.clone();
-            let rev_key = self.rev_key.clone();
+            let repo_key = self.spec.repo_key().map(ToString::to_string);
+            let rev_key = self.spec.rev_key().map(ToString::to_string);
             let expand_lines = self.expand_lines;
 
             thread::spawn(move || {
                 let opts = diffuse_core::PipelineOptions::default()
                     .with_notes(Some(notes), repo_key, rev_key)
                     .with_expand_lines(expand_lines);
-                let repo_root_opt = if repo_root.as_os_str().is_empty() {
-                    None
-                } else {
-                    Some(repo_root.as_path())
-                };
                 if let Some(rendered) = diffuse_core::pipeline::render_file_from_source(
                     &source,
-                    repo_root_opt,
+                    repo_root.as_deref(),
                     &git_revs,
                     diffuse_core::ENGINE_CONTEXT,
                     &opts,

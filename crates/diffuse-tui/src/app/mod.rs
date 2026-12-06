@@ -2,7 +2,6 @@
 
 use std::{
     collections::HashSet,
-    path::PathBuf,
     sync::{Arc, mpsc},
     time::Instant,
 };
@@ -53,11 +52,9 @@ pub struct AppState {
     pub confirmed_sel: Option<Selection>,
     pub theme: DiffuseTheme,
     pub repo: String,
-    /// Repository lookup key for notes storage. None disables notes.
-    pub repo_key: Option<String>,
-    /// Revision lookup key for notes storage.
-    pub rev_key: Option<String>,
-    pub target: diffuse_core::ReviewTarget,
+    /// Canonical specification of the active review session: subject (git repo,
+    /// path pair, patch file, or diff stream), pathspec scope, and notes scope.
+    pub spec: diffuse_core::ReviewSpec,
     pub should_quit: bool,
     /// Ephemeral action feedback rendered at the front of the secondary
     /// status bar: `(message, is_ok, created_at)`. All messages expire
@@ -70,12 +67,9 @@ pub struct AppState {
     /// Whether note callouts display the note's original source snapshot.
     pub show_note_source: bool,
     pub notes: NotesDB,
-    pub notes_path: PathBuf,
     pub hunk_starts: Vec<HunkStart>,
     hunk_meta: Vec<Vec<HunkMeta>>,
     note_id_counter: u64,
-    pub repo_root: PathBuf,
-    pub git_revs: Vec<String>,
     pub pending_editor: Option<crate::editor::EditorRequest>,
     pub file_finder: Option<crate::finder::FileFinderState>,
     pub collapsed_files: HashSet<usize>,
@@ -160,8 +154,8 @@ impl AppState {
 }
 
 #[cfg(test)]
-pub(crate) fn temp_notes_path() -> PathBuf {
-    PathBuf::from("/nonexistent-diffuse-test-notes.json")
+pub(crate) fn temp_notes_path() -> std::path::PathBuf {
+    std::path::PathBuf::from("/nonexistent-diffuse-test-notes.json")
 }
 
 #[cfg(test)]

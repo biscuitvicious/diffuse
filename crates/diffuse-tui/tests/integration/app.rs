@@ -2166,10 +2166,8 @@ fn test_side_by_side_suppresses_expanded_mods_and_returns_on_unified() {
 
 #[test]
 fn test_branch_badge_single_commit_range_vs_merge_commit() {
-    use diffuse_git::{
-        Repo, ReviewTarget,
-        testing::{commit_files, commit_index_with_parents, init_repo},
-    };
+    use diffuse_core::{GitCompare, ReviewSpec};
+    use diffuse_git::testing::{commit_files, commit_index_with_parents, init_repo};
 
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -2189,18 +2187,19 @@ fn test_branch_badge_single_commit_range_vs_merge_commit() {
     let w = 80;
     let h = 20;
 
-    // 1. Single commit range (c1..c2): represents 1 commit, displays c2^!
-    {
-        let target =
-            ReviewTarget::from_repo_args(Repo::from_root(dir), vec![format!("{c1}..{c2}")], false);
-        let mut state = AppState::new(
+    let make_state = |rev_spec: String| {
+        let compare = GitCompare::resolve(&repo, &[rev_spec], false);
+        let spec = ReviewSpec::git(dir, compare, vec![], None);
+        AppState::from_spec(
             sample_output(),
-            "test_repo".into(),
-            temp_notes_path(),
+            spec,
             diffuse_tui::render::DiffuseTheme::dark(),
         )
-        .with_target(target);
+    };
 
+    // 1. Single commit range (c1..c2): represents 1 commit, displays c2^!
+    {
+        let mut state = make_state(format!("{c1}..{c2}"));
         let buf = state.render_to_buffer(w, h);
         let row_0: String = (0..w).map(|x| buf[(x, 0)].symbol()).collect();
         assert!(
@@ -2212,16 +2211,7 @@ fn test_branch_badge_single_commit_range_vs_merge_commit() {
 
     // 2. Multi-commit range (c1..c3): represents 2 commits, displays c1..c3
     {
-        let target =
-            ReviewTarget::from_repo_args(Repo::from_root(dir), vec![format!("{c1}..{c3}")], false);
-        let mut state = AppState::new(
-            sample_output(),
-            "test_repo".into(),
-            temp_notes_path(),
-            diffuse_tui::render::DiffuseTheme::dark(),
-        )
-        .with_target(target);
-
+        let mut state = make_state(format!("{c1}..{c3}"));
         let buf = state.render_to_buffer(w, h);
         let row_0: String = (0..w).map(|x| buf[(x, 0)].symbol()).collect();
         assert!(
@@ -2234,19 +2224,7 @@ fn test_branch_badge_single_commit_range_vs_merge_commit() {
     // 3. Merge commit range (c1..merge): merge commit has > 1 parent so end^!
     //    is not the same range based on git semantics; stays start..end
     {
-        let target = ReviewTarget::from_repo_args(
-            Repo::from_root(dir),
-            vec![format!("{c1}..{merge_commit}")],
-            false,
-        );
-        let mut state = AppState::new(
-            sample_output(),
-            "test_repo".into(),
-            temp_notes_path(),
-            diffuse_tui::render::DiffuseTheme::dark(),
-        )
-        .with_target(target);
-
+        let mut state = make_state(format!("{c1}..{merge_commit}"));
         let buf = state.render_to_buffer(w, h);
         let row_0: String = (0..w).map(|x| buf[(x, 0)].symbol()).collect();
         assert!(
@@ -2258,19 +2236,7 @@ fn test_branch_badge_single_commit_range_vs_merge_commit() {
 
     // 4. Explicit caret-bang on merge commit: displays merge^!
     {
-        let target = ReviewTarget::from_repo_args(
-            Repo::from_root(dir),
-            vec![format!("{merge_commit}^!")],
-            false,
-        );
-        let mut state = AppState::new(
-            sample_output(),
-            "test_repo".into(),
-            temp_notes_path(),
-            diffuse_tui::render::DiffuseTheme::dark(),
-        )
-        .with_target(target);
-
+        let mut state = make_state(format!("{merge_commit}^!"));
         let buf = state.render_to_buffer(w, h);
         let row_0: String = (0..w).map(|x| buf[(x, 0)].symbol()).collect();
         assert!(
@@ -2290,19 +2256,7 @@ fn test_branch_badge_single_commit_range_vs_merge_commit() {
             )
             .expect("create branch");
 
-        let target = ReviewTarget::from_repo_args(
-            Repo::from_root(dir),
-            vec!["scrollbar-grab-drag^!".to_string()],
-            false,
-        );
-        let mut state = AppState::new(
-            sample_output(),
-            "test_repo".into(),
-            temp_notes_path(),
-            diffuse_tui::render::DiffuseTheme::dark(),
-        )
-        .with_target(target);
-
+        let mut state = make_state("scrollbar-grab-drag^!".to_string());
         let buf = state.render_to_buffer(w, h);
         let row_0: String = (0..w).map(|x| buf[(x, 0)].symbol()).collect();
         assert!(
@@ -2313,16 +2267,7 @@ fn test_branch_badge_single_commit_range_vs_merge_commit() {
 
     // 6. HEAD with caret-bang (HEAD^!)
     {
-        let target =
-            ReviewTarget::from_repo_args(Repo::from_root(dir), vec!["HEAD^!".to_string()], false);
-        let mut state = AppState::new(
-            sample_output(),
-            "test_repo".into(),
-            temp_notes_path(),
-            diffuse_tui::render::DiffuseTheme::dark(),
-        )
-        .with_target(target);
-
+        let mut state = make_state("HEAD^!".to_string());
         let buf = state.render_to_buffer(w, h);
         let row_0: String = (0..w).map(|x| buf[(x, 0)].symbol()).collect();
         assert!(

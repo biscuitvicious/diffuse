@@ -33,16 +33,24 @@ pub use types::{
 use std::{
     collections::HashSet,
     io,
-    path::PathBuf,
     sync::mpsc::{self, Receiver, TryRecvError},
     time::{Duration, Instant},
 };
 
 use crate::core::{
-    DEFAULT_EXPAND_LINES,
-    streaming::GitRepoMeta,
+    DEFAULT_EXPAND_LINES, ReviewSpec,
+    streaming::{GitRepoMeta, StreamParseOutcome},
     wire::{OutputFile, PipelineOutput},
 };
+
+/// Asynchronous stream metadata channel accompanying a streaming TUI session.
+pub enum StreamMeta {
+    /// Repository branch, commit-range, and untracked summary for git reviews.
+    Git(Receiver<Result<GitRepoMeta, String>>),
+    /// End-of-stream parse diagnostics and unmatched pathspecs for patch/stdin
+    /// diff streams.
+    Diff(Receiver<StreamParseOutcome>),
+}
 
 /// Collect the paths that must be re-streamed after a notes change: every file
 /// that currently carries notes (visible or not), plus `previously` noted paths
@@ -50,8 +58,8 @@ use crate::core::{
 fn affected_notes_files(state: &AppState, previously: &[String]) -> Vec<String> {
     let mut affected: HashSet<String> = diffuse_core::notes::note_files_for_repo(
         &state.notes,
-        state.repo_key.as_deref(),
-        state.rev_key.as_deref(),
+        state.spec.repo_key(),
+        state.spec.rev_key(),
     )
     .into_iter()
     .collect();
@@ -63,12 +71,12 @@ fn affected_notes_files(state: &AppState, previously: &[String]) -> Vec<String> 
             affected.insert(f.path.clone());
         }
     }
-    if state.target.pathspecs.is_empty() {
+    if state.spec.paths.is_empty() {
         affected.into_iter().collect()
     } else {
         affected
             .into_iter()
-            .filter(|p| diffuse_core::git::pathspecs_match(p, &state.target.pathspecs))
+            .filter(|p| diffuse_core::pathspecs_match(p, &state.spec.paths))
             .collect()
     }
 }
@@ -77,13 +85,14 @@ fn affected_notes_files(state: &AppState, previously: &[String]) -> Vec<String> 
 /// outcome in the status bar. Assumes the notes database in `state` already
 /// contains the post-change state. Returns whether the view changed.
 fn apply_targeted_notes_reload(state: &mut AppState, previously: &[String]) -> bool {
+    if state.spec.git_subject().is_none() {
+        return false;
+    }
     let paths = affected_notes_files(state, previously);
     if paths.is_empty() {
         return false;
     }
-    let repo_root = state.repo_root.clone();
-    let git_revs = state.git_revs.clone();
-    match crate::actions::reload_specific_files(state, &repo_root, &git_revs, &paths) {
+    match crate::actions::reload_specific_files(state, &paths) {
         Ok(n) => {
             if n > 0 {
                 state.set_status_message(
@@ -107,40 +116,41 @@ fn apply_targeted_notes_reload(state: &mut AppState, previously: &[String]) -> b
 fn trigger_streaming_reload(
     state: &mut AppState,
     streaming_rx: &mut Option<Receiver<OutputFile>>,
-    meta_rx: &mut Option<Receiver<Result<GitRepoMeta, String>>>,
+    stream_meta: &mut Option<StreamMeta>,
     streaming_active: &mut bool,
     reload_snapshot: &mut Option<CursorSnapshot>,
     reload_seen_paths: &mut Option<HashSet<String>>,
     announce: bool,
 ) {
-    let repo_root = state.repo_root.clone();
-    let git_revs = state.git_revs.clone();
-    let pathspecs = state.target.pathspecs.clone();
-    let staged = state.target.is_staged();
+    let Some((repo_root, compare)) = state.spec.git_subject() else {
+        return;
+    };
+    let repo_root = repo_root.to_path_buf();
+    let compare = compare.clone();
+    let pathspecs = state.spec.paths.clone();
     let _ = state.reload_notes_from_disk();
     let notes_db = state.visible_notes_db();
     let pipeline_opts = diffuse_core::PipelineOptions::default()
         .with_notes(
             Some(notes_db),
-            state.repo_key.clone(),
-            state.rev_key.clone(),
+            state.spec.repo_key().map(ToString::to_string),
+            state.spec.rev_key().map(ToString::to_string),
         )
         .with_expand_lines(state.expand_lines)
         .with_lazy_collapsed(true)
         .with_show_resolved(true);
 
-    let (consumer, new_meta_rx) = diffuse_core::streaming::spawn_git_stream_pipeline(
+    let (consumer, new_meta_rx) = diffuse_core::streaming::spawn_git_compare_stream_pipeline(
         repo_root,
-        git_revs,
+        compare,
         pathspecs,
-        staged,
         diffuse_core::git::ENGINE_CONTEXT,
         pipeline_opts,
         None,
     );
 
     *streaming_rx = Some(consumer.into_receiver());
-    *meta_rx = Some(new_meta_rx);
+    *stream_meta = Some(StreamMeta::Git(new_meta_rx));
     *streaming_active = true;
 
     // Snapshot cursor anchor and screen position to avoid jumping or blanking
@@ -270,9 +280,8 @@ impl Session for TerminalGuard {
 pub fn run_tui(
     initial_output: PipelineOutput,
     streaming_rx: Option<Receiver<OutputFile>>,
-    meta_rx: Option<Receiver<Result<GitRepoMeta, String>>>,
-    target: diffuse_core::ReviewTarget,
-    notes_path: PathBuf,
+    stream_meta: Option<StreamMeta>,
+    spec: ReviewSpec,
     expand_lines: usize,
     theme: impl Into<TuiTheme>,
     show_resolved: bool,
@@ -288,9 +297,8 @@ pub fn run_tui(
         &mut guard,
         initial_output,
         streaming_rx,
-        meta_rx,
-        target,
-        notes_path,
+        stream_meta,
+        spec,
         expand_lines,
         theme.fallback(),
         show_resolved,
@@ -309,9 +317,8 @@ pub fn run_session<S: Session + ?Sized>(
     session: &mut S,
     initial_output: PipelineOutput,
     streaming_rx: Option<Receiver<OutputFile>>,
-    meta_rx: Option<Receiver<Result<GitRepoMeta, String>>>,
-    target: diffuse_core::ReviewTarget,
-    notes_path: PathBuf,
+    stream_meta: Option<StreamMeta>,
+    spec: ReviewSpec,
     expand_lines: usize,
     theme: crate::render::DiffuseTheme,
     show_resolved: bool,
@@ -326,13 +333,7 @@ pub fn run_session<S: Session + ?Sized>(
         .map(theme_for_mode)
         .unwrap_or(theme);
     let (term_w, _) = session.size();
-    let mut state = AppState::new(
-        initial_output,
-        target.display_name().to_string(),
-        notes_path,
-        theme,
-    )
-    .with_target(target);
+    let mut state = AppState::from_spec(initial_output, spec, theme);
     state = state
         .with_expand_lines(expand_lines)
         .with_show_resolved_notes(show_resolved)
@@ -350,7 +351,7 @@ pub fn run_session<S: Session + ?Sized>(
     let mut fs_collector = crate::watcher::FsChangeCollector::new();
 
     let mut streaming_rx = streaming_rx;
-    let mut meta_rx = meta_rx;
+    let mut stream_meta = stream_meta;
     let mut reload_snapshot: Option<CursorSnapshot> = None;
     let mut reload_seen_paths: Option<HashSet<String>> = None;
     if streaming_rx.is_some() {
@@ -376,17 +377,24 @@ pub fn run_session<S: Session + ?Sized>(
     // thread while the review is already on screen, and the loop adopts the
     // watcher as soon as it is ready.
     let (watcher_tx, watcher_rx) = mpsc::channel();
-    let repo_root = state.repo_root.clone();
-    let watch_repo = !state.target.is_range() && !repo_root.as_os_str().is_empty();
-    let watch_notes = !state.notes_path.as_os_str().is_empty();
-    let mut watcher_rx = (watch && (watch_repo || watch_notes)).then_some(watcher_rx);
+    let watch_repo_root = (!state.spec.is_range())
+        .then(|| state.spec.repo_root().map(std::path::Path::to_path_buf))
+        .flatten();
+    let watch_notes_path = state
+        .spec
+        .notes_db_path()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(std::path::Path::to_path_buf);
+    let mut watcher_rx =
+        (watch && (watch_repo_root.is_some() || watch_notes_path.is_some())).then_some(watcher_rx);
     let mut _watcher: Option<crate::watcher::RepoWatcher> = None;
     if watcher_rx.is_some() {
-        let repo_root = watch_repo.then_some(repo_root);
-        let notes_path = watch_notes.then(|| state.notes_path.clone());
         std::thread::spawn(move || {
-            let registered =
-                crate::watcher::RepoWatcher::spawn_with_notes(repo_root, notes_path, fs_tx);
+            let registered = crate::watcher::RepoWatcher::spawn_with_notes(
+                watch_repo_root,
+                watch_notes_path,
+                fs_tx,
+            );
             let _ = watcher_tx.send(registered.ok());
         });
     }
@@ -411,7 +419,7 @@ pub fn run_session<S: Session + ?Sized>(
             trigger_streaming_reload(
                 &mut state,
                 &mut streaming_rx,
-                &mut meta_rx,
+                &mut stream_meta,
                 &mut streaming_active,
                 &mut reload_snapshot,
                 &mut reload_seen_paths,
@@ -477,8 +485,8 @@ pub fn run_session<S: Session + ?Sized>(
                     let old_note_files: Vec<String> = if reload_notes {
                         diffuse_core::notes::note_files_for_repo(
                             &state.notes,
-                            state.repo_key.as_deref(),
-                            state.rev_key.as_deref(),
+                            state.spec.repo_key(),
+                            state.spec.rev_key(),
                         )
                     } else {
                         Vec::new()
@@ -499,25 +507,18 @@ pub fn run_session<S: Session + ?Sized>(
                     if let Some(diff) = diff_action {
                         match diff {
                             crate::watcher::FsDiffEvent::Paths(paths) => {
-                                let paths: Vec<String> = if state.target.pathspecs.is_empty() {
+                                let paths: Vec<String> = if state.spec.paths.is_empty() {
                                     paths
                                 } else {
                                     paths
                                         .into_iter()
                                         .filter(|p| {
-                                            diffuse_core::git::pathspecs_match(
-                                                p,
-                                                &state.target.pathspecs,
-                                            )
+                                            diffuse_core::pathspecs_match(p, &state.spec.paths)
                                         })
                                         .collect()
                                 };
                                 if !paths.is_empty() {
-                                    let rr = state.repo_root.clone();
-                                    let ga = state.git_revs.clone();
-                                    match actions::reload_specific_files(
-                                        &mut state, &rr, &ga, &paths,
-                                    ) {
+                                    match actions::reload_specific_files(&mut state, &paths) {
                                         Ok(n) => {
                                             let msg = format!(
                                                 "↻ live reload ({} file{})",
@@ -538,7 +539,7 @@ pub fn run_session<S: Session + ?Sized>(
                                 trigger_streaming_reload(
                                     &mut state,
                                     &mut streaming_rx,
-                                    &mut meta_rx,
+                                    &mut stream_meta,
                                     &mut streaming_active,
                                     &mut reload_snapshot,
                                     &mut reload_seen_paths,
@@ -557,7 +558,7 @@ pub fn run_session<S: Session + ?Sized>(
             trigger_streaming_reload(
                 &mut state,
                 &mut streaming_rx,
-                &mut meta_rx,
+                &mut stream_meta,
                 &mut streaming_active,
                 &mut reload_snapshot,
                 &mut reload_seen_paths,
@@ -572,21 +573,38 @@ pub fn run_session<S: Session + ?Sized>(
             dirty = true;
         }
 
-        if let Some(ref mrx) = meta_rx {
-            match mrx.try_recv() {
-                Ok(Ok(meta)) => {
-                    state.output.branch = meta.branch;
-                    state.output.untracked_skipped = meta.untracked_skipped;
-                    if meta.commit_range.is_some() {
-                        state.commit_range = meta.commit_range;
+        if let Some(ref sm) = stream_meta {
+            match sm {
+                StreamMeta::Git(mrx) => match mrx.try_recv() {
+                    Ok(Ok(meta)) => {
+                        state.output.branch = meta.branch;
+                        state.output.untracked_skipped = meta.untracked_skipped;
+                        if meta.commit_range.is_some() {
+                            state.commit_range = meta.commit_range;
+                        }
+                        dirty = true;
                     }
-                    dirty = true;
+                    Ok(Err(err)) => {
+                        state.set_status_message(err, false);
+                        dirty = true;
+                    }
+                    Err(_) => {}
+                },
+                StreamMeta::Diff(drx) => {
+                    if let Ok(outcome) = drx.try_recv() {
+                        if let Err(err) = outcome.parse_result {
+                            state.set_status_message(format!("corrupt diff: {err}"), false);
+                            dirty = true;
+                        } else if !outcome.unmatched_pathspecs.is_empty() {
+                            let joined = outcome.unmatched_pathspecs.join(", ");
+                            state.set_status_message(
+                                format!("warning: pathspec not found in diff: {joined}"),
+                                false,
+                            );
+                            dirty = true;
+                        }
+                    }
                 }
-                Ok(Err(err)) => {
-                    state.set_status_message(err, false);
-                    dirty = true;
-                }
-                Err(_) => {}
             }
         }
 
@@ -742,12 +760,15 @@ pub fn run_session<S: Session + ?Sized>(
         }
 
         if let Some(req) = state.pending_editor.take() {
-            let repo_root = state.repo_root.clone();
-            let git_revs = state.git_revs.clone();
+            let repo_root = state
+                .spec
+                .repo_root()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_default();
             let _ = session.suspend();
             let _ = editor::open_editor(&req.file, req.line, req.range, &repo_root);
             let _ = session.resume();
-            let _ = actions::reload_diff(&mut state, &repo_root, &git_revs);
+            let _ = actions::reload_diff(&mut state);
             dirty = true;
         }
     }
@@ -758,16 +779,14 @@ pub fn run_session<S: Session + ?Sized>(
 /// Launch and run the interactive TUI application with static output.
 pub fn run_interactive_tui(
     output: PipelineOutput,
-    target: diffuse_core::ReviewTarget,
-    notes_path: PathBuf,
+    spec: ReviewSpec,
     theme: crate::render::DiffuseTheme,
 ) -> io::Result<()> {
     run_tui(
         output,
         None,
         None,
-        target,
-        notes_path,
+        spec,
         DEFAULT_EXPAND_LINES,
         theme,
         false,

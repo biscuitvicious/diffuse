@@ -7,7 +7,6 @@
 
 use std::{
     io,
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -17,7 +16,7 @@ use std::{
 
 use diffuse_tui::{
     AppState, PollOutcome, Session,
-    core::{DEFAULT_EXPAND_LINES, Repo, ReviewTarget, wire::PipelineOutput},
+    core::{DEFAULT_EXPAND_LINES, ReviewSpec, wire::PipelineOutput},
     render::DiffuseTheme,
     run_session,
     terminal::classify_poll,
@@ -74,7 +73,7 @@ fn run_loop_returns_when_the_terminal_hangs_up() {
         branch: "test".into(),
         untracked_skipped: Vec::new(),
     };
-    let target = ReviewTarget::from_repo(Repo::from_key("test"));
+    let spec = ReviewSpec::diff_stream("test", vec![], None);
 
     let started = Instant::now();
     run_session(
@@ -82,8 +81,7 @@ fn run_loop_returns_when_the_terminal_hangs_up() {
         output,
         None,
         None,
-        target,
-        PathBuf::from("/nonexistent/notes.json"),
+        spec,
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,

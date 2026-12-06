@@ -14,7 +14,7 @@ impl AppState {
     /// range. If the cursor is on a diff line without a selection, deletion
     /// is disabled to prevent accidental removal while navigating code.
     pub fn delete_note(&mut self) {
-        let Some(repo_key) = self.repo_key.clone() else {
+        let Some(notes_scope) = self.spec.notes.clone() else {
             self.set_status_message(
                 "notes disabled: not in a git repository (specify --repo-key to enable)"
                     .to_string(),
@@ -22,6 +22,8 @@ impl AppState {
             );
             return;
         };
+        let repo_key = notes_scope.repo_key;
+        let notes_path = notes_scope.db_path;
         if let Some(sel) = self.compute_selection() {
             let file = self
                 .output
@@ -29,7 +31,7 @@ impl AppState {
                 .get(sel.file_idx)
                 .expect("selection file_idx out of bounds in output.files");
             let file_path = file.path.clone();
-            let rev_key = self.rev_key.as_deref().unwrap_or("");
+            let rev_key = notes_scope.rev_key.as_deref().unwrap_or("");
             let removed = remove_notes_in_range(
                 &mut self.notes,
                 &repo_key,
@@ -44,7 +46,7 @@ impl AppState {
                     .or(sel.end.old_line_num)
                     .map_or(0, |n| n.get()),
             );
-            let _ = save_notes(&self.notes_path, &self.notes);
+            let _ = save_notes(&notes_path, &self.notes);
             if let Some(fi) = self.output.files.iter().position(|f| f.path == file_path) {
                 self.sync_file_notes(fi);
             }
@@ -74,7 +76,7 @@ impl AppState {
                     let removed =
                         remove_note_by_id(&mut self.notes, &repo_key, &rev, &file, &note_id);
                     if removed {
-                        let _ = save_notes(&self.notes_path, &self.notes);
+                        let _ = save_notes(&notes_path, &self.notes);
                         if let Some(fi) = self.output.files.iter().position(|f| f.path == file) {
                             self.sync_file_notes(fi);
                         }
@@ -106,9 +108,12 @@ impl AppState {
     /// Resolved -> Open. Returns true if a note status was cycled, false if
     /// no note was focused.
     pub fn cycle_note_status(&mut self) -> bool {
-        let Some(repo_key) = self.repo_key.clone() else {
+        let Some(notes_scope) = self.spec.notes.clone() else {
             return false;
         };
+        let repo_key = notes_scope.repo_key;
+        let notes_path = notes_scope.db_path;
+        let rev_key_opt = notes_scope.rev_key;
 
         let focused_note = if let Some(target) = self.visual_target_at(self.row_idx, self.vis_line)
         {
@@ -137,7 +142,7 @@ impl AppState {
             if let Some(n) = query_notes_for_file(
                 &self.notes,
                 Some(&repo_key),
-                self.rev_key.as_deref(),
+                rev_key_opt.as_deref(),
                 &file.path,
             )
             .into_iter()
@@ -154,7 +159,7 @@ impl AppState {
             if let Some(n) = query_notes_for_file(
                 &self.notes,
                 Some(&repo_key),
-                self.rev_key.as_deref(),
+                rev_key_opt.as_deref(),
                 &file.path,
             )
             .into_iter()
@@ -186,7 +191,7 @@ impl AppState {
         );
 
         if updated {
-            let _ = save_notes(&self.notes_path, &self.notes);
+            let _ = save_notes(&notes_path, &self.notes);
             if let Some(fi) = self.output.files.iter().position(|f| f.path == file_path) {
                 self.sync_file_notes(fi);
             }

@@ -3643,18 +3643,17 @@ fn test_app_header_bar_shows_staged_badge() {
         branch: "work".into(),
         untracked_skipped: vec![],
     };
-    let target = diffuse_core::ReviewTarget::from_repo_args(
-        diffuse_core::Repo::from_key("my_repo"),
+    let spec = diffuse_core::ReviewSpec::git(
+        "/tmp/my_repo",
+        diffuse_core::GitCompare::Staged,
         vec![],
-        true,
+        Some(diffuse_core::NotesScope::new(
+            temp_notes_path(),
+            "my_repo",
+            None,
+        )),
     );
-    let mut state = AppState::new(
-        output,
-        "my_repo".into(),
-        temp_notes_path(),
-        crate::render::DiffuseTheme::dark(),
-    )
-    .with_target(target);
+    let mut state = AppState::from_spec(output, spec, crate::render::DiffuseTheme::dark());
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
     let frame = terminal
         .draw(|f| {

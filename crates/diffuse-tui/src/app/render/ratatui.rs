@@ -131,7 +131,7 @@ impl AppState {
             Some(total_counts),
             Some(&self.output.branch),
             self.commit_range.as_deref(),
-            self.target.is_staged(),
+            self.spec.is_staged(),
             self.header_file_count(),
             main_width,
         );

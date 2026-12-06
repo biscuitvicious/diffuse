@@ -1,12 +1,10 @@
 //! Interactive Git Actions for Diffuse TUI (stage, unstage, discard, reload).
 
-use std::path::Path;
-
 use diffuse_git::mutation;
 
 use crate::core::{
-    ENGINE_CONTEXT, PipelineOptions,
-    git::{load_git_repo_subset_with_notes, load_git_repo_with_notes},
+    ENGINE_CONTEXT, GitCompare, PipelineOptions,
+    git::{load_git_compare_subset_with_notes, load_git_compare_with_notes},
     pipeline::run_pipeline_full,
 };
 
@@ -29,18 +27,13 @@ pub fn parse_hunk_header(line: &str) -> Option<(u32, u32)> {
 }
 
 /// Stage the current hunk or whole file (`s`/`S`).
-pub fn stage_action(
-    state: &mut AppState,
-    repo_root: &Path,
-    whole_file: bool,
-) -> Result<(), String> {
-    if repo_root.as_os_str().is_empty() {
+pub fn stage_action(state: &mut AppState, whole_file: bool) -> Result<(), String> {
+    let Some((repo_root, _)) = state.spec.git_subject() else {
         return Err("cannot stage: not in a git repository review".into());
-    }
-    let f = match state.current_file() {
-        Some(file) => file,
-        None => return Err("no active file".into()),
     };
+    let f = state
+        .current_file()
+        .ok_or_else(|| "no active file".to_string())?;
     let repo = diffuse_git::Repository::open(repo_root)
         .map_err(|e| format!("failed to open git repo: {e}"))?;
 
@@ -60,18 +53,13 @@ pub fn stage_action(
 }
 
 /// Unstage the current hunk or whole file (`u`/`U`).
-pub fn unstage_action(
-    state: &mut AppState,
-    repo_root: &Path,
-    whole_file: bool,
-) -> Result<(), String> {
-    if repo_root.as_os_str().is_empty() {
+pub fn unstage_action(state: &mut AppState, whole_file: bool) -> Result<(), String> {
+    let Some((repo_root, _)) = state.spec.git_subject() else {
         return Err("cannot unstage: not in a git repository review".into());
-    }
-    let f = match state.current_file() {
-        Some(file) => file,
-        None => return Err("no active file".into()),
     };
+    let f = state
+        .current_file()
+        .ok_or_else(|| "no active file".to_string())?;
     let repo = diffuse_git::Repository::open(repo_root)
         .map_err(|e| format!("failed to open git repo: {e}"))?;
 
@@ -92,18 +80,13 @@ pub fn unstage_action(
 
 /// Discard changes in the current hunk or whole file (`x`/`X`).
 /// Creates a safety stash checkpoint before discarding.
-pub fn discard_action(
-    state: &mut AppState,
-    repo_root: &Path,
-    whole_file: bool,
-) -> Result<Option<String>, String> {
-    if repo_root.as_os_str().is_empty() {
+pub fn discard_action(state: &mut AppState, whole_file: bool) -> Result<Option<String>, String> {
+    let Some((repo_root, _)) = state.spec.git_subject() else {
         return Err("cannot discard: not in a git repository review".into());
-    }
-    let f = match state.current_file() {
-        Some(file) => file,
-        None => return Err("no active file".into()),
     };
+    let f = state
+        .current_file()
+        .ok_or_else(|| "no active file".to_string())?;
     let repo = diffuse_git::Repository::open(repo_root)
         .map_err(|e| format!("failed to open git repo: {e}"))?;
 
@@ -123,34 +106,30 @@ pub fn discard_action(
 }
 
 /// Reload the git repository diff and re-anchor state onto the active line.
-pub fn reload_diff(
-    state: &mut AppState,
-    repo_root: &Path,
-    git_revs: &[String],
-) -> Result<(), String> {
-    if repo_root.as_os_str().is_empty() {
+pub fn reload_diff(state: &mut AppState) -> Result<(), String> {
+    let Some((repo_root, compare)) = state.spec.git_subject() else {
         return Err("cannot reload diff: not in a git repository review".into());
-    }
-    let staged = state.target.is_staged();
+    };
+    let repo_root = repo_root.to_path_buf();
+    let compare = compare.clone();
     let notes_db = state.visible_notes_db();
 
-    let git_res = load_git_repo_with_notes(
-        repo_root,
-        git_revs,
-        &state.target.pathspecs,
-        staged,
+    let git_res = load_git_compare_with_notes(
+        &repo_root,
+        &compare,
+        &state.spec.paths,
         ENGINE_CONTEXT,
         Some(&notes_db),
-        state.repo_key.as_deref(),
-        state.rev_key.as_deref(),
+        state.spec.repo_key(),
+        state.spec.rev_key(),
     )
     .map_err(|e| format!("failed to reload git repo: {e}"))?;
 
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
             Some(state.notes.clone()),
-            state.repo_key.clone(),
-            state.rev_key.clone(),
+            state.spec.repo_key().map(ToString::to_string),
+            state.spec.rev_key().map(ToString::to_string),
         )
         .with_expand_lines(state.expand_lines);
     let mut new_out = run_pipeline_full(
@@ -169,36 +148,34 @@ pub fn reload_diff(
 
 /// Reload a specific subset of files in the git repository diff and re-anchor
 /// state. Returns the number of files checked/reloaded.
-pub fn reload_specific_files(
-    state: &mut AppState,
-    repo_root: &Path,
-    git_revs: &[String],
-    paths: &[String],
-) -> Result<usize, String> {
+pub fn reload_specific_files(state: &mut AppState, paths: &[String]) -> Result<usize, String> {
     if paths.is_empty() {
         return Ok(0);
     }
-    let staged = state.target.is_staged();
+    let Some((repo_root, compare)) = state.spec.git_subject() else {
+        return Err("cannot reload files: not in a git repository review".into());
+    };
+    let repo_root = repo_root.to_path_buf();
+    let compare = compare.clone();
     let notes_db = state.visible_notes_db();
 
-    let git_res = load_git_repo_subset_with_notes(
-        repo_root,
-        git_revs,
+    let git_res = load_git_compare_subset_with_notes(
+        &repo_root,
+        &compare,
         paths,
-        &state.target.pathspecs,
-        staged,
+        &state.spec.paths,
         ENGINE_CONTEXT,
         Some(&notes_db),
-        state.repo_key.as_deref(),
-        state.rev_key.as_deref(),
+        state.spec.repo_key(),
+        state.spec.rev_key(),
     )
     .map_err(|e| format!("failed to reload git repo: {e}"))?;
 
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
             Some(state.notes.clone()),
-            state.repo_key.clone(),
-            state.rev_key.clone(),
+            state.spec.repo_key().map(ToString::to_string),
+            state.spec.rev_key().map(ToString::to_string),
         )
         .with_expand_lines(state.expand_lines);
     let mut new_out = run_pipeline_full(
@@ -220,42 +197,41 @@ pub fn reload_specific_files(
 /// Always switches the view, even when the target side has no changes (the
 /// empty view then follows the filesystem watcher). Returns an error only when
 /// viewing a commit range, or if the git repository cannot be loaded.
-pub fn toggle_staged_action(
-    state: &mut AppState,
-    repo_root: &Path,
-    git_revs: &[String],
-) -> Result<(), String> {
-    if repo_root.as_os_str().is_empty() {
+pub fn toggle_staged_action(state: &mut AppState) -> Result<(), String> {
+    let Some((repo_root, compare)) = state.spec.git_subject() else {
         return Err("cannot toggle staged: not in a git repository review".into());
-    }
-    if state.commit_range.is_some()
-        || state.target.is_range()
-        || diffuse_core::repo::RevisionRange::resolve(repo_root, git_revs).is_some()
-    {
+    };
+    if state.commit_range.is_some() {
         return Err("cannot switch between staged and unstaged when viewing a commit range".into());
     }
-
-    let target_staged = !state.target.is_staged();
-
+    let next_compare = match compare {
+        GitCompare::Worktree => GitCompare::Staged,
+        GitCompare::Staged => GitCompare::Worktree,
+        GitCompare::RevToWorktree { .. } | GitCompare::Range { .. } => {
+            return Err(
+                "cannot switch between staged and unstaged when viewing a commit range".into(),
+            );
+        }
+    };
+    let repo_root = repo_root.to_path_buf();
     let notes_db = state.visible_notes_db();
 
-    let git_res = load_git_repo_with_notes(
-        repo_root,
-        git_revs,
-        &state.target.pathspecs,
-        target_staged,
+    let git_res = load_git_compare_with_notes(
+        &repo_root,
+        &next_compare,
+        &state.spec.paths,
         ENGINE_CONTEXT,
         Some(&notes_db),
-        state.repo_key.as_deref(),
-        state.rev_key.as_deref(),
+        state.spec.repo_key(),
+        state.spec.rev_key(),
     )
     .map_err(|e| format!("failed to reload git repo: {e}"))?;
 
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
             Some(state.notes.clone()),
-            state.repo_key.clone(),
-            state.rev_key.clone(),
+            state.spec.repo_key().map(ToString::to_string),
+            state.spec.rev_key().map(ToString::to_string),
         )
         .with_expand_lines(state.expand_lines);
     let mut new_out = run_pipeline_full(
@@ -267,7 +243,9 @@ pub fn toggle_staged_action(
     new_out.branch = git_res.branch;
     new_out.untracked_skipped = git_res.untracked_skipped;
 
-    state.target.staged = target_staged;
+    if let Some((_, cmp)) = state.spec.git_subject_mut() {
+        *cmp = next_compare;
+    }
     state.commit_range = git_res.commit_range;
     state.reload(new_out);
 

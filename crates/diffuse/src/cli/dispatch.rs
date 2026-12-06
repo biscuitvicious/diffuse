@@ -10,7 +10,10 @@ use std::{
 };
 
 use diffuse::{
-    core::{GitCompare, validate_disk_pathspecs, validate_git_pathspecs},
+    core::{
+        GitCompare, NotesScope, ReviewSpec, ReviewSubject, validate_disk_pathspecs,
+        validate_git_pathspecs,
+    },
     git::{Repository, diff_paths_with_pathspecs, is_inside_work_tree},
     notes::{default_notes_path, load_notes},
     prelude::*,
@@ -19,11 +22,12 @@ use diffuse::{
         render_raw_file_diff_with_width, summarize_file_markdown,
     },
     streaming::{
-        self, GitRepoMeta, StreamParseOutcome, spawn_git_stream_pipeline,
-        spawn_git_stream_pipeline_mapped, stream_diff_reader_batch_mapped_with_paths,
+        self, GitRepoMeta, StreamParseOutcome, spawn_git_compare_stream_pipeline,
+        spawn_git_compare_stream_pipeline_mapped, stream_diff_reader_batch_mapped_with_paths,
         stream_diff_reader_with_paths, stream_parsed_files, stream_parsed_files_mapped,
     },
     theme::discard_pending_terminal_input,
+    tui::StreamMeta,
     wire::emit_file_jsonl,
 };
 
@@ -312,12 +316,21 @@ fn dispatch_path_diff(
         .unwrap_or_else(default_notes_path);
     let loaded_db = load_notes(&notes_path);
 
-    let display_title = args
-        .repo_key
-        .clone()
-        .unwrap_or_else(|| format!("{} ↔ {}", p1.display(), p2.display()));
-    let target = ReviewTarget::from_repo(Repo::from_key(display_title))
-        .with_rev_key_opt(args.rev_key.clone());
+    let subject = ReviewSubject::Paths {
+        old: p1.to_path_buf(),
+        new: p2.to_path_buf(),
+    };
+    let notes_scope = ReviewSpec::resolve_notes_scope(
+        &subject,
+        notes_path,
+        args.repo_key.clone(),
+        args.rev_key.clone(),
+    );
+    let spec = ReviewSpec {
+        subject,
+        paths: pathspecs.to_vec(),
+        notes: Some(notes_scope),
+    };
 
     let is_tui = !no_tui && stdout_tty && is_terminal_interactive(stdin_tty);
     let include_raw_hunks = is_tui || is_raw || is_markdown;
@@ -332,8 +345,8 @@ fn dispatch_path_diff(
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
             Some(loaded_db),
-            target.repo_key().map(ToString::to_string),
-            target.rev_key().map(ToString::to_string),
+            spec.repo_key().map(ToString::to_string),
+            spec.rev_key().map(ToString::to_string),
         )
         .with_show_resolved(show_resolved)
         .with_visual_context(args.context)
@@ -362,8 +375,7 @@ fn dispatch_path_diff(
             initial_out,
             Some(consumer.into_receiver()),
             None,
-            target,
-            notes_path,
+            spec,
             args.expand_lines,
             theme,
             show_resolved,
@@ -422,13 +434,23 @@ fn dispatch_diff_stream(
         .unwrap_or_else(default_notes_path);
     let loaded_db = load_notes(&notes_path);
 
-    let display_title = match (args.repo_key.as_deref(), diff_opt) {
-        (Some(key), _) => key,
-        (None, Some(path)) => path,
-        (None, None) => "<stdin>",
+    let subject = match diff_opt {
+        Some(path) => ReviewSubject::PatchFile(PathBuf::from(path)),
+        None => ReviewSubject::DiffStream {
+            label: "<stdin>".to_string(),
+        },
     };
-    let target = ReviewTarget::from_repo(Repo::from_key(display_title))
-        .with_rev_key_opt(args.rev_key.clone());
+    let notes_scope = ReviewSpec::resolve_notes_scope(
+        &subject,
+        notes_path,
+        args.repo_key.clone(),
+        args.rev_key.clone(),
+    );
+    let spec = ReviewSpec {
+        subject,
+        paths: pathspecs.to_vec(),
+        notes: Some(notes_scope),
+    };
 
     let is_tui = !no_tui && stdout_tty && is_terminal_interactive(stdin_tty);
     let include_raw_hunks = is_tui || is_raw || is_markdown;
@@ -443,8 +465,8 @@ fn dispatch_diff_stream(
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
             Some(loaded_db),
-            target.repo_key().map(ToString::to_string),
-            target.rev_key().map(ToString::to_string),
+            spec.repo_key().map(ToString::to_string),
+            spec.rev_key().map(ToString::to_string),
         )
         .with_show_resolved(show_resolved)
         .with_visual_context(args.context)
@@ -495,9 +517,8 @@ fn dispatch_diff_stream(
         run_tui(
             initial_out,
             Some(consumer.into_receiver()),
-            None,
-            target,
-            notes_path,
+            Some(StreamMeta::Diff(parse_outcome)),
+            spec,
             args.expand_lines,
             theme,
             show_resolved,
@@ -507,7 +528,6 @@ fn dispatch_diff_stream(
             args.line_number_width,
             args.explicit_side_by_side(),
         )?;
-        check_stream_parse_outcome(parse_outcome);
         return Ok(());
     }
 
@@ -586,14 +606,16 @@ fn dispatch_git_review(
         );
         process::exit(2);
     }
+    let git_repo = Repository::open(&repo_root).or_else(|_| Repository::discover(&repo_root));
+    let compare = match &git_repo {
+        Ok(r) => GitCompare::resolve(r, git_revs, args.staged),
+        Err(_) => GitCompare::from_args(git_revs, args.staged),
+    };
     if !pathspecs.is_empty()
-        && let Ok(git_repo) =
-            Repository::open(&repo_root).or_else(|_| Repository::discover(&repo_root))
+        && let Ok(ref r) = git_repo
+        && let Err(missing) = validate_git_pathspecs(&repo_root, r, &compare, pathspecs)
     {
-        let compare = GitCompare::resolve(&git_repo, git_revs, args.staged);
-        if let Err(missing) = validate_git_pathspecs(&repo_root, &git_repo, &compare, pathspecs) {
-            report_missing_pathspecs_and_exit(&missing);
-        }
+        report_missing_pathspecs_and_exit(&missing);
     }
     let notes_path = args
         .notes_file
@@ -603,13 +625,24 @@ fn dispatch_git_review(
         .unwrap_or_else(default_notes_path);
     let loaded_db = load_notes(&notes_path);
 
-    let target = ReviewTarget::from_parts(
-        Repo::from_root(&repo_root).with_key_opt(args.repo_key.clone()),
-        git_revs.to_vec(),
-        pathspecs.to_vec(),
-        args.staged,
-    )
-    .with_rev_key_opt(args.rev_key.clone());
+    let canonical_root = repo_root
+        .canonicalize()
+        .unwrap_or_else(|_| repo_root.clone());
+    let subject = ReviewSubject::Git {
+        root: canonical_root,
+        compare: compare.clone(),
+    };
+    let notes_scope: NotesScope = ReviewSpec::resolve_notes_scope(
+        &subject,
+        notes_path,
+        args.repo_key.clone(),
+        args.rev_key.clone(),
+    );
+    let spec = ReviewSpec {
+        subject,
+        paths: pathspecs.to_vec(),
+        notes: Some(notes_scope),
+    };
 
     let is_tui = !no_tui && stdout_tty && is_terminal_interactive(stdin_tty);
     let include_raw_hunks = is_tui || is_raw || is_markdown;
@@ -624,8 +657,8 @@ fn dispatch_git_review(
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
             Some(loaded_db),
-            target.repo_key().map(ToString::to_string),
-            target.rev_key().map(ToString::to_string),
+            spec.repo_key().map(ToString::to_string),
+            spec.rev_key().map(ToString::to_string),
         )
         .with_show_resolved(show_resolved)
         .with_visual_context(args.context)
@@ -636,15 +669,12 @@ fn dispatch_git_review(
         .with_flat_rows_mode(flat_rows_mode)
         .with_retain_content(is_tui);
 
-    let staged = args.staged;
-
     if !no_tui && stdout_tty && is_terminal_interactive(stdin_tty) {
         let theme = resolve_tui_theme(args.theme.as_deref());
-        let (consumer, meta_rx) = spawn_git_stream_pipeline(
+        let (consumer, meta_rx) = spawn_git_compare_stream_pipeline(
             repo_root,
-            git_revs.to_vec(),
+            compare,
             pathspecs.to_vec(),
-            staged,
             ENGINE_CONTEXT,
             pipeline_opts
                 .with_lazy_collapsed(true)
@@ -659,9 +689,8 @@ fn dispatch_git_review(
         run_tui(
             initial_out,
             Some(consumer.into_receiver()),
-            Some(meta_rx),
-            target,
-            notes_path,
+            Some(StreamMeta::Git(meta_rx)),
+            spec,
             args.expand_lines,
             theme,
             show_resolved,
@@ -686,11 +715,10 @@ fn dispatch_git_review(
         colorize,
     );
     let mapper = one_shot.make_mapper();
-    let (consumer, meta_rx) = spawn_git_stream_pipeline_mapped(
+    let (consumer, meta_rx) = spawn_git_compare_stream_pipeline_mapped(
         repo_root,
-        git_revs.to_vec(),
+        compare,
         pathspecs.to_vec(),
-        staged,
         ENGINE_CONTEXT,
         pipeline_opts,
         args.jobs,
