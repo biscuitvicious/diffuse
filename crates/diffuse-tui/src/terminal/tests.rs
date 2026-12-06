@@ -411,3 +411,36 @@ fn test_extract_termina_osc11_mode_covers_light_dark_query_and_non_bg() {
     );
     assert_eq!(extract_termina_osc11_mode(&TEvent::FocusIn), None);
 }
+
+#[test]
+fn test_capture_backend_tracks_cursor_requests() {
+    use ratatui::{
+        backend::{Backend, ClearType},
+        layout::{Position, Size},
+    };
+
+    use super::CaptureBackend;
+
+    let mut cap = CaptureBackend::new(Size::new(100, 30));
+    assert_eq!(cap.size().unwrap(), Size::new(100, 30));
+    assert_eq!(cap.window_size().unwrap().columns_rows, Size::new(100, 30));
+    assert_eq!(cap.get_cursor_position().unwrap(), Position::ORIGIN);
+    assert!(!cap.cursor_visible);
+
+    cap.set_cursor_position(Position::new(12, 7)).unwrap();
+    cap.show_cursor().unwrap();
+    assert_eq!(cap.cursor_pos, Some(Position::new(12, 7)));
+    assert_eq!(cap.get_cursor_position().unwrap(), Position::new(12, 7));
+    assert!(cap.cursor_visible);
+
+    cap.hide_cursor().unwrap();
+    assert!(!cap.cursor_visible);
+    cap.clear().unwrap();
+    cap.clear_region(ClearType::All).unwrap();
+    cap.scroll_region_up(0..10, 2).unwrap();
+    cap.scroll_region_down(0..10, 2).unwrap();
+    cap.flush().unwrap();
+    cap.reset_cursor_capture();
+    assert_eq!(cap.cursor_pos, None);
+    assert!(!cap.cursor_visible);
+}

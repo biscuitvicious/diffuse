@@ -1,6 +1,7 @@
 //! Terminal Session RAII wrapper, zero-copy Ratatui `Backend` facade
 //! (`Crossterm` / `Termina`), raw-mode lifecycle, and per-frame telemetry.
 
+mod scroll_region;
 mod termina_input;
 
 use std::{
@@ -33,7 +34,7 @@ use diffuse_render::theme::{OSC11_QUERY, TerminalMode, query_terminal_mode_osc11
 use ratatui::{
     Frame, Terminal,
     backend::{Backend, ClearType, CrosstermBackend, TerminaBackend, WindowSize},
-    buffer::Cell,
+    buffer::{Buffer, Cell},
     layout::{Position, Rect, Size},
     termina::{
         self, EventReader, PlatformHandle, PlatformTerminal, Terminal as TerminaTerminal,
@@ -43,7 +44,13 @@ use ratatui::{
     },
 };
 
-use self::termina_input::{convert_termina_event, extract_termina_osc11_mode};
+use self::{
+    scroll_region::{
+        apply_scroll_to_buffer, plan_scroll_region, scroll_region_enabled_from_env,
+        write_scroll_region,
+    },
+    termina_input::{convert_termina_event, extract_termina_osc11_mode},
+};
 
 /// Buffer capacity for batched terminal frame output (large enough to hold a
 /// full `220×60` ANSI repaint in a single `write(2)` syscall).
@@ -405,10 +412,99 @@ enum TerminalInput {
     },
 }
 
+/// In-memory no-op Ratatui [`Backend`] used to stage rendered frames and
+/// capture widget cursor requests before running `DECSTBM` scroll-region
+/// planning and flushing the diff to [`TerminalBackend`].
+struct CaptureBackend {
+    size: Size,
+    cursor_pos: Option<Position>,
+    cursor_visible: bool,
+}
+
+impl CaptureBackend {
+    fn new(size: Size) -> Self {
+        Self {
+            size,
+            cursor_pos: None,
+            cursor_visible: false,
+        }
+    }
+
+    fn reset_cursor_capture(&mut self) {
+        self.cursor_pos = None;
+        self.cursor_visible = false;
+    }
+}
+
+impl Backend for CaptureBackend {
+    type Error = io::Error;
+
+    fn draw<'a, I>(&mut self, _content: I) -> io::Result<()>
+    where
+        I: Iterator<Item = (u16, u16, &'a Cell)>,
+    {
+        Ok(())
+    }
+
+    fn hide_cursor(&mut self) -> io::Result<()> {
+        self.cursor_visible = false;
+        Ok(())
+    }
+
+    fn show_cursor(&mut self) -> io::Result<()> {
+        self.cursor_visible = true;
+        Ok(())
+    }
+
+    fn get_cursor_position(&mut self) -> io::Result<Position> {
+        Ok(self.cursor_pos.unwrap_or(Position::ORIGIN))
+    }
+
+    fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
+        self.cursor_pos = Some(position.into());
+        Ok(())
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn clear_region(&mut self, _clear_type: ClearType) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn size(&self) -> io::Result<Size> {
+        Ok(self.size)
+    }
+
+    fn window_size(&mut self) -> io::Result<WindowSize> {
+        Ok(WindowSize {
+            columns_rows: self.size,
+            pixels: Size::ZERO,
+        })
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn scroll_region_up(&mut self, _region: Range<u16>, _line_count: u16) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn scroll_region_down(&mut self, _region: Range<u16>, _line_count: u16) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// RAII Guard that manages terminal raw mode, alternate screen buffer, and
 /// mouse capture using Ratatui over the selected [`TerminalBackend`].
 pub struct TerminalGuard {
-    terminal: Terminal<TerminalBackend>,
+    backend: TerminalBackend,
+    stage: Terminal<CaptureBackend>,
+    screen_buf: Option<Buffer>,
+    scroll_region_enabled: bool,
+    cursor_visible: bool,
     input: TerminalInput,
     frame_bytes: Arc<AtomicUsize>,
     initial_bg_mode: Option<TerminalMode>,
@@ -501,16 +597,11 @@ pub fn classify_poll(
     }
 }
 
-/// Clear the terminal and force the next draw to repaint every cell.
-///
-/// [`Terminal::clear`] reads the cursor position first so that it can restore
-/// it afterwards, and a terminal that never answers that request stalls the
-/// process for crossterm's two-second timeout before failing outright.
-/// Resizing to the current area clears the same region and resets the back
-/// buffer without asking the terminal anything.
-fn clear_for_repaint(terminal: &mut Terminal<TerminalBackend>) -> io::Result<()> {
-    let size = terminal.size()?;
-    terminal.resize(Rect::new(0, 0, size.width, size.height))
+/// Clear the terminal without querying cursor position (avoiding 2 s stalls
+/// on terminals that never answer DSR) so the next draw paints a fresh grid.
+fn clear_backend_for_repaint(backend: &mut TerminalBackend) -> io::Result<()> {
+    backend.clear_region(ClearType::All)?;
+    Backend::flush(backend)
 }
 
 impl TerminalGuard {
@@ -569,14 +660,19 @@ impl TerminalGuard {
             None
         };
         let frame_bytes = Arc::new(AtomicUsize::new(0));
-        let backend = TerminalBackend::Crossterm(CrosstermBackend::new(CountingWriter::new(
+        let mut backend = TerminalBackend::Crossterm(CrosstermBackend::new(CountingWriter::new(
             BufWriter::with_capacity(TERMINAL_BUF_CAPACITY, stdout),
             Arc::clone(&frame_bytes),
         )));
-        let mut terminal = Terminal::new(backend)?;
-        clear_for_repaint(&mut terminal)?;
+        clear_backend_for_repaint(&mut backend)?;
+        let size = backend.size().unwrap_or(Size::new(80, 24));
+        let stage = Terminal::new(CaptureBackend::new(size))?;
         Ok(Self {
-            terminal,
+            backend,
+            stage,
+            screen_buf: None,
+            scroll_region_enabled: scroll_region_enabled_from_env(),
+            cursor_visible: false,
             input: TerminalInput::Crossterm,
             frame_bytes,
             initial_bg_mode,
@@ -621,14 +717,18 @@ impl TerminalGuard {
 
         let shared = Rc::new(RefCell::new(raw_term));
         let frame_bytes = Arc::new(AtomicUsize::new(0));
-        let backend = TerminalBackend::Termina(TerminaBackend::new(CountingTerminaTerminal::new(
-            Rc::clone(&shared),
-            Arc::clone(&frame_bytes),
-        )));
-        let mut terminal = Terminal::new(backend)?;
-        clear_for_repaint(&mut terminal)?;
+        let mut backend = TerminalBackend::Termina(TerminaBackend::new(
+            CountingTerminaTerminal::new(Rc::clone(&shared), Arc::clone(&frame_bytes)),
+        ));
+        clear_backend_for_repaint(&mut backend)?;
+        let size = backend.size().unwrap_or(Size::new(80, 24));
+        let stage = Terminal::new(CaptureBackend::new(size))?;
         Ok(Self {
-            terminal,
+            backend,
+            stage,
+            screen_buf: None,
+            scroll_region_enabled: scroll_region_enabled_from_env(),
+            cursor_visible: false,
             input: TerminalInput::Termina {
                 reader,
                 terminal: shared,
@@ -650,7 +750,7 @@ impl TerminalGuard {
     /// Active backend kind (`Crossterm` or `Termina`).
     #[must_use]
     pub fn backend_kind(&self) -> BackendKind {
-        self.terminal.backend().kind()
+        self.backend.kind()
     }
 
     /// Optimal drain-loop poll timeout for the active backend.
@@ -672,7 +772,7 @@ impl TerminalGuard {
     /// editor).
     pub fn suspend(&mut self) -> io::Result<()> {
         if self.active {
-            match self.terminal.backend_mut() {
+            match &mut self.backend {
                 TerminalBackend::Crossterm(b) => {
                     let _ = execute!(b, PopKeyboardEnhancementFlags);
                     execute!(
@@ -700,7 +800,7 @@ impl TerminalGuard {
     /// Resume terminal raw mode and alternate screen after suspension.
     pub fn resume(&mut self) -> io::Result<()> {
         if !self.active {
-            match self.terminal.backend_mut() {
+            match &mut self.backend {
                 TerminalBackend::Crossterm(b) => {
                     enable_raw_mode()?;
                     let _ = execute!(
@@ -726,7 +826,9 @@ impl TerminalGuard {
                     write_termina_enter_modes(b)?;
                 }
             }
-            clear_for_repaint(&mut self.terminal)?;
+            clear_backend_for_repaint(&mut self.backend)?;
+            self.screen_buf = None;
+            self.cursor_visible = false;
             self.active = true;
         }
         Ok(())
@@ -734,7 +836,7 @@ impl TerminalGuard {
 
     /// Query the current terminal dimensions (columns, rows).
     pub fn size(&self) -> (u16, u16) {
-        self.terminal
+        self.backend
             .size()
             .map(|s| (s.width, s.height))
             .unwrap_or_else(|_| terminal_size().unwrap_or((80, 24)))
@@ -768,25 +870,76 @@ impl TerminalGuard {
     }
 
     /// Draw a frame using Ratatui inside a `DECSET 2026` synchronized update
-    /// block over the buffered backend.
+    /// block over the buffered backend, applying `DECSTBM` scroll-region
+    /// shifting when enabled and beneficial.
     pub fn draw<F>(&mut self, f: F) -> io::Result<()>
     where
         F: FnOnce(&mut Frame),
     {
         let t0 = Instant::now();
+        let size = self.backend.size()?;
+        let area = Rect::new(0, 0, size.width, size.height);
+        let resized = size != self.stage.backend().size;
+        if resized {
+            self.stage.backend_mut().size = size;
+            self.stage.resize(area)?;
+            self.screen_buf = None;
+        }
+
+        self.stage.backend_mut().reset_cursor_capture();
+        let completed = self.stage.draw(f)?;
+        let next_buf = completed.buffer;
+
         self.frame_bytes.store(0, Ordering::Relaxed);
-        let _ = self.terminal.backend_mut().begin_sync_update();
-        let draw_res = self.terminal.draw(f).map(|_| ());
+        let _ = self.backend.begin_sync_update();
+        if resized {
+            self.backend.clear_region(ClearType::All)?;
+        }
+
+        let mut scroll_shift: i32 = 0;
+        let draw_res = match self.screen_buf.as_mut() {
+            Some(prev_buf) if prev_buf.area == next_buf.area => {
+                if self.scroll_region_enabled
+                    && let Some(plan) = plan_scroll_region(prev_buf, next_buf)
+                {
+                    write_scroll_region(&mut self.backend, plan)?;
+                    apply_scroll_to_buffer(prev_buf, plan);
+                    scroll_shift = plan.signed_delta();
+                }
+                let res = self.backend.draw(prev_buf.diff_iter(next_buf));
+                prev_buf.content.clone_from_slice(&next_buf.content);
+                res
+            }
+            _ => {
+                let empty = Buffer::empty(next_buf.area);
+                let res = self.backend.draw(empty.diff_iter(next_buf));
+                self.screen_buf = Some(next_buf.clone());
+                res
+            }
+        };
+
+        let want_cursor_pos = self.stage.backend().cursor_pos;
+        let want_cursor_visible = self.stage.backend().cursor_visible;
+        if want_cursor_visible && let Some(pos) = want_cursor_pos {
+            self.backend.set_cursor_position(pos)?;
+            self.backend.show_cursor()?;
+            self.cursor_visible = true;
+        } else if self.cursor_visible {
+            self.backend.hide_cursor()?;
+            self.cursor_visible = false;
+        }
+
         let t_draw = Instant::now();
-        let _ = self.terminal.backend_mut().end_sync_update();
-        Backend::flush(self.terminal.backend_mut())?;
+        let _ = self.backend.end_sync_update();
+        Backend::flush(&mut self.backend)?;
         let t_flush = Instant::now();
         let bytes = self.frame_bytes.load(Ordering::Relaxed);
-        let area = self.terminal.size().unwrap_or_default();
         tracing::debug!(
             backend = self.backend_kind().as_str(),
-            cols = area.width,
-            rows = area.height,
+            scroll_region = self.scroll_region_enabled,
+            scroll_shift,
+            cols = size.width,
+            rows = size.height,
             bytes,
             draw_us = (t_draw - t0).as_micros() as u64,
             flush_us = (t_flush - t_draw).as_micros() as u64,
@@ -798,9 +951,10 @@ impl TerminalGuard {
 
     /// Write raw ANSI bytes directly to the terminal stdout.
     pub fn write_frame(&mut self, frame: &str) -> io::Result<()> {
-        execute!(self.terminal.backend_mut(), cursor::MoveTo(0, 0))?;
-        self.terminal.backend_mut().write_all(frame.as_bytes())?;
-        Write::flush(self.terminal.backend_mut())?;
+        execute!(&mut self.backend, cursor::MoveTo(0, 0))?;
+        self.backend.write_all(frame.as_bytes())?;
+        Write::flush(&mut self.backend)?;
+        self.screen_buf = None;
         Ok(())
     }
 }
