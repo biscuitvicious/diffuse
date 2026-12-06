@@ -385,6 +385,19 @@ pub(crate) fn pair_evidence_prepared(
             if ctx_sal < min_sal_floor || low_coverage {
                 return None;
             }
+            // A multi-island pair without a shared statement head or key whose
+            // only salient match is a spliced subword (zero intact whole
+            // identifiers on both sides) is admissible only at equal indent
+            // when either structural punctuation survives (e.g. `foo_a: 0,` ->
+            // `foo_b: false,`) or surviving non-whitespace context covers more
+            // than half the larger line (e.g. `OLD_FOO_BAR_V1` ->
+            // `NEW_FOO_BAR_V2`).
+            if !head_link
+                && !has_whole_ctx_identifier(&runs, profile)
+                && (!equal_indent || (!has_ctx_structural_punct(&runs) && nws_ctx * 2 <= larger))
+            {
+                return None;
+            }
         }
     }
 
@@ -646,6 +659,89 @@ fn count_edit_islands(runs: &[Run<'_>]) -> usize {
         }
     }
     islands
+}
+
+#[inline]
+fn is_ident_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// True when `runs` contains at least one non-underscore punctuation character
+/// surviving in `Ctx` (e.g. `:`, `=`, `,`, `(`, `;`), anchoring the structural
+/// frame of an equal-indent edit even when identifiers themselves are renamed.
+fn has_ctx_structural_punct(runs: &[Run<'_>]) -> bool {
+    runs.iter().any(|r| {
+        r.kind == RunKind::Ctx
+            && r.text
+                .chars()
+                .any(|c| !c.is_alphanumeric() && !c.is_whitespace() && c != '_')
+    })
+}
+
+/// True when `runs` preserves at least one whole salient `[alphanumeric | '_']`
+/// identifier intact in `Ctx` on both sides — i.e., not spliced against an
+/// adjacent `Del`/`Add` identifier character on either boundary.
+fn has_whole_ctx_identifier(runs: &[Run<'_>], profile: Option<&LangProfile>) -> bool {
+    for (i, run) in runs.iter().enumerate() {
+        if run.kind != RunKind::Ctx || run.text.is_empty() {
+            continue;
+        }
+        let left_old_spliced = runs[..i]
+            .iter()
+            .rev()
+            .find(|r| !r.text.is_empty() && !r.kind.is_add_like())
+            .is_some_and(|r| {
+                r.kind != RunKind::Ctx && r.text.chars().last().is_some_and(is_ident_char)
+            });
+        let left_new_spliced = runs[..i]
+            .iter()
+            .rev()
+            .find(|r| !r.text.is_empty() && !r.kind.is_del_like())
+            .is_some_and(|r| {
+                r.kind != RunKind::Ctx && r.text.chars().last().is_some_and(is_ident_char)
+            });
+        let right_old_spliced = runs[i + 1..]
+            .iter()
+            .find(|r| !r.text.is_empty() && !r.kind.is_add_like())
+            .is_some_and(|r| {
+                r.kind != RunKind::Ctx && r.text.chars().next().is_some_and(is_ident_char)
+            });
+        let right_new_spliced = runs[i + 1..]
+            .iter()
+            .find(|r| !r.text.is_empty() && !r.kind.is_del_like())
+            .is_some_and(|r| {
+                r.kind != RunKind::Ctx && r.text.chars().next().is_some_and(is_ident_char)
+            });
+
+        let left_spliced = left_old_spliced || left_new_spliced;
+        let right_spliced = right_old_spliced || right_new_spliced;
+
+        let text = run.text;
+        let len = text.len();
+        let mut idx = 0usize;
+        while idx < len {
+            let ch = text[idx..].chars().next().expect("valid UTF-8 boundary");
+            if is_ident_char(ch) {
+                let start = idx;
+                idx += ch.len_utf8();
+                while idx < len {
+                    let next = text[idx..].chars().next().expect("valid UTF-8 boundary");
+                    if is_ident_char(next) {
+                        idx += next.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                let spliced = (start == 0 && left_spliced) || (idx == len && right_spliced);
+                if !spliced && line_has_salient_token(&text[start..idx], profile) {
+                    return true;
+                }
+            } else {
+                idx += ch.len_utf8();
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -999,6 +1095,67 @@ mod tests {
             assert!(
                 pair_evidence(old, new, None, None, rs).is_some(),
                 "expected pair for ({old:?}, {new:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn subword_only_multi_island_gate_distinguishes_greedy_stems_from_valid_edits() {
+        let rs = diffuse_syntax::registry::lang_profile("rs");
+
+        // Rejected: zero whole salient identifier intact on both sides, and
+        // either unequal indent (even with trailing comma) or zero structural
+        // punctuation in Ctx.
+        for (old, new) in [
+            (
+                "                        self.expanded_mods.len()",
+                "                    expanded_diff,",
+            ),
+            (
+                "                    y: area.y,",
+                "                main_area",
+            ),
+            ("                    add_line.num,", "                line,"),
+            (
+                "        if joined != *source {",
+                "        .original_source_rows",
+            ),
+            (
+                "                    .text()",
+                "                    - add_text",
+            ),
+            // Distinct identifiers each spliced on one side (neither whole on
+            // both) across indent levels
+            ("            alpha beta_one", "        alpha_two beta"),
+        ] {
+            assert_eq!(
+                pair_evidence(old, new, None, None, rs),
+                None,
+                "expected subword-only multi-island veto for ({old:?}, {new:?})"
+            );
+        }
+
+        // Preserved: equal-indent field rename with structural punctuation
+        // (`:` and `,`), equal-indent long identifier rename covering > 50% of
+        // the line, and cross-indent edit carrying an intact whole salient
+        // identifier (`target_value`).
+        for (old, new) in [
+            (
+                "        expanded_mods_count: 0,",
+                "        expanded_diff: false,",
+            ),
+            (
+                "        old_val_prefix_old_val_prefix_",
+                "        new_val_prefix_new_val_prefix_",
+            ),
+            (
+                "            compute(target_value, old_arg)",
+                "        render(target_value, new_arg)",
+            ),
+        ] {
+            assert!(
+                pair_evidence(old, new, None, None, rs).is_some(),
+                "expected valid edit to remain paired for ({old:?}, {new:?})"
             );
         }
     }

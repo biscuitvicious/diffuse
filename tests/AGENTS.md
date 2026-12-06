@@ -21,33 +21,33 @@ discipline for any change in golden output.
 ## The golden corpora & validation status
 
 > [!IMPORTANT]
-> **Validated vs. Provisional Goldens**:
-> - **Validated Goldens (`theme-scrollbar-palette`, `opt-4-manual-scanner-prefilter`, `container-compatibility`, `scrollbar-grab-drag`)**: Fully hand-reviewed and verified as a clean rendering baseline. Serves as a strong signal against unintended changes and regressions, while allowing room for deliberate refinements, visual preferences, and demonstrable improvements.
-> - **Unvalidated / Provisional Goldens (all others)**: Captured from earlier engine runs and not yet fully audited for ideal rendering quality. They guard against unintended regressions, but carry lower inertia when algorithmic improvements produce demonstrably cleaner, strictly better diffs.
+> **Golden Validation Scores**:
+> - **Validated Goldens (`expanded-diff-badge` at 100%, `scrollbar-grab-drag` at 98%)**: Hand-reviewed against the current lattice engine and verified as clean rendering baselines (with minor residual niggles noted for `scrollbar-grab-drag`). They serve as a strong signal against unintended regressions while allowing deliberate refinements and demonstrable improvements.
+> - **0% Validated Goldens (all others)**: Re-baselined following the lattice rework and not yet re-audited end-to-end for ideal rendering quality. They serve to detect and classify engine changes rather than certify a final rendering record, and carry lower inertia when algorithmic improvements produce demonstrably cleaner diffs.
 
-| corpus | rust walk | render golden | status | notes |
+| corpus | rust walk | render golden | validation | notes |
 |---|---|---|---|---|
-| `theme-scrollbar-palette` | ✅ | ✅ | **Validated** | Fully hand-reviewed clean rendering baseline; strong signal against changes |
-| `theme-light-toggle` | ✅ | ✅ | Provisional | Light theme, terminal luminance, and import alignment fixture (pending full review) |
-| `row-groups-contrast` | ✅ | ✅ | Provisional | Row groups, dark theme context contrast & goto buffer navigation (pending full review) |
-| `rust-lifetime-char` | ✅ | ✅ | Provisional | Rust lifetimes distinction and language-specific char literal parsing (pending full review) |
-| `diffuse-2026-08` | ✅ | ✅ | Provisional | The engine diffing its own repo (pending full review) |
-| `opt-1-cache-regex-window-slice` | ✅ | ✅ | Provisional | Perf commit captured as fixture (pending full review) |
-| `opt-2-cache-markdown-regex` | ✅ | ✅ | Provisional | Perf commit captured as fixture (pending full review) |
-| `opt-3-cache-lang-profile` | ✅ | ✅ | Provisional | Perf commit captured as fixture (pending full review) |
-| `opt-4-manual-scanner-prefilter` | ✅ | ✅ | **Validated** | Fully hand-reviewed clean rendering baseline (reflow atomicity & delimiter alignment); strong signal against changes |
-| `diffuse-history-mid` | ✅ | ✅ | Provisional | Pinned 100-commit window, absolute ids (pending full review) |
-| `untracked-files` | ✅ | ✅ | Provisional | Untracked additions & status representation (pending full review) |
-| `review-notes` | ✅ | ✅ | Provisional | Review notes anchoring, commit scoping isolation, and callouts (pending full review) |
-| `ansi-optimizer` | ✅ | ✅ | Provisional | SGR transition collapsing and terminal escape sequence optimization (pending full review) |
-| `fn-return-tail` | ✅ | ✅ | Provisional | Return type slot pairing and trailing delimiter boundary alignment (pending full review) |
-| `osc11-query-gate` | ✅ | ✅ | Provisional | Terminal mode query gating and interactive reflow expansion (pending full review) |
-| `linenum-u32` | ✅ | ✅ | Provisional | Primitive line numbers and non-zero constructor preconditions refactoring (pending full review) |
-| `scrollbar-grab-drag` | ✅ | ✅ | **Validated** | Scrollbar grab drag, 12% min size, touch velocity scaling, and dispatch extraction |
-| `viewport-scroll-boundaries` | ✅ | ✅ | Provisional | Viewport scroll boundaries and reflow expansion (pending full review) |
-| `container-compatibility` | ✅ | ✅ | **Validated** | Fully hand-reviewed clean rendering baseline (container compatibility in Gotoh alignment and submodule commit pairing); strong signal against changes |
-| `diffcoord-anchoring` | ✅ | ✅ | Provisional | Two-sided coordinate anchoring, multi-line ranges, rich markdown formatting, and unanchored source line preservation (pending full review) |
-| `expanded-diff-badge` | ✅ | ✅ | Provisional | Expanded-diff toggle with zero mods and simplified status bar badge (pending full review) |
+| `expanded-diff-badge` | ✅ | ✅ | **100% validated** | Expanded-diff toggle, status bar badge, and multi-island subword evidence gate; hand-reviewed clean baseline |
+| `scrollbar-grab-drag` | ✅ | ✅ | **98% validated** | Scrollbar grab drag, 12% min size, touch velocity scaling, and dispatch extraction (minor residual niggles) |
+| `theme-scrollbar-palette` | ✅ | ✅ | 0% validated | Theme palette, scrollbar colors, and render extraction (unreviewed post-lattice rework) |
+| `theme-light-toggle` | ✅ | ✅ | 0% validated | Light theme, terminal luminance, and import alignment fixture |
+| `row-groups-contrast` | ✅ | ✅ | 0% validated | Row groups, dark theme context contrast, and goto buffer navigation |
+| `rust-lifetime-char` | ✅ | ✅ | 0% validated | Rust lifetimes distinction and language-specific char literal parsing |
+| `diffuse-2026-08` | ✅ | ✅ | 0% validated | The engine diffing its own repo |
+| `opt-1-cache-regex-window-slice` | ✅ | ✅ | 0% validated | Perf commit captured as fixture |
+| `opt-2-cache-markdown-regex` | ✅ | ✅ | 0% validated | Perf commit captured as fixture |
+| `opt-3-cache-lang-profile` | ✅ | ✅ | 0% validated | Perf commit captured as fixture |
+| `opt-4-manual-scanner-prefilter` | ✅ | ✅ | 0% validated | Reflow atomicity and delimiter alignment (unreviewed post-lattice rework) |
+| `diffuse-history-mid` | ✅ | ✅ | 0% validated | Pinned 100-commit window, absolute ids |
+| `untracked-files` | ✅ | ✅ | 0% validated | Untracked additions and status representation |
+| `review-notes` | ✅ | ✅ | 0% validated | Review notes anchoring, commit scoping isolation, and callouts |
+| `ansi-optimizer` | ✅ | ✅ | 0% validated | SGR transition collapsing and terminal escape sequence optimization |
+| `fn-return-tail` | ✅ | ✅ | 0% validated | Return type slot pairing and trailing delimiter boundary alignment |
+| `osc11-query-gate` | ✅ | ✅ | 0% validated | Terminal mode query gating and interactive reflow expansion |
+| `linenum-u32` | ✅ | ✅ | 0% validated | Primitive line numbers and non-zero constructor preconditions refactoring |
+| `viewport-scroll-boundaries` | ✅ | ✅ | 0% validated | Viewport scroll boundaries and reflow expansion |
+| `container-compatibility` | ✅ | ✅ | 0% validated | Container compatibility in Gotoh alignment and submodule commit pairing (unreviewed post-lattice rework) |
+| `diffcoord-anchoring` | ✅ | ✅ | 0% validated | Two-sided coordinate anchoring, multi-line ranges, rich markdown formatting, and unanchored source line preservation |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`, and

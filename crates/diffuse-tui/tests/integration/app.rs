@@ -3349,11 +3349,12 @@ fn test_expanded_mod_del_row_renders_common_runs_in_del_fg() {
     let add_fill = to_ratatui(mod_surface.fill.unwrap());
     let add_fg = to_ratatui(add_text_fg);
 
-    // 1. Unified mode + expanded diff: ratatui.rs old line 178
-    //    (`self.expanded_mods.len()`) must render `expanded_` in uniform del_fg
-    //    on del_tint (not white ctx), while struck `self.` / `mods.len()` keep
-    //    del_fill + strikethrough; corresponding new line 177 renders
-    //    `expanded_` in add syntax on add_tint and `diff` on add_fill.
+    // 1. Unified mode + expanded diff: status.rs line 19 (`pub
+    //    expanded_mods_count: usize,` -> `pub expanded_diff: bool,`) must
+    //    render unchanged `pub expanded_` in uniform del_fg on del_tint (not
+    //    white/syntax ctx), while struck `mods_count` / `usize` keep del_fill +
+    //    strikethrough; corresponding add row renders `expanded_` in add syntax
+    //    on add_tint and `diff` on add_fill.
     let mut state = AppState::new(out.clone(), "test".into(), temp_notes_path(), theme)
         .with_side_by_side(false);
     state.execute(TuiCommand::ToggleExpandAllMods);
@@ -3365,14 +3366,13 @@ fn test_expanded_mod_del_row_renders_common_runs_in_del_fg() {
         .position(|it| {
             it.mod_side() == Some(ModSide::Del)
                 && state.row_of(it).is_some_and(|r| {
-                    r.old_line == Some(178) && r.old_text().contains("self.expanded_mods.len()")
+                    r.old_line == Some(19)
+                        && r.old_text().contains("pub expanded_mods_count: usize,")
                 })
         })
-        .expect(
-            "expanded-diff-badge must contain expanded ModSide::Del for ratatui.rs old line 178",
-        );
+        .expect("expanded-diff-badge must contain expanded ModSide::Del for status.rs line 19");
 
-    // Place cursor below the group so both the del and add rows render at Rest.
+    // Place cursor below the hunk so both the del and add rows render at Rest.
     state.row_idx = (del_flat_idx + 4).min(state.flat.len().saturating_sub(1));
     let (w, h) = (120u16, 36u16);
     let buf = state.render_to_buffer(w, h);
@@ -3381,53 +3381,53 @@ fn test_expanded_mod_del_row_renders_common_runs_in_del_fg() {
     let mut found_add = false;
     for y in 0..h {
         let line: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
-        if let Some(pos) = line.find("self.expanded_mods.len()") {
+        if let Some(pos) = line.find("pub expanded_mods_count: usize,") {
             let start = line[..pos].chars().count() as u16;
-            // `self.` is struck with del_fill
-            for offset in 0..5u16 {
-                let c = &buf[(start + offset, y)];
-                assert_eq!(c.fg, del_fg, "del struck fg: {line}");
-                assert_eq!(c.bg, del_fill, "del struck bg: {line}");
-                assert!(
-                    c.modifier.contains(Modifier::CROSSED_OUT),
-                    "del struck mod: {line}"
-                );
-            }
-            // `expanded_` is unchanged Ctx on a ModSide::Del row -> uniform
-            // del_fg on del_tint, no strike
-            for offset in 5..14u16 {
+            // `pub expanded_` is unchanged Ctx on a ModSide::Del row -> uniform
+            // del_fg on del_tint, no strike (including keyword `pub`).
+            for offset in 0..13u16 {
                 let c = &buf[(start + offset, y)];
                 assert_eq!(
                     c.fg, del_fg,
-                    "expanded_ on ModSide::Del must render in del_fg (not white ctx): {line}"
+                    "pub expanded_ on ModSide::Del must render in del_fg (not syntax/white): {line}"
                 );
-                assert_eq!(c.bg, del_tint, "expanded_ bg on ModSide::Del: {line}");
+                assert_eq!(c.bg, del_tint, "pub expanded_ bg on ModSide::Del: {line}");
                 assert!(
                     !c.modifier.contains(Modifier::CROSSED_OUT),
-                    "expanded_ must not be struck through: {line}"
+                    "pub expanded_ must not be struck through: {line}"
                 );
             }
-            // `mods.len()` is struck with del_fill
-            for offset in 14..24u16 {
+            // `mods_count` is struck with del_fill
+            for offset in 13..23u16 {
                 let c = &buf[(start + offset, y)];
-                assert_eq!(c.fg, del_fg, "mods.len() fg: {line}");
-                assert_eq!(c.bg, del_fill, "mods.len() bg: {line}");
+                assert_eq!(c.fg, del_fg, "mods_count fg: {line}");
+                assert_eq!(c.bg, del_fill, "mods_count bg: {line}");
                 assert!(
                     c.modifier.contains(Modifier::CROSSED_OUT),
-                    "mods.len() struck: {line}"
+                    "mods_count struck: {line}"
+                );
+            }
+            // `usize` is struck with del_fill
+            for offset in 25..30u16 {
+                let c = &buf[(start + offset, y)];
+                assert_eq!(c.fg, del_fg, "usize fg: {line}");
+                assert_eq!(c.bg, del_fill, "usize bg: {line}");
+                assert!(
+                    c.modifier.contains(Modifier::CROSSED_OUT),
+                    "usize struck: {line}"
                 );
             }
             found_del = true;
-        } else if line.contains("177")
-            && let Some(pos) = line.find("expanded_diff,")
-        {
+        } else if let Some(pos) = line.find("pub expanded_diff: bool,") {
             let start = line[..pos].chars().count() as u16;
-            for offset in 0..9u16 {
+            // `expanded_` on ModSide::Add renders in add syntax fg on add_tint
+            for offset in 4..13u16 {
                 let c = &buf[(start + offset, y)];
                 assert_eq!(c.fg, add_fg, "expanded_ on ModSide::Add fg: {line}");
                 assert_eq!(c.bg, add_tint, "expanded_ on ModSide::Add bg: {line}");
             }
-            for offset in 9..13u16 {
+            // `diff` on ModSide::Add renders on add_fill
+            for offset in 13..17u16 {
                 let c = &buf[(start + offset, y)];
                 assert_eq!(c.bg, add_fill, "diff on ModSide::Add fill bg: {line}");
             }
@@ -3436,15 +3436,15 @@ fn test_expanded_mod_del_row_renders_common_runs_in_del_fg() {
     }
     assert!(
         found_del,
-        "must find rendered expanded ModSide::Del row for line 178"
+        "must find rendered expanded ModSide::Del row for status.rs line 19"
     );
     assert!(
         found_add,
-        "must find rendered expanded ModSide::Add row for line 177"
+        "must find rendered expanded ModSide::Add row for status.rs line 19"
     );
 
     // 2. Side-by-side split mode: left pane of the same Mod row must also
-    //    render `expanded_` in uniform del_fg on del_tint.
+    //    render `pub expanded_` in uniform del_fg on del_tint.
     let mut split_state =
         AppState::new(out, "test".into(), temp_notes_path(), theme).with_side_by_side(true);
     let split_idx = split_state
@@ -3452,10 +3452,10 @@ fn test_expanded_mod_del_row_renders_common_runs_in_del_fg() {
         .iter()
         .position(|it| {
             split_state.row_of(it).is_some_and(|r| {
-                r.old_line == Some(178) && r.old_text().contains("self.expanded_mods.len()")
+                r.old_line == Some(19) && r.old_text().contains("pub expanded_mods_count: usize,")
             })
         })
-        .expect("split view must contain ratatui.rs Mod row 178");
+        .expect("split view must contain status.rs Mod row 19");
     split_state.row_idx = (split_idx + 4).min(split_state.flat.len().saturating_sub(1));
     let (sw, sh) = (200u16, 36u16);
     let sbuf = split_state.render_to_buffer(sw, sh);
@@ -3463,20 +3463,23 @@ fn test_expanded_mod_del_row_renders_common_runs_in_del_fg() {
     let mut found_split_left = false;
     for y in 0..sh {
         let line: String = (0..sw).map(|x| sbuf[(x, y)].symbol()).collect();
-        if let Some(pos) = line.find("self.expanded_mods.len()") {
+        if let Some(pos) = line.find("pub expanded_mods_count: usize,") {
             let start = line[..pos].chars().count() as u16;
-            for offset in 5..14u16 {
+            for offset in 0..13u16 {
                 let c = &sbuf[(start + offset, y)];
                 assert_eq!(
                     c.fg, del_fg,
-                    "split left pane `expanded_` on Mod row must render in del_fg: {line}"
+                    "split left pane `pub expanded_` on Mod row must render in del_fg: {line}"
                 );
-                assert_eq!(c.bg, del_tint, "split left pane `expanded_` bg: {line}");
+                assert_eq!(c.bg, del_tint, "split left pane `pub expanded_` bg: {line}");
                 assert!(!c.modifier.contains(Modifier::CROSSED_OUT));
             }
             found_split_left = true;
             break;
         }
     }
-    assert!(found_split_left, "must find split-view Mod row 178");
+    assert!(
+        found_split_left,
+        "must find split-view status.rs Mod row 19"
+    );
 }

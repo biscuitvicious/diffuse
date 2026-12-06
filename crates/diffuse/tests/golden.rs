@@ -3450,3 +3450,123 @@ fn test_whole_symbol_residual_and_stage1_locality_golden() {
         "675/709 must keep trailing `,` as Ctx via 1D re-emission: {r675:?}"
     );
 }
+
+#[test]
+fn test_subword_only_multi_island_pairs_dissolve_golden() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let run_corpus = |name: &str| {
+        let fixture = load_fixture(name);
+        diffuse::core::pipeline::run_pipeline_arc(
+            Arc::clone(&fixture.diff),
+            (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone()),
+            (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone()),
+            diffuse::core::pipeline::PipelineOptions::default(),
+        )
+    };
+    fn find_row<'a>(
+        out: &'a PipelineOutput,
+        path: &str,
+        old_line: Option<u32>,
+        new_line: Option<u32>,
+    ) -> Option<&'a OutputRow> {
+        let file = out.files.iter().find(|f| f.path == path)?;
+        file.hunks.iter().flat_map(|h| &h.rows).find(|r| {
+            old_line.is_none_or(|ol| r.old_line == Some(ol))
+                && new_line.is_none_or(|nl| r.new_line == Some(nl))
+        })
+    }
+
+    // 1. `expanded-diff-badge`: cross-indent partial-subword matches in
+    //    `ratatui.rs` (`self.expanded_mods.len()` vs `expanded_diff,`) dissolve
+    //    into plain `Del` + `Add`, while equal-indent field renames with
+    //    structural punctuation (`status.rs:19`) stay paired as `Mod`.
+    let edb = run_corpus("expanded-diff-badge");
+    for (ol, nl) in [(178, 177), (317, 311)] {
+        let del = find_row(
+            &edb,
+            "crates/diffuse-tui/src/app/render/ratatui.rs",
+            Some(ol),
+            None,
+        )
+        .expect("ratatui.rs old branch row");
+        assert_eq!(del.kind, RowKind::Del, "ratatui.rs:{ol} must be plain Del");
+        assert!(
+            del.group.is_none(),
+            "ratatui.rs:{ol} must not form a peer group"
+        );
+        let add = find_row(
+            &edb,
+            "crates/diffuse-tui/src/app/render/ratatui.rs",
+            None,
+            Some(nl),
+        )
+        .expect("ratatui.rs new shorthand field row");
+        assert_eq!(add.kind, RowKind::Add, "ratatui.rs:{nl} must be plain Add");
+        assert!(
+            add.group.is_none(),
+            "ratatui.rs:{nl} must not form a peer group"
+        );
+    }
+    let status_mod = find_row(
+        &edb,
+        "crates/diffuse-tui/src/view/header/status.rs",
+        Some(19),
+        Some(19),
+    )
+    .expect("status.rs:19 must stay paired");
+    assert_eq!(status_mod.kind, RowKind::Mod);
+
+    // 2. `theme-scrollbar-palette`: cross-indent `y: area.y,` inside `Rect { …
+    //    }` must not greedily pair with `main_area`.
+    let tsp = run_corpus("theme-scrollbar-palette");
+    let rect_y = find_row(
+        &tsp,
+        "crates/diffuse-tui/src/app/render.rs",
+        Some(507),
+        None,
+    )
+    .expect("render.rs:507");
+    assert_eq!(rect_y.kind, RowKind::Del);
+    let main_area = find_row(
+        &tsp,
+        "crates/diffuse-tui/src/app/render.rs",
+        None,
+        Some(550),
+    )
+    .expect("render.rs:550");
+    assert_eq!(main_area.kind, RowKind::Add);
+
+    // 3. `diffcoord-anchoring`: equal-indent bare-subword `if joined != *source
+    //    {` must not pair across 55 lines with `.original_source_rows`.
+    let dc = run_corpus("diffcoord-anchoring");
+    let joined_if = find_row(
+        &dc,
+        "crates/diffuse-core/src/notes/anchor.rs",
+        Some(581),
+        None,
+    )
+    .or_else(|| {
+        dc.files
+            .iter()
+            .flat_map(|f| f.hunks.iter().flat_map(|h| &h.rows))
+            .find(|r| r.old_line == Some(581) && r.old_text().contains("if joined != *source {"))
+    })
+    .expect("diffcoord-anchoring line 581");
+    assert_eq!(joined_if.kind, RowKind::Del);
+
+    // 4. `diffuse-history-mid`: rejecting `.text()` vs `- add_text` lets `let
+    //    leading = r` pair with `let leading = &add_text[..leading_len];`.
+    let hist = run_corpus("diffuse-history-mid");
+    let leading_pair = hist
+        .files
+        .iter()
+        .flat_map(|f| f.hunks.iter().flat_map(|h| &h.rows))
+        .find(|r| r.old_line == Some(219) && r.new_line == Some(245));
+    assert!(
+        leading_pair.is_some_and(|r| r.kind == RowKind::Mod),
+        "diffuse-history-mid 219 must pair with 245 (`let leading = &add_text[..leading_len];`)"
+    );
+}
