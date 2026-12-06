@@ -909,6 +909,52 @@ index 1111111..2222222 100644
 }
 
 #[test]
+fn test_toggle_expand_all_mods_with_zero_mods_updates_flag_and_status_bar() {
+    // Add-only diff: zero modification rows (`total_mod_rows() == 0`).
+    let diff = "\
+diff --git a/added.rs b/added.rs
+new file mode 100644
+--- /dev/null
++++ b/added.rs
+@@ -0,0 +1,2 @@
++fn one() {}
++fn two() {}
+";
+    let mut state = AppState::new(
+        run_pipeline_full(diff, None, None, PipelineOptions::default()),
+        "test_repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    )
+    .with_side_by_side(false);
+
+    assert_eq!(state.total_mod_rows(), 0);
+    assert_eq!(state.expand_mods, Some(false));
+
+    let status_row = |s: &mut AppState| -> String {
+        let buf = s.render_to_buffer(100, 12);
+        (0..100).map(|x| buf[(x, 1)].symbol()).collect()
+    };
+
+    assert!(!status_row(&mut state).contains("expanded diff"));
+
+    // Pressing 'e' with zero mods must still enable global expand_mods and
+    // light up the status bar badge.
+    state.execute(TuiCommand::ToggleExpandAllMods);
+    assert_eq!(state.expand_mods, Some(true));
+    assert!(
+        status_row(&mut state).contains("expanded diff"),
+        "status bar must display 'expanded diff' when toggled on with zero mods: {}",
+        status_row(&mut state)
+    );
+
+    // Pressing 'e' again toggles it back off and clears the badge.
+    state.execute(TuiCommand::ToggleExpandAllMods);
+    assert_eq!(state.expand_mods, Some(false));
+    assert!(!status_row(&mut state).contains("expanded diff"));
+}
+
+#[test]
 fn test_with_expand_mods_and_raw_diff_toggle_preserves_option_bool() {
     let diff = r#"diff --git a/test.rs b/test.rs
 --- a/test.rs

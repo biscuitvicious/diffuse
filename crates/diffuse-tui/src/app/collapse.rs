@@ -163,6 +163,7 @@ impl AppState {
         }
         let total_mods = self.total_mod_rows();
         if total_mods == 0 {
+            self.expand_mods = Some(self.expand_mods != Some(true));
             return;
         }
 

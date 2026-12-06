@@ -50,9 +50,11 @@ impl AppState {
         // `status_layout::segments_for`), so flags suffice for layout.
         // The empty state ("No diff to display.") lives in the bar itself
         // with no timeout, so zero files always shows the bar.
+        let expanded_diff = !self.is_side_by_side() && self.expand_mods == Some(true);
         let show_status = status_msg_owned.is_some()
             || self.is_streaming
             || self.raw_diff
+            || expanded_diff
             || self.col_offset > 0
             || !self.num_buffer.is_empty()
             || self.output.files.is_empty()
@@ -172,12 +174,7 @@ impl AppState {
                     total_hunks: 0,
                     raw_diff: self.raw_diff,
                     side_by_side: self.is_side_by_side(),
-                    expanded_mods_count: if self.is_side_by_side() {
-                        0
-                    } else {
-                        self.expanded_mods.len()
-                    },
-                    total_mods: total_counts.mods,
+                    expanded_diff,
                     col_offset: self.col_offset,
                     num_buffer: &self.num_buffer,
                     common_prefix,
@@ -311,12 +308,7 @@ impl AppState {
                 total_hunks: file_ref.map_or(0, |fl| fl.hunks.len().max(1)),
                 raw_diff: self.raw_diff,
                 side_by_side: self.is_side_by_side(),
-                expanded_mods_count: if self.is_side_by_side() {
-                    0
-                } else {
-                    self.expanded_mods.len()
-                },
-                total_mods: total_counts.mods,
+                expanded_diff,
                 col_offset: self.col_offset,
                 num_buffer: &self.num_buffer,
                 common_prefix,
