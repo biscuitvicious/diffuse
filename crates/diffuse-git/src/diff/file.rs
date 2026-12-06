@@ -62,7 +62,14 @@ pub fn generate_file_diff(params: FileDiffParams<'_>) -> FileDiffResult {
             ));
             patch.push_str(&format!("--- a/{effective_old}\n+++ b/{}\n", params.path));
         }
-        FileStatus::Modified | FileStatus::ModeChanged | FileStatus::Unmodified => {
+        FileStatus::Unmodified => {
+            patch.push_str(&format!(
+                "unmodified file mode {}\n",
+                params.new_mode.unwrap_or("100644")
+            ));
+            patch.push_str(&format!("--- a/{effective_old}\n+++ b/{}\n", params.path));
+        }
+        FileStatus::Modified | FileStatus::ModeChanged => {
             if let (Some(old_m), Some(new_m)) = (params.old_mode, params.new_mode)
                 && old_m != new_m
             {

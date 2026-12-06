@@ -6,6 +6,7 @@ pub mod diff;
 pub mod error;
 pub mod file;
 pub mod hunk;
+pub mod pathspec;
 pub mod row;
 
 pub use diff::{
@@ -18,6 +19,10 @@ pub use file::{
     DiffFile, FileStatus, hunk_path, is_valid_diff_file, parse_diff_git_paths, unquote_git_path,
 };
 pub use hunk::{Hunk, add_count, del_count, parse_hunk_header};
+pub use pathspec::{
+    pathspec_clean, pathspec_has_dir_suffix, pathspec_is_exclude, pathspec_is_glob,
+    pathspec_matches_single, pathspec_strip_exclude, pathspecs_match,
+};
 pub use row::{AddLine, CtxLine, DelLine, GroupId, PeerGroup, Row, RowKind, RunKind, Spans};
 
 #[cfg(test)]

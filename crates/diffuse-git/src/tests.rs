@@ -1915,3 +1915,152 @@ fn test_pathspec_candidates_staged_and_single_rev_worktree() {
     assert_eq!(single_cand.changed, vec!["base.rs", "keep.rs"]);
     assert!(single_cand.unchanged.is_empty());
 }
+
+#[test]
+fn test_git_compare_modes_and_pathspec_exists() {
+    use crate::testing::{commit_files, create_tag, delete_files, init_repo};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init_repo(tmp.path()).unwrap();
+
+    let c1 = commit_files(
+        &repo,
+        "c1",
+        &[
+            ("docs/guide.md", "# Guide\n"),
+            ("src/a.rs", "fn a1() {}\n"),
+            ("src/removed.rs", "fn gone() {}\n"),
+        ],
+    )
+    .unwrap();
+    create_tag(&repo, "t1", c1).unwrap();
+
+    delete_files(&repo, "del", &["src/removed.rs"]).unwrap();
+    let c2 = commit_files(&repo, "c2", &[("src/a.rs", "fn a2() {}\n")]).unwrap();
+    create_tag(&repo, "t2", c2).unwrap();
+
+    // Compare mode parsing & helpers
+    let wt = crate::GitCompare::from_args(&[], false);
+    assert!(!wt.is_staged() && !wt.is_range() && wt.range().is_none());
+    assert!(wt.raw_args().is_empty());
+    assert!(wt.commit_range(&repo).is_none());
+    assert!(wt.single_commit(&repo).is_none());
+
+    let staged = crate::GitCompare::from_args(&[], true);
+    assert!(staged.is_staged() && !staged.is_range());
+    assert_eq!(staged.to_ref_pair().old_ref.as_deref(), Some("HEAD"));
+    assert_eq!(staged.to_ref_pair().new_ref.as_deref(), Some(""));
+
+    let rev_wt = crate::GitCompare::from_args(&["t1".to_string()], false);
+    assert_eq!(
+        rev_wt,
+        crate::GitCompare::RevToWorktree {
+            base: "t1".to_string()
+        }
+    );
+    assert_eq!(rev_wt.raw_args(), vec!["t1"]);
+    assert_eq!(rev_wt.to_ref_pair().old_ref.as_deref(), Some("t1"));
+    assert!(rev_wt.to_ref_pair().worktree_new);
+
+    let range = crate::GitCompare::resolve(&repo, &["t1..t2".to_string()], false);
+    assert!(range.is_range());
+    assert!(range.commit_range(&repo).is_some());
+    assert!(range.single_commit(&repo).is_none());
+
+    let single = crate::GitCompare::resolve(&repo, &["t2^!".to_string()], false);
+    assert!(single.is_range());
+    assert_eq!(
+        single.single_commit(&repo).as_deref(),
+        Some(c2.to_string().as_str())
+    );
+
+    // pathspec_exists across modes
+    assert!(repo.pathspec_exists(&range, "docs/guide.md"));
+    assert!(repo.pathspec_exists(&range, "docs/"));
+    assert!(repo.pathspec_exists(&range, "src/removed.rs"));
+    assert!(repo.pathspec_exists(&range, "."));
+    assert!(!repo.pathspec_exists(&range, "nonexistent.rs"));
+
+    // Untracked file exists in worktree, not in staged or t1..t2
+    std::fs::write(tmp.path().join("local.txt"), "hi\n").unwrap();
+    assert!(repo.pathspec_exists(&wt, "local.txt"));
+    assert!(!repo.pathspec_exists(&staged, "local.txt"));
+    assert!(!repo.pathspec_exists(&range, "local.txt"));
+    assert!(repo.pathspec_exists(&staged, "docs/guide.md"));
+    assert!(repo.pathspec_exists(&staged, "docs"));
+    assert!(repo.pathspec_exists(&rev_wt, "src/removed.rs"));
+    assert!(!repo.pathspec_exists(&rev_wt, "missing.rs"));
+}
+
+#[test]
+fn test_diff_paths_with_pathspecs_and_unmodified() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old_dir = tmp.path().join("old");
+    let new_dir = tmp.path().join("new");
+    std::fs::create_dir_all(old_dir.join("sub")).unwrap();
+    std::fs::create_dir_all(new_dir.join("sub")).unwrap();
+
+    std::fs::write(old_dir.join("sub/same.rs"), "fn same() {}\n").unwrap();
+    std::fs::write(new_dir.join("sub/same.rs"), "fn same() {}\n").unwrap();
+    std::fs::write(old_dir.join("sub/mod.rs"), "fn v1() {}\n").unwrap();
+    std::fs::write(new_dir.join("sub/mod.rs"), "fn v2() {}\n").unwrap();
+    std::fs::write(old_dir.join("other.rs"), "fn o1() {}\n").unwrap();
+    std::fs::write(new_dir.join("other.rs"), "fn o2() {}\n").unwrap();
+
+    // Exact unchanged file pathspec -> materialized as Unmodified
+    let exact = crate::diff_paths_with_pathspecs(
+        &old_dir,
+        &new_dir,
+        &["sub/same.rs".to_string()],
+        3,
+        crate::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(exact.files.len(), 1);
+    assert_eq!(exact.files[0].path, "sub/same.rs");
+    assert_eq!(exact.files[0].status, diffuse_parse::FileStatus::Unmodified);
+    assert!(exact.diff.contains("unmodified file mode"));
+
+    // Directory pathspec -> changed files only
+    let dir_only = crate::diff_paths_with_pathspecs(
+        &old_dir,
+        &new_dir,
+        &["sub/".to_string()],
+        3,
+        crate::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(dir_only.files.len(), 1);
+    assert_eq!(dir_only.files[0].path, "sub/mod.rs");
+    assert_eq!(
+        dir_only.files[0].status,
+        diffuse_parse::FileStatus::Modified
+    );
+
+    // Exclusion pathspec
+    let excl = crate::diff_paths_with_pathspecs(
+        &old_dir,
+        &new_dir,
+        &[":!sub/".to_string()],
+        3,
+        crate::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(excl.files.len(), 1);
+    assert_eq!(excl.files[0].path, "other.rs");
+
+    // Identical file-to-file pair -> Unmodified
+    let ident_files = crate::diff_paths_with_pathspecs(
+        &old_dir.join("sub/same.rs"),
+        &new_dir.join("sub/same.rs"),
+        &[],
+        3,
+        crate::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(ident_files.files.len(), 1);
+    assert_eq!(
+        ident_files.files[0].status,
+        diffuse_parse::FileStatus::Unmodified
+    );
+}

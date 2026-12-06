@@ -9,55 +9,16 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+use diffuse_parse::pathspec::pathspec_clean;
+pub use diffuse_parse::pathspec::pathspecs_match;
 use gix::bstr::{BString, ByteSlice};
 
-use crate::{GitError, Repository, ReviewTarget, objects::peel_to_tree};
+use crate::{GitCompare, GitError, Repository, ReviewTarget, objects::peel_to_tree};
 
 /// Canonical 8,000-byte null-byte binary check matching Git and Gitoxide.
 pub fn is_binary_buf(buf: &[u8]) -> bool {
     let check = &buf[..buf.len().min(8000)];
     check.contains(&0)
-}
-
-/// Helper to test if a relative path matches command-line pathspecs,
-/// honoring exclusion patterns (e.g. `:(exclude)<pat>`, `:!<pat>`, `^<pat>`).
-pub fn pathspecs_match(path: &str, pathspecs: &[String]) -> bool {
-    if pathspecs.is_empty() {
-        return true;
-    }
-
-    let file_clean = path.trim_start_matches("./");
-
-    let path_matches_pattern = |pat: &str| -> bool {
-        let clean = pat.trim_start_matches("./").trim_end_matches('/');
-        file_clean == clean || file_clean.starts_with(&format!("{clean}/"))
-    };
-
-    let mut has_includes = false;
-    let mut matched_include = false;
-
-    for ps in pathspecs {
-        if let Some(pat) = ps.strip_prefix(":(exclude)") {
-            if path_matches_pattern(pat) {
-                return false;
-            }
-        } else if let Some(pat) = ps.strip_prefix(":!") {
-            if path_matches_pattern(pat) {
-                return false;
-            }
-        } else if let Some(pat) = ps.strip_prefix('^') {
-            if path_matches_pattern(pat) {
-                return false;
-            }
-        } else {
-            has_includes = true;
-            if !matched_include && path_matches_pattern(ps) {
-                matched_include = true;
-            }
-        }
-    }
-
-    !has_includes || matched_include
 }
 
 /// Completion candidates for git pathspecs scoped to a [`ReviewTarget`],
@@ -219,99 +180,166 @@ impl Repository {
         })
     }
 
-    /// Query high-level file status entries for a given [`ReviewTarget`].
-    pub fn file_statuses(&self, target: &ReviewTarget) -> Result<Vec<GitFileStatus>, GitError> {
-        if let Some(range) = &target.range {
-            return self.status_commit_range(&range.0, &range.1, &target.pathspecs);
+    /// Query high-level file status entries for a given [`GitCompare`] and
+    /// pathspec filter.
+    pub fn file_statuses_for(
+        &self,
+        compare: &GitCompare,
+        pathspecs: &[String],
+    ) -> Result<Vec<GitFileStatus>, GitError> {
+        match compare {
+            GitCompare::Range { range, .. } => {
+                self.status_commit_range(&range.0, &range.1, pathspecs)
+            }
+            GitCompare::Staged => self.status_staged(pathspecs),
+            GitCompare::Worktree | GitCompare::RevToWorktree { .. } => {
+                self.status_unstaged(pathspecs)
+            }
         }
-        if target.staged {
-            return self.status_staged(&target.pathspecs);
-        }
-        self.status_unstaged(&target.pathspecs)
     }
 
-    /// List pathspec completion candidates for a [`ReviewTarget`]: files
-    /// changed in the target come first in [`PathspecCandidates::changed`],
-    /// followed by unchanged files that exist in the target's revision tree(s)
-    /// (or index/HEAD for working-tree and staged reviews).
+    /// Query high-level file status entries for a given [`ReviewTarget`].
+    pub fn file_statuses(&self, target: &ReviewTarget) -> Result<Vec<GitFileStatus>, GitError> {
+        let compare = compare_from_review_target(target);
+        self.file_statuses_for(&compare, &target.pathspecs)
+    }
+
+    /// Return whether a positive literal pathspec (file or directory) exists in
+    /// the active `compare` target (endpoint tree(s), staged index, or working
+    /// tree).
+    #[must_use]
+    pub fn pathspec_exists(&self, compare: &GitCompare, raw_pathspec: &str) -> bool {
+        let clean = pathspec_clean(raw_pathspec);
+        if clean.is_empty() || clean == "." {
+            return true;
+        }
+        let tree_has_path = |rev: &str| -> bool {
+            let Ok(oid) = self.inner.rev_parse_single(rev.trim()) else {
+                return false;
+            };
+            let Some(tree) = peel_to_tree(&self.inner, oid.detach()) else {
+                return false;
+            };
+            tree.lookup_entry_by_path(&clean).ok().flatten().is_some()
+        };
+        let index_has_path = || -> bool {
+            let Ok(index) = self.inner.index_or_empty() else {
+                return false;
+            };
+            let dir_prefix = format!("{clean}/");
+            index.entries().iter().any(|entry| {
+                let p = entry.path(&index).to_str_lossy();
+                p == clean || p.starts_with(&dir_prefix)
+            })
+        };
+
+        match compare {
+            GitCompare::Range { range, .. } => tree_has_path(&range.1) || tree_has_path(&range.0),
+            GitCompare::Staged => index_has_path() || tree_has_path("HEAD"),
+            GitCompare::Worktree => {
+                let on_disk = self
+                    .work_dir()
+                    .is_some_and(|work_dir| work_dir.join(&clean).exists());
+                on_disk || index_has_path() || tree_has_path("HEAD")
+            }
+            GitCompare::RevToWorktree { base } => {
+                let on_disk = self
+                    .work_dir()
+                    .is_some_and(|work_dir| work_dir.join(&clean).exists());
+                on_disk || tree_has_path(base) || index_has_path() || tree_has_path("HEAD")
+            }
+        }
+    }
+
+    /// List pathspec completion candidates for a [`GitCompare`]: files changed
+    /// in the comparison come first in [`PathspecCandidates::changed`],
+    /// followed by unchanged files that exist in the comparison's tree(s) (or
+    /// index/HEAD for working-tree and staged reviews).
     ///
     /// For commit-to-commit ranges (`a..b`, `c^!`, etc.), local working-tree
     /// files that do not exist in either endpoint tree are excluded.
-    pub fn pathspec_candidates(
+    pub fn pathspec_candidates_for(
         &self,
-        target: &ReviewTarget,
+        compare: &GitCompare,
     ) -> Result<PathspecCandidates, GitError> {
         let mut changed = BTreeSet::new();
         let mut all = BTreeSet::new();
 
-        if let Some(range) = &target.range {
-            let old_id = self.inner.rev_parse_single(range.0.trim())?.detach();
-            let new_id = self.inner.rev_parse_single(range.1.trim())?.detach();
-            let old_tree = peel_to_tree(&self.inner, old_id).ok_or_else(|| {
-                GitError::InvalidRef(format!("failed to peel {} to tree", range.0))
-            })?;
-            let new_tree = peel_to_tree(&self.inner, new_id).ok_or_else(|| {
-                GitError::InvalidRef(format!("failed to peel {} to tree", range.1))
-            })?;
+        match compare {
+            GitCompare::Range { range, .. } => {
+                let old_id = self.inner.rev_parse_single(range.0.trim())?.detach();
+                let new_id = self.inner.rev_parse_single(range.1.trim())?.detach();
+                let old_tree = peel_to_tree(&self.inner, old_id).ok_or_else(|| {
+                    GitError::InvalidRef(format!("failed to peel {} to tree", range.0))
+                })?;
+                let new_tree = peel_to_tree(&self.inner, new_id).ok_or_else(|| {
+                    GitError::InvalidRef(format!("failed to peel {} to tree", range.1))
+                })?;
 
-            collect_tree_diff_paths(&self.inner, &old_tree, &new_tree, &mut changed)?;
-            collect_tree_file_paths(&old_tree, &mut all);
-            collect_tree_file_paths(&new_tree, &mut all);
-        } else if target.staged {
-            for st in self.status_staged(&[])? {
-                changed.insert(st.path);
-                if let Some(old) = st.old_path {
-                    changed.insert(old);
+                collect_tree_diff_paths(&self.inner, &old_tree, &new_tree, &mut changed)?;
+                collect_tree_file_paths(&old_tree, &mut all);
+                collect_tree_file_paths(&new_tree, &mut all);
+            }
+            GitCompare::Staged => {
+                for st in self.status_staged(&[])? {
+                    changed.insert(st.path);
+                    if let Some(old) = st.old_path {
+                        changed.insert(old);
+                    }
                 }
-            }
-            if let Ok(head_id) = self.inner.head_tree_id()
-                && let Some(head_tree) = peel_to_tree(&self.inner, head_id.detach())
-            {
-                collect_tree_file_paths(&head_tree, &mut all);
-            }
-            collect_index_file_paths(&self.inner, &mut all);
-        } else {
-            // Working tree review, optionally against a single base commit.
-            if let Some(rev) = target.git_revs.iter().find(|r| !r.starts_with('-'))
-                && let Ok(oid) = self.inner.rev_parse_single(rev.trim())
-                && let Some(base_tree) = peel_to_tree(&self.inner, oid.detach())
-            {
-                collect_tree_file_paths(&base_tree, &mut all);
                 if let Ok(head_id) = self.inner.head_tree_id()
                     && let Some(head_tree) = peel_to_tree(&self.inner, head_id.detach())
                 {
-                    let _ =
-                        collect_tree_diff_paths(&self.inner, &base_tree, &head_tree, &mut changed);
+                    collect_tree_file_paths(&head_tree, &mut all);
                 }
-                if let Ok(staged) = self.status_staged(&[]) {
-                    for st in staged {
-                        changed.insert(st.path);
-                        if let Some(old) = st.old_path {
-                            changed.insert(old);
+                collect_index_file_paths(&self.inner, &mut all);
+            }
+            GitCompare::Worktree | GitCompare::RevToWorktree { .. } => {
+                if let GitCompare::RevToWorktree { base } = compare
+                    && let Ok(oid) = self.inner.rev_parse_single(base.trim())
+                    && let Some(base_tree) = peel_to_tree(&self.inner, oid.detach())
+                {
+                    collect_tree_file_paths(&base_tree, &mut all);
+                    if let Ok(head_id) = self.inner.head_tree_id()
+                        && let Some(head_tree) = peel_to_tree(&self.inner, head_id.detach())
+                    {
+                        let _ = collect_tree_diff_paths(
+                            &self.inner,
+                            &base_tree,
+                            &head_tree,
+                            &mut changed,
+                        );
+                    }
+                    if let Ok(staged) = self.status_staged(&[]) {
+                        for st in staged {
+                            changed.insert(st.path);
+                            if let Some(old) = st.old_path {
+                                changed.insert(old);
+                            }
+                        }
+                    }
+                } else if let Ok(head_id) = self.inner.head_tree_id()
+                    && let Some(head_tree) = peel_to_tree(&self.inner, head_id.detach())
+                {
+                    collect_tree_file_paths(&head_tree, &mut all);
+                }
+
+                for st in self.status_unstaged(&[])? {
+                    changed.insert(st.path);
+                    if let Some(old) = st.old_path {
+                        changed.insert(old);
+                    }
+                }
+                if let Ok(untracked) = self.untracked_paths(&[]) {
+                    for p in untracked {
+                        let s = p.to_string_lossy().replace('\\', "/");
+                        if !s.is_empty() {
+                            changed.insert(s);
                         }
                     }
                 }
-            } else if let Ok(head_id) = self.inner.head_tree_id()
-                && let Some(head_tree) = peel_to_tree(&self.inner, head_id.detach())
-            {
-                collect_tree_file_paths(&head_tree, &mut all);
+                collect_index_file_paths(&self.inner, &mut all);
             }
-
-            for st in self.status_unstaged(&[])? {
-                changed.insert(st.path);
-                if let Some(old) = st.old_path {
-                    changed.insert(old);
-                }
-            }
-            if let Ok(untracked) = self.untracked_paths(&[]) {
-                for p in untracked {
-                    let s = p.to_string_lossy().replace('\\', "/");
-                    if !s.is_empty() {
-                        changed.insert(s);
-                    }
-                }
-            }
-            collect_index_file_paths(&self.inner, &mut all);
         }
 
         let unchanged = all.into_iter().filter(|p| !changed.contains(p)).collect();
@@ -319,6 +347,15 @@ impl Repository {
             changed: changed.into_iter().collect(),
             unchanged,
         })
+    }
+
+    /// List pathspec completion candidates for a [`ReviewTarget`].
+    pub fn pathspec_candidates(
+        &self,
+        target: &ReviewTarget,
+    ) -> Result<PathspecCandidates, GitError> {
+        let compare = compare_from_review_target(target);
+        self.pathspec_candidates_for(&compare)
     }
 
     /// Diff two historical commits or refspecs and report file modifications,
@@ -752,4 +789,19 @@ fn collect_tree_changes(
         }
     }
     statuses
+}
+
+pub(crate) fn compare_from_review_target(target: &ReviewTarget) -> GitCompare {
+    if let Some(ref range) = target.range {
+        GitCompare::Range {
+            range: range.clone(),
+            raw: target.git_revs.clone(),
+        }
+    } else if target.staged {
+        GitCompare::Staged
+    } else if let Some(base) = target.git_revs.iter().find(|r| !r.starts_with('-')) {
+        GitCompare::RevToWorktree { base: base.clone() }
+    } else {
+        GitCompare::Worktree
+    }
 }

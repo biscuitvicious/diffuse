@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -8,7 +8,13 @@ use std::{
     },
 };
 
-use diffuse_parse::FileStatus;
+use diffuse_parse::{
+    FileStatus,
+    pathspec::{
+        pathspec_clean, pathspec_has_dir_suffix, pathspec_is_exclude, pathspec_is_glob,
+        pathspecs_match,
+    },
+};
 
 use crate::{
     objects::{
@@ -171,7 +177,8 @@ fn diff_single_status(
 #[allow(clippy::too_many_arguments)]
 fn run_repository_diff_stream<F>(
     repo: &crate::Repository,
-    target: &crate::ReviewTarget,
+    compare: &crate::GitCompare,
+    pathspecs: &[String],
     context: u32,
     mode: WhitespaceMode,
     include_patch: bool,
@@ -182,22 +189,23 @@ where
     F: FnMut(WorkerDiffItem),
 {
     let statuses: Vec<GitFileStatus> = repo
-        .file_statuses(target)?
+        .file_statuses_for(compare, pathspecs)?
         .into_iter()
         .filter(|s| {
-            crate::status::pathspecs_match(&s.path, &target.pathspecs)
+            pathspecs_match(&s.path, pathspecs)
                 || s.old_path
                     .as_deref()
-                    .is_some_and(|op| crate::status::pathspecs_match(op, &target.pathspecs))
+                    .is_some_and(|op| pathspecs_match(op, pathspecs))
         })
         .collect();
 
-    let (old_ref, new_ref, worktree_new) = if let Some(ref r) = target.range {
-        (Some(r.0.as_str()), Some(r.1.as_str()), false)
-    } else if target.staged {
-        (Some("HEAD"), None, false)
-    } else {
-        (None, None, true)
+    let staged = compare.is_staged();
+    let (old_ref, new_ref, worktree_new) = match compare {
+        crate::GitCompare::Range { range, .. } => {
+            (Some(range.0.as_str()), Some(range.1.as_str()), false)
+        }
+        crate::GitCompare::Staged => (Some("HEAD"), None, false),
+        crate::GitCompare::Worktree | crate::GitCompare::RevToWorktree { .. } => (None, None, true),
     };
 
     // Pre-resolve tree IDs once if any status entry lacks a direct OID.
@@ -242,7 +250,7 @@ where
                 old_tree.as_ref(),
                 new_tree.as_ref(),
                 repo_root,
-                target.staged,
+                staged,
                 worktree_new,
                 context,
                 mode,
@@ -265,7 +273,6 @@ where
                 let statuses_ref = &statuses;
                 let next = &next_idx;
                 let worker_tx = tx.clone();
-                let staged = target.staged;
                 scope.spawn(move |_| {
                     let local_repo = shared.to_thread_local();
                     let mut local_platform = local_repo.diff_resource_cache_for_tree_diff().ok();
@@ -313,8 +320,8 @@ where
     }
 
     let mut untracked_skipped = Vec::new();
-    if !target.staged && worktree_new {
-        let untracked_paths = repo.untracked_paths(&target.pathspecs)?;
+    if !staged && worktree_new {
+        let untracked_paths = repo.untracked_paths(pathspecs)?;
         for rel_buf in untracked_paths {
             let rel = rel_buf.to_string_lossy().into_owned();
             let content_bytes = match fs::read(repo_root.join(&rel_buf)) {
@@ -377,11 +384,12 @@ where
     })
 }
 
-/// Stream structured file diffs for a repository in deterministic order as
-/// parallel workers complete them, without formatting unified patch text.
-pub fn stream_repository_diffs<F>(
+/// Stream structured file diffs for a repository using a [`crate::GitCompare`]
+/// and separate pathspec slice.
+pub fn stream_repository_diffs_compare<F>(
     repo: &crate::Repository,
-    target: &crate::ReviewTarget,
+    compare: &crate::GitCompare,
+    pathspecs: &[String],
     context: u32,
     mode: WhitespaceMode,
     on_file: F,
@@ -389,14 +397,18 @@ pub fn stream_repository_diffs<F>(
 where
     F: FnMut(StreamedFileDiff),
 {
-    stream_repository_diffs_with_options(repo, target, context, mode, true, on_file)
+    stream_repository_diffs_compare_with_options(
+        repo, compare, pathspecs, context, mode, true, on_file,
+    )
 }
 
-/// Stream structured file diffs for a repository with explicit control over
-/// whether `DiffFile::raw_hunks` is populated alongside `DiffFile::hunks`.
-pub fn stream_repository_diffs_with_options<F>(
+/// Stream structured file diffs for a repository using a [`crate::GitCompare`]
+/// and separate pathspec slice, controlling whether `DiffFile::raw_hunks` is
+/// populated.
+pub fn stream_repository_diffs_compare_with_options<F>(
     repo: &crate::Repository,
-    target: &crate::ReviewTarget,
+    compare: &crate::GitCompare,
+    pathspecs: &[String],
     context: u32,
     mode: WhitespaceMode,
     include_raw_hunks: bool,
@@ -407,7 +419,8 @@ where
 {
     run_repository_diff_stream(
         repo,
-        target,
+        compare,
+        pathspecs,
         context,
         mode,
         false,
@@ -422,10 +435,12 @@ where
     )
 }
 
-/// Compute unified diff for a repository against a review target natively.
-pub fn diff_repository(
+/// Compute unified diff for a repository using a [`crate::GitCompare`] and
+/// separate pathspec slice.
+pub fn diff_repository_compare(
     repo: &crate::Repository,
-    target: &crate::ReviewTarget,
+    compare: &crate::GitCompare,
+    pathspecs: &[String],
     context: u32,
     mode: WhitespaceMode,
 ) -> Result<RepoDiffResult, crate::GitError> {
@@ -434,21 +449,30 @@ pub fn diff_repository(
     let mut new_content_map = HashMap::new();
     let mut old_content_map = HashMap::new();
 
-    let summary = run_repository_diff_stream(repo, target, context, mode, true, true, |item| {
-        if !diff.is_empty() && !diff.ends_with('\n') {
-            diff.push('\n');
-        }
-        diff.push_str(&item.patch);
+    let summary = run_repository_diff_stream(
+        repo,
+        compare,
+        pathspecs,
+        context,
+        mode,
+        true,
+        true,
+        |item| {
+            if !diff.is_empty() && !diff.ends_with('\n') {
+                diff.push('\n');
+            }
+            diff.push_str(&item.patch);
 
-        if let Some(oc) = item.old_content {
-            old_content_map.insert(item.old_lookup, oc);
-        }
-        if let Some(nc) = item.new_content {
-            new_content_map.insert(item.file.path.clone(), nc);
-        }
+            if let Some(oc) = item.old_content {
+                old_content_map.insert(item.old_lookup, oc);
+            }
+            if let Some(nc) = item.new_content {
+                new_content_map.insert(item.file.path.clone(), nc);
+            }
 
-        files.push(item.file);
-    })?;
+            files.push(item.file);
+        },
+    )?;
 
     Ok(RepoDiffResult {
         diff,
@@ -460,11 +484,76 @@ pub fn diff_repository(
     })
 }
 
+/// Stream structured file diffs for a repository in deterministic order as
+/// parallel workers complete them, without formatting unified patch text.
+pub fn stream_repository_diffs<F>(
+    repo: &crate::Repository,
+    target: &crate::ReviewTarget,
+    context: u32,
+    mode: WhitespaceMode,
+    on_file: F,
+) -> Result<StreamedRepoSummary, crate::GitError>
+where
+    F: FnMut(StreamedFileDiff),
+{
+    let compare = crate::status::compare_from_review_target(target);
+    stream_repository_diffs_compare(repo, &compare, &target.pathspecs, context, mode, on_file)
+}
+
+/// Stream structured file diffs for a repository with explicit control over
+/// whether `DiffFile::raw_hunks` is populated alongside `DiffFile::hunks`.
+pub fn stream_repository_diffs_with_options<F>(
+    repo: &crate::Repository,
+    target: &crate::ReviewTarget,
+    context: u32,
+    mode: WhitespaceMode,
+    include_raw_hunks: bool,
+    on_file: F,
+) -> Result<StreamedRepoSummary, crate::GitError>
+where
+    F: FnMut(StreamedFileDiff),
+{
+    let compare = crate::status::compare_from_review_target(target);
+    stream_repository_diffs_compare_with_options(
+        repo,
+        &compare,
+        &target.pathspecs,
+        context,
+        mode,
+        include_raw_hunks,
+        on_file,
+    )
+}
+
+/// Compute unified diff for a repository against a review target natively.
+pub fn diff_repository(
+    repo: &crate::Repository,
+    target: &crate::ReviewTarget,
+    context: u32,
+    mode: WhitespaceMode,
+) -> Result<RepoDiffResult, crate::GitError> {
+    let compare = crate::status::compare_from_review_target(target);
+    diff_repository_compare(repo, &compare, &target.pathspecs, context, mode)
+}
+
 /// Compute unified diff between two files or two directory trees directly on
 /// disk.
 pub fn diff_paths(
     old_path: &Path,
     new_path: &Path,
+    context: u32,
+    mode: WhitespaceMode,
+) -> std::io::Result<RepoDiffResult> {
+    diff_paths_with_pathspecs(old_path, new_path, &[], context, mode)
+}
+
+/// Compute unified diff between two files or two directory trees directly on
+/// disk, applying `pathspecs` (including exclusions and materializing exact
+/// unchanged file pathspecs as [`FileStatus::Unmodified`]).
+pub fn diff_paths_with_pathspecs(
+    old_path: &Path,
+    new_path: &Path,
+    pathspecs: &[String],
     context: u32,
     mode: WhitespaceMode,
 ) -> std::io::Result<RepoDiffResult> {
@@ -482,18 +571,36 @@ pub fn diff_paths(
     }
 
     if old_path.is_file() && new_path.is_file() {
+        let path_str = new_path.to_string_lossy();
+        let old_path_str = old_path.to_string_lossy();
+        if !pathspecs.is_empty()
+            && !pathspecs_match(&path_str, pathspecs)
+            && !pathspecs_match(&old_path_str, pathspecs)
+        {
+            return Ok(RepoDiffResult {
+                diff: String::new(),
+                files: Vec::new(),
+                new_content: HashMap::new(),
+                old_content: HashMap::new(),
+                branch: None,
+                untracked_skipped: Vec::new(),
+            });
+        }
         let old_bytes = fs::read(old_path)?;
         let new_bytes = fs::read(new_path)?;
         let is_binary = old_bytes.contains(&0) || new_bytes.contains(&0);
-        let path_str = new_path.to_string_lossy();
-        let old_path_str = old_path.to_string_lossy();
+        let status = if old_bytes == new_bytes {
+            FileStatus::Unmodified
+        } else {
+            FileStatus::Modified
+        };
 
         let res = generate_file_diff(FileDiffParams {
             path: &path_str,
             old_path: Some(&old_path_str),
             old_bytes: Some(&old_bytes),
             new_bytes: Some(&new_bytes),
-            status: FileStatus::Modified,
+            status,
             old_mode: None,
             new_mode: None,
             is_binary,
@@ -555,13 +662,25 @@ pub fn diff_paths(
         all_paths.extend(old_files);
         all_paths.extend(new_files);
 
+        let explicit_exact_files: HashSet<String> = pathspecs
+            .iter()
+            .filter(|ps| {
+                !pathspec_is_exclude(ps) && !pathspec_is_glob(ps) && !pathspec_has_dir_suffix(ps)
+            })
+            .map(|ps| pathspec_clean(ps))
+            .filter(|clean| !clean.is_empty() && clean != ".")
+            .collect();
+
         let mut files = Vec::new();
         let mut diff = String::new();
         let mut new_content_map = HashMap::new();
         let mut old_content_map = HashMap::new();
 
         for rel in all_paths {
-            let rel_str = rel.to_string_lossy().to_string();
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            if !pathspecs_match(&rel_str, pathspecs) {
+                continue;
+            }
             let p_old = old_path.join(&rel);
             let p_new = new_path.join(&rel);
 
@@ -581,11 +700,16 @@ pub fn diff_paths(
 
             let (status, is_binary) = match (&old_bytes, &new_bytes) {
                 (Some(o), Some(n)) => {
+                    let bin = o.contains(&0) || n.contains(&0);
                     if o == n {
-                        // Unmodified, skip from diff
-                        continue;
+                        if explicit_exact_files.contains(&rel_str) {
+                            (FileStatus::Unmodified, bin)
+                        } else {
+                            continue;
+                        }
+                    } else {
+                        (FileStatus::Modified, bin)
                     }
-                    (FileStatus::Modified, o.contains(&0) || n.contains(&0))
                 }
                 (None, Some(n)) => (FileStatus::Added, n.contains(&0)),
                 (Some(o), None) => (FileStatus::Deleted, o.contains(&0)),
