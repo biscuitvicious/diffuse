@@ -7,7 +7,7 @@ use ratatui::{
 };
 
 use super::{
-    ScrollDirection, ScrollPlan, apply_scroll_to_buffer, parse_scroll_region_env,
+    ScrollDirection, ScrollPlan, apply_scroll_to_buffer, cell_wire_bytes, parse_scroll_region_env,
     plan_scroll_region, write_scroll_region,
 };
 
@@ -428,4 +428,113 @@ fn test_real_diffuse_render_scroll_is_pixel_identical_and_cuts_cells() {
     let (vscreen2, shifted_up) = simulate_terminal_with_scroll(&frame1, &frame2, plan_up);
     assert_eq!(vscreen2, frame2);
     assert!(shifted_up * 2 < frame1.diff_iter(&frame2).count());
+}
+
+#[test]
+fn test_wide_screen_page_down_selects_scroll_region_and_cuts_wire_bytes() {
+    use std::path::PathBuf;
+
+    use diffuse_core::{
+        DEFAULT_EXPAND_LINES, PipelineOptions, Repo, ReviewTarget, pipeline::run_pipeline_full,
+    };
+    use diffuse_render::DiffuseTheme;
+    use ratatui::backend::{Backend, CrosstermBackend};
+
+    use crate::{AppState, TuiCommand};
+
+    // Reproduce a wide 425x97 monitor rendering real syntax-highlighted Rust
+    // code (~70-col code + ~350 trailing blank spaces per row) across a
+    // PageDown jump. Wire-cost weighting must select DECSTBM and slash real
+    // ANSI wire bytes.
+    let mut diff = String::from(
+        "diff --git a/src/wide.rs b/src/wide.rs\n--- a/src/wide.rs\n+++ a/src/wide.rs\n@@ -1,220 +1,220 @@\n",
+    );
+    for i in 0..220 {
+        if i % 5 == 0 {
+            diff.push_str(&format!(
+                "-    let legacy_{i}: usize = compute_old_value(cfg, {i}, \"old_{i}\");\n"
+            ));
+            diff.push_str(&format!(
+                "+    let modern_{i}: usize = compute_new_value(cfg, {i}, \"new_{i}\");\n"
+            ));
+        } else {
+            diff.push_str(&format!(
+                "     let item_{i}: Option<&str> = registry.lookup_entry({i}, \"key_{i}\");\n"
+            ));
+        }
+    }
+    let output = run_pipeline_full(&diff, None, None, PipelineOptions::default());
+    let mut state = AppState::new(
+        output,
+        "diffuse".to_string(),
+        PathBuf::from("/nonexistent/notes.json"),
+        DiffuseTheme::dark(),
+    )
+    .with_target(ReviewTarget::from_repo(Repo::from_key("diffuse")))
+    .with_expand_lines(DEFAULT_EXPAND_LINES);
+
+    let mut term = Terminal::new(TestBackend::new(425, 97)).unwrap();
+    term.draw(|f| state.render_ratatui_frame(f)).unwrap();
+    // First PageDown moves the cursor to the bottom of the first page; second
+    // PageDown scrolls the viewport by 1/3 page (~31 rows, 63 rows
+    // overlapping).
+    state.execute(TuiCommand::PageDown);
+    term.draw(|f| state.render_ratatui_frame(f)).unwrap();
+    let frame0 = term.backend().buffer().clone();
+
+    state.execute(TuiCommand::PageDown);
+    term.draw(|f| state.render_ratatui_frame(f)).unwrap();
+    let frame1 = term.backend().buffer().clone();
+
+    let plan = plan_scroll_region(&frame0, &frame1)
+        .expect("PageDown on 425x97 syntax-highlighted diff must select DECSTBM");
+    assert_eq!(plan.direction, ScrollDirection::Up);
+    assert!(
+        plan.saved_bytes > 1000,
+        "expected substantial saved_bytes, got {}",
+        plan.saved_bytes
+    );
+    let (vscreen, _) = simulate_terminal_with_scroll(&frame0, &frame1, plan);
+    assert_eq!(vscreen, frame1);
+
+    let mut full_wire = Vec::new();
+    CrosstermBackend::new(&mut full_wire)
+        .draw(frame0.diff_iter(&frame1))
+        .unwrap();
+    let mut shifted_wire = Vec::new();
+    write_scroll_region(&mut shifted_wire, plan).unwrap();
+    let mut shadow = frame0.clone();
+    apply_scroll_to_buffer(&mut shadow, plan);
+    CrosstermBackend::new(&mut shifted_wire)
+        .draw(shadow.diff_iter(&frame1))
+        .unwrap();
+    assert!(
+        shifted_wire.len() * 3 < full_wire.len() * 2,
+        "wide-screen PgDn with DECSTBM must cut real wire bytes: shifted={}B, full={}B",
+        shifted_wire.len(),
+        full_wire.len()
+    );
+}
+
+#[test]
+fn test_cell_wire_bytes_accounts_for_utf8_and_sgr_transitions() {
+    let base = Style::default()
+        .fg(Color::Indexed(231))
+        .bg(Color::Indexed(233));
+    let rgb_bold = Style::default()
+        .fg(Color::Rgb(120, 200, 140))
+        .bg(Color::Rgb(28, 50, 30))
+        .add_modifier(Modifier::BOLD);
+    let mut row = vec![Cell::EMPTY; 4];
+    row[0].set_symbol("a").set_style(base);
+    row[1].set_symbol(" ").set_style(base);
+    row[2].set_symbol("═").set_style(base);
+    row[3].set_symbol("x").set_style(rgb_bold);
+
+    // Same-style space costs 1 byte; 3-byte UTF-8 glyph costs 3 bytes;
+    // RGB fg+bg+bold transition costs much more than a plain space.
+    assert_eq!(cell_wire_bytes(&row, 1), 1);
+    assert_eq!(cell_wire_bytes(&row, 2), 3);
+    assert!(cell_wire_bytes(&row, 3) >= 30);
+    assert!(cell_wire_bytes(&row, 0) > cell_wire_bytes(&row, 1));
 }

@@ -1,6 +1,28 @@
 use crate::app::{AppState, geometry::ScrollbarCell};
 
 impl AppState {
+    /// Minimum visual lines scrolled per mouse-wheel tick (mobile / compact
+    /// viewports).
+    pub const MIN_MOUSE_WHEEL_LINES: usize = 3;
+    /// Maximum visual lines scrolled per mouse-wheel tick (ultra-tall
+    /// monitors).
+    pub const MAX_MOUSE_WHEEL_LINES: usize = 12;
+
+    /// Visual lines scrolled per viewport mouse-wheel tick, scaled to roughly
+    /// 10% of the visible viewport height so small mobile screens stay gentle
+    /// (`3` lines) while tall desktop monitors scroll briskly (`~9` lines at 90
+    /// rows, capped at `12`).
+    #[must_use]
+    pub(crate) fn mouse_wheel_lines_for_viewport(viewport_height: usize) -> usize {
+        (viewport_height / 10).clamp(Self::MIN_MOUSE_WHEEL_LINES, Self::MAX_MOUSE_WHEEL_LINES)
+    }
+
+    /// Viewport-scaled mouse-wheel step for the current viewport height.
+    #[must_use]
+    pub(crate) fn mouse_wheel_lines(&self) -> usize {
+        Self::mouse_wheel_lines_for_viewport(self.viewport_height)
+    }
+
     pub(crate) fn on_mouse_scroll(&mut self, up: bool, n: usize, row: usize, col: usize) {
         self.on_mouse_scroll_n(up, n, 1, row, col);
     }
@@ -32,7 +54,9 @@ impl AppState {
         let has_scrollbar = !self.raw_diff && total_vis > vh && vh > 2;
         if has_scrollbar && col >= cw.saturating_sub(1) && row < track_h {
             let max_scroll = total_vis.saturating_sub(vh) as f64;
-            let exact_step = Self::scrollbar_step_exact(track_h, vh, total_vis, n) * repeat as f64;
+            let exact_step =
+                Self::scrollbar_step_exact(track_h, vh, total_vis, Self::MIN_MOUSE_WHEEL_LINES)
+                    * repeat as f64;
             let base = self.effective_scrollbar_scroll();
             let next = if up {
                 (base + exact_step).min(max_scroll)

@@ -46,8 +46,8 @@ use ratatui::{
 
 use self::{
     scroll_region::{
-        apply_scroll_to_buffer, plan_scroll_region, scroll_region_enabled_from_env,
-        write_scroll_region,
+        RowFingerprints, apply_scroll_to_buffer, plan_scroll_region_with_fingerprints,
+        scroll_region_enabled_from_env, write_scroll_region,
     },
     termina_input::{convert_termina_event, extract_termina_osc11_mode},
 };
@@ -71,20 +71,20 @@ const TUI_CROSSTERM_OSC11_TIMEOUT: Duration = Duration::from_millis(120);
 /// Active terminal communication backend selected via `DIFFUSE_BACKEND`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackendKind {
-    /// Default Crossterm backend (`crossterm` + `CrosstermBackend`).
+    /// Crossterm fallback backend (`crossterm` + `CrosstermBackend`).
     Crossterm,
-    /// Termina backend (`termina` + `TerminaBackend`).
+    /// Default Termina backend (`termina` + `TerminaBackend`).
     Termina,
 }
 
 impl BackendKind {
     /// Parse a backend selector value (case-insensitive), falling back to
-    /// [`Self::Crossterm`] when unset or unrecognized.
+    /// [`Self::Termina`] when unset or unrecognized.
     #[must_use]
     pub fn parse(value: Option<&str>) -> Self {
         match value.map(str::trim) {
-            Some(v) if v.eq_ignore_ascii_case("termina") => Self::Termina,
-            _ => Self::Crossterm,
+            Some(v) if v.eq_ignore_ascii_case("crossterm") => Self::Crossterm,
+            _ => Self::Termina,
         }
     }
 
@@ -503,6 +503,7 @@ pub struct TerminalGuard {
     backend: TerminalBackend,
     stage: Terminal<CaptureBackend>,
     screen_buf: Option<Buffer>,
+    screen_fp: Option<RowFingerprints>,
     scroll_region_enabled: bool,
     cursor_visible: bool,
     input: TerminalInput,
@@ -606,8 +607,8 @@ fn clear_backend_for_repaint(backend: &mut TerminalBackend) -> io::Result<()> {
 
 impl TerminalGuard {
     /// Enter raw mode, alternate screen buffer, and enable mouse capture using
-    /// the backend selected by `DIFFUSE_BACKEND` (`crossterm` by default, or
-    /// `termina`).
+    /// the backend selected by `DIFFUSE_BACKEND` (`termina` by default, or
+    /// `crossterm`).
     pub fn enter() -> io::Result<Self> {
         Self::enter_with_osc11_probe(false)
     }
@@ -671,6 +672,7 @@ impl TerminalGuard {
             backend,
             stage,
             screen_buf: None,
+            screen_fp: None,
             scroll_region_enabled: scroll_region_enabled_from_env(),
             cursor_visible: false,
             input: TerminalInput::Crossterm,
@@ -727,6 +729,7 @@ impl TerminalGuard {
             backend,
             stage,
             screen_buf: None,
+            screen_fp: None,
             scroll_region_enabled: scroll_region_enabled_from_env(),
             cursor_visible: false,
             input: TerminalInput::Termina {
@@ -828,6 +831,7 @@ impl TerminalGuard {
             }
             clear_backend_for_repaint(&mut self.backend)?;
             self.screen_buf = None;
+            self.screen_fp = None;
             self.cursor_visible = false;
             self.active = true;
         }
@@ -884,6 +888,7 @@ impl TerminalGuard {
             self.stage.backend_mut().size = size;
             self.stage.resize(area)?;
             self.screen_buf = None;
+            self.screen_fp = None;
         }
 
         self.stage.backend_mut().reset_cursor_capture();
@@ -897,10 +902,14 @@ impl TerminalGuard {
         }
 
         let mut scroll_shift: i32 = 0;
+        let next_fp = self
+            .scroll_region_enabled
+            .then(|| RowFingerprints::compute(next_buf));
         let draw_res = match self.screen_buf.as_mut() {
             Some(prev_buf) if prev_buf.area == next_buf.area => {
-                if self.scroll_region_enabled
-                    && let Some(plan) = plan_scroll_region(prev_buf, next_buf)
+                if let (Some(prev_fp), Some(next_fp)) = (self.screen_fp.as_ref(), next_fp.as_ref())
+                    && let Some(plan) =
+                        plan_scroll_region_with_fingerprints(prev_buf, prev_fp, next_buf, next_fp)
                 {
                     write_scroll_region(&mut self.backend, plan)?;
                     apply_scroll_to_buffer(prev_buf, plan);
@@ -908,12 +917,14 @@ impl TerminalGuard {
                 }
                 let res = self.backend.draw(prev_buf.diff_iter(next_buf));
                 prev_buf.content.clone_from_slice(&next_buf.content);
+                self.screen_fp = next_fp;
                 res
             }
             _ => {
                 let empty = Buffer::empty(next_buf.area);
                 let res = self.backend.draw(empty.diff_iter(next_buf));
                 self.screen_buf = Some(next_buf.clone());
+                self.screen_fp = next_fp;
                 res
             }
         };
@@ -955,6 +966,7 @@ impl TerminalGuard {
         self.backend.write_all(frame.as_bytes())?;
         Write::flush(&mut self.backend)?;
         self.screen_buf = None;
+        self.screen_fp = None;
         Ok(())
     }
 }

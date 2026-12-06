@@ -132,15 +132,19 @@ fn test_classify_poll_retries_on_interrupt() {
 fn test_backend_kind_parse_and_label() {
     use super::BackendKind;
 
-    assert_eq!(BackendKind::parse(None), BackendKind::Crossterm);
-    assert_eq!(BackendKind::parse(Some("")), BackendKind::Crossterm);
+    assert_eq!(BackendKind::parse(None), BackendKind::Termina);
+    assert_eq!(BackendKind::parse(Some("")), BackendKind::Termina);
+    assert_eq!(BackendKind::parse(Some("unknown")), BackendKind::Termina);
+    assert_eq!(BackendKind::parse(Some("termina")), BackendKind::Termina);
+    assert_eq!(BackendKind::parse(Some(" TERMINA ")), BackendKind::Termina);
     assert_eq!(
         BackendKind::parse(Some("crossterm")),
         BackendKind::Crossterm
     );
-    assert_eq!(BackendKind::parse(Some("unknown")), BackendKind::Crossterm);
-    assert_eq!(BackendKind::parse(Some("termina")), BackendKind::Termina);
-    assert_eq!(BackendKind::parse(Some(" TERMINA ")), BackendKind::Termina);
+    assert_eq!(
+        BackendKind::parse(Some(" CROSSTERM ")),
+        BackendKind::Crossterm
+    );
     assert_eq!(BackendKind::Crossterm.as_str(), "crossterm");
     assert_eq!(BackendKind::Termina.as_str(), "termina");
 }

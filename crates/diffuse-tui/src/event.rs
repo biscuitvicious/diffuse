@@ -278,7 +278,7 @@ fn resolve_normal_event(state: &AppState, event: &Event) -> Option<TuiCommand> {
     }
     match event {
         Event::Key(key) => resolve_normal_key_command(state, *key),
-        Event::Mouse(mouse) => resolve_mouse_command(*mouse),
+        Event::Mouse(mouse) => resolve_mouse_command(state, *mouse),
         _ => None,
     }
 }
@@ -634,7 +634,7 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
     }
 }
 
-fn resolve_mouse_command(mouse: MouseEvent) -> Option<TuiCommand> {
+fn resolve_mouse_command(state: &AppState, mouse: MouseEvent) -> Option<TuiCommand> {
     // Workaround for upstream crossterm 0.29.0 bug in
     // `event/sys/unix/parse.rs` (`parse_csi_sgr_mouse`): `crossterm` performs
     // unchecked `cx - 1` / `cy - 1` on 1-based SGR mouse coordinates, which
@@ -654,8 +654,16 @@ fn resolve_mouse_command(mouse: MouseEvent) -> Option<TuiCommand> {
     tracing::debug!(kind = ?mouse.kind, row, col, shift, "tui raw mouse event");
 
     match mouse.kind {
-        MouseEventKind::ScrollDown => Some(TuiCommand::MouseScrollDown { n: 3, row, col }),
-        MouseEventKind::ScrollUp => Some(TuiCommand::MouseScrollUp { n: 3, row, col }),
+        MouseEventKind::ScrollDown => Some(TuiCommand::MouseScrollDown {
+            n: state.mouse_wheel_lines(),
+            row,
+            col,
+        }),
+        MouseEventKind::ScrollUp => Some(TuiCommand::MouseScrollUp {
+            n: state.mouse_wheel_lines(),
+            row,
+            col,
+        }),
         MouseEventKind::Down(MouseButton::Left) => Some(TuiCommand::MouseClick { row, col, shift }),
         MouseEventKind::Drag(MouseButton::Left) => Some(TuiCommand::MouseDrag { row, col, shift }),
         MouseEventKind::Up(MouseButton::Left) => Some(TuiCommand::EndMouseDrag),
@@ -664,7 +672,7 @@ fn resolve_mouse_command(mouse: MouseEvent) -> Option<TuiCommand> {
 }
 
 fn handle_mouse_event(state: &mut AppState, mouse: MouseEvent) {
-    if let Some(cmd) = resolve_mouse_command(mouse) {
+    if let Some(cmd) = resolve_mouse_command(state, mouse) {
         state.execute(cmd);
     }
 }

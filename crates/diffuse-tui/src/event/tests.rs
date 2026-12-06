@@ -1468,3 +1468,73 @@ fn test_event_resize_updates_geometry_and_adapts_side_by_side() {
     assert_eq!(s.screen_height, 20);
     assert!(!s.side_by_side);
 }
+
+#[test]
+fn test_mouse_wheel_scroll_scales_with_viewport_height_and_preserves_scrollbar() {
+    // Build a diff tall enough (>200 lines) to scroll freely on a 90-row
+    // monitor.
+    let mut diff =
+        String::from("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ a/a.rs\n@@ -1,220 +1,220 @@\n");
+    for i in 0..220 {
+        diff.push_str(&format!(" line_{i}\n"));
+    }
+    let out = diffuse_core::pipeline::run_pipeline_full(
+        &diff,
+        None,
+        None,
+        diffuse_core::PipelineOptions::default(),
+    );
+    let mut s = AppState::new(
+        out,
+        "repo".into(),
+        std::path::PathBuf::from("/tmp/n"),
+        crate::render::DiffuseTheme::dark(),
+    );
+    s.last_content_width = 120;
+
+    let wheel_down_viewport = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 20,
+        row: 10,
+        modifiers: KeyModifiers::NONE,
+    });
+
+    // Mobile-height viewport (~30 rows): stays at 3 lines per wheel tick.
+    s.screen_height = 33;
+    s.viewport_height = 30;
+    s.scroll = 0;
+    handle_event(&mut s, wheel_down_viewport.clone());
+    assert_eq!(s.scroll, 3, "small mobile viewport keeps 3-line wheel step");
+
+    // Tall desktop monitor (~90 rows): scales proportionally (~9 lines/tick).
+    s.screen_height = 93;
+    s.viewport_height = 90;
+    s.scroll = 0;
+    handle_event(&mut s, wheel_down_viewport);
+    assert_eq!(
+        s.scroll, 9,
+        "tall 90-row viewport scales scroll wheel step proportionally to height"
+    );
+
+    // Scrollbar-column swipe/drag still uses the 1:1 kinematic slope regardless
+    // of viewport wheel scaling.
+    s.scroll = 0;
+    s.scrollbar_scroll_exact = None;
+    let total_vis = s.cached_geometry(s.last_content_width).total_vis_lines;
+    let expected_bar_step =
+        AppState::scrollbar_step_exact(s.screen_height, s.viewport_height, total_vis, 3).round()
+            as usize;
+    handle_event(
+        &mut s,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 120,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert_eq!(
+        s.scroll, expected_bar_step,
+        "scrollbar-zone touch/scroll must keep exact 1:1 kinematic step"
+    );
+}

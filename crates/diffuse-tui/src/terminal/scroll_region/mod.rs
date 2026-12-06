@@ -12,7 +12,8 @@ use std::{
 
 use ratatui::{
     buffer::{Buffer, Cell},
-    style::Modifier,
+    layout::Rect,
+    style::{Color, Modifier},
 };
 
 /// Minimal FNV-1a 64-bit hasher for fast non-cryptographic row fingerprinting.
@@ -44,6 +45,13 @@ const MIN_MATCHING_ROWS: usize = 3;
 /// Minimum height (rows) for scroll-region shifting to be worthwhile.
 const MIN_SCROLL_SCREEN_HEIGHT: usize = 6;
 
+/// Minimum estimated ANSI wire-byte savings required before emitting the
+/// ~24-byte `DECSTBM` + `CUP` + `DL`/`IL` + reset sequence.
+const MIN_SAVED_BYTES: i64 = 128;
+
+/// Approximate ANSI cursor-positioning escape length (`\x1b[row;colH`).
+const CURSOR_MOVE_BYTES: usize = 8;
+
 /// Vertical scroll direction inside a `DECSTBM` region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScrollDirection {
@@ -52,8 +60,8 @@ pub(crate) enum ScrollDirection {
     /// region top).
     Up,
     /// Content moves downward on screen (user scrolled up through the
-    /// document), exposing blank lines at the top of the region (`IL` at region
-    /// top).
+    /// document), exposing blank lines at the top of the region (`IL` at
+    /// region top).
     Down,
 }
 
@@ -67,8 +75,8 @@ pub(crate) struct ScrollPlan {
     pub lines: u16,
     /// Direction of on-screen content motion.
     pub direction: ScrollDirection,
-    /// Net cell-write reduction compared to an unshifted full diff.
-    pub saved_cells: usize,
+    /// Net estimated ANSI wire-byte reduction compared to an unshifted diff.
+    pub saved_bytes: usize,
 }
 
 impl ScrollPlan {
@@ -81,6 +89,118 @@ impl ScrollPlan {
             ScrollDirection::Down => -(self.lines as i32),
         }
     }
+}
+
+/// Cached per-row hashes, blank flags, and estimated full-row serialized ANSI
+/// byte costs for a rendered [`Buffer`], reused across consecutive frames to
+/// halve hashing work.
+pub(crate) struct RowFingerprints {
+    area: Rect,
+    hashes: Vec<u64>,
+    blanks: Vec<bool>,
+    full_bytes: Vec<usize>,
+}
+
+impl RowFingerprints {
+    /// Compute fingerprints and serialized row byte costs for every row of
+    /// `buf` in a single linear pass.
+    #[must_use]
+    pub(crate) fn compute(buf: &Buffer) -> Self {
+        let w = buf.area.width as usize;
+        let h = buf.area.height as usize;
+        let content_w = w.saturating_sub(1);
+        let mut hashes = Vec::with_capacity(h);
+        let mut blanks = Vec::with_capacity(h);
+        let mut full_bytes = Vec::with_capacity(h);
+
+        for y in 0..h {
+            let row = &buf.content[y * w..(y + 1) * w];
+            let mut hasher = FnvHasher::default();
+            let mut blank = true;
+            let mut row_bytes = 0usize;
+            for (x, cell) in row.iter().enumerate() {
+                let sym = cell.symbol();
+                if x < content_w {
+                    if sym != " " {
+                        blank = false;
+                    }
+                    sym.hash(&mut hasher);
+                    cell.fg.hash(&mut hasher);
+                    cell.bg.hash(&mut hasher);
+                    cell.modifier.hash(&mut hasher);
+                }
+                row_bytes += cell_wire_bytes(row, x);
+            }
+            hashes.push(hasher.finish());
+            blanks.push(blank);
+            full_bytes.push(row_bytes);
+        }
+
+        Self {
+            area: buf.area,
+            hashes,
+            blanks,
+            full_bytes,
+        }
+    }
+}
+
+#[inline]
+const fn color_sgr_bytes(color: Color) -> usize {
+    match color {
+        Color::Reset
+        | Color::Black
+        | Color::Red
+        | Color::Green
+        | Color::Yellow
+        | Color::Blue
+        | Color::Magenta
+        | Color::Cyan
+        | Color::Gray
+        | Color::DarkGray
+        | Color::LightRed
+        | Color::LightGreen
+        | Color::LightYellow
+        | Color::LightBlue
+        | Color::LightMagenta
+        | Color::LightCyan
+        | Color::White => 2,
+        Color::Indexed(_) => 8,
+        Color::Rgb(_, _, _) => 14,
+    }
+}
+
+/// Estimate the serialized ANSI wire bytes emitted for `row[x]`: UTF-8 symbol
+/// length plus SGR framing and `fg`/`bg`/modifier escape parameters on style
+/// transitions (and cursor move at `x == 0`).
+#[inline]
+pub(crate) fn cell_wire_bytes(row: &[Cell], x: usize) -> usize {
+    let cell = &row[x];
+    let mut bytes = cell.symbol().len();
+    if x == 0 {
+        bytes += CURSOR_MOVE_BYTES + 3 + color_sgr_bytes(cell.fg) + color_sgr_bytes(cell.bg);
+        if !cell.modifier.is_empty() {
+            bytes += 3;
+        }
+        return bytes;
+    }
+    let left = &row[x - 1];
+    let fg_changed = cell.fg != left.fg;
+    let bg_changed = cell.bg != left.bg;
+    let mod_changed = cell.modifier != left.modifier;
+    if fg_changed || bg_changed || mod_changed {
+        bytes += 3;
+        if fg_changed {
+            bytes += color_sgr_bytes(cell.fg);
+        }
+        if bg_changed {
+            bytes += color_sgr_bytes(cell.bg);
+        }
+        if mod_changed {
+            bytes += 3;
+        }
+    }
+    bytes
 }
 
 /// Parse `DIFFUSE_SCROLL_REGION` (`0`/`false`/`off`/`no` disables; default on).
@@ -117,43 +237,53 @@ fn invalidated_cell() -> Cell {
     cell
 }
 
-fn fingerprint_rows(buf: &Buffer, content_w: usize) -> (Vec<u64>, Vec<bool>) {
-    let w = buf.area.width as usize;
-    let h = buf.area.height as usize;
-    let mut hashes = Vec::with_capacity(h);
-    let mut blanks = Vec::with_capacity(h);
-    for y in 0..h {
-        let row = &buf.content[y * w..y * w + content_w];
-        let mut hasher = FnvHasher::default();
-        let mut blank = true;
-        for cell in row {
-            let sym = cell.symbol();
-            if sym != " " {
-                blank = false;
-            }
-            sym.hash(&mut hasher);
-            cell.fg.hash(&mut hasher);
-            cell.bg.hash(&mut hasher);
-            cell.modifier.hash(&mut hasher);
-        }
-        hashes.push(hasher.finish());
-        blanks.push(blank);
-    }
-    (hashes, blanks)
-}
-
-fn row_diff_cells(prev: &Buffer, prev_y: usize, next: &Buffer, next_y: usize) -> usize {
+fn row_diff_bytes(
+    prev: &Buffer,
+    prev_fp: &RowFingerprints,
+    prev_y: usize,
+    next: &Buffer,
+    next_fp: &RowFingerprints,
+    next_y: usize,
+) -> usize {
     let w = prev.area.width as usize;
     let p = &prev.content[prev_y * w..(prev_y + 1) * w];
     let n = &next.content[next_y * w..(next_y + 1) * w];
-    p.iter().zip(n.iter()).filter(|(a, b)| a != b).count()
+    // Fast path: when content columns `0..w-1` have matching fingerprints, only
+    // verify the rightmost scrollbar column if the content slice matches.
+    if prev_fp.hashes[prev_y] == next_fp.hashes[next_y] && p[..w - 1] == n[..w - 1] {
+        return if p[w - 1] != n[w - 1] {
+            CURSOR_MOVE_BYTES + cell_wire_bytes(n, w - 1)
+        } else {
+            0
+        };
+    }
+    let mut bytes = 0usize;
+    let mut prev_emitted = false;
+    for x in 0..w {
+        if p[x] != n[x] {
+            if !prev_emitted && x > 0 {
+                bytes += CURSOR_MOVE_BYTES;
+            }
+            bytes += cell_wire_bytes(n, x);
+            prev_emitted = true;
+        } else {
+            prev_emitted = false;
+        }
+    }
+    bytes
 }
 
-/// Analyze `prev` and `next` screen buffers to find an optimal `DECSTBM`
-/// scroll region when vertical shifting saves substantial cell writes.
+/// Analyze `prev` and `next` screen buffers using precomputed
+/// [`RowFingerprints`] to find an optimal `DECSTBM` scroll region when
+/// vertical shifting saves substantial ANSI wire output.
 #[must_use]
-pub(crate) fn plan_scroll_region(prev: &Buffer, next: &Buffer) -> Option<ScrollPlan> {
-    if prev.area != next.area {
+pub(crate) fn plan_scroll_region_with_fingerprints(
+    prev: &Buffer,
+    prev_fp: &RowFingerprints,
+    next: &Buffer,
+    next_fp: &RowFingerprints,
+) -> Option<ScrollPlan> {
+    if prev.area != next.area || prev_fp.area != prev.area || next_fp.area != next.area {
         return None;
     }
     let w = prev.area.width as usize;
@@ -162,24 +292,18 @@ pub(crate) fn plan_scroll_region(prev: &Buffer, next: &Buffer) -> Option<ScrollP
         return None;
     }
 
-    // Fingerprint content columns excluding the rightmost 1-column scrollbar so
-    // thumb motion does not hide matching diff lines.
-    let content_w = w.saturating_sub(1);
-    let (prev_hashes, prev_blanks) = fingerprint_rows(prev, content_w);
-    let (next_hashes, next_blanks) = fingerprint_rows(next, content_w);
-
     // Vote for the dominant non-zero vertical shift delta = prev_y - next_y.
     let mut votes = vec![0usize; 2 * h + 1];
     for y in 0..h {
-        if prev_hashes[y] == next_hashes[y] || next_blanks[y] {
+        if prev_fp.hashes[y] == next_fp.hashes[y] || next_fp.blanks[y] {
             continue;
         }
-        let target = next_hashes[y];
+        let target = next_fp.hashes[y];
         for p in 0..h {
-            if p == y || prev_blanks[p] {
+            if p == y || prev_fp.blanks[p] {
                 continue;
             }
-            if prev_hashes[p] == target {
+            if prev_fp.hashes[p] == target {
                 let delta = p as isize - y as isize;
                 votes[(delta + h as isize) as usize] += 1;
             }
@@ -207,18 +331,21 @@ pub(crate) fn plan_scroll_region(prev: &Buffer, next: &Buffer) -> Option<ScrollP
         return None;
     }
 
-    // Exact per-row unshifted diff cost across full screen width (including
-    // scrollbar), plus prefix sums to evaluate every (top, bottom) in O(1).
-    let unshifted: Vec<usize> = (0..h).map(|y| row_diff_cells(prev, y, next, y)).collect();
+    // Per-row estimated ANSI wire bytes for unshifted diff vs full-row repaint
+    // of newly exposed rows, plus prefix sums to evaluate every (top, bottom)
+    // candidate in O(1).
+    let unshifted: Vec<usize> = (0..h)
+        .map(|y| row_diff_bytes(prev, prev_fp, y, next, next_fp, y))
+        .collect();
     let mut ps_exp = vec![0i64; h + 1];
     for y in 0..h {
-        ps_exp[y + 1] = ps_exp[y] + (w as i64 - unshifted[y] as i64);
+        ps_exp[y + 1] = ps_exp[y] + (next_fp.full_bytes[y] as i64 - unshifted[y] as i64);
     }
 
     let (direction, best_savings, best_top, best_bottom) = if best_delta > 0 {
         let mut ps_body = vec![0i64; h - d + 1];
         for y in 0..(h - d) {
-            let shifted = row_diff_cells(prev, y + d, next, y);
+            let shifted = row_diff_bytes(prev, prev_fp, y + d, next, next_fp, y);
             ps_body[y + 1] = ps_body[y] + (unshifted[y] as i64 - shifted as i64);
         }
         let mut best = (0i64, 0usize, 0usize);
@@ -238,7 +365,7 @@ pub(crate) fn plan_scroll_region(prev: &Buffer, next: &Buffer) -> Option<ScrollP
     } else {
         let mut ps_body = vec![0i64; h + 1];
         for y in d..h {
-            let shifted = row_diff_cells(prev, y - d, next, y);
+            let shifted = row_diff_bytes(prev, prev_fp, y - d, next, next_fp, y);
             ps_body[y + 1] = ps_body[y] + (unshifted[y] as i64 - shifted as i64);
         }
         let mut best = (0i64, 0usize, 0usize);
@@ -257,10 +384,7 @@ pub(crate) fn plan_scroll_region(prev: &Buffer, next: &Buffer) -> Option<ScrollP
         (ScrollDirection::Down, best.0, best.1, best.2)
     };
 
-    // Require saving at least 2 full rows of cell writes to beat DECSTBM
-    // overhead comfortably.
-    let min_savings = (2 * w) as i64;
-    if best_savings < min_savings {
+    if best_savings < MIN_SAVED_BYTES {
         return None;
     }
 
@@ -269,8 +393,17 @@ pub(crate) fn plan_scroll_region(prev: &Buffer, next: &Buffer) -> Option<ScrollP
         bottom: best_bottom as u16,
         lines: d as u16,
         direction,
-        saved_cells: best_savings as usize,
+        saved_bytes: best_savings as usize,
     })
+}
+
+/// Convenience wrapper computing fingerprints on the fly (used in tests).
+#[cfg(test)]
+#[must_use]
+pub(crate) fn plan_scroll_region(prev: &Buffer, next: &Buffer) -> Option<ScrollPlan> {
+    let prev_fp = RowFingerprints::compute(prev);
+    let next_fp = RowFingerprints::compute(next);
+    plan_scroll_region_with_fingerprints(prev, &prev_fp, next, &next_fp)
 }
 
 /// Emit the buffered `DECSTBM` + `CUP` + `DL`/`IL` + `DECSTBM`-reset sequence
