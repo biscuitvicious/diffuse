@@ -10,7 +10,8 @@ use std::{
 };
 
 use diffuse::{
-    git::{diff_paths, is_inside_work_tree},
+    core::{GitCompare, validate_disk_pathspecs, validate_git_pathspecs},
+    git::{Repository, diff_paths_with_pathspecs, is_inside_work_tree},
     notes::{default_notes_path, load_notes},
     prelude::*,
     render::{
@@ -18,9 +19,9 @@ use diffuse::{
         render_raw_file_diff_with_width, summarize_file_markdown,
     },
     streaming::{
-        self, GitRepoMeta, spawn_git_stream_pipeline, spawn_git_stream_pipeline_mapped,
-        stream_diff_reader, stream_diff_reader_batch_mapped, stream_parsed_files,
-        stream_parsed_files_mapped,
+        self, GitRepoMeta, StreamParseOutcome, spawn_git_stream_pipeline,
+        spawn_git_stream_pipeline_mapped, stream_diff_reader_batch_mapped_with_paths,
+        stream_diff_reader_with_paths, stream_parsed_files, stream_parsed_files_mapped,
     },
     theme::discard_pending_terminal_input,
     wire::emit_file_jsonl,
@@ -32,16 +33,35 @@ use super::{
 };
 use crate::notes_cli;
 
-/// Surface a refused corrupt diff discovered while streaming.
+/// Surface a refused corrupt diff or unmatched positive pathspecs discovered
+/// while streaming a patch file or stdin diff.
 ///
-/// Mirrors the git-metadata error port handling below: files parsed before
-/// the corrupt hunk still render, then the refusal is reported on stderr and
-/// the process exits with the input-error status.
-fn check_parse_outcome(outcome: Receiver<Result<(), HunkCountMismatch>>) {
-    if let Ok(Err(e)) = outcome.recv() {
+/// Files parsed before any error still render, then diagnostics are reported on
+/// `stderr` and the process exits with code `2` when corrupt hunks or unmatched
+/// pathspecs occurred.
+fn check_stream_parse_outcome(outcome: Receiver<StreamParseOutcome>) {
+    let Ok(outcome) = outcome.recv() else {
+        return;
+    };
+    let mut had_error = false;
+    if let Err(e) = outcome.parse_result {
         eprintln!("diffuse: corrupt diff: {e}");
+        had_error = true;
+    }
+    for missing in &outcome.unmatched_pathspecs {
+        eprintln!("diffuse: warning: pathspec '{missing}' did not match any file(s)");
+        had_error = true;
+    }
+    if had_error {
         process::exit(2);
     }
+}
+
+fn report_missing_pathspecs_and_exit(missing: &[String]) -> ! {
+    for ps in missing {
+        eprintln!("diffuse: pathspec '{ps}' did not match any file(s)");
+    }
+    process::exit(2);
 }
 
 /// Decide whether an invocation routes to non-interactive diff stream parsing
@@ -181,6 +201,7 @@ pub fn dispatch(args: &Args) -> io::Result<()> {
                 args,
                 p1,
                 p2,
+                &pathspecs,
                 is_json,
                 is_jsonl,
                 is_markdown,
@@ -225,6 +246,7 @@ pub fn dispatch(args: &Args) -> io::Result<()> {
             args,
             reader,
             diff_opt.as_deref(),
+            &pathspecs,
             is_json,
             is_jsonl,
             is_markdown,
@@ -260,6 +282,7 @@ fn dispatch_path_diff(
     args: &Args,
     p1: &Path,
     p2: &Path,
+    pathspecs: &[String],
     is_json: bool,
     is_jsonl: bool,
     is_markdown: bool,
@@ -271,9 +294,14 @@ fn dispatch_path_diff(
     stdout_tty: bool,
     colorize: bool,
 ) -> io::Result<()> {
-    let res = diff_paths(
+    if let Err(missing) = validate_disk_pathspecs(p1, p2, pathspecs) {
+        report_missing_pathspecs_and_exit(&missing);
+    }
+
+    let res = diff_paths_with_pathspecs(
         p1,
         p2,
+        pathspecs,
         args.context as u32,
         diffuse::git::WhitespaceMode::TrimEquality,
     )?;
@@ -376,6 +404,7 @@ fn dispatch_diff_stream(
     args: &Args,
     reader: Option<Box<dyn io::BufRead + Send + 'static>>,
     diff_opt: Option<&str>,
+    pathspecs: &[String],
     is_json: bool,
     is_jsonl: bool,
     is_markdown: bool,
@@ -427,26 +456,30 @@ fn dispatch_diff_stream(
         .with_retain_content(is_tui);
 
     if is_tui {
+        let paths_owned = pathspecs.to_vec();
         let (consumer, parse_outcome) = if let Some(path) = diff_opt {
             let file = fs::File::open(path)?;
-            stream_diff_reader(
+            stream_diff_reader_with_paths(
                 io::BufReader::new(file),
+                paths_owned,
                 pipeline_opts,
                 args.jobs,
                 args.old_dir.clone(),
                 args.new_dir.clone(),
             )
         } else if let Some(r) = reader {
-            stream_diff_reader(
+            stream_diff_reader_with_paths(
                 r,
+                paths_owned,
                 pipeline_opts,
                 args.jobs,
                 args.old_dir.clone(),
                 args.new_dir.clone(),
             )
         } else {
-            stream_diff_reader(
+            stream_diff_reader_with_paths(
                 io::BufReader::new(io::stdin()),
+                paths_owned,
                 pipeline_opts,
                 args.jobs,
                 args.old_dir.clone(),
@@ -474,7 +507,7 @@ fn dispatch_diff_stream(
             args.line_number_width,
             args.explicit_side_by_side(),
         )?;
-        check_parse_outcome(parse_outcome);
+        check_stream_parse_outcome(parse_outcome);
         return Ok(());
     }
 
@@ -490,10 +523,12 @@ fn dispatch_diff_stream(
         colorize,
     );
     let mapper = one_shot.make_mapper();
+    let paths_owned = pathspecs.to_vec();
     let (consumer, parse_outcome) = if let Some(path) = diff_opt {
         let file = fs::File::open(path)?;
-        stream_diff_reader_batch_mapped(
+        stream_diff_reader_batch_mapped_with_paths(
             io::BufReader::new(file),
+            paths_owned,
             pipeline_opts,
             args.jobs,
             args.old_dir.clone(),
@@ -501,8 +536,9 @@ fn dispatch_diff_stream(
             mapper,
         )
     } else if let Some(r) = reader {
-        stream_diff_reader_batch_mapped(
+        stream_diff_reader_batch_mapped_with_paths(
             r,
+            paths_owned,
             pipeline_opts,
             args.jobs,
             args.old_dir.clone(),
@@ -510,8 +546,9 @@ fn dispatch_diff_stream(
             mapper,
         )
     } else {
-        stream_diff_reader_batch_mapped(
+        stream_diff_reader_batch_mapped_with_paths(
             io::BufReader::new(io::stdin()),
+            paths_owned,
             pipeline_opts,
             args.jobs,
             args.old_dir.clone(),
@@ -521,7 +558,7 @@ fn dispatch_diff_stream(
     };
 
     write_one_shot_stream(consumer, &one_shot, None)?;
-    check_parse_outcome(parse_outcome);
+    check_stream_parse_outcome(parse_outcome);
     Ok(())
 }
 
@@ -548,6 +585,15 @@ fn dispatch_git_review(
             repo_root.display()
         );
         process::exit(2);
+    }
+    if !pathspecs.is_empty()
+        && let Ok(git_repo) =
+            Repository::open(&repo_root).or_else(|_| Repository::discover(&repo_root))
+    {
+        let compare = GitCompare::resolve(&git_repo, git_revs, args.staged);
+        if let Err(missing) = validate_git_pathspecs(&repo_root, &git_repo, &compare, pathspecs) {
+            report_missing_pathspecs_and_exit(&missing);
+        }
     }
     let notes_path = args
         .notes_file

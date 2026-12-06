@@ -2378,6 +2378,225 @@ fn test_explicit_unmodified_file_pathspec_vs_directory_pathspec() {
 }
 
 #[test]
+fn test_git_missing_pathspec_fails_fast_and_excludes_allowed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo_dir = tmp.path();
+    let repo = diffuse_git::testing::init_repo(repo_dir).unwrap();
+
+    let c1 =
+        diffuse_git::testing::commit_files(&repo, "v1", &[("src/a.rs", "fn a1() {}\n")]).unwrap();
+    diffuse_git::testing::create_tag(&repo, "v1", c1).unwrap();
+    let c2 =
+        diffuse_git::testing::commit_files(&repo, "v2", &[("src/a.rs", "fn a2() {}\n")]).unwrap();
+    diffuse_git::testing::create_tag(&repo, "v2", c2).unwrap();
+
+    for args in [
+        &["--json", "v1..v2", "--", "does_not_exist.rs"][..],
+        &["--json", "--", "does_not_exist.rs"][..],
+        &["--json", "--staged", "--", "does_not_exist.rs"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .args(args)
+            .current_dir(repo_dir)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "missing git pathspec for {args:?} must fail fast with exit 2"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("does_not_exist.rs"),
+            "stderr must identify missing pathspec: {stderr}"
+        );
+    }
+
+    // Exclusion of a nonexistent path never fails.
+    let excl = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .args(["--json", "v1..v2", "--", ":!does_not_exist.rs"])
+        .current_dir(repo_dir)
+        .output()
+        .unwrap();
+    assert_eq!(
+        excl.status.code(),
+        Some(0),
+        "excluding a nonexistent path must succeed, stderr: {}",
+        String::from_utf8_lossy(&excl.stderr)
+    );
+}
+
+#[test]
+fn test_paths_diff_pathspec_filtering_unmodified_and_fail_fast() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old_dir = tmp.path().join("old");
+    let new_dir = tmp.path().join("new");
+    fs::create_dir_all(old_dir.join("sub")).unwrap();
+    fs::create_dir_all(new_dir.join("sub")).unwrap();
+
+    fs::write(old_dir.join("sub/same.rs"), "fn same() {}\n").unwrap();
+    fs::write(new_dir.join("sub/same.rs"), "fn same() {}\n").unwrap();
+    fs::write(old_dir.join("sub/mod.rs"), "fn v1() {}\n").unwrap();
+    fs::write(new_dir.join("sub/mod.rs"), "fn v2() {}\n").unwrap();
+    fs::write(old_dir.join("other.rs"), "fn o1() {}\n").unwrap();
+    fs::write(new_dir.join("other.rs"), "fn o2() {}\n").unwrap();
+
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .arg("--json")
+            .arg(&old_dir)
+            .arg(&new_dir)
+            .arg("--")
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+
+    // Exact unchanged file -> Unmodified with content hunk.
+    let out_same = run(&["sub/same.rs"]);
+    assert_eq!(out_same.status.code(), Some(0));
+    let parsed_same: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&out_same.stdout).unwrap();
+    assert_eq!(parsed_same.files.len(), 1);
+    assert_eq!(parsed_same.files[0].path, "sub/same.rs");
+    assert_eq!(
+        parsed_same.files[0].status,
+        diffuse::core::FileStatus::Unmodified
+    );
+    assert!(!parsed_same.files[0].hunks.is_empty());
+
+    // Directory pathspec -> changed files only.
+    let out_dir = run(&["sub/"]);
+    assert_eq!(out_dir.status.code(), Some(0));
+    let parsed_dir: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&out_dir.stdout).unwrap();
+    assert_eq!(parsed_dir.files.len(), 1);
+    assert_eq!(parsed_dir.files[0].path, "sub/mod.rs");
+
+    // Exclusion pathspec -> other.rs only.
+    let out_excl = run(&[":!sub/"]);
+    assert_eq!(out_excl.status.code(), Some(0));
+    let parsed_excl: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&out_excl.stdout).unwrap();
+    assert_eq!(parsed_excl.files.len(), 1);
+    assert_eq!(parsed_excl.files[0].path, "other.rs");
+
+    // Nonexistent pathspec -> fail fast with exit 2.
+    let out_missing = run(&["missing.rs"]);
+    assert_eq!(out_missing.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out_missing.stderr).contains("missing.rs"),
+        "stderr must mention missing.rs"
+    );
+}
+
+#[test]
+fn test_patch_and_stdin_single_pass_pathspecs_warnings_and_exit_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let patch_path = tmp.path().join("changes.patch");
+    let multi_patch = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1 +1 @@
+-old_a
++new_a
+diff --git a/b.rs b/b.rs
+--- a/b.rs
++++ b/b.rs
+@@ -1 +1 @@
+-old_b
++new_b
+diff --git a/sub/c.rs b/sub/c.rs
+--- a/sub/c.rs
++++ b/sub/c.rs
+@@ -1 +1 @@
+-old_c
++new_c
+";
+    fs::write(&patch_path, multi_patch).unwrap();
+
+    // 1. Exact matching pathspec on --diff -> exit 0, only a.rs, empty stderr.
+    let ok_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .args(["--json", "--diff"])
+        .arg(&patch_path)
+        .args(["--", "a.rs"])
+        .output()
+        .unwrap();
+    assert_eq!(ok_out.status.code(), Some(0));
+    assert!(ok_out.stderr.is_empty());
+    let ok_parsed: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&ok_out.stdout).unwrap();
+    assert_eq!(ok_parsed.files.len(), 1);
+    assert_eq!(ok_parsed.files[0].path, "a.rs");
+
+    // 2. Exclusion on --diff -> exit 0, b.rs + sub/c.rs.
+    let excl_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .args(["--json", "--diff"])
+        .arg(&patch_path)
+        .args(["--", ":!a.rs"])
+        .output()
+        .unwrap();
+    assert_eq!(excl_out.status.code(), Some(0));
+    let excl_parsed: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&excl_out.stdout).unwrap();
+    let excl_paths: Vec<&str> = excl_parsed.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(excl_paths, vec!["b.rs", "sub/c.rs"]);
+
+    // 3. Partial match on --diff -> emits matching a.rs, warns on missing.rs,
+    //    exits 2.
+    let warn_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .args(["--json", "--diff"])
+        .arg(&patch_path)
+        .args(["--", "a.rs", "missing.rs"])
+        .output()
+        .unwrap();
+    assert_eq!(warn_out.status.code(), Some(2));
+    let warn_parsed: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&warn_out.stdout).unwrap();
+    assert_eq!(warn_parsed.files.len(), 1);
+    assert_eq!(warn_parsed.files[0].path, "a.rs");
+    let warn_err = String::from_utf8_lossy(&warn_out.stderr);
+    assert!(
+        warn_err.contains("missing.rs"),
+        "stderr must warn on missing.rs: {warn_err}"
+    );
+
+    // 4. Stdin single-pass streaming with matching + missing pathspecs.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .args(["--json", "--", "a.rs", "missing_stdin.rs"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    Write::write_all(child.stdin.as_mut().unwrap(), multi_patch.as_bytes()).unwrap();
+    drop(child.stdin.take());
+    let stdin_out = child.wait_with_output().unwrap();
+    assert_eq!(stdin_out.status.code(), Some(2));
+    let stdin_parsed: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&stdin_out.stdout).unwrap();
+    assert_eq!(stdin_parsed.files.len(), 1);
+    assert_eq!(stdin_parsed.files[0].path, "a.rs");
+    assert!(String::from_utf8_lossy(&stdin_out.stderr).contains("missing_stdin.rs"));
+
+    // 5. Pager badge index stays dense (1, not 3) when earlier chunks are
+    //    filtered out.
+    let pager_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .args(["--no-tui", "--no-color", "--diff"])
+        .arg(&patch_path)
+        .args(["--", "sub/c.rs"])
+        .output()
+        .unwrap();
+    assert_eq!(pager_out.status.code(), Some(0));
+    let pager_stdout = String::from_utf8_lossy(&pager_out.stdout);
+    assert!(
+        pager_stdout.contains("sub/c.rs 1"),
+        "first emitted file must have badge 1, got:\n{pager_stdout}"
+    );
+}
+
+#[test]
 fn piped_diff_with_redirected_stdout_never_enters_tui() {
     let diff =
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-one\n+ONE\n";

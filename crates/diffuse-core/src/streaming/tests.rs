@@ -561,3 +561,67 @@ fn test_stream_diff_reader_batch_mapped_loads_old_and_new_dir_snapshots() {
     assert_eq!(files[1].1.old_content, vec!["let b = 1;"]);
     assert_eq!(files[1].1.new_content, vec!["let b = 2;"]);
 }
+
+#[test]
+fn test_stream_diff_reader_with_paths_sequential_rename_and_all_filtered() {
+    let rename_diff = concat!(
+        "diff --git a/old.rs b/new.rs\n",
+        "similarity index 100%\n",
+        "rename from old.rs\n",
+        "rename to new.rs\n",
+        "diff --git a/other.rs b/other.rs\n",
+        "--- a/other.rs\n",
+        "+++ b/other.rs\n",
+        "@@ -1 +1 @@\n",
+        "-a\n",
+        "+b\n",
+    );
+
+    // Sequential reader matches rename by old_path and reports missing spec.
+    let (seq_c, seq_out) = stream_diff_reader_with_paths(
+        std::io::Cursor::new(rename_diff.as_bytes()),
+        vec!["old.rs".into(), "nope.rs".into()],
+        PipelineOptions::default(),
+        Some(2),
+        None,
+        None,
+    );
+    let seq_files: Vec<String> = seq_c.map(|f| f.path).collect();
+    assert_eq!(seq_files, vec!["new.rs"]);
+    let outcome = seq_out.recv().unwrap();
+    assert!(outcome.parse_result.is_ok());
+    assert_eq!(outcome.unmatched_pathspecs, vec!["nope.rs"]);
+
+    // Batch reader filters all chunks out cleanly when nothing matches.
+    let (batch_c, batch_out) = stream_diff_reader_batch_mapped_with_paths(
+        std::io::Cursor::new(rename_diff.as_bytes()),
+        vec!["nonexistent.rs".into()],
+        PipelineOptions::default(),
+        Some(2),
+        None,
+        None,
+        |idx, f| (idx, f.path),
+    );
+    assert!(batch_c.collect::<Vec<_>>().is_empty());
+    let b_outcome = batch_out.recv().unwrap();
+    assert!(b_outcome.parse_result.is_ok());
+    assert_eq!(b_outcome.unmatched_pathspecs, vec!["nonexistent.rs"]);
+
+    // Single-file fallback in batch reader also filters & tracks unmatched.
+    let single =
+        "diff --git a/only.rs b/only.rs\n--- a/only.rs\n+++ b/only.rs\n@@ -1 +1 @@\n-1\n+2\n";
+    let (sc, so) = stream_diff_reader_batch_mapped_with_paths(
+        std::io::Cursor::new(single.as_bytes()),
+        vec!["missing_only.rs".into()],
+        PipelineOptions::default(),
+        Some(2),
+        None,
+        None,
+        |idx, f| (idx, f.path),
+    );
+    assert!(sc.collect::<Vec<_>>().is_empty());
+    assert_eq!(
+        so.recv().unwrap().unmatched_pathspecs,
+        vec!["missing_only.rs"]
+    );
+}

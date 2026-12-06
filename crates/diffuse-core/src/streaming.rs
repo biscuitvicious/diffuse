@@ -482,6 +482,77 @@ pub fn stream_diff_pipeline(
 /// The returned error port carries the terminal parse outcome: when a hunk
 /// header disagrees with its rows the reader stops pushing, closes the
 /// pipeline (files parsed before the corrupt hunk still render), and reports
+/// Outcome reported once a diff stream (`PatchFile` or `DiffStream`) finishes
+/// parsing.
+#[derive(Debug)]
+pub struct StreamParseOutcome {
+    /// Whether unified-diff hunk headers matched the body line counts.
+    pub parse_result: Result<(), HunkCountMismatch>,
+    /// Positive pathspecs supplied by the caller that matched zero files in
+    /// the diff stream (in input order). Exclusions never appear here.
+    pub unmatched_pathspecs: Vec<String>,
+}
+
+/// Extract `(old_path, new_path)` from the header lines of a single
+/// `diff --git` chunk without parsing its hunks.
+fn extract_git_chunk_paths(chunk: &str) -> (Option<String>, Option<String>) {
+    let mut old_path: Option<String> = None;
+    let mut new_path: Option<String> = None;
+    for line in chunk.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            let (a, b) = diffuse_parse::parse_diff_git_paths(rest);
+            old_path = a;
+            new_path = b;
+        } else if let Some(rest) = line.strip_prefix("rename from ") {
+            old_path = Some(diffuse_parse::unquote_git_path(rest));
+        } else if let Some(rest) = line.strip_prefix("rename to ") {
+            new_path = Some(diffuse_parse::unquote_git_path(rest));
+        } else if line.starts_with("@@ ")
+            || line.starts_with("--- ")
+            || line.starts_with("+++ ")
+            || line.starts_with("GIT binary patch")
+            || line.starts_with("Binary files ")
+        {
+            break;
+        }
+    }
+    (old_path, new_path)
+}
+
+fn record_positive_pathspec_matches(
+    file_path: &str,
+    old_path: Option<&str>,
+    positive_specs: &[String],
+    matched: &mut [bool],
+) {
+    for (idx, ps) in positive_specs.iter().enumerate() {
+        if matched[idx] {
+            continue;
+        }
+        if diffuse_parse::pathspec::pathspec_matches_single(file_path, ps)
+            || old_path.is_some_and(|op| diffuse_parse::pathspec::pathspec_matches_single(op, ps))
+        {
+            matched[idx] = true;
+        }
+    }
+}
+
+fn diff_file_matches_pathspecs(file_path: &str, old_path: Option<&str>, paths: &[String]) -> bool {
+    if paths.is_empty() {
+        return true;
+    }
+    diffuse_parse::pathspec::pathspecs_match(file_path, paths)
+        || old_path.is_some_and(|op| diffuse_parse::pathspec::pathspecs_match(op, paths))
+}
+
+fn collect_unmatched_pathspecs(positive_specs: &[String], matched: &[bool]) -> Vec<String> {
+    positive_specs
+        .iter()
+        .zip(matched.iter())
+        .filter(|&(_ps, &hit)| !hit).map(|(ps, &_hit)| ps.clone())
+        .collect()
+}
+
 /// [`crate::parse::HunkCountMismatch`] here so the caller can surface a
 /// graceful error instead of wrong line numbers. The port always yields
 /// exactly one message once the input is exhausted.
@@ -497,6 +568,27 @@ pub fn stream_diff_reader<R: std::io::BufRead + Send + 'static>(
 ) {
     stream_diff_reader_mapped(
         reader,
+        opts,
+        worker_count,
+        old_dir,
+        new_dir,
+        |_idx, file| file,
+    )
+}
+
+/// Like [`stream_diff_reader`], filtering emitted files by `paths` in a single
+/// pass and returning unmatched positive pathspecs in [`StreamParseOutcome`].
+pub fn stream_diff_reader_with_paths<R: std::io::BufRead + Send + 'static>(
+    reader: R,
+    paths: Vec<String>,
+    opts: PipelineOptions,
+    worker_count: Option<usize>,
+    old_dir: Option<PathBuf>,
+    new_dir: Option<PathBuf>,
+) -> (StreamingConsumer<OutputFile>, Receiver<StreamParseOutcome>) {
+    stream_diff_reader_mapped_with_paths(
+        reader,
+        paths,
         opts,
         worker_count,
         old_dir,
@@ -523,19 +615,70 @@ where
     T: Send + 'static,
     F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
 {
+    let (consumer, outcome_rx) = stream_diff_reader_mapped_with_paths(
+        reader,
+        Vec::new(),
+        opts,
+        worker_count,
+        old_dir,
+        new_dir,
+        map_fn,
+    );
+    let (err_tx, err_rx) = channel();
+    std::thread::spawn(move || {
+        if let Ok(outcome) = outcome_rx.recv() {
+            let _ = err_tx.send(outcome.parse_result);
+        }
+    });
+    (consumer, err_rx)
+}
+
+/// Single-pass streaming diff reader with pathspec filtering and unmatched
+/// positive pathspec tracking.
+pub fn stream_diff_reader_mapped_with_paths<R, T, F>(
+    reader: R,
+    paths: Vec<String>,
+    opts: PipelineOptions,
+    worker_count: Option<usize>,
+    old_dir: Option<PathBuf>,
+    new_dir: Option<PathBuf>,
+    map_fn: F,
+) -> (StreamingConsumer<T>, Receiver<StreamParseOutcome>)
+where
+    R: std::io::BufRead + Send + 'static,
+    T: Send + 'static,
+    F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
+{
     let parse_opts = diffuse_parse::ParseDiffOptions {
         include_raw_hunks: opts.include_raw_hunks,
         include_raw_text: opts.retain_content || opts.lazy_collapsed,
     };
     let (producer, consumer) = spawn_streaming_pipeline_mapped(worker_count, opts, map_fn);
-    let (err_tx, err_rx) = channel();
+    let (outcome_tx, outcome_rx) = channel();
 
     std::thread::spawn(move || {
+        let positive_specs: Vec<String> = paths
+            .iter()
+            .filter(|p| !diffuse_parse::pathspec::pathspec_is_exclude(p))
+            .cloned()
+            .collect();
+        let mut matched = vec![false; positive_specs.len()];
         let mut idx = 0;
-        let outcome = diffuse_parse::parse_diff_from_reader_with_options(
+        let parse_result = diffuse_parse::parse_diff_from_reader_with_options(
             reader,
             parse_opts,
             |mut f, raw_diff| {
+                if !paths.is_empty() {
+                    record_positive_pathspec_matches(
+                        &f.path,
+                        f.old_path.as_deref(),
+                        &positive_specs,
+                        &mut matched,
+                    );
+                    if !diff_file_matches_pathspecs(&f.path, f.old_path.as_deref(), &paths) {
+                        return;
+                    }
+                }
                 let new_content = new_dir.as_ref().and_then(|dir| {
                     std::fs::read_to_string(dir.join(&f.path))
                         .ok()
@@ -566,10 +709,14 @@ where
             },
         );
         producer.finish();
-        let _ = err_tx.send(outcome);
+        let unmatched_pathspecs = collect_unmatched_pathspecs(&positive_specs, &matched);
+        let _ = outcome_tx.send(StreamParseOutcome {
+            parse_result,
+            unmatched_pathspecs,
+        });
     });
 
-    (consumer, err_rx)
+    (consumer, outcome_rx)
 }
 
 /// Batch-mode variant of [`stream_diff_reader_mapped`] for non-interactive
@@ -583,7 +730,7 @@ where
 /// transparently to sequential line streaming for empty, single-file, or
 /// non-git unified diffs.
 pub fn stream_diff_reader_batch_mapped<R, T, F>(
-    mut reader: R,
+    reader: R,
     opts: PipelineOptions,
     worker_count: Option<usize>,
     old_dir: Option<PathBuf>,
@@ -598,6 +745,41 @@ where
     T: Send + 'static,
     F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
 {
+    let (consumer, outcome_rx) = stream_diff_reader_batch_mapped_with_paths(
+        reader,
+        Vec::new(),
+        opts,
+        worker_count,
+        old_dir,
+        new_dir,
+        map_fn,
+    );
+    let (err_tx, err_rx) = channel();
+    spawn(move || {
+        if let Ok(outcome) = outcome_rx.recv() {
+            let _ = err_tx.send(outcome.parse_result);
+        }
+    });
+    (consumer, err_rx)
+}
+
+/// Like [`stream_diff_reader_batch_mapped`], applying single-pass `paths`
+/// filtering (preserving dense `0..M-1` file indices) and reporting unmatched
+/// positive pathspecs in [`StreamParseOutcome`].
+pub fn stream_diff_reader_batch_mapped_with_paths<R, T, F>(
+    mut reader: R,
+    paths: Vec<String>,
+    opts: PipelineOptions,
+    worker_count: Option<usize>,
+    old_dir: Option<PathBuf>,
+    new_dir: Option<PathBuf>,
+    map_fn: F,
+) -> (StreamingConsumer<T>, Receiver<StreamParseOutcome>)
+where
+    R: io::BufRead + Send + 'static,
+    T: Send + 'static,
+    F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
+{
     let parse_opts = ParseDiffOptions {
         include_raw_hunks: opts.include_raw_hunks,
         include_raw_text: opts.retain_content || opts.lazy_collapsed,
@@ -606,14 +788,24 @@ where
         .map(|c| c.max(1))
         .unwrap_or_else(default_worker_count);
     let (output_tx, output_rx) = channel::<T>();
-    let (err_tx, err_rx) = channel();
+    let (outcome_tx, outcome_rx) = channel();
     let opts_arc = Arc::new(opts);
     let map_arc: FileMapFn<T> = Arc::new(map_fn);
 
     let handle = spawn(move || {
+        let positive_specs: Vec<String> = paths
+            .iter()
+            .filter(|p| !diffuse_parse::pathspec::pathspec_is_exclude(p))
+            .cloned()
+            .collect();
+        let mut matched = vec![false; positive_specs.len()];
+
         let mut bytes = Vec::new();
         if reader.read_to_end(&mut bytes).is_err() {
-            let _ = err_tx.send(Ok(()));
+            let _ = outcome_tx.send(StreamParseOutcome {
+                parse_result: Ok(()),
+                unmatched_pathspecs: collect_unmatched_pathspecs(&positive_specs, &matched),
+            });
             return;
         }
         let raw = match String::from_utf8(bytes) {
@@ -621,25 +813,70 @@ where
             Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
         };
 
-        let Some(chunks) = split_git_diff_chunks(&raw) else {
+        let Some(raw_chunks) = split_git_diff_chunks(&raw) else {
             // Empty, single-file, or non-git diff: run the exact sequential
             // line parser over the already-buffered string.
             let mut idx = 0usize;
-            let outcome = parse_diff_lines_with_options(raw.lines(), parse_opts, |f, raw_diff| {
-                let out_file = process_batch_diff_file(
-                    f,
-                    raw_diff,
-                    parse_opts.include_raw_text,
-                    old_dir.as_deref(),
-                    new_dir.as_deref(),
-                    &opts_arc,
-                );
-                let _ = output_tx.send(map_arc(idx, out_file));
-                idx += 1;
+            let parse_result =
+                parse_diff_lines_with_options(raw.lines(), parse_opts, |f, raw_diff| {
+                    if !paths.is_empty() {
+                        record_positive_pathspec_matches(
+                            &f.path,
+                            f.old_path.as_deref(),
+                            &positive_specs,
+                            &mut matched,
+                        );
+                        if !diff_file_matches_pathspecs(&f.path, f.old_path.as_deref(), &paths) {
+                            return;
+                        }
+                    }
+                    let out_file = process_batch_diff_file(
+                        f,
+                        raw_diff,
+                        parse_opts.include_raw_text,
+                        old_dir.as_deref(),
+                        new_dir.as_deref(),
+                        &opts_arc,
+                    );
+                    let _ = output_tx.send(map_arc(idx, out_file));
+                    idx += 1;
+                });
+            let _ = outcome_tx.send(StreamParseOutcome {
+                parse_result,
+                unmatched_pathspecs: collect_unmatched_pathspecs(&positive_specs, &matched),
             });
-            let _ = err_tx.send(outcome);
             return;
         };
+
+        // Filter chunks against pathspecs up front so emitted file indices stay
+        // dense `0..M-1` and excluded chunks avoid parsing/highlighting work.
+        let chunks: Vec<(usize, usize)> = if paths.is_empty() {
+            raw_chunks
+        } else {
+            raw_chunks
+                .into_iter()
+                .filter(|&(s, e)| {
+                    let (old_p, new_p) = extract_git_chunk_paths(&raw[s..e]);
+                    let primary = new_p.as_deref().or(old_p.as_deref()).unwrap_or("");
+                    record_positive_pathspec_matches(
+                        primary,
+                        old_p.as_deref(),
+                        &positive_specs,
+                        &mut matched,
+                    );
+                    diff_file_matches_pathspecs(primary, old_p.as_deref(), &paths)
+                })
+                .collect()
+        };
+
+        let unmatched_pathspecs = collect_unmatched_pathspecs(&positive_specs, &matched);
+        if chunks.is_empty() {
+            let _ = outcome_tx.send(StreamParseOutcome {
+                parse_result: Ok(()),
+                unmatched_pathspecs,
+            });
+            return;
+        }
 
         // Schedule chunks by descending byte length (LPT) pulled one at a time
         // via an atomic cursor so heavy tail files start immediately across
@@ -715,19 +952,28 @@ where
                 match res {
                     Ok(Some(out_item)) => {
                         if output_tx.send(out_item).is_err() {
-                            let _ = err_tx.send(Ok(()));
+                            let _ = outcome_tx.send(StreamParseOutcome {
+                                parse_result: Ok(()),
+                                unmatched_pathspecs,
+                            });
                             return;
                         }
                     }
                     Ok(None) => {}
                     Err(e) => {
-                        let _ = err_tx.send(Err(e));
+                        let _ = outcome_tx.send(StreamParseOutcome {
+                            parse_result: Err(e),
+                            unmatched_pathspecs,
+                        });
                         return;
                     }
                 }
             }
         }
-        let _ = err_tx.send(Ok(()));
+        let _ = outcome_tx.send(StreamParseOutcome {
+            parse_result: Ok(()),
+            unmatched_pathspecs,
+        });
     });
 
     (
@@ -735,7 +981,7 @@ where
             rx: output_rx,
             _sequencer_handle: handle,
         },
-        err_rx,
+        outcome_rx,
     )
 }
 

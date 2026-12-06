@@ -13,7 +13,7 @@ pub use repo::{
 pub use spec::{
     GitCompare, NotesScope, ReviewSpec, ReviewSubject, pathspec_clean, pathspec_has_dir_suffix,
     pathspec_is_exclude, pathspec_is_glob, pathspec_matches_single, pathspec_strip_exclude,
-    pathspecs_match,
+    pathspecs_match, validate_disk_pathspecs, validate_git_pathspecs,
 };
 pub use token::{TokenClass, WhitespaceKind};
 pub use wire::{GroupGlyph, ModSide, PlannedRow, plan_hunk_rows};

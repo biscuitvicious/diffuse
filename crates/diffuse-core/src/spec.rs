@@ -445,6 +445,97 @@ impl ReviewSpec {
     }
 }
 
+/// Validate positive literal pathspecs against a git repository and comparison
+/// mode, returning any pathspecs that do not exist as a file or directory in
+/// the target. Exclusions (`:!`, `:(exclude)`, `^`) and globs (`*`, `?`, `[`)
+/// never fail validation.
+pub fn validate_git_pathspecs(
+    repo_root: &Path,
+    repo: &diffuse_git::Repository,
+    compare: &GitCompare,
+    paths: &[String],
+) -> Result<(), Vec<String>> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+
+    let work_dir = repo.work_dir().unwrap_or(repo_root);
+    let subdir_prefix: Option<String> = repo_root
+        .canonicalize()
+        .ok()
+        .zip(work_dir.canonicalize().ok())
+        .and_then(|(cr, cw)| cr.strip_prefix(&cw).ok().map(Path::to_path_buf))
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("{}/", s.trim_end_matches('/')));
+
+    let mut missing = Vec::new();
+    for raw_ps in paths {
+        if pathspec_is_exclude(raw_ps) || pathspec_is_glob(raw_ps) {
+            continue;
+        }
+        let clean = pathspec_clean(raw_ps);
+        if clean.is_empty() || clean == "." {
+            continue;
+        }
+        let exists = repo.pathspec_exists(compare, &clean)
+            || subdir_prefix
+                .as_ref()
+                .is_some_and(|prefix| repo.pathspec_exists(compare, &format!("{prefix}{clean}")));
+        if !exists {
+            missing.push(raw_ps.clone());
+        }
+    }
+
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(missing)
+    }
+}
+
+/// Validate positive literal pathspecs against a direct file/directory pair
+/// comparison on disk, returning any pathspecs that do not exist in either
+/// `old` or `new`. Exclusions and globs never fail validation.
+pub fn validate_disk_pathspecs(
+    old: &Path,
+    new: &Path,
+    paths: &[String],
+) -> Result<(), Vec<String>> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+
+    let old_str = old.to_string_lossy();
+    let new_str = new.to_string_lossy();
+    let both_dirs = old.is_dir() && new.is_dir();
+
+    let mut missing = Vec::new();
+    for raw_ps in paths {
+        if pathspec_is_exclude(raw_ps) || pathspec_is_glob(raw_ps) {
+            continue;
+        }
+        let clean = pathspec_clean(raw_ps);
+        if clean.is_empty() || clean == "." {
+            continue;
+        }
+        let exists = if both_dirs {
+            old.join(&clean).exists() || new.join(&clean).exists()
+        } else {
+            pathspec_matches_single(&old_str, raw_ps) || pathspec_matches_single(&new_str, raw_ps)
+        };
+        if !exists {
+            missing.push(raw_ps.clone());
+        }
+    }
+
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(missing)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,5 +630,47 @@ mod tests {
         }
         assert!(spec.is_staged());
         assert!(!spec.is_range());
+    }
+
+    #[test]
+    fn test_validate_git_and_disk_pathspecs_edge_branches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let repo = diffuse_git::testing::init_repo(dir).unwrap();
+        diffuse_git::testing::commit_files(&repo, "init", &[("sub/file.rs", "fn f() {}\n")])
+            .unwrap();
+
+        let cmp = GitCompare::Worktree;
+        // Subdirectory CWD resolves relative file name.
+        assert!(
+            validate_git_pathspecs(
+                &dir.join("sub"),
+                &repo,
+                &cmp,
+                &[
+                    "file.rs".into(),
+                    ":!ignored".into(),
+                    "sub/*.rs".into(),
+                    ".".into()
+                ],
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            validate_git_pathspecs(&dir.join("sub"), &repo, &cmp, &["absent.rs".into()]),
+            Err(vec!["absent.rs".to_string()])
+        );
+
+        // File-to-file disk validation.
+        let f1 = dir.join("f1.txt");
+        let f2 = dir.join("f2.txt");
+        std::fs::write(&f1, "a\n").unwrap();
+        std::fs::write(&f2, "b\n").unwrap();
+        assert!(validate_disk_pathspecs(&f1, &f2, &[":!nope".into(), ".".into()]).is_ok());
+        assert!(validate_disk_pathspecs(&f1, &f2, &[f2.to_string_lossy().into_owned()]).is_ok());
+        assert_eq!(
+            validate_disk_pathspecs(&f1, &f2, &["other.txt".into()]),
+            Err(vec!["other.txt".to_string()])
+        );
     }
 }
