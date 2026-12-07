@@ -3,8 +3,8 @@ use ratatui::text::Line;
 use crate::{
     core::wire::OutputFile,
     render::{
-        Badge, Cursor, DiffuseTheme, FileHeaderSpec, banner_spans, file_header_banner,
-        file_header_text as canonical_file_header_text,
+        Badge, Cursor, DiffuseTheme, FileHeaderBanner, FileHeaderSpec, HeaderRole, banner_spans,
+        file_header_banner, file_header_text as canonical_file_header_text,
         span::{StyledSpan, slice_spans, spans_width},
         width::display_width,
     },
@@ -13,6 +13,7 @@ use crate::{
 
 fn rename_prefix_visual_span(
     file: &OutputFile,
+    banner: &FileHeaderBanner,
     common_prefix: Option<&str>,
 ) -> Option<(usize, usize)> {
     let old_path = file.old_path.as_deref()?;
@@ -49,9 +50,15 @@ fn rename_prefix_visual_span(
 
     if common_len > 0 {
         let prefix = old_parts[..common_len].join("/");
-        // Prefix starts after the indicator (`════ ▼ ` for regular files
-        // or `════ ` for binaries) and includes trailing '/'
-        let p_start = if file.is_binary { 5 } else { 7 };
+        // Prefix starts at the `HeaderRole::Path` span (after the leading
+        // ruler, optional collapse caret, and position badge) and includes the
+        // trailing '/'.
+        let p_start: usize = banner
+            .spans
+            .iter()
+            .take_while(|s| s.role != HeaderRole::Path)
+            .map(|s| display_width(&s.text))
+            .sum();
         let p_len = display_width(prefix) + 1;
         Some((p_start, p_start + p_len))
     } else {
@@ -117,7 +124,7 @@ pub fn file_header_segment_line(
     );
     let ruler = || {
         StyledSpan::styled(
-            "═".repeat(content_width),
+            "━".repeat(content_width),
             Some(banner.surface.fg),
             Some(banner.surface.bg),
         )
@@ -127,13 +134,13 @@ pub fn file_header_segment_line(
     if seg_start >= total_w {
         return line_from_spans(vec![ruler()]);
     }
-    let rename = rename_prefix_visual_span(file, common_prefix);
+    let rename = rename_prefix_visual_span(file, &banner, common_prefix);
     let mut sliced = slice_spans(&banner_spans(&banner, rename), seg_start, content_width);
     let piece_w = spans_width(&sliced);
     if piece_w < content_width {
         let ruler_len = content_width - piece_w;
         let fills_with_ruler = seg_start + content_width >= total_w;
-        let pad_char = if fills_with_ruler { "═" } else { " " };
+        let pad_char = if fills_with_ruler { "━" } else { " " };
         sliced.push(
             StyledSpan::styled(
                 pad_char.repeat(ruler_len),

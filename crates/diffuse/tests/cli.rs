@@ -381,11 +381,11 @@ fn test_cli_pager_flag() {
     // The pager streams, so the banner carries the position alone: the total
     // is not known until the stream ends.
     assert!(
-        plain.contains("a.txt 1 "),
+        plain.contains("▼ 1 a.txt "),
         "pager banner must carry the file position: {plain:.400}"
     );
     assert!(
-        plain.contains("b.txt 2 "),
+        plain.contains("▼ 2 b.txt "),
         "pager banner must carry the last file position: {plain:.400}"
     );
     assert!(
@@ -2591,7 +2591,7 @@ diff --git a/sub/c.rs b/sub/c.rs
     assert_eq!(pager_out.status.code(), Some(0));
     let pager_stdout = String::from_utf8_lossy(&pager_out.stdout);
     assert!(
-        pager_stdout.contains("sub/c.rs 1"),
+        pager_stdout.contains("▼ 1 sub/c.rs "),
         "first emitted file must have badge 1, got:\n{pager_stdout}"
     );
 }
@@ -2725,13 +2725,13 @@ diff --git a/a/expect/wire.jsonl b/a/expect/wire.jsonl
     assert!(String::from_utf8_lossy(&patch_miss.stderr).contains("**/*.md"));
 
     // 5. Real golden submodule check (when initialized): `diffuse -C
-    //    tests/golden HEAD~1..HEAD -- '**/structure.txt'`
+    //    tests/golden HEAD~1..HEAD -- '**/expect/*'`
     let golden_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
     if golden_dir.join(".git").exists() {
         let g_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
             .args(["-C"])
             .arg(&golden_dir)
-            .args(["--json", "HEAD~1..HEAD", "--", "**/structure.txt"])
+            .args(["--json", "HEAD~1..HEAD", "--", "**/expect/*"])
             .output()
             .unwrap();
         assert_eq!(g_out.status.code(), Some(0));
@@ -2739,11 +2739,8 @@ diff --git a/a/expect/wire.jsonl b/a/expect/wire.jsonl
             serde_json::from_slice(&g_out.stdout).unwrap();
         assert!(
             !g_parsed.files.is_empty()
-                && g_parsed
-                    .files
-                    .iter()
-                    .all(|f| f.path.ends_with("/structure.txt") || f.path == "structure.txt"),
-            "every file must match **/structure.txt: {:?}",
+                && g_parsed.files.iter().all(|f| f.path.contains("/expect/")),
+            "every file must match **/expect/*: {:?}",
             g_parsed.files.iter().map(|f| &f.path).collect::<Vec<_>>()
         );
     }

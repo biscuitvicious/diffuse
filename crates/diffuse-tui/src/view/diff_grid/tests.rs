@@ -128,8 +128,8 @@ fn test_binary_file_header_has_no_expand_caret() {
         "binary file must not show collapsed caret ▶"
     );
     assert!(
-        rendered.contains("════ test.png 1/1 −2 +5 ~1"),
-        "binary file header must start with flat rule without caret: {rendered:?}"
+        rendered.contains("━━━━ 1/1 test.png −2 +5 ~1"),
+        "binary file header must start with flat rule and badge without caret: {rendered:?}"
     );
     assert!(
         rendered.contains(" (binary)"),
@@ -915,8 +915,8 @@ fn test_file_header_modified_status_omitted_and_other_statuses_displayed() {
         "file header banner must omit '(modified)', got: {banner}"
     );
     assert!(
-        banner.contains("════ ▼ src/main.rs 1/1 −2 +5 ~1"),
-        "file header banner should directly show path and counts without '(modified)', got: {banner}"
+        banner.contains("━━━━ ▼ 1/1 src/main.rs −2 +5 ~1"),
+        "file header banner should directly show badge, path, and counts without '(modified)', got: {banner}"
     );
 
     f.status = diffuse_core::FileStatus::Added;
@@ -1110,8 +1110,45 @@ fn test_file_header_zero_counts_omitted() {
         "zero counts must be omitted: {banner:?}"
     );
     assert!(
-        banner.contains("════ ▼ src/main.rs 1/1"),
+        banner.contains("━━━━ ▼ 1/1 src/main.rs "),
         "no double space when counts omitted: {banner:?}"
+    );
+}
+
+#[test]
+fn test_file_header_rename_prefix_underline_offsets_past_badge() {
+    use ratatui::style::Modifier;
+
+    let mut f = dummy_file();
+    f.old_path = Some("crates/core/old.rs".to_string());
+    f.path = "crates/core/new.rs".to_string();
+    let line = file_header_line(
+        &f,
+        Badge {
+            idx: 11,
+            total: Some(34),
+        },
+        false,
+        false,
+        false,
+        false,
+        100,
+        &DiffuseTheme::dark(),
+    );
+    let plain = line.to_string();
+    assert!(
+        plain.starts_with("━━━━ ▼ 12/34 crates/core/"),
+        "badge must precede renamed path: {plain:?}"
+    );
+    let underlined: String = line
+        .spans
+        .iter()
+        .filter(|s| s.style.add_modifier.contains(Modifier::UNDERLINED))
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert_eq!(
+        underlined, "crates/core/",
+        "rename shared directory prefix must be underlined starting right after badge: {line:?}"
     );
 }
 

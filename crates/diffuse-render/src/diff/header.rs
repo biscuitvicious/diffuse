@@ -83,10 +83,16 @@ fn walk(
         role: HeaderRole::Base,
     };
 
-    // Indicator: ruler and collapse caret (regular files only).
-    let mut indicator = String::from("════ ");
+    // Indicator: heavy ruler, collapse caret (regular files only), and position
+    // badge. Keeping the caret immediately after the leading ruler fixes its
+    // column regardless of badge width.
+    let mut indicator = String::from("━━━━ ");
     if !file.is_binary {
         indicator.push_str(if spec.is_collapsed { "▶ " } else { "▼ " });
+    }
+    if let Some(badge) = spec.badge {
+        indicator.push_str(&badge.number_text());
+        indicator.push(' ');
     }
     text.push_str(&indicator);
     spans.push(base(&indicator));
@@ -97,12 +103,6 @@ fn walk(
         role: HeaderRole::Path,
     });
     text.push_str(&path);
-
-    if let Some(badge) = spec.badge {
-        let badge_text = format!(" {}", badge.number_text());
-        text.push_str(&badge_text);
-        spans.push(base(&badge_text));
-    }
 
     let counts_text = format_counts_plain(&file.counts);
     if !counts_text.is_empty() {
@@ -243,7 +243,7 @@ pub fn write_file_header_bar_with_width<W: Write>(
     {
         let visible = display_width(strip_ansi(&bar));
         if visible < width {
-            bar.push_str(&"═".repeat(width - visible));
+            bar.push_str(&"━".repeat(width - visible));
         }
     }
 

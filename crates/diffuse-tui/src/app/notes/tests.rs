@@ -1596,7 +1596,7 @@ fn test_sticky_banner_note_scrolls_line_by_line_beneath_sticky_header() {
     state.scroll = 0;
     let (lines_0, _, _, _, _) = state.render_diff_viewport_lines(80, 10, 10);
     assert!(
-        lines_0[0].to_string().contains("════"),
+        lines_0[0].to_string().contains("━━━━"),
         "row 0 must be file banner"
     );
     assert!(
@@ -1617,7 +1617,7 @@ fn test_sticky_banner_note_scrolls_line_by_line_beneath_sticky_header() {
     state.scroll = 1;
     let (lines_1, _, _, _, _) = state.render_diff_viewport_lines(80, 10, 10);
     assert!(
-        lines_1[0].to_string().contains("════"),
+        lines_1[0].to_string().contains("━━━━"),
         "row 0 must be sticky banner"
     );
     assert!(
@@ -1631,7 +1631,7 @@ fn test_sticky_banner_note_scrolls_line_by_line_beneath_sticky_header() {
     state.scroll = 2;
     let (lines_2, _, _, _, _) = state.render_diff_viewport_lines(80, 10, 10);
     assert!(
-        lines_2[0].to_string().contains("════"),
+        lines_2[0].to_string().contains("━━━━"),
         "row 0 must be sticky banner"
     );
     assert!(

@@ -645,7 +645,7 @@ fn test_render_file_diff_extends_background_to_terminal_width() {
     // Line 0: Header bar
     assert!(lines[0].starts_with(&header_bg));
     // The banner runs out its ruler to the terminal width.
-    assert!(lines[0].ends_with("═\x1b[0m"));
+    assert!(lines[0].ends_with("━\x1b[0m"));
 
     // Lines 3 and 4: the replacement stays a deletion and an addition sharing
     // one line number, because `old1` and `new1` have no salient match.
@@ -669,7 +669,7 @@ fn test_render_file_diff_extends_background_to_terminal_width() {
         120
     );
     // The banner extends across the requested width with its ruler fill.
-    assert!(header_buf.ends_with("═\x1b[0m\n"));
+    assert!(header_buf.ends_with("━\x1b[0m\n"));
 }
 
 #[test]
@@ -1507,12 +1507,12 @@ fn test_file_header_reordered_layout() {
         common_prefix: None,
     };
     let text = file_header_text(&file, &spec);
-    assert_eq!(text, "════ ▼ app.rs 1/7 −1 +2 (9kB) ");
+    assert_eq!(text, "━━━━ ▼ 1/7 app.rs −1 +2 (9kB) ");
 
     // Binary file: no caret
     file.is_binary = true;
     let text_bin = file_header_text(&file, &spec);
-    assert_eq!(text_bin, "════ app.rs 1/7 −1 +2 (binary, 9kB) ");
+    assert_eq!(text_bin, "━━━━ 1/7 app.rs −1 +2 (binary, 9kB) ");
 }
 
 #[test]
@@ -1534,7 +1534,7 @@ fn test_file_header_banner_size_delta_plain_coloring() {
         common_prefix: None,
     };
     let banner = file_header_banner(&file, &spec, &theme, Cursor::Rest);
-    assert_eq!(banner.text, "════ ▼ src/main.rs 1/1 −2 +5 (24kB +3.2kB) ");
+    assert_eq!(banner.text, "━━━━ ▼ 1/1 src/main.rs −2 +5 (24kB +3.2kB) ");
 
     // Verify status tag uses plain HeaderRole::Path
     let status_span = banner
@@ -1550,7 +1550,7 @@ fn test_file_header_banner_size_delta_plain_coloring() {
     let banner_neg = file_header_banner(&file, &spec, &theme, Cursor::Rest);
     assert_eq!(
         banner_neg.text,
-        "════ ▼ src/main.rs 1/1 −2 +5 (21kB −3.2kB) "
+        "━━━━ ▼ 1/1 src/main.rs −2 +5 (21kB −3.2kB) "
     );
     let neg_span = banner_neg
         .spans
@@ -1566,7 +1566,7 @@ fn test_file_header_banner_size_delta_plain_coloring() {
     let banner_add = file_header_banner(&file, &spec, &theme, Cursor::Rest);
     assert_eq!(
         banner_add.text,
-        "════ ▼ src/main.rs 1/1 −2 +5 (added, +24kB) "
+        "━━━━ ▼ 1/1 src/main.rs −2 +5 (added, +24kB) "
     );
     let add_span = banner_add
         .spans
@@ -1582,7 +1582,7 @@ fn test_file_header_banner_size_delta_plain_coloring() {
     let banner_del = file_header_banner(&file, &spec, &theme, Cursor::Rest);
     assert_eq!(
         banner_del.text,
-        "════ ▼ src/main.rs 1/1 −2 +5 (deleted, −21kB) "
+        "━━━━ ▼ 1/1 src/main.rs −2 +5 (deleted, −21kB) "
     );
     let del_span = banner_del
         .spans
