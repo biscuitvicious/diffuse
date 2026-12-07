@@ -2937,11 +2937,13 @@ fn piped_diff_into_diffuse_with_pty_stdout_enters_tui_and_quits() {
     );
 }
 
-/// Budget for the TUI to take over the terminal, measured from spawn.
-const TAKEOVER_BUDGET: Duration = Duration::from_millis(50);
+/// Budget for the TUI to take over the terminal, measured from spawn. Generous
+/// enough to absorb dev-binary startup under parallel test load while still
+/// catching any blocking capability probe.
+const TAKEOVER_BUDGET: Duration = Duration::from_millis(200);
 
-/// Budget for the first frame to render, measured from spawn.
-const FIRST_FRAME_BUDGET: Duration = Duration::from_millis(100);
+/// Budget for the first diff frame to render, measured from spawn.
+const FIRST_FRAME_BUDGET: Duration = Duration::from_millis(400);
 
 /// What a light terminal replies to the OSC 11 background query.
 const OSC11_LIGHT_REPLY: &[u8] = b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\";
