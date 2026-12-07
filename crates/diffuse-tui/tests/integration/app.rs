@@ -3483,3 +3483,152 @@ fn test_expanded_mod_del_row_renders_common_runs_in_del_fg() {
         "must find split-view status.rs Mod row 19"
     );
 }
+
+#[test]
+fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+    let theme = diffuse_render::DiffuseTheme::dark();
+    let mut state =
+        AppState::new(out, "test".into(), temp_notes_path(), theme).with_side_by_side(true);
+    let (w, h) = (160u16, 40u16);
+    let buf = state.render_to_buffer(w, h);
+
+    let (left_w, right_w) = diffuse_render::split_pane_widths(state.last_content_width);
+    assert!(right_w > 0);
+    let div_col = left_w as u16;
+    let right_icon_col = (left_w + 1) as u16;
+
+    // Locate hunk 0 of file 0 (has hidden context both above and below).
+    let (starts, counts, seg_counts, _) = state.visual_geometry(state.last_content_width);
+    let hs = state
+        .hunk_starts
+        .iter()
+        .find(|hs| hs.file == 0 && hs.hunk == 0)
+        .expect("file 0 hunk 0 start");
+    let div_flat = hs.flat;
+    let div_segs = counts[div_flat].saturating_sub(seg_counts[div_flat]);
+    let first_y = (state.last_viewport_start
+        + (starts[div_flat] + div_segs).saturating_sub(state.scroll)) as u16;
+
+    let end_flat = state
+        .flat
+        .iter()
+        .enumerate()
+        .rposition(|(_, r)| r.file_idx == 0 && r.hunk_idx() == Some(0) && r.is_diff_row())
+        .expect("file 0 hunk 0 end");
+    let last_y = (state.last_viewport_start
+        + (starts[end_flat] + counts[end_flat] - 1).saturating_sub(state.scroll))
+        as u16;
+    assert!(last_y < h && last_y > first_y + 1);
+
+    // 1. Center divider sits at `div_col`; right expand column sits immediately
+    //    to its right at `right_icon_col`, mirroring col 0 on every row.
+    assert_eq!(buf[(div_col, first_y)].symbol(), "│");
+    assert_eq!(buf[(0, first_y)].symbol(), "⇑");
+    assert_eq!(
+        buf[(right_icon_col, first_y)].symbol(),
+        "⇑",
+        "first hunk row must mirror ⇑ in right pane col immediately after divider"
+    );
+
+    assert_eq!(buf[(div_col, first_y + 1)].symbol(), "│");
+    assert_eq!(buf[(0, first_y + 1)].symbol(), " ");
+    assert_eq!(
+        buf[(right_icon_col, first_y + 1)].symbol(),
+        " ",
+        "interior hunk row must reserve space in right pane expand column"
+    );
+
+    assert_eq!(buf[(div_col, last_y)].symbol(), "│");
+    assert_eq!(buf[(0, last_y)].symbol(), "⇓");
+    assert_eq!(
+        buf[(right_icon_col, last_y)].symbol(),
+        "⇓",
+        "last hunk row must mirror ⇓ in right pane col immediately after divider"
+    );
+
+    // 2. Clicking the right pane's ⇑ arrow (col `right_icon_col`) expands above
+    //    and swallows the click without moving the cursor.
+    let rows_before_up = state.output.files[0].hunks[0].rows.len();
+    state.row_idx = end_flat;
+    let cursor_before = state.row_idx;
+    state.execute(TuiCommand::MouseClick {
+        col: right_icon_col as usize,
+        row: first_y as usize,
+        shift: false,
+    });
+    assert!(
+        state.output.files[0].hunks[0].rows.len() > rows_before_up,
+        "clicking right-pane ⇑ arrow must expand context above"
+    );
+    assert_eq!(
+        state.row_idx, cursor_before,
+        "clicking right-pane ⇑ arrow must swallow click and preserve cursor"
+    );
+
+    // 3. Re-render and click the second cell of the right-pane ⇓ hit area
+    //    (`right_icon_col + 1`): expands below and swallows the click.
+    let _ = state.render_to_buffer(w, h);
+    let (starts2, counts2, _, _) = state.visual_geometry(state.last_content_width);
+    let end_flat2 = state
+        .flat
+        .iter()
+        .enumerate()
+        .rposition(|(_, r)| r.file_idx == 0 && r.hunk_idx() == Some(0) && r.is_diff_row())
+        .expect("file 0 hunk 0 end after up-expand");
+    let last_y2 = (state.last_viewport_start
+        + (starts2[end_flat2] + counts2[end_flat2] - 1).saturating_sub(state.scroll))
+        as u16;
+    let rows_before_down = state.output.files[0].hunks[0].rows.len();
+    let cursor_before_down = end_flat2 - 2;
+    state.row_idx = cursor_before_down;
+    state.execute(TuiCommand::MouseClick {
+        col: (right_icon_col + 1) as usize,
+        row: last_y2 as usize,
+        shift: false,
+    });
+    let added_below = state.output.files[0].hunks[0].rows.len() - rows_before_down;
+    assert!(
+        added_below > 0,
+        "clicking right-pane ⇓ hit area (+1 col) must expand context below"
+    );
+    // `expand_hunk_below` pins the viewport around the bottom divider so the ⇓
+    // button stays under the pointer, shifting `row_idx` by `added_below` while
+    // keeping it off the clicked bottom row.
+    assert_eq!(
+        state.row_idx,
+        cursor_before_down + added_below,
+        "clicking right-pane ⇓ hit area must swallow click and keep cursor offset from bottom"
+    );
+
+    // 4. Clicking outside the hit area (`right_icon_col + 2`) selects the row
+    //    instead of expanding.
+    let _ = state.render_to_buffer(w, h);
+    let (starts3, counts3, _, _) = state.visual_geometry(state.last_content_width);
+    let end_flat3 = state
+        .flat
+        .iter()
+        .enumerate()
+        .rposition(|(_, r)| r.file_idx == 0 && r.hunk_idx() == Some(0) && r.is_diff_row())
+        .expect("file 0 hunk 0 end after down-expand");
+    let last_y3 = (state.last_viewport_start
+        + (starts3[end_flat3] + counts3[end_flat3] - 1).saturating_sub(state.scroll))
+        as u16;
+    let rows_before_outside = state.output.files[0].hunks[0].rows.len();
+    state.execute(TuiCommand::MouseClick {
+        col: (right_icon_col + 2) as usize,
+        row: last_y3 as usize,
+        shift: false,
+    });
+    assert_eq!(
+        state.output.files[0].hunks[0].rows.len(),
+        rows_before_outside,
+        "clicking outside right-pane hit area must not expand"
+    );
+    assert_eq!(
+        state.row_idx, end_flat3,
+        "clicking outside right-pane hit area must move cursor to clicked row"
+    );
+}

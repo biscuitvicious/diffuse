@@ -544,16 +544,14 @@ impl AppState {
                                     self.hunk_expand_icon_for_segment(idx, s_idx, seg_counts);
                                 let icon_glyph =
                                     expand_icon.map_or(" ", crate::types::HunkExpandIcon::as_str);
-                                l_pref.insert(
-                                    0,
-                                    StyledSpan::styled(
-                                        icon_glyph.to_string(),
-                                        Some(gutter_icon_color),
-                                        None,
-                                    )
-                                    .with_bold(expand_icon.is_some()),
-                                );
-                                let r_pref = if s_idx == 0 {
+                                let icon_span = StyledSpan::styled(
+                                    icon_glyph.to_string(),
+                                    Some(gutter_icon_color),
+                                    None,
+                                )
+                                .with_bold(expand_icon.is_some());
+                                l_pref.insert(0, icon_span.clone());
+                                let mut r_pref = if s_idx == 0 {
                                     styled_split_right_prefix_spans_with_group_glyph(
                                         r.kind,
                                         r.mov_side,
@@ -573,6 +571,7 @@ impl AppState {
                                         sbs_new_w,
                                     )
                                 };
+                                r_pref.insert(0, icon_span);
 
                                 let row = side_by_side_row_segment_spans(
                                     r,

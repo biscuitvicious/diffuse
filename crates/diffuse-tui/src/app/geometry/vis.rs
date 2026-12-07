@@ -184,6 +184,17 @@ impl AppState {
         self.gutter_width_for(self.effective_content_width())
     }
 
+    /// Visual widths of the left and right pane gutters in side-by-side mode,
+    /// each reserving [`EXPAND_GUTTER_WIDTH`] for the context-expansion arrow
+    /// column followed by its line-number gutter.
+    #[inline]
+    pub(crate) fn split_gutter_widths(&self) -> (usize, usize) {
+        (
+            EXPAND_GUTTER_WIDTH + diffuse_render::gutter_width(self.old_line_num.width),
+            EXPAND_GUTTER_WIDTH + diffuse_render::gutter_width(self.new_line_num.width),
+        )
+    }
+
     /// Returns true if `width` (the full terminal width in columns) provides at
     /// least [`MIN_SIDE_BY_SIDE_CONTENT_COLS`] text columns for both the left
     /// and right panes after accounting for the scrollbar, center divider, and
@@ -191,9 +202,7 @@ impl AppState {
     pub fn is_wide_enough_for_side_by_side(&self, width: usize) -> bool {
         let content_width = width.saturating_sub(1);
         let (left_w, right_w) = diffuse_render::split_pane_widths(content_width);
-        let left_gutter_w =
-            EXPAND_GUTTER_WIDTH + diffuse_render::gutter_width(self.old_line_num.width);
-        let right_gutter_w = diffuse_render::gutter_width(self.new_line_num.width);
+        let (left_gutter_w, right_gutter_w) = self.split_gutter_widths();
         let left_cols = left_w.saturating_sub(left_gutter_w);
         let right_cols = right_w.saturating_sub(right_gutter_w);
         left_cols >= MIN_SIDE_BY_SIDE_CONTENT_COLS && right_cols >= MIN_SIDE_BY_SIDE_CONTENT_COLS
@@ -216,9 +225,7 @@ impl AppState {
     pub fn assert_content_width_fits_gutter(&self, content_width: usize) {
         if self.is_side_by_side() {
             let (left_w, right_w) = diffuse_render::split_pane_widths(content_width);
-            let left_gutter_w =
-                EXPAND_GUTTER_WIDTH + diffuse_render::gutter_width(self.old_line_num.width);
-            let right_gutter_w = diffuse_render::gutter_width(self.new_line_num.width);
+            let (left_gutter_w, right_gutter_w) = self.split_gutter_widths();
             if left_w <= left_gutter_w || right_w <= right_gutter_w {
                 panic!(
                     "terminal content width ({content_width}) is too narrow for side-by-side layout: panes require {left_gutter_w} and {right_gutter_w} columns for gutters"
@@ -650,9 +657,7 @@ impl AppState {
         let gutter_w = self.gutter_width_for(content_width);
         let text_cols = content_width.saturating_sub(gutter_w).max(1);
         let (left_w, right_w) = diffuse_render::split_pane_widths(content_width);
-        let left_gutter_w =
-            EXPAND_GUTTER_WIDTH + diffuse_render::gutter_width(self.old_line_num.width);
-        let right_gutter_w = diffuse_render::gutter_width(self.new_line_num.width);
+        let (left_gutter_w, right_gutter_w) = self.split_gutter_widths();
         let left_cols = left_w.saturating_sub(left_gutter_w).max(1);
         let right_cols = right_w.saturating_sub(right_gutter_w).max(1);
 
@@ -869,9 +874,7 @@ impl AppState {
         let gutter_w = self.gutter_width_for(content_width);
 
         let (left_w, right_w) = diffuse_render::split_pane_widths(content_width);
-        let left_gutter_w =
-            EXPAND_GUTTER_WIDTH + diffuse_render::gutter_width(self.old_line_num.width);
-        let right_gutter_w = diffuse_render::gutter_width(self.new_line_num.width);
+        let (left_gutter_w, right_gutter_w) = self.split_gutter_widths();
         let left_cols = left_w.saturating_sub(left_gutter_w).max(1);
         let right_cols = right_w.saturating_sub(right_gutter_w).max(1);
 

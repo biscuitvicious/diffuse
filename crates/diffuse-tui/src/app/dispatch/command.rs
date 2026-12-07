@@ -372,7 +372,9 @@ impl AppState {
                                 }
 
                                 // Clicking the context expansion arrow in the
-                                // gutter (columns 0 and 1) expands context and
+                                // gutter (columns 0..=1, or the mirrored right-
+                                // pane gutter immediately after the center
+                                // divider in split mode) expands context and
                                 // swallows the click.
                                 if target_vis >= s + div_lines {
                                     let r_vis = target_vis - s - div_lines;
@@ -383,9 +385,18 @@ impl AppState {
                                         .and_then(|item| {
                                             item.hunk_idx().map(|hi| (item.file_idx, hi))
                                         });
+                                    let hit_expand_gutter = col <= 1
+                                        || (self.is_side_by_side() && {
+                                            let (left_w, right_w) =
+                                                diffuse_render::split_pane_widths(cw);
+                                            let right_start = left_w + 1;
+                                            right_w > 0
+                                                && col >= right_start
+                                                && col <= right_start + 1
+                                        });
                                     if let Some((fi, hi)) = item_info
                                         && r_vis < seg_counts[i]
-                                        && col <= 1
+                                        && hit_expand_gutter
                                     {
                                         let s_idx = r_vis;
                                         if let Some(icon) =
