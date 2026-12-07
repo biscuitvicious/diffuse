@@ -57,6 +57,7 @@ pub(crate) fn resolve_tree_changes_with_renames(
                         new_mode: Some(format!("{:o}", entry_mode.value())),
                         old_id: Some(previous_id),
                         new_id: Some(id),
+                        submodule_dirty: false,
                     });
                 }
             }
@@ -162,6 +163,7 @@ pub(crate) fn resolve_tree_changes_with_renames(
                 new_mode,
                 old_id,
                 new_id,
+                submodule_dirty: false,
             });
         }
     }
@@ -402,6 +404,7 @@ fn emit_rename(
             new_mode: Some(format!("{:o}", dst.entry_mode.value())),
             old_id: Some(src.id),
             new_id: Some(dst.id),
+            submodule_dirty: false,
         });
     }
 }

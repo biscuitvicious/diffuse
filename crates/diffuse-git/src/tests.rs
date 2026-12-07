@@ -2099,3 +2099,155 @@ fn test_git_worktree_untracked_and_range_glob_pathspecs() {
         ]
     );
 }
+
+#[test]
+fn test_worktree_submodule_dirty_and_pointer_bump() {
+    let parent = tempfile::tempdir().unwrap();
+    let sub_dir = parent.path().join("my_sub");
+    fs::create_dir_all(&sub_dir).unwrap();
+
+    // 1. Initialize submodule inside parent worktree at commit `sub_c1`.
+    let sub_repo = crate::testing::init_repo(&sub_dir).unwrap();
+    let sub_c1 = crate::testing::commit_files(
+        &sub_repo,
+        "sub commit 1",
+        &[("sub_file.txt", "hello sub\n")],
+    )
+    .unwrap();
+
+    // 2. Initialize parent repo with `.gitmodules` and `my_sub` gitlink in both
+    //    HEAD and `.git/index`.
+    let parent_repo = crate::testing::init_repo(parent.path()).unwrap();
+    let gitmodules =
+        "[submodule \"my_sub\"]\n\tpath = my_sub\n\turl = https://example.com/my_sub.git\n";
+    fs::write(parent.path().join(".gitmodules"), gitmodules).unwrap();
+    let gm_blob = parent_repo.raw().write_blob(gitmodules.as_bytes()).unwrap();
+    crate::testing::commit_tree_entries(
+        &parent_repo,
+        "add submodule",
+        &[
+            (
+                ".gitmodules",
+                gix::object::tree::EntryKind::Blob,
+                gm_blob.detach(),
+            ),
+            ("my_sub", gix::object::tree::EntryKind::Commit, sub_c1),
+        ],
+    )
+    .unwrap();
+    let head_tree_id = parent_repo.raw().head_tree_id().unwrap().detach();
+    let mut index = parent_repo.raw().index_from_tree(&head_tree_id).unwrap();
+    index.write(gix::index::write::Options::default()).unwrap();
+
+    // Clean submodule at matching commit -> no diff.
+    let repo = Repository::open(parent.path()).unwrap();
+    let clean = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[],
+        3,
+        crate::diff::WhitespaceMode::TrimEquality,
+    )
+    .unwrap();
+    assert!(
+        clean.files.is_empty(),
+        "clean submodule must not appear in worktree diff: {:?}",
+        clean.files.iter().map(|f| &f.path).collect::<Vec<_>>()
+    );
+
+    // Case A: Dirty worktree inside submodule at same commit (`sub_c1-dirty`).
+    fs::write(sub_dir.join("sub_file.txt"), "hello sub dirty\n").unwrap();
+    let dirty_same = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[],
+        3,
+        crate::diff::WhitespaceMode::TrimEquality,
+    )
+    .unwrap();
+    assert_eq!(
+        dirty_same.files.len(),
+        1,
+        "dirty submodule at same commit must appear in worktree diff"
+    );
+    assert_eq!(dirty_same.files[0].path, "my_sub");
+    assert!(
+        dirty_same
+            .diff
+            .contains(&format!("-Subproject commit {sub_c1}")),
+        "old side must be sub_c1: {}",
+        dirty_same.diff
+    );
+    assert!(
+        dirty_same
+            .diff
+            .contains(&format!("+Subproject commit {sub_c1}-dirty")),
+        "new side must carry -dirty suffix: {}",
+        dirty_same.diff
+    );
+
+    // Case B: New commit in submodule with clean worktree (`sub_c1` ->
+    // `sub_c2`).
+    let sub_c2 = crate::testing::commit_files(
+        &sub_repo,
+        "sub commit 2",
+        &[("sub_file.txt", "hello sub v2\n")],
+    )
+    .unwrap();
+    let bumped_clean = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[],
+        3,
+        crate::diff::WhitespaceMode::TrimEquality,
+    )
+    .unwrap();
+    assert_eq!(
+        bumped_clean.files.len(),
+        1,
+        "committed submodule pointer bump must appear in worktree diff"
+    );
+    assert_eq!(bumped_clean.files[0].path, "my_sub");
+    assert!(
+        bumped_clean
+            .diff
+            .contains(&format!("-Subproject commit {sub_c1}")),
+        "old side must be sub_c1: {}",
+        bumped_clean.diff
+    );
+    assert!(
+        bumped_clean
+            .diff
+            .contains(&format!("+Subproject commit {sub_c2}\n")),
+        "clean bumped pointer must not carry -dirty: {}",
+        bumped_clean.diff
+    );
+
+    // Case C: New commit in submodule AND dirty worktree (`sub_c1` ->
+    // `sub_c2-dirty`).
+    fs::write(sub_dir.join("sub_file.txt"), "hello sub v2 dirty\n").unwrap();
+    let bumped_dirty = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[],
+        3,
+        crate::diff::WhitespaceMode::TrimEquality,
+    )
+    .unwrap();
+    assert_eq!(bumped_dirty.files.len(), 1);
+    assert_eq!(bumped_dirty.files[0].path, "my_sub");
+    assert!(
+        bumped_dirty
+            .diff
+            .contains(&format!("-Subproject commit {sub_c1}")),
+        "old side must be sub_c1: {}",
+        bumped_dirty.diff
+    );
+    assert!(
+        bumped_dirty
+            .diff
+            .contains(&format!("+Subproject commit {sub_c2}-dirty")),
+        "dirty bumped pointer must carry -dirty: {}",
+        bumped_dirty.diff
+    );
+}

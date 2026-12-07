@@ -67,6 +67,8 @@ pub struct GitFileStatus {
     pub old_id: Option<gix::ObjectId>,
     /// Git object ID on the new side, when already known from tree/index diff.
     pub new_id: Option<gix::ObjectId>,
+    /// Whether a submodule entry (`160000`) has dirty worktree/index changes.
+    pub submodule_dirty: bool,
 }
 
 impl GitFileStatus {
@@ -497,6 +499,7 @@ impl Repository {
                         new_mode,
                         old_id,
                         new_id,
+                        submodule_dirty: false,
                     });
                 }
 
@@ -514,6 +517,7 @@ impl Repository {
             .inner
             .status(gix::progress::Discard)?
             .index_worktree_rewrites(Some(gix::diff::Rewrites::default()))
+            .index_worktree_submodules(gix::status::Submodule::AsConfigured { check_dirty: true })
             .untracked_files(gix::status::UntrackedFiles::None);
 
         let patterns = gix_prefilter_pathspecs(pathspecs);
@@ -569,10 +573,23 @@ impl Repository {
             };
 
             let mut old_id = None;
-            if let gix::status::index_worktree::Item::Modification { entry, .. } = &item {
+            let mut new_id = None;
+            let mut submodule_dirty = false;
+            if let gix::status::index_worktree::Item::Modification { entry, status, .. } = &item {
                 old_mode = Some(format!("{:o}", entry.mode.bits()));
                 old_id = Some(entry.id);
+                if let gix::status::plumbing::index_as_worktree::EntryStatus::Change(
+                    gix::status::plumbing::index_as_worktree::Change::SubmoduleModification(
+                        sub_status,
+                    ),
+                ) = status
+                {
+                    new_id = sub_status.checked_out_head_id;
+                    submodule_dirty = sub_status.changes.as_ref().is_some_and(|c| !c.is_empty());
+                }
             }
+            let new_mode = new_mode
+                .or_else(|| (old_mode.as_deref() == Some("160000")).then(|| "160000".to_string()));
 
             if !pathspecs.is_empty()
                 && !pathspecs_match(&path, pathspecs)
@@ -591,7 +608,8 @@ impl Repository {
                 old_mode,
                 new_mode,
                 old_id,
-                new_id: None,
+                new_id,
+                submodule_dirty,
             });
         }
 
@@ -818,6 +836,7 @@ fn collect_tree_changes(
                 new_mode,
                 old_id,
                 new_id,
+                submodule_dirty: false,
             });
         }
     }

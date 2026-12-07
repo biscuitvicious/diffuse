@@ -94,13 +94,22 @@ fn diff_single_status(
         None
     } else if worktree_new {
         if s.old_mode.as_deref() == Some("160000") || s.new_mode.as_deref() == Some("160000") {
-            if let Ok(sub) = gix::open(repo_root.join(&s.path))
-                && let Ok(head) = sub.head_id()
-            {
-                Some(format!("Subproject commit {head}\n").into_bytes())
-            } else {
-                None
-            }
+            let open_sub = || gix::open(repo_root.join(&s.path)).ok();
+            let head = s
+                .new_id
+                .or_else(|| open_sub().and_then(|sub| sub.head_id().ok().map(|id| id.detach())));
+            head.map(|head| {
+                let dirty = s.submodule_dirty
+                    || open_sub().is_some_and(|sub| {
+                        sub.status(gix::progress::Discard)
+                            .ok()
+                            .map(|p| p.untracked_files(gix::status::UntrackedFiles::None))
+                            .and_then(|p| p.into_iter(None).ok())
+                            .is_some_and(|mut iter| iter.next().is_some())
+                    });
+                let suffix = if dirty { "-dirty" } else { "" };
+                format!("Subproject commit {head}{suffix}\n").into_bytes()
+            })
         } else {
             fs::read(repo_root.join(&s.path)).ok()
         }
