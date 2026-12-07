@@ -2597,6 +2597,159 @@ diff --git a/sub/c.rs b/sub/c.rs
 }
 
 #[test]
+fn test_glob_pathspecs_across_git_paths_patch_and_stream() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo_dir = tmp.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    let repo = diffuse_git::testing::init_repo(&repo_dir).unwrap();
+    diffuse_git::testing::commit_files(
+        &repo,
+        "base",
+        &[
+            ("alpha/expect/structure.txt", "a1\n"),
+            ("alpha/expect/wire.jsonl", "w1\n"),
+            ("beta/expect/structure.txt", "b1\n"),
+        ],
+    )
+    .unwrap();
+
+    fs::write(repo_dir.join("alpha/expect/structure.txt"), "a2\n").unwrap();
+    fs::write(repo_dir.join("alpha/expect/wire.jsonl"), "w2\n").unwrap();
+    fs::write(repo_dir.join("beta/expect/structure.txt"), "b2\n").unwrap();
+
+    // 1. Git worktree with `-C <repo> -- '**/structure.txt'`
+    let wt_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .args(["-C"])
+        .arg(&repo_dir)
+        .args(["--json", "--", "**/structure.txt"])
+        .output()
+        .unwrap();
+    assert_eq!(wt_out.status.code(), Some(0));
+    let wt_parsed: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&wt_out.stdout).unwrap();
+    let mut wt_paths: Vec<&str> = wt_parsed.files.iter().map(|f| f.path.as_str()).collect();
+    wt_paths.sort_unstable();
+    assert_eq!(
+        wt_paths,
+        vec!["alpha/expect/structure.txt", "beta/expect/structure.txt"]
+    );
+
+    // 2. Git commit range with glob include + glob exclude
+    diffuse_git::testing::commit_files(
+        &repo,
+        "update",
+        &[
+            ("alpha/expect/structure.txt", "a2\n"),
+            ("alpha/expect/wire.jsonl", "w2\n"),
+            ("beta/expect/structure.txt", "b2\n"),
+        ],
+    )
+    .unwrap();
+    let range_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .args(["-C"])
+        .arg(&repo_dir)
+        .args([
+            "--json",
+            "HEAD~1..HEAD",
+            "--",
+            "**/structure.txt",
+            ":!beta/**",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(range_out.status.code(), Some(0));
+    let range_parsed: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&range_out.stdout).unwrap();
+    assert_eq!(range_parsed.files.len(), 1);
+    assert_eq!(range_parsed.files[0].path, "alpha/expect/structure.txt");
+
+    // 3. Directory-pair (`Paths`) diff with glob pathspec
+    let d1 = tmp.path().join("d1");
+    let d2 = tmp.path().join("d2");
+    fs::create_dir_all(d1.join("sub")).unwrap();
+    fs::create_dir_all(d2.join("sub")).unwrap();
+    fs::write(d1.join("sub/structure.txt"), "old\n").unwrap();
+    fs::write(d2.join("sub/structure.txt"), "new\n").unwrap();
+    fs::write(d1.join("sub/other.jsonl"), "old\n").unwrap();
+    fs::write(d2.join("sub/other.jsonl"), "new\n").unwrap();
+    let dir_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .arg("--json")
+        .arg(&d1)
+        .arg(&d2)
+        .args(["--", "**/structure.txt"])
+        .output()
+        .unwrap();
+    assert_eq!(dir_out.status.code(), Some(0));
+    let dir_parsed: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&dir_out.stdout).unwrap();
+    assert_eq!(dir_parsed.files.len(), 1);
+    assert_eq!(dir_parsed.files[0].path, "sub/structure.txt");
+
+    // 4. Patch file (`--diff`) with matching glob (exit 0) and unmatched glob
+    //    (warning + exit 2)
+    let patch = "\
+diff --git a/a/expect/structure.txt b/a/expect/structure.txt
+--- a/a/expect/structure.txt
++++ b/a/expect/structure.txt
+@@ -1 +1 @@
+-old
++new
+diff --git a/a/expect/wire.jsonl b/a/expect/wire.jsonl
+--- a/a/expect/wire.jsonl
++++ b/a/expect/wire.jsonl
+@@ -1 +1 @@
+-old
++new
+";
+    let patch_path = tmp.path().join("test.patch");
+    fs::write(&patch_path, patch).unwrap();
+    let patch_ok = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .args(["--json", "--diff"])
+        .arg(&patch_path)
+        .args(["--", "**/structure.txt"])
+        .output()
+        .unwrap();
+    assert_eq!(patch_ok.status.code(), Some(0));
+    let patch_parsed: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&patch_ok.stdout).unwrap();
+    assert_eq!(patch_parsed.files.len(), 1);
+    assert_eq!(patch_parsed.files[0].path, "a/expect/structure.txt");
+
+    let patch_miss = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .args(["--json", "--diff"])
+        .arg(&patch_path)
+        .args(["--", "**/structure.txt", "**/*.md"])
+        .output()
+        .unwrap();
+    assert_eq!(patch_miss.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&patch_miss.stderr).contains("**/*.md"));
+
+    // 5. Real golden submodule check (when initialized): `diffuse -C
+    //    tests/golden HEAD~1..HEAD -- '**/structure.txt'`
+    let golden_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
+    if golden_dir.join(".git").exists() {
+        let g_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .args(["-C"])
+            .arg(&golden_dir)
+            .args(["--json", "HEAD~1..HEAD", "--", "**/structure.txt"])
+            .output()
+            .unwrap();
+        assert_eq!(g_out.status.code(), Some(0));
+        let g_parsed: diffuse::core::wire::PipelineOutput =
+            serde_json::from_slice(&g_out.stdout).unwrap();
+        assert!(
+            !g_parsed.files.is_empty()
+                && g_parsed
+                    .files
+                    .iter()
+                    .all(|f| f.path.ends_with("/structure.txt") || f.path == "structure.txt"),
+            "every file must match **/structure.txt: {:?}",
+            g_parsed.files.iter().map(|f| &f.path).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
 fn piped_diff_with_redirected_stdout_never_enters_tui() {
     let diff =
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-one\n+ONE\n";

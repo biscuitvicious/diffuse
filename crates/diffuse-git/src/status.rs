@@ -9,8 +9,10 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-use diffuse_parse::pathspec::pathspec_clean;
 pub use diffuse_parse::pathspec::pathspecs_match;
+use diffuse_parse::pathspec::{
+    pathspec_clean, pathspec_is_glob, pathspec_literal_prefix, pathspec_strip_exclude,
+};
 use gix::bstr::{BString, ByteSlice};
 
 use crate::{GitCompare, GitError, Repository, objects::peel_to_tree};
@@ -103,8 +105,8 @@ impl Repository {
             .emit_untracked(gix::dir::walk::EmissionMode::Matching);
 
         let mut collect = gix::dir::walk::delegate::Collect::default();
-        let patterns: Vec<&gix::bstr::BStr> =
-            pathspecs.iter().map(|p| p.as_bytes().as_bstr()).collect();
+        let prefilter = gix_prefilter_pathspecs(pathspecs);
+        let patterns: Vec<&gix::bstr::BStr> = prefilter.iter().map(|p| p.as_bstr()).collect();
 
         self.inner
             .dirwalk(&index, patterns, &should_interrupt, options, &mut collect)?;
@@ -114,7 +116,10 @@ impl Repository {
             if entry.status == gix::dir::entry::Status::Untracked
                 && entry.disk_kind.map(|k| !k.is_dir()).unwrap_or(true)
             {
-                untracked.push(PathBuf::from(entry.rela_path.to_string()));
+                let rel = entry.rela_path.to_string();
+                if pathspecs.is_empty() || pathspecs_match(&rel, pathspecs) {
+                    untracked.push(PathBuf::from(rel));
+                }
             }
         }
         Ok(untracked)
@@ -511,10 +516,7 @@ impl Repository {
             .index_worktree_rewrites(Some(gix::diff::Rewrites::default()))
             .untracked_files(gix::status::UntrackedFiles::None);
 
-        let patterns: Vec<BString> = pathspecs
-            .iter()
-            .map(|s| BString::from(s.as_bytes()))
-            .collect();
+        let patterns = gix_prefilter_pathspecs(pathspecs);
 
         let iter = platform.into_index_worktree_iter(patterns)?;
         let mut statuses = Vec::new();
@@ -572,6 +574,15 @@ impl Repository {
                 old_id = Some(entry.id);
             }
 
+            if !pathspecs.is_empty()
+                && !pathspecs_match(&path, pathspecs)
+                && !old_path
+                    .as_deref()
+                    .is_some_and(|op| pathspecs_match(op, pathspecs))
+            {
+                continue;
+            }
+
             statuses.push(GitFileStatus {
                 path,
                 old_path,
@@ -585,6 +596,43 @@ impl Repository {
         }
 
         Ok(statuses)
+    }
+}
+
+/// Build a sound directory-pruning pathspec list for `gix` (`dirwalk` and
+/// `into_index_worktree_iter`) whose matched set is always a superset of
+/// [`pathspecs_match`].
+fn gix_prefilter_pathspecs(pathspecs: &[String]) -> Vec<BString> {
+    if pathspecs.is_empty() {
+        return Vec::new();
+    }
+    let mut includes: Vec<BString> = Vec::new();
+    let mut excludes: Vec<BString> = Vec::new();
+    let mut any_unbounded_include = false;
+
+    for ps in pathspecs {
+        if let Some(inner) = pathspec_strip_exclude(ps) {
+            if !pathspec_is_glob(ps) {
+                let clean = pathspec_clean(inner);
+                if !clean.is_empty() && clean != "." {
+                    excludes.push(BString::from(format!(":(exclude){clean}")));
+                }
+            }
+        } else {
+            let prefix = pathspec_literal_prefix(ps);
+            if prefix.is_empty() {
+                any_unbounded_include = true;
+            } else {
+                includes.push(BString::from(prefix));
+            }
+        }
+    }
+
+    if any_unbounded_include {
+        excludes
+    } else {
+        includes.extend(excludes);
+        includes
     }
 }
 

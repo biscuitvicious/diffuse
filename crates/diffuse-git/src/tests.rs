@@ -2017,3 +2017,85 @@ fn test_diff_paths_with_pathspecs_and_unmodified() {
         diffuse_parse::FileStatus::Unmodified
     );
 }
+
+#[test]
+fn test_git_worktree_untracked_and_range_glob_pathspecs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let repo = crate::testing::init_repo(dir).unwrap();
+    crate::testing::commit_files(
+        &repo,
+        "initial",
+        &[
+            ("structure.txt", "root old\n"),
+            ("corpus-a/expect/structure.txt", "a old\n"),
+            ("corpus-a/expect/wire.jsonl", "wire old\n"),
+            ("corpus-b/expect/structure.txt", "b old\n"),
+        ],
+    )
+    .unwrap();
+
+    // Modify all tracked files + add untracked structure.txt and wire.jsonl
+    fs::write(dir.join("structure.txt"), "root new\n").unwrap();
+    fs::write(dir.join("corpus-a/expect/structure.txt"), "a new\n").unwrap();
+    fs::write(dir.join("corpus-a/expect/wire.jsonl"), "wire new\n").unwrap();
+    fs::write(dir.join("corpus-b/expect/structure.txt"), "b new\n").unwrap();
+    fs::create_dir_all(dir.join("corpus-c/expect")).unwrap();
+    fs::write(dir.join("corpus-c/expect/structure.txt"), "c new\n").unwrap();
+    fs::write(dir.join("corpus-c/expect/wire.jsonl"), "c wire\n").unwrap();
+
+    let glob = vec!["**/structure.txt".to_string()];
+
+    // 1. Worktree unstaged with `**/structure.txt` matches root + nested
+    let unstaged = repo.status_unstaged(&glob).unwrap();
+    let mut unstaged_paths: Vec<&str> = unstaged.iter().map(|s| s.path.as_str()).collect();
+    unstaged_paths.sort_unstable();
+    assert_eq!(
+        unstaged_paths,
+        vec![
+            "corpus-a/expect/structure.txt",
+            "corpus-b/expect/structure.txt",
+            "structure.txt",
+        ]
+    );
+
+    // 2. Untracked paths with `**/structure.txt` + `^corpus-b/` exclusion
+    let untracked = repo.untracked_paths(&glob).unwrap();
+    assert_eq!(
+        untracked,
+        vec![std::path::PathBuf::from("corpus-c/expect/structure.txt")]
+    );
+
+    let caret_excl = vec!["**/structure.txt".to_string(), "^corpus-b/".to_string()];
+    let unstaged_excl = repo.status_unstaged(&caret_excl).unwrap();
+    let mut excl_paths: Vec<&str> = unstaged_excl.iter().map(|s| s.path.as_str()).collect();
+    excl_paths.sort_unstable();
+    assert_eq!(
+        excl_paths,
+        vec!["corpus-a/expect/structure.txt", "structure.txt"]
+    );
+
+    // 3. Staged with glob + glob exclusion
+    for p in [
+        "structure.txt",
+        "corpus-a/expect/structure.txt",
+        "corpus-a/expect/wire.jsonl",
+        "corpus-b/expect/structure.txt",
+        "corpus-c/expect/structure.txt",
+    ] {
+        crate::stage_file(&repo, p).unwrap();
+    }
+    let staged = repo
+        .status_staged(&["**/structure.txt".to_string(), ":!corpus-a/**".to_string()])
+        .unwrap();
+    let mut staged_paths: Vec<&str> = staged.iter().map(|s| s.path.as_str()).collect();
+    staged_paths.sort_unstable();
+    assert_eq!(
+        staged_paths,
+        vec![
+            "corpus-b/expect/structure.txt",
+            "corpus-c/expect/structure.txt",
+            "structure.txt",
+        ]
+    );
+}
