@@ -3677,3 +3677,59 @@ fn test_peer_group_slots_and_display_closing_corner_golden() {
         "scrollbar-grab-drag must contain at least one peer group"
     );
 }
+
+#[test]
+fn test_side_by_side_pager_paints_ctx_bg_on_blank_panes_and_divider_golden() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let fixture = load_fixture("expanded-diff-badge");
+    let out = diffuse::core::pipeline::run_pipeline_arc(
+        Arc::clone(&fixture.diff),
+        (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone()),
+        (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone()),
+        diffuse::core::pipeline::PipelineOptions::default(),
+    );
+
+    for (name, theme, expected_bg) in [
+        (
+            "dark",
+            diffuse::render::theme::DiffuseTheme::dark(),
+            "\x1b[48;5;233m",
+        ),
+        (
+            "light",
+            diffuse::render::theme::DiffuseTheme::light(),
+            "\x1b[48;2;250;250;250m",
+        ),
+    ] {
+        let rendered = diffuse::render::diff::render_pipeline_output_with_all_options(
+            &out, &theme, true, 120, None, None, true,
+        );
+        // Find a Del-only split row (`expanded_mods_count` has a blank right
+        // pane).
+        let del_line = rendered
+            .lines()
+            .find(|l| l.contains("expanded_mods_count"))
+            .expect("expanded-diff-badge must contain Del row `expanded_mods_count`");
+        let body = del_line
+            .trim_end_matches("\x1b[0m")
+            .trim_end_matches("\x1b[49m");
+        assert!(
+            !body.contains("\x1b[49m"),
+            "[{name}] split pager row must not reset bg to terminal default mid-line: {del_line:?}"
+        );
+        let (before_div, after_div) = body
+            .rsplit_once('│')
+            .expect("split row must contain center divider");
+        assert!(
+            before_div.contains(expected_bg),
+            "[{name}] center divider and blank right pane must paint theme ctx canvas bg ({expected_bg:?}): {del_line:?}"
+        );
+        assert!(
+            after_div.trim_start_matches("\x1b[39m").trim().is_empty(),
+            "[{name}] blank opposing pane must remain on ctx canvas bg without resets: {after_div:?}"
+        );
+    }
+}

@@ -3850,6 +3850,19 @@ fn test_side_by_side_row_segment_spans_and_ansi_serialization() {
         .map(|s| s.text.as_str())
         .collect();
     assert_eq!(right_text.trim(), "");
+    let ctx_bg = theme.palette[Cursor::Rest][DiffKind::Ctx].surface.bg;
+    assert_eq!(
+        line.spans[div_idx].bg,
+        Some(ctx_bg),
+        "unselected center divider must use ctx canvas bg"
+    );
+    assert!(
+        line.spans[div_idx + 1..]
+            .iter()
+            .all(|s| s.bg == Some(ctx_bg)),
+        "blank right pane on Del row must paint ctx canvas bg"
+    );
+    assert_eq!(line.line_bg, Some(ctx_bg));
 
     // 4. Add Row: left blank, right active
     let add_row = crate::core::wire::OutputRow {
@@ -3884,6 +3897,10 @@ fn test_side_by_side_row_segment_spans_and_ansi_serialization() {
         .map(|s| s.text.as_str())
         .collect();
     assert_eq!(left_text.trim(), "");
+    assert!(
+        line.spans[..div_idx].iter().all(|s| s.bg == Some(ctx_bg)),
+        "blank left pane on Add row must paint ctx canvas bg"
+    );
     assert!(
         line.spans[div_idx + 1..]
             .iter()

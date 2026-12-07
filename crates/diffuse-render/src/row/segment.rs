@@ -1094,10 +1094,11 @@ pub fn side_by_side_row_segment_spans(
         };
     }
 
+    let ctx_bg = theme.palette[Cursor::Rest][DiffKind::Ctx].surface.bg;
     let blank_bg = if selected || band {
         Some(theme.palette[Cursor::Row].band.bg)
     } else {
-        None
+        Some(ctx_bg)
     };
 
     let (left_spans, left_bg) = if left_width == 0 {
@@ -1162,10 +1163,8 @@ pub fn side_by_side_row_segment_spans(
 
     let line_bg = if row.kind == RowKind::Ctx {
         left_bg
-    } else if selected || band {
-        Some(theme.palette[Cursor::Row].band.bg)
     } else {
-        None
+        blank_bg
     };
 
     let mut spans = Vec::with_capacity(left_spans.len() + right_spans.len() + 1);
@@ -1175,12 +1174,7 @@ pub fn side_by_side_row_segment_spans(
         let divider_color = theme.palette[Cursor::Rest][DiffKind::Ctx]
             .syntax
             .table_border;
-        let divider_bg = if selected || band {
-            Some(theme.palette[Cursor::Row].band.bg)
-        } else {
-            None
-        };
-        spans.push(StyledSpan::styled("│", Some(divider_color), divider_bg));
+        spans.push(StyledSpan::styled("│", Some(divider_color), blank_bg));
     }
 
     spans.extend(right_spans);
