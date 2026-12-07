@@ -144,12 +144,21 @@ impl std::ops::Deref for GroupId {
 /// whole-row move halves `MovSrc`/`MovTgt` (a formation can be witnessed by
 /// relocations whose only evidence is those two rows) and a `Ctx` that fills a
 /// slot (the anchor holds the changes on both of its sides in one group).
+#[inline]
+const fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Hash)]
 pub struct PeerGroup {
     /// Unique identifier of the irreducible (N -> M) group within a hunk.
     pub id: GroupId,
-    /// Slot index of this row within the group alignment.
+    /// Slot index of this row within the group alignment (`0..slots`).
     pub slot: usize,
+    /// Total slot (row) count in this group (`0` when deserialized from a
+    /// legacy persisted snapshot that omitted `"slots"`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub slots: usize,
     /// Old-side row count (N).
     pub n: usize,
     /// New-side row count (M).
@@ -163,10 +172,21 @@ impl PeerGroup {
     }
 
     #[inline]
+    pub const fn is_first(self) -> bool {
+        self.slot == 0
+    }
+
+    #[inline]
+    pub const fn is_last(self) -> bool {
+        self.slots > 0 && self.slot + 1 == self.slots
+    }
+
+    #[inline]
     pub fn reverse(self) -> Self {
         Self {
             id: self.id,
             slot: self.slot,
+            slots: self.slots,
             n: self.m,
             m: self.n,
         }
@@ -755,12 +775,14 @@ fn write_escaped(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
     f.write_str(&text[start..])
 }
 
-/// Single-character peer-group gutter rail for `Display`: `╭` on slot 0 (the
-/// first row of a group), `│` on subsequent slots, and `' '` when ungrouped.
+/// Single-character peer-group gutter rail for `Display`: `╭` on the opening
+/// slot, `╰` on the closing slot, `│` on intermediate (or single-slot) rows,
+/// and `' '` when ungrouped.
 #[inline]
 pub const fn peer_group_char(group: Option<PeerGroup>) -> char {
     match group {
-        Some(g) if g.slot == 0 => '╭',
+        Some(g) if g.is_first() && !g.is_last() => '╭',
+        Some(g) if g.is_last() && !g.is_first() => '╰',
         Some(_) => '│',
         None => ' ',
     }

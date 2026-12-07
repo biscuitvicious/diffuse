@@ -678,13 +678,14 @@ fn test_row_group_wire_serialization() {
         group: Some(PeerGroup {
             id: GroupId(7),
             slot: 2,
+            slots: 3,
             n: 2,
             m: 3,
         }),
     };
     let json_peer_add = serde_json::to_string(&row_peer_add).unwrap();
     assert!(
-        json_peer_add.contains(r#""g":{"id":7,"slot":2,"n":2,"m":3}"#),
+        json_peer_add.contains(r#""g":{"id":7,"slot":2,"slots":3,"n":2,"m":3}"#),
         "serialized OutputRow must contain peer group info: {json_peer_add}"
     );
     let de_row_peer_add: OutputRow = serde_json::from_str(&json_peer_add).unwrap();
@@ -717,11 +718,12 @@ fn test_row_group_wire_serialization() {
     let peer_group = PeerGroup {
         id: GroupId(42),
         slot: 1,
+        slots: 3,
         n: 2,
         m: 3,
     };
     let peer_json = serde_json::to_string(&peer_group).unwrap();
-    assert_eq!(peer_json, r#"{"id":42,"slot":1,"n":2,"m":3}"#);
+    assert_eq!(peer_json, r#"{"id":42,"slot":1,"slots":3,"n":2,"m":3}"#);
     let de_peer: PeerGroup = serde_json::from_str(&peer_json).unwrap();
     assert_eq!(de_peer, peer_group);
 
@@ -741,7 +743,7 @@ fn test_row_group_wire_serialization() {
     };
     let json_peer = serde_json::to_string(&row_peer).unwrap();
     assert!(
-        json_peer.contains(r#""g":{"id":42,"slot":1,"n":2,"m":3}"#),
+        json_peer.contains(r#""g":{"id":42,"slot":1,"slots":3,"n":2,"m":3}"#),
         "serialized OutputRow must contain peer group info: {json_peer}"
     );
     let de_row_peer: OutputRow = serde_json::from_str(&json_peer).unwrap();
@@ -765,7 +767,7 @@ fn test_row_group_wire_serialization() {
     };
     let json_peer_mov = serde_json::to_string(&row_peer_mov).unwrap();
     assert!(
-        json_peer_mov.contains(r#""g":{"id":42,"slot":1,"n":2,"m":3}"#),
+        json_peer_mov.contains(r#""g":{"id":42,"slot":1,"slots":3,"n":2,"m":3}"#),
         "serialized move row must contain peer group info: {json_peer_mov}"
     );
     let de_row_peer_mov: OutputRow = serde_json::from_str(&json_peer_mov).unwrap();
@@ -791,7 +793,7 @@ fn test_row_group_wire_serialization() {
     };
     let json_peer_ctx = serde_json::to_string(&row_peer_ctx).unwrap();
     assert!(
-        json_peer_ctx.contains(r#""g":{"id":42,"slot":1,"n":2,"m":3}"#),
+        json_peer_ctx.contains(r#""g":{"id":42,"slot":1,"slots":3,"n":2,"m":3}"#),
         "serialized context row must contain peer group info: {json_peer_ctx}"
     );
     let de_row_peer_ctx: OutputRow = serde_json::from_str(&json_peer_ctx).unwrap();

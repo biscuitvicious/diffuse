@@ -191,6 +191,7 @@ fn test_diff_components_reverse_involution() {
         group: Some(crate::parse::PeerGroup {
             id: crate::parse::GroupId(3),
             slot: 1,
+            slots: 3,
             n: 2,
             m: 3,
         }),
@@ -201,6 +202,7 @@ fn test_diff_components_reverse_involution() {
         Some(crate::parse::PeerGroup {
             id: crate::parse::GroupId(3),
             slot: 1,
+            slots: 3,
             n: 3,
             m: 2,
         })

@@ -191,6 +191,7 @@ fn test_diff_components_reverse_involution() {
         group: Some(PeerGroup {
             id: GroupId(3),
             slot: 1,
+            slots: 3,
             n: 2,
             m: 3,
         }),
@@ -201,6 +202,7 @@ fn test_diff_components_reverse_involution() {
         Some(PeerGroup {
             id: GroupId(3),
             slot: 1,
+            slots: 3,
             n: 3,
             m: 2,
         })
@@ -217,6 +219,7 @@ fn test_diff_components_reverse_involution() {
         group: Some(PeerGroup {
             id: GroupId(3),
             slot: 1,
+            slots: 3,
             n: 2,
             m: 3,
         }),
@@ -227,6 +230,7 @@ fn test_diff_components_reverse_involution() {
         Some(PeerGroup {
             id: GroupId(3),
             slot: 1,
+            slots: 3,
             n: 3,
             m: 2,
         })
@@ -239,11 +243,23 @@ fn peer_group_wire_shape_has_no_role_tag() {
     let group = PeerGroup {
         id: GroupId(1),
         slot: 2,
+        slots: 6,
         n: 5,
         m: 6,
     };
     let json = serde_json::to_string(&group).unwrap();
-    assert_eq!(json, r#"{"id":1,"slot":2,"n":5,"m":6}"#);
+    assert_eq!(json, r#"{"id":1,"slot":2,"slots":6,"n":5,"m":6}"#);
+
+    // Legacy persisted snapshots (e.g. saved `notes.json`) may omit `"slots"`;
+    // deserialization defaults `slots` to 0, omits `"slots":0` on re-encode,
+    // and keeps legacy `╭`/`│` display without falsely claiming `is_last()`.
+    let legacy_json = r#"{"id":1,"slot":2,"n":5,"m":6}"#;
+    let legacy: PeerGroup = serde_json::from_str(legacy_json).unwrap();
+    assert_eq!(legacy.slots, 0);
+    assert!(!legacy.is_first());
+    assert!(!legacy.is_last());
+    assert_eq!(crate::row::peer_group_char(Some(legacy)), '│');
+    assert_eq!(serde_json::to_string(&legacy).unwrap(), legacy_json);
 }
 
 #[test]
@@ -499,26 +515,57 @@ fn test_second_hunk_corruption_is_refused() {
 
 #[test]
 fn test_row_display_formatting() {
-    let grp_top = Some(PeerGroup {
+    let top = PeerGroup {
         id: GroupId(1),
         slot: 0,
+        slots: 3,
         n: 1,
-        m: 2,
-    });
-    let grp_cont = Some(PeerGroup {
+        m: 3,
+    };
+    let cont = PeerGroup {
         id: GroupId(1),
         slot: 1,
+        slots: 3,
         n: 1,
-        m: 2,
-    });
+        m: 3,
+    };
+    let end = PeerGroup {
+        id: GroupId(1),
+        slot: 2,
+        slots: 3,
+        n: 1,
+        m: 3,
+    };
+    let single = PeerGroup {
+        id: GroupId(2),
+        slot: 0,
+        slots: 1,
+        n: 1,
+        m: 1,
+    };
+    let grp_top = Some(top);
+    let grp_cont = Some(cont);
+    let grp_end = Some(end);
 
-    // Ctx (plain, blank, grouped)
+    assert_eq!(crate::row::peer_group_char(None), ' ');
+    assert_eq!(crate::row::peer_group_char(grp_top), '╭');
+    assert_eq!(crate::row::peer_group_char(grp_cont), '│');
+    assert_eq!(crate::row::peer_group_char(grp_end), '╰');
+    assert_eq!(crate::row::peer_group_char(Some(single)), '│');
+    assert!(top.is_first() && !top.is_last());
+    assert!(!cont.is_first() && !cont.is_last());
+    assert!(!end.is_first() && end.is_last());
+    assert!(single.is_first() && single.is_last());
+
+    // Ctx (plain, blank, grouped middle and closing)
     let ctx = Row::ctx(CtxLine::new(999, 1000, "    fn main() {"));
     assert_eq!(ctx.to_string(), " 999 1000   │    fn main() {");
     let blank_ctx = Row::ctx(CtxLine::new(10, 10, ""));
     assert_eq!(blank_ctx.to_string(), "  10   10   │");
     let grouped_ctx = Row::ctx(CtxLine::new(12, 14, "}")).with_group(grp_cont);
     assert_eq!(grouped_ctx.to_string(), "  12   14 │ │}");
+    let grouped_end = Row::ctx(CtxLine::new(13, 15, "}")).with_group(grp_end);
+    assert_eq!(grouped_end.to_string(), "  13   15 ╰ │}");
 
     // Del (plain unwrapped, merged same-kind unwrapped, mixed with MovedSrc,
     // all MovedSrc)

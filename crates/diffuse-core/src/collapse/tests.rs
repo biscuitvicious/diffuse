@@ -3197,6 +3197,7 @@ fn test_recalibrate_dissolves_group_without_relocated_text() {
     let group = |slot| PeerGroup {
         id: GroupId(4),
         slot,
+        slots: 2,
         n: 2,
         m: 2,
     };
@@ -3238,6 +3239,7 @@ fn test_recalibrate_keeps_group_witnessed_only_by_whole_row_moves() {
     let group = |slot| PeerGroup {
         id: GroupId(11),
         slot,
+        slots: 2,
         n: 1,
         m: 1,
     };
@@ -3263,6 +3265,7 @@ fn test_recalibrate_keeps_group_witnessed_only_by_whole_row_moves() {
         Some(PeerGroup {
             id: GroupId(11),
             slot: 0,
+            slots: 2,
             n: 1,
             m: 1
         }),
@@ -3273,6 +3276,7 @@ fn test_recalibrate_keeps_group_witnessed_only_by_whole_row_moves() {
         Some(PeerGroup {
             id: GroupId(11),
             slot: 1,
+            slots: 2,
             n: 1,
             m: 1
         })
@@ -3288,6 +3292,7 @@ fn test_recalibrate_keeps_ctx_anchor_inside_formation() {
     let group = |slot| PeerGroup {
         id: GroupId(13),
         slot,
+        slots: 3,
         n: 3,
         m: 3,
     };
@@ -3305,6 +3310,7 @@ fn test_recalibrate_keeps_ctx_anchor_inside_formation() {
     let expected = |slot| PeerGroup {
         id: GroupId(13),
         slot,
+        slots: 3,
         n: 2,
         m: 2,
     };
@@ -3326,6 +3332,7 @@ fn test_recalibrate_dissolves_lone_ctx_anchor() {
         group: Some(PeerGroup {
             id: GroupId(14),
             slot: 0,
+            slots: 1,
             n: 1,
             m: 1,
         }),
@@ -3344,6 +3351,7 @@ fn test_swap_mod_to_ctx_preserves_peer_group() {
     let group = PeerGroup {
         id: GroupId(21),
         slot: 3,
+        slots: 4,
         n: 3,
         m: 4,
     };
@@ -3367,6 +3375,7 @@ fn test_recalibrate_keeps_group_without_mod_anchor() {
     let group = |slot| PeerGroup {
         id: GroupId(7),
         slot,
+        slots: 4,
         n: 4,
         m: 5,
     };
@@ -3382,6 +3391,7 @@ fn test_recalibrate_keeps_group_without_mod_anchor() {
     let expected = PeerGroup {
         id: GroupId(7),
         slot: 0,
+        slots: 4,
         n: 2,
         m: 2,
     };
@@ -3399,6 +3409,7 @@ fn test_recalibrate_split_renumbers_slots_and_recounts() {
     let stale = |slot| PeerGroup {
         id: GroupId(9),
         slot,
+        slots: 9,
         n: 4,
         m: 4,
     };
@@ -3422,6 +3433,7 @@ fn test_recalibrate_split_renumbers_slots_and_recounts() {
             Some(PeerGroup {
                 id: GroupId(9),
                 slot,
+                slots: 4,
                 n: 2,
                 m: 2,
             }),
@@ -3435,6 +3447,7 @@ fn test_recalibrate_split_renumbers_slots_and_recounts() {
             Some(PeerGroup {
                 id: GroupId(10),
                 slot,
+                slots: 4,
                 n: 2,
                 m: 2,
             }),
@@ -3448,6 +3461,7 @@ fn test_recalibrate_same_slot_pair_dissolves_to_plain_mod() {
     let group = PeerGroup {
         id: GroupId(3),
         slot: 0,
+        slots: 1,
         n: 1,
         m: 1,
     };
@@ -3485,6 +3499,7 @@ fn test_recalibrate_same_slot_moved_pair_dissolves_to_plain_mod() {
         group: Some(PeerGroup {
             id: GroupId(13),
             slot: 0,
+            slots: 1,
             n: 1,
             m: 1,
         }),
@@ -3506,6 +3521,7 @@ fn test_recalibrate_two_slot_pair_with_moves_keeps_group() {
     let group = |slot| PeerGroup {
         id: GroupId(6),
         slot,
+        slots: 2,
         n: 1,
         m: 1,
     };
@@ -3521,6 +3537,7 @@ fn test_recalibrate_two_slot_pair_with_moves_keeps_group() {
         Some(PeerGroup {
             id: GroupId(6),
             slot: 0,
+            slots: 2,
             n: 1,
             m: 1,
         })
@@ -3530,6 +3547,7 @@ fn test_recalibrate_two_slot_pair_with_moves_keeps_group() {
         Some(PeerGroup {
             id: GroupId(6),
             slot: 1,
+            slots: 2,
             n: 1,
             m: 1,
         }),
@@ -3542,6 +3560,7 @@ fn test_recalibrate_two_slot_pair_without_moves_dissolves_to_del_then_add() {
     let group = |slot| PeerGroup {
         id: GroupId(8),
         slot,
+        slots: 2,
         n: 1,
         m: 1,
     };
@@ -3569,6 +3588,7 @@ fn test_recalibrate_dissolved_fragment_merges_into_surrounding_run() {
     let pair = |slot| PeerGroup {
         id: GroupId(12),
         slot,
+        slots: 2,
         n: 1,
         m: 1,
     };
@@ -3618,6 +3638,7 @@ fn test_recalibrate_dissolved_rows_reset_to_context_order() {
     let group = |slot| PeerGroup {
         id: GroupId(11),
         slot,
+        slots: 3,
         n: 1,
         m: 2,
     };

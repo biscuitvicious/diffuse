@@ -53,9 +53,9 @@ pub const fn gutter_width(line_num_width: usize) -> usize {
 }
 
 /// Resolve the box-drawing glyph for a grouped row, preferring an explicit
-/// `group_glyph` (`┌`/`│`/`├`/`└`) and falling back to a slot-derived frame
-/// glyph (`Top` for slot 0, `Mid` otherwise) when only `group` metadata is
-/// available (e.g. single-row finder/note previews).
+/// `group_glyph` (`┌`/`│`/`└`) and falling back to a slot-derived frame glyph
+/// (`Top` for slot 0, `Bottom` for the closing slot, `Mid` otherwise) when only
+/// `group` metadata is available (e.g. single-row finder/note previews).
 #[inline]
 const fn group_group_glyph(
     group: Option<PeerGroup>,
@@ -64,11 +64,7 @@ const fn group_group_glyph(
     if let Some(glyph) = group_glyph {
         Some(glyph)
     } else if let Some(g) = group {
-        if g.slot == 0 {
-            Some(GroupGlyph::Top)
-        } else {
-            Some(GroupGlyph::Mid)
-        }
+        Some(GroupGlyph::for_slot(g.is_first(), g.is_last()))
     } else {
         None
     }
@@ -97,11 +93,7 @@ const fn multiline_box_str(
         Some(glyph.as_str())
     } else if let Some(g) = group {
         if g.is_multiline() {
-            if g.slot == 0 {
-                Some("┌")
-            } else {
-                Some("│")
-            }
+            Some(GroupGlyph::for_slot(g.is_first(), g.is_last()).as_str())
         } else {
             None
         }

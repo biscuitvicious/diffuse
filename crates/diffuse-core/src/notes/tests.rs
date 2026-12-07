@@ -856,6 +856,7 @@ fn test_row_hash_is_complete_and_unambiguous() {
     m.group = Some(crate::parse::PeerGroup {
         id: crate::parse::GroupId(9),
         slot: 0,
+        slots: 2,
         n: 2,
         m: 2,
     });

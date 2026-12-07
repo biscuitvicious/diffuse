@@ -41,19 +41,22 @@ pub fn assert_peer_group_invariants(rows: &[Row]) {
     }
 
     for (&id, members) in &group_slots {
-        let mut expected_slot = 0;
+        let member_count = members.len();
         let mut last_old: Option<u32> = None;
         let mut last_new: Option<u32> = None;
         let mut moved_src_tokens: Vec<&str> = Vec::new();
         let mut moved_tgt_tokens: Vec<&str> = Vec::new();
 
-        for r in members {
-            if let Some(PeerGroup { slot, .. }) = r.group() {
-                assert!(
-                    slot >= expected_slot,
-                    "Group {id} slot out of order: expected >= {expected_slot}, got {slot}"
+        for (expected_slot, r) in members.iter().enumerate() {
+            if let Some(PeerGroup { slot, slots, .. }) = r.group() {
+                assert_eq!(
+                    slot, expected_slot,
+                    "Group {id} slot out of order: expected {expected_slot}, got {slot}"
                 );
-                expected_slot = slot + 1;
+                assert_eq!(
+                    slots, member_count,
+                    "Group {id} slots count mismatch: expected {member_count}, got {slots}"
+                );
             }
 
             if let Some(old) = r.old_line() {
@@ -986,6 +989,7 @@ mod tests {
         let group = PeerGroup {
             id: GroupId(7),
             slot: 0,
+            slots: 3,
             n: 2,
             m: 3,
         };

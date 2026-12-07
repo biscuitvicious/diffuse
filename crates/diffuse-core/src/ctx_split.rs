@@ -83,6 +83,7 @@ mod tests {
         let group = PeerGroup {
             id: GroupId(5),
             slot: 1,
+            slots: 2,
             n: 2,
             m: 2,
         };

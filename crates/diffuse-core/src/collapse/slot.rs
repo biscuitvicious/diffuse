@@ -397,6 +397,7 @@ fn type_window_slots(
             group: PeerGroup {
                 id: group_id,
                 slot: idx,
+                slots: total_slots,
                 n,
                 m,
             },
@@ -529,6 +530,7 @@ mod tests {
             group: PeerGroup {
                 id: GroupId(1),
                 slot: 0,
+                slots: 1,
                 n: 1,
                 m: 1,
             },

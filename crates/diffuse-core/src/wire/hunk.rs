@@ -522,22 +522,24 @@ impl OutputHunk {
                 }
             }
 
-            let mut last_slot = None;
+            let member_count = members.len();
             let mut last_old = None;
             let mut last_new = None;
             let mut group_moved_src = Vec::new();
             let mut group_moved_tgt = Vec::new();
 
-            for (_, r) in &members {
-                if let Some(PeerGroup { slot, .. }) = r.group {
-                    if let Some(prev) = last_slot
-                        && slot <= prev
-                    {
+            for (expected_slot, (_, r)) in members.iter().enumerate() {
+                if let Some(PeerGroup { slot, slots, .. }) = r.group {
+                    if slot != expected_slot {
                         return Err(format!(
-                            "Peer group {id} slot non-monotonic: {prev} -> {slot}"
+                            "Peer group {id} slot mismatch: expected {expected_slot}, got {slot}"
                         ));
                     }
-                    last_slot = Some(slot);
+                    if slots != member_count {
+                        return Err(format!(
+                            "Peer group {id} slots count mismatch: declared {slots}, actual {member_count}"
+                        ));
+                    }
                 }
 
                 if let Some(ol) = r.old_line {

@@ -220,10 +220,18 @@ pub fn merge_adjacent_hunks_list(hunks: &mut Vec<Hunk>) {
             if max_id > 0 {
                 let mut next_rows = next.rows.clone();
                 for r in &mut next_rows {
-                    if let Some(crate::parse::PeerGroup { id, slot, n, m }) = r.group() {
+                    if let Some(crate::parse::PeerGroup {
+                        id,
+                        slot,
+                        slots,
+                        n,
+                        m,
+                    }) = r.group()
+                    {
                         let new_group = crate::parse::PeerGroup {
                             id: crate::parse::GroupId(id.saturating_add(max_id)),
                             slot,
+                            slots,
                             n,
                             m,
                         };

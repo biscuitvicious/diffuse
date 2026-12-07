@@ -10,6 +10,7 @@ fn peer_group(id: u32, slot: usize, n: usize, m: usize) -> Option<PeerGroup> {
     Some(PeerGroup {
         id: GroupId(id),
         slot,
+        slots: n.max(m),
         n,
         m,
     })
@@ -685,6 +686,51 @@ fn test_output_hunk_reflow_violations() {
         ..Default::default()
     };
     assert!(hunk_char_mismatch.validate_invariants().is_err());
+
+    // 5. Peer group declared slots count disagrees with member count.
+    let hunk_slots_mismatch = OutputHunk {
+        rows: vec![
+            OutputRow {
+                kind: RowKind::Mod,
+                mov_side: None,
+                new_line: Some(10),
+                old_line: Some(10),
+                runs: vec![
+                    make_run(RunKind::Ctx, "items = ["),
+                    make_run(RunKind::MovedSrc, "alpha"),
+                ],
+                wholesale: false,
+                group: Some(PeerGroup {
+                    id: GroupId(1),
+                    slot: 0,
+                    slots: 3,
+                    n: 1,
+                    m: 2,
+                }),
+            },
+            OutputRow {
+                kind: RowKind::Add,
+                mov_side: None,
+                new_line: Some(11),
+                old_line: None,
+                runs: vec![make_run(RunKind::MovedTgt, "alpha")],
+                wholesale: false,
+                group: Some(PeerGroup {
+                    id: GroupId(1),
+                    slot: 1,
+                    slots: 3,
+                    n: 1,
+                    m: 2,
+                }),
+            },
+        ],
+        ..Default::default()
+    };
+    let err = hunk_slots_mismatch.validate_invariants().unwrap_err();
+    assert!(
+        err.contains("slots count mismatch"),
+        "expected slots count mismatch error, got: {err}"
+    );
 }
 
 #[test]
@@ -918,7 +964,7 @@ fn test_output_row_display_formatting_and_row_parity() {
         wholesale: false,
         group: peer_group(1, 1, 1, 2),
     };
-    assert_eq!(grouped_cont.to_string(), "     1001 │+│    c();");
+    assert_eq!(grouped_cont.to_string(), "     1001 ╰+│    c();");
     assert_eq!(
         grouped_cont.reconstruct().to_string(),
         grouped_cont.to_string()

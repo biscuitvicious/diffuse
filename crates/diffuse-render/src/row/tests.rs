@@ -16,6 +16,7 @@ fn peer_group() -> PeerGroup {
     PeerGroup {
         id: GroupId(7),
         slot: 0,
+        slots: 3,
         n: 2,
         m: 3,
     }
@@ -4491,6 +4492,7 @@ fn test_row_display_visual_width_and_side_by_side_parity() {
             group: Some(PeerGroup {
                 id: crate::core::parse::GroupId(1),
                 slot: 0,
+                slots: 2,
                 n: 1,
                 m: 2,
             }),
@@ -4591,4 +4593,32 @@ fn test_row_display_visual_width_and_side_by_side_parity() {
             }
         }
     }
+}
+
+#[test]
+fn test_single_row_peer_group_fallback_renders_opening_middle_and_closing_corners() {
+    let mk = |slot, slots| {
+        Some(PeerGroup {
+            id: GroupId(9),
+            slot,
+            slots,
+            n: 1,
+            m: 3,
+        })
+    };
+    let top = prefix_of(RowKind::Mod, None, mk(0, 3), Some(10), Some(10), &[]);
+    let mid = prefix_of(RowKind::Add, None, mk(1, 3), Some(11), None, &[]);
+    let end = prefix_of(RowKind::Add, None, mk(2, 3), Some(12), None, &[]);
+    assert!(
+        top.contains('┌'),
+        "slot 0 of 3 must draw top corner: {top:?}"
+    );
+    assert!(
+        mid.contains('│') && !mid.contains('┌') && !mid.contains('└'),
+        "slot 1 of 3 must draw middle rail: {mid:?}"
+    );
+    assert!(
+        end.contains('└'),
+        "closing slot 2 of 3 must draw bottom corner without explicit GroupGlyph: {end:?}"
+    );
 }

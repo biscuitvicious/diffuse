@@ -197,10 +197,17 @@ pub(crate) fn recalibrate_peer_groups(rows: &mut [Row]) {
         // A one-to-one formation confined to a single row is just a `Mod`;
         // only the same formation spread over two slots can witness a
         // relocation.
-        let single_row = i - start == 1;
+        let slots = i - start;
+        let single_row = slots == 1;
         if has_moved && !(n == 1 && m == 1 && single_row) {
             for (slot, r) in rows[start..i].iter_mut().enumerate() {
-                r.set_group(Some(PeerGroup { id, slot, n, m }));
+                r.set_group(Some(PeerGroup {
+                    id,
+                    slot,
+                    slots,
+                    n,
+                    m,
+                }));
             }
         } else {
             for r in &mut rows[start..i] {

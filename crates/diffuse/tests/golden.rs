@@ -3604,3 +3604,76 @@ fn test_non_leading_whitespace_affix_peel_golden() {
         "shared leading & trailing whitespace must peel to Ctx: {rendered}"
     );
 }
+
+#[test]
+fn test_peer_group_slots_and_display_closing_corner_golden() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let fixture = load_fixture("scrollbar-grab-drag");
+    let out = diffuse::core::pipeline::run_pipeline_arc(
+        Arc::clone(&fixture.diff),
+        (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone()),
+        (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone()),
+        diffuse::core::pipeline::PipelineOptions::default(),
+    );
+
+    let mut groups_checked = 0usize;
+    for file in &out.files {
+        for hunk in &file.hunks {
+            let mut i = 0usize;
+            while i < hunk.rows.len() {
+                let Some(first_g) = hunk.rows[i].group else {
+                    i += 1;
+                    continue;
+                };
+                let start = i;
+                while i < hunk.rows.len() && hunk.rows[i].group.map(|g| g.id) == Some(first_g.id) {
+                    i += 1;
+                }
+                let members = &hunk.rows[start..i];
+                let expected_slots = members.len();
+                assert!(expected_slots >= 2, "peer group must span >= 2 slots");
+                for (idx, row) in members.iter().enumerate() {
+                    let g = row.group.expect("member has group");
+                    assert_eq!(g.slot, idx, "contiguous 0-based slot");
+                    assert_eq!(
+                        g.slots, expected_slots,
+                        "PeerGroup.slots matches member count"
+                    );
+                    let rendered = row.to_string();
+                    let expected_rail = if idx == 0 {
+                        '╭'
+                    } else if idx + 1 == expected_slots {
+                        '╰'
+                    } else {
+                        '│'
+                    };
+                    // Gutter format is `{old:>4} {new:>4} {rail}{icon}│...`, so
+                    // after the ASCII line-number columns the next three chars
+                    // are `(rail, icon, '│')`.
+                    let mut gutter = rendered
+                        .trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ')
+                        .chars();
+                    let rail_char = gutter.next().expect("formatted gutter has rail");
+                    let _icon = gutter.next().expect("formatted gutter has icon");
+                    let sep = gutter.next().expect("formatted gutter has separator");
+                    assert_eq!(
+                        sep, '│',
+                        "expected gutter separator after rail+icon: {rendered}"
+                    );
+                    assert_eq!(
+                        rail_char, expected_rail,
+                        "row idx {idx}/{expected_slots} must render `{expected_rail}`: {rendered}"
+                    );
+                }
+                groups_checked += 1;
+            }
+        }
+    }
+    assert!(
+        groups_checked > 0,
+        "scrollbar-grab-drag must contain at least one peer group"
+    );
+}

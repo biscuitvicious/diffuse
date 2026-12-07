@@ -1605,6 +1605,7 @@ fn test_peer_group_box_frame_unified_wrapped_expanded_and_split() {
         Some(PeerGroup {
             id: GroupId(1),
             slot,
+            slots: 3,
             n: 1,
             m: 3,
         })
