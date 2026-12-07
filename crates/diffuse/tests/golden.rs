@@ -29,7 +29,7 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Arc, LazyLock, Mutex, Once},
+    sync::{Arc, LazyLock, Mutex, Once, OnceLock},
     thread,
     time::Instant,
 };
@@ -1926,66 +1926,97 @@ fn run_pipeline_for_generation(fixture: &Fixture, opts: PipelineOptions) -> Pipe
     }
 }
 
-fn run_lib_leg(name: &str, num_files: usize) -> (Arc<Fixture>, PipelineOutput) {
-    init_test_logging();
-    let t0 = Instant::now();
+type CachedPipelineSlot = Arc<OnceLock<Arc<PipelineOutput>>>;
+
+/// Compute the canonical [`PipelineOutput`] for corpus `name` at most once per
+/// test-binary process and share it across `golden_acceptance` and all
+/// corpus-level regression tests.
+fn cached_pipeline_output(name: &str) -> (Arc<Fixture>, Arc<PipelineOutput>) {
+    static CACHE: OnceLock<Mutex<HashMap<String, CachedPipelineSlot>>> = OnceLock::new();
     let fixture = load_fixture(name);
-    let _t_load = t0.elapsed();
-    let new_content = if fixture.new_content.is_empty() {
-        None
-    } else {
-        Some(fixture.new_content.clone())
+    let slot = {
+        let mut map = CACHE
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .expect("pipeline output cache lock");
+        Arc::clone(
+            map.entry(name.to_string())
+                .or_insert_with(|| Arc::new(OnceLock::new())),
+        )
     };
-    let old_content = if fixture.old_content.is_empty() {
-        None
-    } else {
-        Some(fixture.old_content.clone())
-    };
-    let mut opts = diffuse::core::pipeline::PipelineOptions::default();
-    if let Some(ref db) = fixture.notes_db {
-        opts = opts.with_notes(
-            Some(db.clone()),
-            fixture.repo_key.clone(),
-            fixture.rev_key.clone(),
-        );
-    }
-    let output = if env::var("GEN_GOLDEN_FILE_DIAG").is_ok() {
-        run_pipeline_for_generation(&fixture, opts)
-    } else if is_generating() {
-        let normal_opts = opts.clone();
-        let normal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            diffuse::core::pipeline::run_pipeline_arc(
-                Arc::clone(&fixture.diff),
-                new_content,
-                old_content,
-                normal_opts,
-            )
-        }));
-        match normal {
-            Ok(output) => output,
-            Err(payload) => {
-                eprintln!("Golden generation panicked for corpus {name:?}; locating the file...");
-                // Re-run one file at a time to name the offending path. The
-                // diagnostic walk panics on the first bad file after printing
-                // its path, so silence the duplicate hook output and resume
-                // the original panic below.
-                let previous_hook = std::panic::take_hook();
-                std::panic::set_hook(Box::new(|_| {}));
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run_pipeline_for_generation(&fixture, opts)
-                }));
-                std::panic::set_hook(previous_hook);
-                std::panic::resume_unwind(payload)
-            }
+    let output = Arc::clone(slot.get_or_init(|| {
+        let new_content = (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone());
+        let old_content = (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone());
+        let mut opts = diffuse::core::pipeline::PipelineOptions::default();
+        if let Some(ref db) = fixture.notes_db {
+            opts = opts.with_notes(
+                Some(db.clone()),
+                fixture.repo_key.clone(),
+                fixture.rev_key.clone(),
+            );
         }
-    } else {
-        diffuse::core::pipeline::run_pipeline_arc(
+        Arc::new(diffuse::core::pipeline::run_pipeline_arc(
             Arc::clone(&fixture.diff),
             new_content,
             old_content,
             opts,
-        )
+        ))
+    }));
+    (fixture, output)
+}
+
+fn run_lib_leg(name: &str, num_files: usize) -> (Arc<Fixture>, Arc<PipelineOutput>) {
+    init_test_logging();
+    let t0 = Instant::now();
+    let (fixture, output) = if env::var("GEN_GOLDEN_FILE_DIAG").is_ok() || is_generating() {
+        let fixture = load_fixture(name);
+        let new_content = (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone());
+        let old_content = (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone());
+        let mut opts = diffuse::core::pipeline::PipelineOptions::default();
+        if let Some(ref db) = fixture.notes_db {
+            opts = opts.with_notes(
+                Some(db.clone()),
+                fixture.repo_key.clone(),
+                fixture.rev_key.clone(),
+            );
+        }
+        let output = if env::var("GEN_GOLDEN_FILE_DIAG").is_ok() {
+            run_pipeline_for_generation(&fixture, opts)
+        } else {
+            let normal_opts = opts.clone();
+            let normal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                diffuse::core::pipeline::run_pipeline_arc(
+                    Arc::clone(&fixture.diff),
+                    new_content,
+                    old_content,
+                    normal_opts,
+                )
+            }));
+            match normal {
+                Ok(output) => output,
+                Err(payload) => {
+                    eprintln!(
+                        "Golden generation panicked for corpus {name:?}; locating the file..."
+                    );
+                    // Re-run one file at a time to name the offending path. The
+                    // diagnostic walk panics on the first bad file after
+                    // printing its path, so silence the duplicate hook output
+                    // and resume the original panic below.
+                    let previous_hook = std::panic::take_hook();
+                    std::panic::set_hook(Box::new(|_| {}));
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        run_pipeline_for_generation(&fixture, opts)
+                    }));
+                    std::panic::set_hook(previous_hook);
+                    std::panic::resume_unwind(payload)
+                }
+            }
+        };
+        (fixture, Arc::new(output))
+    } else {
+        cached_pipeline_output(name)
     };
+    let _t_load = t0.elapsed();
     // Validate structural output first for concise, readable failure diffs
     // before checking the full wire JSONL (which additionally pins syntax
     // colors, SGR modifiers, counts, fences, notes, and wire encoding).
@@ -2413,17 +2444,10 @@ fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
     if !is_golden_initialized() {
         return;
     }
-    let fixture = load_fixture("scrollbar-grab-drag");
+    let (fixture, output) = cached_pipeline_output("scrollbar-grab-drag");
     let path = "crates/diffuse-tui/src/app/dispatch.rs";
     let old_str = fixture.old_content.get(path).expect("old content present");
     let old_vec: Vec<String> = old_str.split('\n').map(String::from).collect();
-
-    let output = diffuse::core::pipeline::run_pipeline_arc(
-        Arc::clone(&fixture.diff),
-        Some(fixture.new_content.clone()),
-        Some(fixture.old_content.clone()),
-        diffuse::core::pipeline::PipelineOptions::default(),
-    );
 
     let file = output
         .files
@@ -2500,15 +2524,7 @@ fn test_prose_relocation_hygiene_and_comment_code_parity_across_goldens() {
         return;
     }
 
-    let run_corpus = |name: &str| {
-        let fixture = load_fixture(name);
-        diffuse::core::pipeline::run_pipeline_arc(
-            Arc::clone(&fixture.diff),
-            (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone()),
-            (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone()),
-            diffuse::core::pipeline::PipelineOptions::default(),
-        )
-    };
+    let run_corpus = |name: &str| cached_pipeline_output(name).1;
     fn find_row<'a>(
         out: &'a PipelineOutput,
         path: &str,
@@ -2645,15 +2661,7 @@ fn test_prose_boundary_wrap_folding_and_comment_prefix_preservation() {
         return;
     }
 
-    let run_corpus = |name: &str| {
-        let fixture = load_fixture(name);
-        diffuse::core::pipeline::run_pipeline_arc(
-            Arc::clone(&fixture.diff),
-            (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone()),
-            (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone()),
-            diffuse::core::pipeline::PipelineOptions::default(),
-        )
-    };
+    let run_corpus = |name: &str| cached_pipeline_output(name).1;
     fn find_row<'a>(
         out: &'a PipelineOutput,
         path: &str,
@@ -2776,14 +2784,8 @@ fn test_scrollbar_grab_drag_dispatch_hunk_1_has_no_groups() {
     if !is_golden_initialized() {
         return;
     }
-    let fixture = load_fixture("scrollbar-grab-drag");
+    let (_, output) = cached_pipeline_output("scrollbar-grab-drag");
     let path = "crates/diffuse-tui/src/app/dispatch.rs";
-    let output = diffuse::core::pipeline::run_pipeline_arc(
-        Arc::clone(&fixture.diff),
-        Some(fixture.new_content.clone()),
-        Some(fixture.old_content.clone()),
-        diffuse::core::pipeline::PipelineOptions::default(),
-    );
     let file = output
         .files
         .iter()
@@ -2819,13 +2821,7 @@ fn test_theme_scrollbar_palette_agents_md_tight_formation_no_hull() {
     if !is_golden_initialized() {
         return;
     }
-    let fixture = load_fixture("theme-scrollbar-palette");
-    let output = diffuse::core::pipeline::run_pipeline_arc(
-        Arc::clone(&fixture.diff),
-        Some(fixture.new_content.clone()),
-        Some(fixture.old_content.clone()),
-        diffuse::core::pipeline::PipelineOptions::default(),
-    );
+    let (_, output) = cached_pipeline_output("theme-scrollbar-palette");
     let file = output
         .files
         .iter()
@@ -2885,13 +2881,7 @@ fn test_scrollbar_grab_drag_reference_formations_and_pairings() {
     if !is_golden_initialized() {
         return;
     }
-    let fixture = load_fixture("scrollbar-grab-drag");
-    let output = diffuse::core::pipeline::run_pipeline_arc(
-        Arc::clone(&fixture.diff),
-        Some(fixture.new_content.clone()),
-        Some(fixture.old_content.clone()),
-        diffuse::core::pipeline::PipelineOptions::default(),
-    );
+    let (_, output) = cached_pipeline_output("scrollbar-grab-drag");
 
     let file = |path: &str| {
         output
@@ -3333,15 +3323,7 @@ fn test_whole_symbol_residual_and_stage1_locality_golden() {
         return;
     }
 
-    let run_corpus = |name: &str| {
-        let fixture = load_fixture(name);
-        diffuse::core::pipeline::run_pipeline_arc(
-            Arc::clone(&fixture.diff),
-            (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone()),
-            (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone()),
-            diffuse::core::pipeline::PipelineOptions::default(),
-        )
-    };
+    let run_corpus = |name: &str| cached_pipeline_output(name).1;
     fn find_row<'a>(
         out: &'a PipelineOutput,
         path: &str,
@@ -3457,15 +3439,7 @@ fn test_subword_only_multi_island_pairs_dissolve_golden() {
         return;
     }
 
-    let run_corpus = |name: &str| {
-        let fixture = load_fixture(name);
-        diffuse::core::pipeline::run_pipeline_arc(
-            Arc::clone(&fixture.diff),
-            (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone()),
-            (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone()),
-            diffuse::core::pipeline::PipelineOptions::default(),
-        )
-    };
+    let run_corpus = |name: &str| cached_pipeline_output(name).1;
     fn find_row<'a>(
         out: &'a PipelineOutput,
         path: &str,
@@ -3577,13 +3551,7 @@ fn test_non_leading_whitespace_affix_peel_golden() {
         return;
     }
 
-    let fixture = load_fixture("diffuse-2026-08");
-    let out = diffuse::core::pipeline::run_pipeline_arc(
-        Arc::clone(&fixture.diff),
-        (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone()),
-        (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone()),
-        diffuse::core::pipeline::PipelineOptions::default(),
-    );
+    let (_, out) = cached_pipeline_output("diffuse-2026-08");
 
     // ASCII diagram row 30: shared leading space after `TUI` and shared 4
     // trailing padding spaces before `│` stay `Ctx` instead of being
@@ -3611,13 +3579,7 @@ fn test_peer_group_slots_and_display_closing_corner_golden() {
         return;
     }
 
-    let fixture = load_fixture("scrollbar-grab-drag");
-    let out = diffuse::core::pipeline::run_pipeline_arc(
-        Arc::clone(&fixture.diff),
-        (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone()),
-        (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone()),
-        diffuse::core::pipeline::PipelineOptions::default(),
-    );
+    let (_, out) = cached_pipeline_output("scrollbar-grab-drag");
 
     let mut groups_checked = 0usize;
     for file in &out.files {
@@ -3684,13 +3646,7 @@ fn test_side_by_side_pager_paints_ctx_bg_on_blank_panes_and_divider_golden() {
         return;
     }
 
-    let fixture = load_fixture("expanded-diff-badge");
-    let out = diffuse::core::pipeline::run_pipeline_arc(
-        Arc::clone(&fixture.diff),
-        (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone()),
-        (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone()),
-        diffuse::core::pipeline::PipelineOptions::default(),
-    );
+    let (_, out) = cached_pipeline_output("expanded-diff-badge");
 
     for (name, theme, expected_bg) in [
         (

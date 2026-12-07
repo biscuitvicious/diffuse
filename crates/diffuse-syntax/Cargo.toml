@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Syntax highlighting, language profiles, token classifier, and fence detection for diffuse"
 
+[lib]
+doctest = false
+
 [dependencies]
 regex = { workspace = true }
 pulldown-cmark = { workspace = true }

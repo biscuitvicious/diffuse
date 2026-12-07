@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Unified diff AST, row/hunk models, and patch parser for diffuse"
 
+[lib]
+doctest = false
+
 [dependencies]
 diffuse-algo = { workspace = true }
 serde = { workspace = true }

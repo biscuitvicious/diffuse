@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Interactive terminal review application for diffuse"
 
+[lib]
+doctest = false
+
 [dependencies]
 diffuse-core = { workspace = true }
 diffuse-git = { workspace = true }

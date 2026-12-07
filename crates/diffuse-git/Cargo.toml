@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Pure Gitoxide repository operations, revision resolution, tree diffing, and index mutation for diffuse"
 
+[lib]
+doctest = false
+
 [dependencies]
 diffuse-algo = { workspace = true }
 diffuse-parse = { workspace = true }

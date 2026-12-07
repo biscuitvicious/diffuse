@@ -101,19 +101,16 @@ fi
 # Ensure required toolchain, components, and target are installed before performing operations
 ensure_toolchain_and_target "$TARGET" true
 
-# 1. Format checking / applying
+# 1. Format (apply directly in a single pass; unchanged files are left untouched)
 if [ "$fmt_mode" != "no" ]; then
     echo
-    echo "-----{ FORMAT: CHECK & APPLY (NIGHTLY) }-----"
+    echo "-----{ FORMAT: APPLY (NIGHTLY) }-----"
     t_start=$(date +%s%N)
     FMT_CMD=(cargo fmt)
     if command -v rustup >/dev/null 2>&1; then
         FMT_CMD=(cargo +nightly fmt)
     fi
-    if ! "${FMT_CMD[@]}" --all -- --check 2>&1; then
-        echo "-----{ FORMAT: CHANGES DETECTED, APPLYING }-----"
-        "${FMT_CMD[@]}" --all
-    fi
+    "${FMT_CMD[@]}" --all
     t_end=$(date +%s%N)
     echo "-----{ FORMAT: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
 fi
@@ -126,7 +123,7 @@ if [ "$clippy_mode" != "no" ]; then
     CLIPPY_CMD=(cargo clippy "${TARGET_ARGS[@]}" --quiet --no-deps --workspace --all-targets -- -D warnings)
     if ! clippy_out=$("${CLIPPY_CMD[@]}" 2>&1); then
         echo "-----{ CLIPPY: WARNINGS DETECTED, APPLYING FIXES }-----"
-        cargo clippy --fix --allow-dirty --no-deps --all-targets --workspace "${TARGET_ARGS[@]}" -- -D warnings 2>&1 | grep -vE '^[[:space:]]*(Checking|Compiling|Finished)[[:space:]]' || true
+        cargo clippy --fix --allow-dirty --allow-staged --no-deps --all-targets --workspace "${TARGET_ARGS[@]}" -- -D warnings 2>&1 | grep -vE '^[[:space:]]*(Checking|Compiling|Finished)[[:space:]]' || true
         echo "-----{ CLIPPY: RE-CHECKING AFTER FIX }-----"
         "${CLIPPY_CMD[@]}" 2>&1
     fi
@@ -160,7 +157,7 @@ if [ "$no_test" != true ]; then
         echo
         echo "-----{ TEST: CARGO TEST (WARM RUN) }-----"
         t_start=$(date +%s%N)
-        cargo test "${TARGET_ARGS[@]}" --quiet --workspace | grep -vE '^(running [[:digit:]]+ test|test result: |$|all doctests ran in )'
+        cargo test "${TARGET_ARGS[@]}" --quiet --workspace
         t_end=$(date +%s%N)
         echo "-----{ TEST: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
     else

@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Terminal ANSI rendering, themes, and styled token diff output for diffuse"
 
+[lib]
+doctest = false
+
 [dependencies]
 diffuse-core = { workspace = true }
 diffuse-syntax = { workspace = true }
