@@ -54,13 +54,85 @@ fn is_ws_char(c: char) -> bool {
 }
 
 #[inline]
-fn all_ws(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(is_ws_char)
-}
-
-#[inline]
 fn all_ws_or_empty(s: &str) -> bool {
     s.chars().all(is_ws_char)
+}
+
+/// Peel shared leading and/or trailing whitespace (`is_ws_char`) from a
+/// non-leading `(Strike, Fill)` pair into `Ctx` runs, slicing from the new side
+/// (`a`) so downstream pointer-contiguity coalescing stays intact.
+///
+/// Only peels when whitespace-run lengths differ across sides or at least one
+/// side is pure whitespace — the exact cases where whole-token whitespace LCS
+/// fails to match a shared whitespace prefix/suffix, while leaving equal-width
+/// boundary whitespace on manually constructed chunks untouched. Returns `true`
+/// when at least one shared whitespace character was peeled.
+fn push_non_leading_ws_peeled<'a>(d: &'a str, a: &'a str, runs: &mut Vec<Run<'a>>) -> bool {
+    let d_lead = d.len() - d.trim_start_matches(is_ws_char).len();
+    let a_lead = a.len() - a.trim_start_matches(is_ws_char).len();
+    let lead_share: usize =
+        if d_lead > 0 && a_lead > 0 && (d_lead != a_lead || d_lead == d.len() || a_lead == a.len())
+        {
+            d[..d_lead]
+                .chars()
+                .zip(a[..a_lead].chars())
+                .take_while(|(dc, ac)| dc == ac)
+                .map(|(dc, _)| dc.len_utf8())
+                .sum()
+        } else {
+            0
+        };
+
+    let d_mid = &d[lead_share..];
+    let a_mid = &a[lead_share..];
+    let d_trail = d_mid.len() - d_mid.trim_end_matches(is_ws_char).len();
+    let a_trail = a_mid.len() - a_mid.trim_end_matches(is_ws_char).len();
+    let trail_share: usize = if d_trail > 0
+        && a_trail > 0
+        && (d_trail != a_trail || d_trail == d_mid.len() || a_trail == a_mid.len())
+    {
+        d_mid[d_mid.len() - d_trail..]
+            .chars()
+            .rev()
+            .zip(a_mid[a_mid.len() - a_trail..].chars().rev())
+            .take_while(|(dc, ac)| dc == ac)
+            .map(|(dc, _)| dc.len_utf8())
+            .sum()
+    } else {
+        0
+    };
+
+    if lead_share == 0 && trail_share == 0 {
+        return false;
+    }
+
+    if lead_share > 0 {
+        runs.push(Run {
+            kind: RunKind::Ctx,
+            text: &a[..lead_share],
+        });
+    }
+    let d_core = &d_mid[..d_mid.len() - trail_share];
+    let a_core = &a_mid[..a_mid.len() - trail_share];
+    if !d_core.is_empty() {
+        runs.push(Run {
+            kind: RunKind::Del,
+            text: d_core,
+        });
+    }
+    if !a_core.is_empty() {
+        runs.push(Run {
+            kind: RunKind::Add,
+            text: a_core,
+        });
+    }
+    if trail_share > 0 {
+        runs.push(Run {
+            kind: RunKind::Ctx,
+            text: &a[a.len() - trail_share..],
+        });
+    }
+    true
 }
 
 impl<'a> AlignmentTape<'a> {
@@ -134,35 +206,7 @@ impl<'a> AlignmentTape<'a> {
                         idx += 2;
                         continue;
                     }
-                } else if all_ws(d) && all_ws(a) {
-                    // Non-leading whitespace: shared prefix is common
-                    let mut share = 0usize;
-                    let d_bytes = d.as_bytes();
-                    let a_bytes = a.as_bytes();
-                    while share < d_bytes.len()
-                        && share < a_bytes.len()
-                        && d_bytes[share] == a_bytes[share]
-                    {
-                        share += 1;
-                    }
-                    if share > 0 {
-                        runs.push(Run {
-                            kind: RunKind::Ctx,
-                            text: &d[..share],
-                        });
-                    }
-                    if share < d.len() {
-                        runs.push(Run {
-                            kind: RunKind::Del,
-                            text: &d[share..],
-                        });
-                    }
-                    if share < a.len() {
-                        runs.push(Run {
-                            kind: RunKind::Add,
-                            text: &a[share..],
-                        });
-                    }
+                } else if push_non_leading_ws_peeled(d, a, &mut runs) {
                     idx += 2;
                     continue;
                 }

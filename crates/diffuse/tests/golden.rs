@@ -3570,3 +3570,37 @@ fn test_subword_only_multi_island_pairs_dissolve_golden() {
         "diffuse-history-mid 219 must pair with 245 (`let leading = &add_text[..leading_len];`)"
     );
 }
+
+#[test]
+fn test_non_leading_whitespace_affix_peel_golden() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let fixture = load_fixture("diffuse-2026-08");
+    let out = diffuse::core::pipeline::run_pipeline_arc(
+        Arc::clone(&fixture.diff),
+        (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone()),
+        (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone()),
+        diffuse::core::pipeline::PipelineOptions::default(),
+    );
+
+    // ASCII diagram row 30: shared leading space after `TUI` and shared 4
+    // trailing padding spaces before `│` stay `Ctx` instead of being
+    // struck/added.
+    let row30 = out
+        .files
+        .iter()
+        .flat_map(|f| f.hunks.iter().flat_map(|h| &h.rows))
+        .find(|r| {
+            r.old_line == Some(30)
+                && r.new_line == Some(30)
+                && r.new_text().contains("TUI today, a")
+        })
+        .expect("diffuse-2026-08 row 30");
+    let rendered = row30.to_string();
+    assert!(
+        rendered.contains("TUI [-  ][+today, a]    │"),
+        "shared leading & trailing whitespace must peel to Ctx: {rendered}"
+    );
+}

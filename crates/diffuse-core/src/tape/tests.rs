@@ -787,3 +787,147 @@ fn test_line_722_chunks() {
         vec![TapeChunk::Strike(old), TapeChunk::Fill(new),]
     );
 }
+
+#[test]
+fn test_non_leading_strike_fill_peels_shared_whitespace_affixes() {
+    let as_pairs = |runs: &[crate::merge::Run<'_>]| -> Vec<(RunKind, String)> {
+        let mut out: Vec<(RunKind, String)> = Vec::new();
+        for r in runs {
+            if let Some(last) = out.last_mut()
+                && last.0 == r.kind
+            {
+                last.1.push_str(r.text);
+            } else {
+                out.push((r.kind, r.text.to_string()));
+            }
+        }
+        out
+    };
+
+    // 1. Structure-diff degrouping: 6 shared spaces before `╭` vs 7 spaces must
+    //    keep the 6 spaces as Ctx and strike/fill only `╭` -> ` `.
+    let old = " 314      ╭-│                expanded_mods_count: if self.is_side_by_side() {";
+    let new = " 314       -│                expanded_mods_count: if self.is_side_by_side() {";
+    let runs = AlignmentTape::from_texts(old, new, None).to_merged_runs();
+    assert_eq!(
+        as_pairs(&runs),
+        vec![
+            (RunKind::Ctx, " 314      ".to_string()),
+            (RunKind::Del, "╭".to_string()),
+            (RunKind::Add, " ".to_string()),
+            (
+                RunKind::Ctx,
+                "-│                expanded_mods_count: if self.is_side_by_side() {".to_string(),
+            ),
+        ]
+    );
+
+    // 2. Reverse direction (adding a group border): 6 shared spaces stay Ctx.
+    let rev = AlignmentTape::from_texts(new, old, None).to_merged_runs();
+    assert_eq!(
+        as_pairs(&rev),
+        vec![
+            (RunKind::Ctx, " 314      ".to_string()),
+            (RunKind::Del, " ".to_string()),
+            (RunKind::Add, "╭".to_string()),
+            (
+                RunKind::Ctx,
+                "-│                expanded_mods_count: if self.is_side_by_side() {".to_string(),
+            ),
+        ]
+    );
+
+    // 3. Direct chunk tests for trailing-only, leading+trailing, pure-ws,
+    //    multi-byte Unicode whitespace (`\u{00a0}`, `\u{200b}`), and mismatched
+    //    whitespace (`\t` vs ` `) falling through untouched.
+    let trail_only = AlignmentTape::runs_from_chunks(&[
+        TapeChunk::Keep("x"),
+        TapeChunk::Strike("╭    "),
+        TapeChunk::Fill("     "),
+    ]);
+    assert_eq!(
+        as_pairs(&trail_only),
+        vec![
+            (RunKind::Ctx, "x".to_string()),
+            (RunKind::Del, "╭".to_string()),
+            (RunKind::Add, " ".to_string()),
+            (RunKind::Ctx, "    ".to_string()),
+        ]
+    );
+
+    let both_ends = AlignmentTape::runs_from_chunks(&[
+        TapeChunk::Keep("TUI"),
+        TapeChunk::Strike("       "),
+        TapeChunk::Fill(" today, a    "),
+        TapeChunk::Keep("│"),
+    ]);
+    assert_eq!(
+        as_pairs(&both_ends),
+        vec![
+            (RunKind::Ctx, "TUI ".to_string()),
+            (RunKind::Del, "  ".to_string()),
+            (RunKind::Add, "today, a".to_string()),
+            (RunKind::Ctx, "    │".to_string()),
+        ]
+    );
+
+    let pure_ws = AlignmentTape::runs_from_chunks(&[
+        TapeChunk::Keep("a"),
+        TapeChunk::Strike("   "),
+        TapeChunk::Fill("     "),
+        TapeChunk::Keep("b"),
+    ]);
+    assert_eq!(
+        as_pairs(&pure_ws),
+        vec![
+            (RunKind::Ctx, "a   ".to_string()),
+            (RunKind::Add, "  ".to_string()),
+            (RunKind::Ctx, "b".to_string()),
+        ]
+    );
+
+    let unicode_ws = AlignmentTape::runs_from_chunks(&[
+        TapeChunk::Keep("x"),
+        TapeChunk::Strike("\u{00a0}\u{200b}╭\u{00a0}"),
+        TapeChunk::Fill("\u{00a0}\u{200b} \u{00a0}"),
+    ]);
+    assert_eq!(
+        as_pairs(&unicode_ws),
+        vec![
+            (RunKind::Ctx, "x\u{00a0}\u{200b}".to_string()),
+            (RunKind::Del, "╭".to_string()),
+            (RunKind::Add, " ".to_string()),
+            (RunKind::Ctx, "\u{00a0}".to_string()),
+        ]
+    );
+
+    let unequal_both_non_ws = AlignmentTape::runs_from_chunks(&[
+        TapeChunk::Keep("317"),
+        TapeChunk::Strike("  311 "),
+        TapeChunk::Fill("     -   "),
+        TapeChunk::Keep("│"),
+    ]);
+    assert_eq!(
+        as_pairs(&unequal_both_non_ws),
+        vec![
+            (RunKind::Ctx, "317  ".to_string()),
+            (RunKind::Del, "311".to_string()),
+            (RunKind::Add, "   -  ".to_string()),
+            (RunKind::Ctx, " │".to_string()),
+        ]
+    );
+
+    let mismatched_ws = AlignmentTape::runs_from_chunks(&[
+        TapeChunk::Keep("x"),
+        TapeChunk::Strike("\tfoo\t"),
+        TapeChunk::Fill(" bar "),
+    ]);
+    assert_eq!(
+        as_pairs(&mismatched_ws),
+        vec![
+            (RunKind::Ctx, "x".to_string()),
+            (RunKind::Del, "\tfoo\t".to_string()),
+            (RunKind::Add, " bar ".to_string()),
+        ]
+    );
+}
