@@ -15,7 +15,7 @@ use diffuse_parse::pathspec::{
 };
 use gix::bstr::{BString, ByteSlice};
 
-use crate::{GitCompare, GitError, Repository, objects::peel_to_tree};
+use crate::{GitCompare, GitError, Repository, objects::peel_to_tree, path::rel_path_to_bstring};
 
 /// Canonical 8,000-byte null-byte binary check matching Git and Gitoxide.
 pub fn is_binary_buf(buf: &[u8]) -> bool {
@@ -30,11 +30,11 @@ pub fn is_binary_buf(buf: &[u8]) -> bool {
 pub struct PathspecCandidates {
     /// Repository-relative paths modified, added, deleted, or renamed in the
     /// target, sorted lexicographically.
-    pub changed: Vec<String>,
+    pub changed: Vec<BString>,
     /// Repository-relative paths that exist in the target's tree(s) (or index
     /// for working-tree / staged reviews) and are not in [`Self::changed`],
     /// sorted lexicographically.
-    pub unchanged: Vec<String>,
+    pub unchanged: Vec<BString>,
 }
 
 /// Result of untracked file discovery.
@@ -118,9 +118,16 @@ impl Repository {
             if entry.status == gix::dir::entry::Status::Untracked
                 && entry.disk_kind.map(|k| !k.is_dir()).unwrap_or(true)
             {
-                let rel = entry.rela_path.to_string();
-                if pathspecs.is_empty() || pathspecs_match(&rel, pathspecs) {
-                    untracked.push(PathBuf::from(rel));
+                let Ok(rel_path) = gix::path::from_bstr(entry.rela_path.as_bstr()) else {
+                    continue;
+                };
+                let matches = pathspecs.is_empty()
+                    || entry
+                        .rela_path
+                        .to_str()
+                        .is_ok_and(|rel| pathspecs_match(rel, pathspecs));
+                if matches {
+                    untracked.push(rel_path.into_owned());
                 }
             }
         }
@@ -137,8 +144,10 @@ impl Repository {
         let mut skipped_binary = Vec::new();
 
         for rel_buf in paths {
-            let rel_str = rel_buf.to_string_lossy().into_owned();
             let abs_path = workdir.join(&rel_buf);
+            let rel_str = rel_path_to_bstring(&rel_buf)
+                .map(|b| String::from_utf8_lossy(b.as_ref()).into_owned())
+                .unwrap_or_else(|| rel_buf.to_string_lossy().into_owned());
 
             let bytes = match fs::read(&abs_path) {
                 Ok(b) => b,
@@ -227,10 +236,12 @@ impl Repository {
             let Ok(index) = self.inner.index_or_empty() else {
                 return false;
             };
+            let clean_bytes = clean.as_bytes();
             let dir_prefix = format!("{clean}/");
+            let dir_prefix_bytes = dir_prefix.as_bytes();
             index.entries().iter().any(|entry| {
-                let p = entry.path(&index).to_str_lossy();
-                p == clean || p.starts_with(&dir_prefix)
+                let p = entry.path(&index).as_bytes();
+                p == clean_bytes || p.starts_with(dir_prefix_bytes)
             })
         };
 
@@ -283,9 +294,9 @@ impl Repository {
             }
             GitCompare::Staged => {
                 for st in self.status_staged(&[])? {
-                    changed.insert(st.path);
+                    changed.insert(BString::from(st.path));
                     if let Some(old) = st.old_path {
-                        changed.insert(old);
+                        changed.insert(BString::from(old));
                     }
                 }
                 if let Ok(head_id) = self.inner.head_tree_id()
@@ -313,9 +324,9 @@ impl Repository {
                     }
                     if let Ok(staged) = self.status_staged(&[]) {
                         for st in staged {
-                            changed.insert(st.path);
+                            changed.insert(BString::from(st.path));
                             if let Some(old) = st.old_path {
-                                changed.insert(old);
+                                changed.insert(BString::from(old));
                             }
                         }
                     }
@@ -326,16 +337,15 @@ impl Repository {
                 }
 
                 for st in self.status_unstaged(&[])? {
-                    changed.insert(st.path);
+                    changed.insert(BString::from(st.path));
                     if let Some(old) = st.old_path {
-                        changed.insert(old);
+                        changed.insert(BString::from(old));
                     }
                 }
                 if let Ok(untracked) = self.untracked_paths(&[]) {
                     for p in untracked {
-                        let s = p.to_string_lossy().replace('\\', "/");
-                        if !s.is_empty() {
-                            changed.insert(s);
+                        if let Some(rel_bstr) = rel_path_to_bstring(&p) {
+                            changed.insert(rel_bstr);
                         }
                     }
                 }
@@ -661,7 +671,7 @@ fn collect_tree_diff_paths(
     repo: &gix::Repository,
     old_tree: &gix::Tree<'_>,
     new_tree: &gix::Tree<'_>,
-    out: &mut BTreeSet<String>,
+    out: &mut BTreeSet<BString>,
 ) -> Result<(), GitError> {
     let changes = repo.diff_tree_to_tree(
         Some(old_tree),
@@ -680,7 +690,7 @@ fn collect_tree_diff_paths(
                 entry_mode,
                 ..
             } if !entry_mode.is_tree() => {
-                out.insert(location.to_string());
+                out.insert(location);
             }
             gix::object::tree::diff::ChangeDetached::Modification {
                 location,
@@ -688,7 +698,7 @@ fn collect_tree_diff_paths(
                 previous_entry_mode,
                 ..
             } if !entry_mode.is_tree() && !previous_entry_mode.is_tree() => {
-                out.insert(location.to_string());
+                out.insert(location);
             }
             gix::object::tree::diff::ChangeDetached::Rewrite {
                 source_location,
@@ -696,8 +706,8 @@ fn collect_tree_diff_paths(
                 entry_mode,
                 ..
             } if !entry_mode.is_tree() => {
-                out.insert(location.to_string());
-                out.insert(source_location.to_string());
+                out.insert(location);
+                out.insert(source_location);
             }
             _ => {}
         }
@@ -706,23 +716,22 @@ fn collect_tree_diff_paths(
 }
 
 /// Collect every non-tree file path present in `tree`.
-fn collect_tree_file_paths(tree: &gix::Tree<'_>, out: &mut BTreeSet<String>) {
+fn collect_tree_file_paths(tree: &gix::Tree<'_>, out: &mut BTreeSet<BString>) {
     let mut recorder = gix::traverse::tree::Recorder::default();
     if tree.traverse().breadthfirst(&mut recorder).is_ok() {
         for entry in recorder.records {
             if !entry.mode.is_tree() {
-                out.insert(String::from_utf8_lossy(entry.filepath.as_ref()).into_owned());
+                out.insert(entry.filepath);
             }
         }
     }
 }
 
 /// Collect every path currently tracked in the repository index.
-fn collect_index_file_paths(repo: &gix::Repository, out: &mut BTreeSet<String>) {
+fn collect_index_file_paths(repo: &gix::Repository, out: &mut BTreeSet<BString>) {
     if let Ok(index) = repo.index_or_empty() {
         for entry in index.entries() {
-            let p = entry.path(&index);
-            out.insert(String::from_utf8_lossy(p.as_ref()).into_owned());
+            out.insert(entry.path(&index).to_owned());
         }
     }
 }

@@ -170,7 +170,11 @@ fn main() {
 
     if let Some(out_path) = args.output {
         let is_json = out_path.extension().is_some_and(|ext| ext == "json")
-            || out_path.to_string_lossy().ends_with(".json.gz");
+            || (out_path.extension().is_some_and(|ext| ext == "gz")
+                && out_path
+                    .file_stem()
+                    .and_then(|stem| Path::new(stem).extension())
+                    .is_some_and(|ext| ext == "json"));
         if is_json {
             let json = serde_json::to_string_pretty(&fixture).expect("serialize fixture");
             if out_path.extension().is_some_and(|ext| ext == "gz") {

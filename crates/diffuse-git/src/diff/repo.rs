@@ -21,6 +21,7 @@ use crate::{
         is_path_binary_with_platform, load_blob_bytes_by_id, load_blob_bytes_from_tree,
         load_index_blob_bytes, peel_to_tree,
     },
+    path::rel_path_to_bstring,
     status::{GitFileStatus, is_binary_buf},
 };
 
@@ -332,11 +333,13 @@ where
     if !staged && worktree_new {
         let untracked_paths = repo.untracked_paths(pathspecs)?;
         for rel_buf in untracked_paths {
-            let rel = rel_buf.to_string_lossy().into_owned();
             let content_bytes = match fs::read(repo_root.join(&rel_buf)) {
                 Ok(b) => b,
                 Err(_) => continue,
             };
+            let rel = rel_path_to_bstring(&rel_buf)
+                .map(|b| String::from_utf8_lossy(b.as_ref()).into_owned())
+                .unwrap_or_else(|| rel_buf.to_string_lossy().into_owned());
 
             if is_binary_buf(&content_bytes) || std::str::from_utf8(&content_bytes).is_err() {
                 untracked_skipped.push(rel);
@@ -526,11 +529,11 @@ pub fn diff_paths_with_pathspecs(
     }
 
     if old_path.is_file() && new_path.is_file() {
-        let path_str = new_path.to_string_lossy();
-        let old_path_str = old_path.to_string_lossy();
+        let new_utf8 = new_path.to_str();
+        let old_utf8 = old_path.to_str();
         if !pathspecs.is_empty()
-            && !pathspecs_match(&path_str, pathspecs)
-            && !pathspecs_match(&old_path_str, pathspecs)
+            && !new_utf8.is_some_and(|s| pathspecs_match(s, pathspecs))
+            && !old_utf8.is_some_and(|s| pathspecs_match(s, pathspecs))
         {
             return Ok(RepoDiffResult {
                 diff: String::new(),
@@ -541,6 +544,8 @@ pub fn diff_paths_with_pathspecs(
                 untracked_skipped: Vec::new(),
             });
         }
+        let path_str = new_path.to_string_lossy();
+        let old_path_str = old_path.to_string_lossy();
         let old_bytes = fs::read(old_path)?;
         let new_bytes = fs::read(new_path)?;
         let is_binary = old_bytes.contains(&0) || new_bytes.contains(&0);
@@ -632,10 +637,16 @@ pub fn diff_paths_with_pathspecs(
         let mut old_content_map = HashMap::new();
 
         for rel in all_paths {
-            let rel_str = rel.to_string_lossy().replace('\\', "/");
-            if !pathspecs_match(&rel_str, pathspecs) {
+            let Some(rel_bstr) = rel_path_to_bstring(&rel) else {
+                continue;
+            };
+            let rel_utf8 = std::str::from_utf8(rel_bstr.as_ref()).ok();
+            if !pathspecs.is_empty() && !rel_utf8.is_some_and(|s| pathspecs_match(s, pathspecs)) {
                 continue;
             }
+            let rel_str = rel_utf8
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| String::from_utf8_lossy(rel_bstr.as_ref()).into_owned());
             let p_old = old_path.join(&rel);
             let p_new = new_path.join(&rel);
 

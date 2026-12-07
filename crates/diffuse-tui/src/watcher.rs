@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use diffuse_git::path::rel_path_to_bstring;
 use gix::bstr::{BString, ByteSlice};
 use notify::{
     Config, Event, RecommendedWatcher, RecursiveMode, Watcher,
@@ -57,23 +58,6 @@ fn is_relevant_common_dir_entry(rel: &Path) -> bool {
         return first == "packed-refs";
     }
     first == "refs"
-}
-
-/// Convert a repository-relative `Path` into a lossless git-style `/`-joined
-/// byte path by iterating `Path::components`.
-fn rel_path_to_bstring(rel: &Path) -> Option<BString> {
-    let mut out = BString::default();
-    for comp in rel.components() {
-        let Component::Normal(part) = comp else {
-            continue;
-        };
-        let bytes = gix::path::os_str_into_bstr(part).ok()?;
-        if !out.is_empty() {
-            out.push(b'/');
-        }
-        out.extend_from_slice(bytes.as_ref());
-    }
-    (!out.is_empty()).then_some(out)
 }
 
 /// Check whether `rel` (a repository-relative path) is ignored by `repo_root`'s

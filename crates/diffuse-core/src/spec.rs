@@ -10,19 +10,10 @@ pub use diffuse_parse::pathspec::{
 };
 
 use crate::notes::NotesDB;
+use diffuse_git::path::{canonicalize_path, rel_path_to_git_string, subdir_prefix};
 
 fn canonicalize_root(path: &Path) -> PathBuf {
-    match path.canonicalize() {
-        Ok(p) => {
-            let s = p.to_string_lossy();
-            if let Some(stripped) = s.strip_prefix(r"\\?\") {
-                PathBuf::from(stripped)
-            } else {
-                p
-            }
-        }
-        Err(_) => path.to_path_buf(),
-    }
+    canonicalize_path(path)
 }
 
 /// Persistence location and lookup keys for review notes.
@@ -430,13 +421,17 @@ impl ReviewSpec {
             .iter()
             .map(|spec| {
                 if let Some(inner) = pathspec_strip_exclude(spec) {
-                    if let Ok(rel) = current_dir.join(inner).strip_prefix(root) {
-                        return format!(":!{}", rel.to_string_lossy().replace('\\', "/"));
+                    if let Ok(rel) = current_dir.join(inner).strip_prefix(root)
+                        && let Some(rel_str) = rel_path_to_git_string(rel)
+                    {
+                        return format!(":!{rel_str}");
                     }
                     return spec.clone();
                 }
-                if let Ok(rel) = current_dir.join(spec).strip_prefix(root) {
-                    return rel.to_string_lossy().replace('\\', "/");
+                if let Ok(rel) = current_dir.join(spec).strip_prefix(root)
+                    && let Some(rel_str) = rel_path_to_git_string(rel)
+                {
+                    return rel_str;
                 }
                 spec.clone()
             })
@@ -460,14 +455,7 @@ pub fn validate_git_pathspecs(
     }
 
     let work_dir = repo.work_dir().unwrap_or(repo_root);
-    let subdir_prefix: Option<String> = repo_root
-        .canonicalize()
-        .ok()
-        .zip(work_dir.canonicalize().ok())
-        .and_then(|(cr, cw)| cr.strip_prefix(&cw).ok().map(Path::to_path_buf))
-        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("{}/", s.trim_end_matches('/')));
+    let subdir_prefix = subdir_prefix(work_dir, repo_root);
 
     let mut missing = Vec::new();
     for raw_ps in paths {
@@ -506,8 +494,8 @@ pub fn validate_disk_pathspecs(
         return Ok(());
     }
 
-    let old_str = old.to_string_lossy();
-    let new_str = new.to_string_lossy();
+    let old_str = old.to_str();
+    let new_str = new.to_str();
     let both_dirs = old.is_dir() && new.is_dir();
 
     let mut missing = Vec::new();
@@ -522,7 +510,8 @@ pub fn validate_disk_pathspecs(
         let exists = if both_dirs {
             old.join(&clean).exists() || new.join(&clean).exists()
         } else {
-            pathspec_matches_single(&old_str, raw_ps) || pathspec_matches_single(&new_str, raw_ps)
+            old_str.is_some_and(|s| pathspec_matches_single(s, raw_ps))
+                || new_str.is_some_and(|s| pathspec_matches_single(s, raw_ps))
         };
         if !exists {
             missing.push(raw_ps.clone());

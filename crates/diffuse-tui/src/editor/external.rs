@@ -1,8 +1,10 @@
 //! External Editor Invocation & Pattern Matching for diffuse TUI.
 
 use std::{
-    env, io,
-    path::Path,
+    env,
+    ffi::{OsStr, OsString},
+    io,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -60,31 +62,84 @@ pub const EDITOR_PATTERNS: &[EditorPattern] = &[
     },
 ];
 
-pub fn editor_binary() -> String {
-    env::var("REVIEW_EDITOR")
-        .or_else(|_| env::var("VISUAL"))
-        .or_else(|_| env::var("EDITOR"))
-        .unwrap_or_else(|_| "vim".to_string())
+pub fn editor_binary() -> OsString {
+    env::var_os("REVIEW_EDITOR")
+        .or_else(|| env::var_os("VISUAL"))
+        .or_else(|| env::var_os("EDITOR"))
+        .unwrap_or_else(|| OsString::from("vim"))
 }
 
-pub fn resolve_editor_args(
-    bin: &str,
-    file: &str,
+/// Expand an editor command template token into an [`OsString`], substituting
+/// `{bin}` and `{file}` losslessly as raw `OsStr` segments alongside numeric
+/// placeholders (`{line}`, `{start}`, `{end}`, `{count}`).
+fn expand_editor_token(
+    tok: &str,
+    bin: &OsStr,
+    file: &OsStr,
+    line: &str,
+    start: &str,
+    end: &str,
+    count: &str,
+) -> OsString {
+    let mut out = OsString::new();
+    let mut rest = tok;
+    while !rest.is_empty() {
+        let next = [
+            ("{bin}", None, Some(bin)),
+            ("{file}", None, Some(file)),
+            ("{line}", Some(line), None),
+            ("{start}", Some(start), None),
+            ("{end}", Some(end), None),
+            ("{count}", Some(count), None),
+        ]
+        .into_iter()
+        .filter_map(|(pat, s, os)| rest.find(pat).map(|idx| (idx, pat.len(), s, os)))
+        .min_by_key(|(idx, _, _, _)| *idx);
+
+        match next {
+            Some((idx, len, s, os)) => {
+                if idx > 0 {
+                    out.push(&rest[..idx]);
+                }
+                if let Some(os_val) = os {
+                    out.push(os_val);
+                } else if let Some(str_val) = s {
+                    out.push(str_val);
+                }
+                rest = &rest[idx + len..];
+            }
+            None => {
+                out.push(rest);
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Resolve editor command-line arguments losslessly as [`OsString`]s.
+pub fn resolve_editor_args<B, F>(
+    bin: B,
+    file: F,
     line: u32,
     range: Option<(u32, u32)>,
-) -> (Vec<String>, bool) {
+) -> (Vec<OsString>, bool)
+where
+    B: AsRef<OsStr>,
+    F: AsRef<OsStr>,
+{
+    let bin = bin.as_ref();
+    let file = file.as_ref();
     let base_bin = bin
-        .split_whitespace()
-        .next()
-        .unwrap_or(bin)
-        .rsplit('/')
-        .next()
-        .unwrap_or(bin)
-        .to_lowercase();
+        .to_str()
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|first| Path::new(first).file_name())
+        .and_then(OsStr::to_str)
+        .map(str::to_lowercase);
 
-    let pattern = EDITOR_PATTERNS
-        .iter()
-        .find(|p| p.names.iter().any(|&n| n == base_bin));
+    let pattern = base_bin
+        .as_deref()
+        .and_then(|name| EDITOR_PATTERNS.iter().find(|p| p.names.contains(&name)));
 
     let line_str = line.max(1).to_string();
     let (start_str, end_str, count_str) = match range {
@@ -109,14 +164,7 @@ pub fn resolve_editor_args(
 
     let argv = tpl
         .into_iter()
-        .map(|tok| {
-            tok.replace("{bin}", bin)
-                .replace("{file}", file)
-                .replace("{line}", &line_str)
-                .replace("{start}", &start_str)
-                .replace("{end}", &end_str)
-                .replace("{count}", &count_str)
-        })
+        .map(|tok| expand_editor_token(tok, bin, file, &line_str, &start_str, &end_str, &count_str))
         .collect();
 
     (argv, detached)
@@ -130,10 +178,10 @@ pub fn open_editor(
     repo_root: &Path,
 ) -> io::Result<bool> {
     let bin = editor_binary();
-    let abs_path = if Path::new(file).is_absolute() {
-        file.to_string()
+    let abs_path: PathBuf = if Path::new(file).is_absolute() {
+        PathBuf::from(file)
     } else {
-        repo_root.join(file).to_string_lossy().to_string()
+        repo_root.join(file)
     };
 
     let (argv, detached) = resolve_editor_args(&bin, &abs_path, line, range);

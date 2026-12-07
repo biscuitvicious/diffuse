@@ -2,19 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-pub(crate) fn canonicalize_path(path: &Path) -> PathBuf {
-    match path.canonicalize() {
-        Ok(p) => {
-            let s = p.to_string_lossy();
-            if let Some(stripped) = s.strip_prefix(r"\\?\") {
-                PathBuf::from(stripped)
-            } else {
-                p
-            }
-        }
-        Err(_) => path.to_path_buf(),
-    }
-}
+use crate::path::canonicalize_path;
 
 /// A git repository store identity, holding its filesystem root and optional
 /// review key override.

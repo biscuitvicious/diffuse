@@ -31,6 +31,32 @@ fn test_resolve_helix() {
     assert!(!detached);
 }
 
+#[cfg(unix)]
+#[test]
+fn test_resolve_editor_args_preserves_non_utf8_paths() {
+    use std::{
+        ffi::{OsStr, OsString},
+        os::unix::ffi::OsStrExt,
+        path::Path,
+    };
+
+    let raw_file = Path::new(OsStr::from_bytes(b"/tmp/repo_\xff")).join("src/main.rs");
+    let (vim_args, _) = resolve_editor_args("vim", &raw_file, 12, None);
+    assert_eq!(vim_args[0], OsStr::new("vim"));
+    assert_eq!(vim_args[1], OsStr::new("+12"));
+    assert_eq!(
+        vim_args[2],
+        OsStr::from_bytes(b"/tmp/repo_\xff/src/main.rs")
+    );
+
+    let (hx_args, _) = resolve_editor_args("hx", &raw_file, 12, None);
+    assert_eq!(hx_args[0], OsStr::new("hx"));
+    assert_eq!(
+        hx_args[1],
+        OsString::from(OsStr::from_bytes(b"/tmp/repo_\xff/src/main.rs:12"))
+    );
+}
+
 #[test]
 fn test_editor_new_empty_has_one_empty_line_and_origin_cursor() {
     let editor = Editor::new("");

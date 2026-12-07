@@ -100,16 +100,10 @@ pub(crate) fn load_explicit_unchanged_file(
 
     let work_dir = git_repo.work_dir().unwrap_or(repo_root);
     let mut candidate_paths = vec![clean.clone()];
-    if let (Ok(canon_root), Ok(canon_work)) = (repo_root.canonicalize(), work_dir.canonicalize())
-        && let Ok(rel_dir) = canon_root.strip_prefix(&canon_work)
+    if let Some(prefix) = diffuse_git::path::subdir_prefix(work_dir, repo_root)
+        && !clean.starts_with(&prefix)
     {
-        let rel_prefix = rel_dir.to_string_lossy().replace('\\', "/");
-        if !rel_prefix.is_empty() {
-            let prefix = format!("{}/", rel_prefix.trim_end_matches('/'));
-            if !clean.starts_with(&prefix) {
-                candidate_paths.push(format!("{prefix}{clean}"));
-            }
-        }
+        candidate_paths.push(format!("{prefix}{clean}"));
     }
 
     for candidate in candidate_paths {

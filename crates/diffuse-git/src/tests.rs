@@ -2251,3 +2251,50 @@ fn test_worktree_submodule_dirty_and_pointer_bump() {
         bumped_dirty.diff
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn test_non_utf8_untracked_file_reads_and_completes_losslessly() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = crate::testing::init_repo(tmp.path()).unwrap();
+    crate::testing::commit_files(&repo, "init", &[("README.md", "hi\n")]).unwrap();
+
+    let raw_name = OsStr::from_bytes(b"notes_\xff.txt");
+    let raw_path = tmp.path().join(raw_name);
+    fs::write(&raw_path, "hello raw bytes\n").unwrap();
+
+    // `untracked_paths` returns the exact byte path so disk reads succeed.
+    let untracked = repo.untracked_paths(&[]).unwrap();
+    assert_eq!(untracked, vec![std::path::PathBuf::from(raw_name)]);
+
+    let out = repo.untracked_files(&[]).unwrap();
+    assert_eq!(
+        out.files.len(),
+        1,
+        "untracked non-UTF-8 filename must be read and diffed rather than dropped with ENOENT"
+    );
+
+    // `pathspec_candidates` preserves raw bytes losslessly for shell
+    // completion.
+    let candidates = repo.pathspec_candidates(&GitCompare::Worktree).unwrap();
+    assert!(
+        candidates
+            .changed
+            .iter()
+            .any(|p| p.as_slice() == b"notes_\xff.txt"),
+        "expected raw non-UTF-8 byte path in candidates: {:?}",
+        candidates.changed
+    );
+
+    // `normalize_os_path_token` + `bstr_to_os_string` round-trip raw bytes.
+    let (has_dot_slash, norm) =
+        crate::path::normalize_os_path_token(OsStr::from_bytes(b"./dir_\xff/sub/")).unwrap();
+    assert!(has_dot_slash);
+    assert_eq!(norm.as_slice(), b"dir_\xff/sub/");
+    assert_eq!(
+        crate::path::bstr_to_os_string(norm.as_ref()).as_deref(),
+        Some(OsStr::from_bytes(b"dir_\xff/sub/"))
+    );
+}

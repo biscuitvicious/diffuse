@@ -81,23 +81,62 @@ pub fn pathspec_is_glob(raw: &str) -> bool {
 }
 
 /// Return whether a raw pathspec explicitly names a directory via a trailing
-/// path separator (`/` or `\`).
+/// platform path separator (`std::path::is_separator`).
 #[must_use]
 pub fn pathspec_has_dir_suffix(raw: &str) -> bool {
-    let inner = parse_pathspec(raw).inner;
-    inner.ends_with('/') || inner.ends_with('\\')
+    parse_pathspec(raw).inner.ends_with(std::path::is_separator)
 }
 
-/// Normalize a raw pathspec or relative path into slash-separated form without
-/// leading `./` or trailing `/`.
+/// Normalize a raw pathspec or relative path into `/`-separated form without
+/// leading `./` or trailing separators by iterating
+/// [`std::path::Path::components`].
 #[must_use]
 pub fn pathspec_clean(raw: &str) -> String {
-    let normalized = raw.replace('\\', "/");
-    let mut s = normalized.as_str();
-    while let Some(rest) = s.strip_prefix("./") {
-        s = rest;
+    use std::path::{Component, Path};
+
+    if raw.is_empty() {
+        return String::new();
     }
-    s.trim_end_matches('/').to_string()
+
+    let mut out = String::with_capacity(raw.len());
+    let mut had_cur_dir = false;
+    let mut seen_non_cur = false;
+    for comp in Path::new(raw).components() {
+        match comp {
+            Component::CurDir if !seen_non_cur => {
+                had_cur_dir = true;
+            }
+            Component::CurDir => {}
+            Component::Prefix(prefix) => {
+                seen_non_cur = true;
+                out.push_str(prefix.as_os_str().to_str().unwrap_or_default());
+            }
+            Component::RootDir => {
+                seen_non_cur = true;
+                out.push('/');
+            }
+            Component::ParentDir => {
+                seen_non_cur = true;
+                if !out.is_empty() && !out.ends_with('/') {
+                    out.push('/');
+                }
+                out.push_str("..");
+            }
+            Component::Normal(part) => {
+                seen_non_cur = true;
+                if !out.is_empty() && !out.ends_with('/') {
+                    out.push('/');
+                }
+                out.push_str(part.to_str().unwrap_or_default());
+            }
+        }
+    }
+
+    if out.is_empty() && had_cur_dir {
+        ".".to_string()
+    } else {
+        out
+    }
 }
 
 /// Extract the longest leading literal (non-glob) directory prefix of a
@@ -114,8 +153,7 @@ pub fn pathspec_literal_prefix(raw: &str) -> String {
     if !pathspec_is_glob(&clean) {
         return clean;
     }
-    let anchored =
-        parsed.force_root_glob || parsed.inner.contains('/') || parsed.inner.contains('\\');
+    let anchored = parsed.force_root_glob || parsed.inner.contains(std::path::is_separator);
     if !anchored {
         return String::new();
     }
@@ -339,11 +377,18 @@ mod tests {
         assert!(!pathspec_is_glob("src/lib.rs"));
 
         assert!(pathspec_has_dir_suffix("src/"));
-        assert!(pathspec_has_dir_suffix("src\\"));
+        assert_eq!(pathspec_has_dir_suffix("src\\"), cfg!(windows));
         assert!(!pathspec_has_dir_suffix("src"));
 
-        assert_eq!(pathspec_clean("././src\\sub/"), "src/sub");
+        assert_eq!(pathspec_clean("././src/sub/"), "src/sub");
+        if cfg!(windows) {
+            assert_eq!(pathspec_clean("././src\\sub/"), "src/sub");
+        } else {
+            // On Unix, backslash is a valid literal filename character.
+            assert_eq!(pathspec_clean("././src\\sub/"), "src\\sub");
+        }
         assert_eq!(pathspec_clean("."), ".");
+        assert_eq!(pathspec_clean("./"), ".");
         assert_eq!(pathspec_clean(""), "");
     }
 
