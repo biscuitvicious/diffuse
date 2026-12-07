@@ -58,7 +58,7 @@ bg = "#f3f5f8"
 bg = "#fafafa"
 fg = "#24292f"
 num = "#afb8c1"
-icon = "#afb8c1"
+icon = "#8c959f"
 
 [rest.ctx.syntax]
 text = "#24292f"       # legacy `text`
@@ -122,7 +122,7 @@ fg = "#6e2882"
 
 [hunk.ctx]              # context rows inside the current hunk
 num = "#656d76"
-icon = "#656d76"
+icon = "#76808a"
 
 [row.file_header]       # selected state
 bg = "#d7e4fa"

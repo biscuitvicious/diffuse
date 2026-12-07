@@ -622,7 +622,7 @@ fn test_initial_screen_rendered_visual_frame() {
     assert!(screen_lines[3].contains("· 1021 ▲"));
 
     // Row 4..: Context and diff lines with gutter expand icon
-    assert!(screen_lines[4].contains("⇑1022"));
+    assert!(screen_lines[4].contains("⬆1022"));
 
     // Row 7..: Diff lines with line numbers and change markers
     assert!(screen_lines[7].contains("1025"));
@@ -950,7 +950,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
 
     // 1. Verify buffer rendering: hunk headers with a hidden gap show triangle
     //    expansion indicators (`· N ▲` or `· ▼ N ▲`) rather than gutter
-    //    `⇑`/`⇓`.
+    //    `⬆`/`⬇`.
     let mut hunk_header_count = 0;
     for y in 0..buf.area().height {
         let mut line = String::new();
@@ -960,7 +960,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
         if line.contains("──── ") && line.contains(" · ") {
             hunk_header_count += 1;
             assert!(
-                !line.contains('⇑') && !line.contains('⇓') && !line.contains('⇕'),
+                !line.contains('⬆') && !line.contains('⬇') && !line.contains('⬍'),
                 "hunk header line {y} must use triangles, not gutter arrows: {line:?}"
             );
             assert!(
@@ -1003,14 +1003,14 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
     let first_row_screen =
         state.last_viewport_start + (starts[div_flat] + div_segs).saturating_sub(state.scroll);
 
-    // Verify cell (0, first_row_screen) has the '⇑' expand icon in the buffer
+    // Verify cell (0, first_row_screen) has the '⬆' expand icon in the buffer
     let icon_cell = buf
         .cell((0, first_row_screen as u16))
         .map(|c| c.symbol())
         .unwrap_or(" ");
     assert_eq!(
-        icon_cell, "⇑",
-        "first diff row gutter col 0 must render ⇑ icon"
+        icon_cell, "⬆",
+        "first diff row gutter col 0 must render ⬆ icon"
     );
 
     // Verify cell (0, first_row_screen + 1) has no stem icon (single char
@@ -1040,8 +1040,8 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
         .map(|c| c.symbol())
         .unwrap_or(" ");
     assert_eq!(
-        down_icon_cell, "⇓",
-        "last diff row gutter col 0 must render ⇓ icon"
+        down_icon_cell, "⬇",
+        "last diff row gutter col 0 must render ⬇ icon"
     );
 
     let down_stem_cell = buf
@@ -3525,12 +3525,26 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
 
     // 1. Center divider sits at `div_col`; right expand column sits immediately
     //    to its right at `right_icon_col`, mirroring col 0 on every row.
+    //    In-hunk arrows use `Cursor::Hunk` ctx gutter.icon (`Fixed(243)` dark),
+    //    brighter than the dim out-of-hunk line numbers (`238`).
+    let hunk_icon_fg = ratatui::style::Color::Indexed(243);
+    let rest_icon_fg = ratatui::style::Color::Indexed(241);
     assert_eq!(buf[(div_col, first_y)].symbol(), "│");
-    assert_eq!(buf[(0, first_y)].symbol(), "⇑");
+    assert_eq!(buf[(0, first_y)].symbol(), "⬆");
+    assert_eq!(
+        buf[(0, first_y)].fg,
+        hunk_icon_fg,
+        "in-hunk left ⬆ must use Cursor::Hunk ctx gutter.icon color"
+    );
     assert_eq!(
         buf[(right_icon_col, first_y)].symbol(),
-        "⇑",
-        "first hunk row must mirror ⇑ in right pane col immediately after divider"
+        "⬆",
+        "first hunk row must mirror ⬆ in right pane col immediately after divider"
+    );
+    assert_eq!(
+        buf[(right_icon_col, first_y)].fg,
+        hunk_icon_fg,
+        "in-hunk right ⬆ must use Cursor::Hunk ctx gutter.icon color"
     );
 
     assert_eq!(buf[(div_col, first_y + 1)].symbol(), "│");
@@ -3542,14 +3556,39 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
     );
 
     assert_eq!(buf[(div_col, last_y)].symbol(), "│");
-    assert_eq!(buf[(0, last_y)].symbol(), "⇓");
+    assert_eq!(buf[(0, last_y)].symbol(), "⬇");
     assert_eq!(
         buf[(right_icon_col, last_y)].symbol(),
-        "⇓",
-        "last hunk row must mirror ⇓ in right pane col immediately after divider"
+        "⬇",
+        "last hunk row must mirror ⬇ in right pane col immediately after divider"
     );
 
-    // 2. Clicking the right pane's ⇑ arrow (col `right_icon_col`) expands above
+    // File 1 hunk 0 (visible below file 0 while cursor is in file 0 hunk 0)
+    // is outside the active hunk extent, so its arrows use the quieter
+    // `Cursor::Rest` ctx gutter.icon (`Fixed(241)` dark).
+    let hs1 = state
+        .hunk_starts
+        .iter()
+        .find(|hs| hs.file == 1 && hs.hunk == 0)
+        .expect("file 1 hunk 0 start");
+    let div1_segs = counts[hs1.flat].saturating_sub(seg_counts[hs1.flat]);
+    let file1_y = (state.last_viewport_start
+        + (starts[hs1.flat] + div1_segs).saturating_sub(state.scroll)) as u16;
+    assert!(file1_y < h, "file 1 hunk 0 must be visible at height {h}");
+    assert_eq!(buf[(0, file1_y)].symbol(), "⬆");
+    assert_eq!(
+        buf[(0, file1_y)].fg,
+        rest_icon_fg,
+        "out-of-hunk left ⬆ must use Cursor::Rest ctx gutter.icon color"
+    );
+    assert_eq!(buf[(right_icon_col, file1_y)].symbol(), "⬆");
+    assert_eq!(
+        buf[(right_icon_col, file1_y)].fg,
+        rest_icon_fg,
+        "out-of-hunk right ⬆ must use Cursor::Rest ctx gutter.icon color"
+    );
+
+    // 2. Clicking the right pane's ⬆ arrow (col `right_icon_col`) expands above
     //    and swallows the click without moving the cursor.
     let rows_before_up = state.output.files[0].hunks[0].rows.len();
     state.row_idx = end_flat;
@@ -3561,14 +3600,14 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
     });
     assert!(
         state.output.files[0].hunks[0].rows.len() > rows_before_up,
-        "clicking right-pane ⇑ arrow must expand context above"
+        "clicking right-pane ⬆ arrow must expand context above"
     );
     assert_eq!(
         state.row_idx, cursor_before,
-        "clicking right-pane ⇑ arrow must swallow click and preserve cursor"
+        "clicking right-pane ⬆ arrow must swallow click and preserve cursor"
     );
 
-    // 3. Re-render and click the second cell of the right-pane ⇓ hit area
+    // 3. Re-render and click the second cell of the right-pane ⬇ hit area
     //    (`right_icon_col + 1`): expands below and swallows the click.
     let _ = state.render_to_buffer(w, h);
     let (starts2, counts2, _, _) = state.visual_geometry(state.last_content_width);
@@ -3592,15 +3631,15 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
     let added_below = state.output.files[0].hunks[0].rows.len() - rows_before_down;
     assert!(
         added_below > 0,
-        "clicking right-pane ⇓ hit area (+1 col) must expand context below"
+        "clicking right-pane ⬇ hit area (+1 col) must expand context below"
     );
-    // `expand_hunk_below` pins the viewport around the bottom divider so the ⇓
+    // `expand_hunk_below` pins the viewport around the bottom divider so the ⬇
     // button stays under the pointer, shifting `row_idx` by `added_below` while
     // keeping it off the clicked bottom row.
     assert_eq!(
         state.row_idx,
         cursor_before_down + added_below,
-        "clicking right-pane ⇓ hit area must swallow click and keep cursor offset from bottom"
+        "clicking right-pane ⬇ hit area must swallow click and keep cursor offset from bottom"
     );
 
     // 4. Clicking outside the hit area (`right_icon_col + 2`) selects the row

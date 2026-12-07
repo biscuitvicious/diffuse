@@ -217,7 +217,7 @@ mod equivalence {
                     None,
                     legacy.ctx_fg,
                     legacy.ctx_gutter_out_hunk,
-                    legacy.ctx_gutter_out_hunk,
+                    legacy.ctx_gutter_icon_out_hunk,
                 ),
                 (
                     DiffKind::Add,
@@ -272,9 +272,11 @@ mod equivalence {
                 // its explicit `icon`.
                 let (num, icon) = match (kind, cursor) {
                     (DiffKind::Ctx, Cursor::Hunk) | (DiffKind::Ctx, Cursor::Row) => {
-                        (legacy.ctx_gutter_in_hunk, legacy.ctx_gutter_in_hunk)
+                        (legacy.ctx_gutter_in_hunk, legacy.ctx_gutter_icon_in_hunk)
                     }
-                    (DiffKind::Ctx, _) => (legacy.ctx_gutter_out_hunk, legacy.ctx_gutter_out_hunk),
+                    (DiffKind::Ctx, _) => {
+                        (legacy.ctx_gutter_out_hunk, legacy.ctx_gutter_icon_out_hunk)
+                    }
                     (DiffKind::MovTgt, Cursor::Hunk) | (DiffKind::MovTgt, Cursor::Row) => {
                         (legacy.ctx_gutter_in_hunk, legacy.movtgt_gutter_icon)
                     }
@@ -324,7 +326,7 @@ mod equivalence {
         // In-hunk context rows switch gutter colors.
         let in_hunk = theme.palette[Cursor::Hunk][DiffKind::Ctx].gutter;
         assert_eq!(in_hunk.num.color, legacy.ctx_gutter_in_hunk);
-        assert_eq!(in_hunk.icon.color, legacy.ctx_gutter_in_hunk);
+        assert_eq!(in_hunk.icon.color, legacy.ctx_gutter_icon_in_hunk);
 
         // The del gutter number italic is palette data (fused at render
         // time by `StyledColor::fg_code`), not renderer logic.

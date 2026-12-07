@@ -63,7 +63,7 @@ bg = 235
 bg = 233
 fg = 231
 num = 238
-icon = 238
+icon = 241
 
 [rest.ctx.syntax]
 text = 231              # explicit base text; never inherit the terminal default
@@ -138,7 +138,7 @@ fg = 213
 
 [hunk.ctx]              # context rows inside the current hunk
 num = 245
-icon = 245
+icon = 243
 
 [row.file_header]       # selected state
 bg = 238

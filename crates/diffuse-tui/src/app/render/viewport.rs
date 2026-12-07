@@ -323,7 +323,12 @@ impl AppState {
                 .saturating_sub(1)
         };
         let mut vis_i = starts.get(first_idx).copied().unwrap_or(0);
-        let gutter_icon_color = self.theme.palette[crate::render::Cursor::Rest]
+        let gutter_icon_rest = self.theme.palette[crate::render::Cursor::Rest]
+            [diffuse_render::DiffKind::Ctx]
+            .gutter
+            .icon
+            .color;
+        let gutter_icon_hunk = self.theme.palette[crate::render::Cursor::Hunk]
             [diffuse_render::DiffKind::Ctx]
             .gutter
             .icon
@@ -508,6 +513,29 @@ impl AppState {
                         continue;
                     };
                     let seg_count = seg_counts[idx];
+                    let gutter_icon_color = if in_hunk_extent {
+                        gutter_icon_hunk
+                    } else {
+                        gutter_icon_rest
+                    };
+
+                    let make_expand_span = |expand_icon: Option<crate::types::HunkExpandIcon>,
+                                            prefix: &[StyledSpan]|
+                     -> StyledSpan {
+                        match expand_icon {
+                            Some(icon) => StyledSpan::styled(
+                                icon.as_str().to_string(),
+                                Some(gutter_icon_color),
+                                None,
+                            )
+                            .with_bold(true),
+                            None => StyledSpan::styled(
+                                " ".to_string(),
+                                prefix.first().and_then(|s| s.fg),
+                                None,
+                            ),
+                        }
+                    };
 
                     if self.is_side_by_side() {
                         let group_glyph = item.group_glyph();
@@ -542,15 +570,8 @@ impl AppState {
                                 };
                                 let expand_icon =
                                     self.hunk_expand_icon_for_segment(idx, s_idx, seg_counts);
-                                let icon_glyph =
-                                    expand_icon.map_or(" ", crate::types::HunkExpandIcon::as_str);
-                                let icon_span = StyledSpan::styled(
-                                    icon_glyph.to_string(),
-                                    Some(gutter_icon_color),
-                                    None,
-                                )
-                                .with_bold(expand_icon.is_some());
-                                l_pref.insert(0, icon_span.clone());
+                                let l_icon = make_expand_span(expand_icon, &l_pref);
+                                l_pref.insert(0, l_icon);
                                 let mut r_pref = if s_idx == 0 {
                                     styled_split_right_prefix_spans_with_group_glyph(
                                         r.kind,
@@ -571,7 +592,8 @@ impl AppState {
                                         sbs_new_w,
                                     )
                                 };
-                                r_pref.insert(0, icon_span);
+                                let r_icon = make_expand_span(expand_icon, &r_pref);
+                                r_pref.insert(0, r_icon);
 
                                 let row = side_by_side_row_segment_spans(
                                     r,
@@ -637,17 +659,8 @@ impl AppState {
                                 };
                                 let expand_icon =
                                     self.hunk_expand_icon_for_segment(idx, s_idx, seg_counts);
-                                let icon_glyph =
-                                    expand_icon.map_or(" ", crate::types::HunkExpandIcon::as_str);
-                                prefix.insert(
-                                    0,
-                                    StyledSpan::styled(
-                                        icon_glyph.to_string(),
-                                        Some(gutter_icon_color),
-                                        None,
-                                    )
-                                    .with_bold(expand_icon.is_some()),
-                                );
+                                let icon_span = make_expand_span(expand_icon, &prefix);
+                                prefix.insert(0, icon_span);
                                 let rendered_row = if self.raw_diff {
                                     let piece = slice_by_visual_width(
                                         &row_text,

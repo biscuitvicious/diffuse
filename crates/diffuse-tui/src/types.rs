@@ -6,12 +6,14 @@ use diffuse_core::{GroupGlyph, ModSide, notes::DiffCoord, wire::OutputRow};
 /// Context expansion indicator icon displayed in the TUI expand gutter column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HunkExpandIcon {
-    /// Upwards double arrow ("⇑"): more context available above this hunk.
+    /// Upwards filled block arrow ("⬆"): more context available above this
+    /// hunk.
     Up,
-    /// Downwards double arrow ("⇓"): more context available below this hunk.
+    /// Downwards filled block arrow ("⬇"): more context available below this
+    /// hunk.
     Down,
-    /// Up/down double arrow ("⇕"): single-line hunk with context available in
-    /// both directions.
+    /// Up/down filled block arrow ("⬍"): single-line hunk with context
+    /// available in both directions.
     Both,
 }
 
@@ -19,9 +21,9 @@ impl HunkExpandIcon {
     #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Up => "⇑",
-            Self::Down => "⇓",
-            Self::Both => "⇕",
+            Self::Up => "⬆",
+            Self::Down => "⬇",
+            Self::Both => "⬍",
         }
     }
 
@@ -394,9 +396,21 @@ mod tests {
 
     #[test]
     fn test_hunk_expand_icon_methods() {
-        assert_eq!(HunkExpandIcon::Up.as_str(), "⇑");
-        assert_eq!(HunkExpandIcon::Down.as_str(), "⇓");
-        assert_eq!(HunkExpandIcon::Both.as_str(), "⇕");
+        assert_eq!(HunkExpandIcon::Up.as_str(), "⬆");
+        assert_eq!(HunkExpandIcon::Down.as_str(), "⬇");
+        assert_eq!(HunkExpandIcon::Both.as_str(), "⬍");
+        assert_eq!(
+            diffuse_render::display_width(HunkExpandIcon::Up.as_str()),
+            1
+        );
+        assert_eq!(
+            diffuse_render::display_width(HunkExpandIcon::Down.as_str()),
+            1
+        );
+        assert_eq!(
+            diffuse_render::display_width(HunkExpandIcon::Both.as_str()),
+            1
+        );
 
         assert!(HunkExpandIcon::Up.expands_above());
         assert!(!HunkExpandIcon::Up.expands_below());

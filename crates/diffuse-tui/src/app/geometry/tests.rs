@@ -184,7 +184,10 @@ index 1111111..2222222 100644
         raw_line.contains("\x1b[38;5;120m"),
         "marker and text must render green: {raw_line:?}"
     );
-    let render_gutter = " ".repeat(crate::render::gutter_width(state.new_line_num.width));
+    let render_gutter = " ".repeat(
+        crate::app::geometry::vis::EXPAND_GUTTER_WIDTH
+            + crate::render::gutter_width(state.new_line_num.width),
+    );
     assert!(
         frame.contains(&format!("\x1b[38;5;242m{render_gutter}\x1b[38;5;120m")),
         "continuation segments must start with gutter and green foreground"
