@@ -3343,11 +3343,16 @@ fn test_expanded_mod_del_row_renders_common_runs_in_del_fg() {
     let add_text_fg = theme.palette[Cursor::Rest][DiffKind::Add].syntax.text;
 
     let del_fg = to_ratatui(del_surface.fg);
+    let del_fill_fg = to_ratatui(del_surface.fill_fg_or_fg());
     let del_tint = to_ratatui(del_surface.bg);
     let del_fill = to_ratatui(del_surface.fill.unwrap());
     let add_tint = to_ratatui(add_surface.bg);
     let add_fill = to_ratatui(mod_surface.fill.unwrap());
     let add_fg = to_ratatui(add_text_fg);
+    assert_ne!(
+        del_fg, del_fill_fg,
+        "dark del unfilled fg must differ from struck del fill fg"
+    );
 
     // 1. Unified mode + expanded diff: status.rs line 19 (`pub
     //    expanded_mods_count: usize,` -> `pub expanded_diff: bool,`) must
@@ -3397,20 +3402,20 @@ fn test_expanded_mod_del_row_renders_common_runs_in_del_fg() {
                     "pub expanded_ must not be struck through: {line}"
                 );
             }
-            // `mods_count` is struck with del_fill
+            // `mods_count` is struck with del_fill + del_fill_fg
             for offset in 13..23u16 {
                 let c = &buf[(start + offset, y)];
-                assert_eq!(c.fg, del_fg, "mods_count fg: {line}");
+                assert_eq!(c.fg, del_fill_fg, "mods_count fg: {line}");
                 assert_eq!(c.bg, del_fill, "mods_count bg: {line}");
                 assert!(
                     c.modifier.contains(Modifier::CROSSED_OUT),
                     "mods_count struck: {line}"
                 );
             }
-            // `usize` is struck with del_fill
+            // `usize` is struck with del_fill + del_fill_fg
             for offset in 25..30u16 {
                 let c = &buf[(start + offset, y)];
-                assert_eq!(c.fg, del_fg, "usize fg: {line}");
+                assert_eq!(c.fg, del_fill_fg, "usize fg: {line}");
                 assert_eq!(c.bg, del_fill, "usize bg: {line}");
                 assert!(
                     c.modifier.contains(Modifier::CROSSED_OUT),

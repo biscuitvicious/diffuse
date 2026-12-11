@@ -352,7 +352,7 @@ mod equivalence {
             }
             let expected_movsrc = match (mode, key) {
                 (Mode::Dark, "text") => Some(crate::ansi::Color::Fixed(231)),
-                (Mode::Dark, "string" | "code") => Some(crate::ansi::Color::Rgb(215, 135, 175)),
+                (Mode::Dark, "string" | "code") => Some(crate::ansi::Color::Rgb(255, 210, 234)),
                 (Mode::Dark, "char_literal") => Some(crate::ansi::Color::Rgb(235, 155, 195)),
                 (Mode::Light, "text") => Some(crate::ansi::Color::Rgb(36, 41, 47)),
                 (Mode::Light, "string" | "code") => Some(crate::ansi::Color::Rgb(135, 38, 100)),

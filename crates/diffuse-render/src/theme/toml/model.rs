@@ -151,7 +151,7 @@ pub struct SurfaceModel {
     pub path: Option<ColorValue>,
 }
 
-/// Per-diff-kind override slots: surface (`bg`/`fill`/`fg`), gutter
+/// Per-diff-kind override slots: surface (`bg`/`fill`/`fg`/`fill_fg`), gutter
 /// (`num`/`icon`), and syntax token colors (`syntax` map keyed by token name).
 #[derive(Clone, Default, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -159,6 +159,7 @@ pub struct DiffModel {
     pub bg: Option<ColorValue>,
     pub fill: Option<ColorValue>,
     pub fg: Option<ColorValue>,
+    pub fill_fg: Option<ColorValue>,
     pub num: Option<StyledValue>,
     pub icon: Option<StyledValue>,
     pub syntax: Option<BTreeMap<String, ColorValue>>,

@@ -38,7 +38,7 @@ impl PrimitivePalette {
             purple: Color::Fixed(147),
             cyan: Color::Fixed(51),
             gray: Color::Fixed(245),
-            dark_red: Color::Rgb(38, 12, 14),
+            dark_red: Color::Rgb(48, 18, 20),
             dark_green: Color::Rgb(28, 50, 30),
         }
     }

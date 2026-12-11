@@ -343,8 +343,10 @@ pub(crate) fn write_row_segment_with_width<W: Write>(
         };
         let del_bg = s_del.fill_bg;
         let del_fg = s_del.fg;
+        let del_fill_fg = s_del.fill_fg;
         let movsrc_bg = s_movsrc.fill_bg;
         let movsrc_fg = s_movsrc.fg;
+        let movsrc_fill_fg = s_movsrc.fill_fg;
 
         let has_subwords = runs.iter().any(|t| t.kind == RunKind::Add)
             && runs.iter().any(|t| t.kind != RunKind::Add);
@@ -419,9 +421,9 @@ pub(crate) fn write_row_segment_with_width<W: Write>(
             };
             let (fg, strikethrough, sgr) = if is_struck {
                 let struck_fg = if tok.kind == RunKind::MovedSrc {
-                    movsrc_fg
+                    movsrc_fill_fg
                 } else {
-                    del_fg
+                    del_fill_fg
                 };
                 (Some(struck_fg), true, None)
             } else if is_del_row && tok.kind != RunKind::Add {
@@ -724,8 +726,10 @@ pub fn row_segment_spans(
     };
     let del_bg = s_del.fill_bg;
     let del_fg = s_del.fg;
+    let del_fill_fg = s_del.fill_fg;
     let movsrc_bg = s_movsrc.fill_bg;
     let movsrc_fg = s_movsrc.fg;
+    let movsrc_fill_fg = s_movsrc.fill_fg;
 
     let mut spans: Vec<StyledSpan> = prefix;
     for span in &mut spans {
@@ -793,9 +797,9 @@ pub fn row_segment_spans(
         let bg = base_bg(tok.kind);
         if is_struck_tok(tok.kind) {
             let struck_fg = if tok.kind == RunKind::MovedSrc {
-                movsrc_fg
+                movsrc_fill_fg
             } else {
-                del_fg
+                del_fill_fg
             };
             StyledSpan {
                 text: piece,

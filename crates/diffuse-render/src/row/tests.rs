@@ -558,9 +558,9 @@ fn test_render_raw_row_trailing_whitespace() {
     );
     assert!(del_trailing.contains("  41 - "));
     assert!(del_trailing.contains("\x1b[38;5;203mfoo();"));
-    // del_cursor_bg is Rgb(68,24,26), del_gutter_num is Fixed(203)
+    // del_cursor_bg is Rgb(77,31,33), del_gutter_num is Fixed(203)
     assert!(
-        del_trailing.contains("\x1b[48;2;68;24;26m\x1b[9m\x1b[38;5;203m  \x1b[29m"),
+        del_trailing.contains("\x1b[48;2;77;31;33m\x1b[9m\x1b[38;5;203m  \x1b[29m"),
         "deleted trailing spaces must have subline highlight: {del_trailing:?}"
     );
 }
@@ -794,7 +794,7 @@ fn test_moved_src_inline_spans_use_movsrc_purple_fill_and_fg() {
         .find(|s| s.text == "track_h: usize,")
         .expect("MovedSrc span must be rendered");
     assert_eq!(mov_span.bg, s_movsrc.fill_bg);
-    assert_eq!(mov_span.fg, Some(s_movsrc.fg));
+    assert_eq!(mov_span.fg, Some(s_movsrc.fill_fg));
     assert!(mov_span.strikethrough);
     assert_ne!(mov_span.bg, s_del.fill_bg);
 
@@ -804,7 +804,7 @@ fn test_moved_src_inline_spans_use_movsrc_purple_fill_and_fg() {
         .find(|s| s.text == " max_scroll: usize,")
         .expect("Del span must be rendered");
     assert_eq!(del_span.bg, s_del.fill_bg);
-    assert_eq!(del_span.fg, Some(s_del.fg));
+    assert_eq!(del_span.fg, Some(s_del.fill_fg));
     assert!(del_span.strikethrough);
 }
 
@@ -1491,7 +1491,7 @@ fn test_peer_del_row_with_moved_src_keeps_del_fg_without_syntax_and_when_sliced(
             .iter()
             .find(|s| s.text == "moved_tok")
             .expect("MovedSrc run must be rendered");
-        assert_eq!(mov_span.fg, Some(s_movsrc.fg));
+        assert_eq!(mov_span.fg, Some(s_movsrc.fill_fg));
         assert_eq!(mov_span.bg, s_movsrc.fill_bg);
         assert!(mov_span.strikethrough);
     }
@@ -1637,10 +1637,10 @@ fn test_edited_mov_src_and_mov_tgt_keep_inline_del_red_and_add_green() {
         &theme,
     );
     assert_eq!(src_seg.line_bg, Some(s_movsrc.tint_bg));
-    // Del runs on MovSrc keep regular del fill/fg + strikethrough.
+    // Del runs on MovSrc keep regular del fill/fill_fg + strikethrough.
     let del_span = src_seg.spans.iter().find(|s| s.text == "old_").unwrap();
     assert_eq!(del_span.bg, s_del.fill_bg);
-    assert_eq!(del_span.fg, Some(s_del.fg));
+    assert_eq!(del_span.fg, Some(s_del.fill_fg));
     assert!(del_span.strikethrough);
     // Non-Del runs on MovSrc render in uniform purple movsrc fg on deep purple
     // bg with no syntax coloring.
@@ -1743,7 +1743,7 @@ fn test_indent_only_ctx_row_highlights_indent_runs_in_unified_and_split() {
     assert_eq!(seg.line_bg, Some(ctx_bg));
     let del_span = seg.spans.iter().find(|s| s.text == "    ").unwrap();
     assert_eq!(del_span.bg, s_del.fill_bg);
-    assert_eq!(del_span.fg, Some(s_del.fg));
+    assert_eq!(del_span.fg, Some(s_del.fill_fg));
     assert!(del_span.strikethrough);
     let add_span = seg.spans.iter().find(|s| s.text == "        ").unwrap();
     assert_eq!(add_span.bg, s_mod.fill_bg);
@@ -2281,8 +2281,8 @@ fn test_row_segment_spans_carry_del_strike_and_fill() {
     );
     assert_eq!(
         struck.fg,
-        Some(s_del.fg),
-        "del run span must use the del foreground"
+        Some(s_del.fill_fg),
+        "del run span must use the del fill foreground"
     );
     assert_eq!(
         line.line_bg,
@@ -2551,6 +2551,7 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
         .expect("old span");
     assert!(old_span.strikethrough);
     assert_eq!(old_span.bg, s_del.fill_bg);
+    assert_eq!(old_span.fg, Some(s_del.fill_fg));
 
     // 3b. ANSI full-row fast path matches row_segment_spans for ModSide::Del.
     let del_ansi = super::segment::render_row_segment_with_mod_side(
@@ -2572,8 +2573,12 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
         &theme,
     );
     assert!(
-        del_ansi.contains("\x1b[38;5;203mlet "),
+        del_ansi.contains("\x1b[38;2;255;116;110mlet "),
         "ANSI fast path must render ModSide::Del Ctx tokens in uniform del_fg: {del_ansi:?}"
+    );
+    assert!(
+        del_ansi.contains("\x1b[38;2;255;162;162mold"),
+        "ANSI fast path must render struck ModSide::Del spans in del_fill_fg: {del_ansi:?}"
     );
     assert!(
         !del_ansi.contains("\x1b[38;5;147mlet "),

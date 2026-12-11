@@ -23,6 +23,9 @@ pub struct SurfaceColors {
     pub fill: Option<Color>,
     /// Layer 3: Foreground text or primary content glyphs.
     pub fg: Color,
+    /// Optional foreground override for interior `fill` spans; `None` resolves
+    /// to `fg`.
+    pub fill_fg: Option<Color>,
     /// Banner path text color (file-header filename); `None` resolves to the
     /// foreground at cascade time.
     pub path: Option<Color>,
@@ -37,6 +40,7 @@ impl SurfaceColors {
             bg,
             fill: None,
             fg,
+            fill_fg: None,
             path: None,
         }
     }
@@ -49,7 +53,19 @@ impl SurfaceColors {
             bg,
             fill: Some(fill),
             fg,
+            fill_fg: None,
             path: None,
+        }
+    }
+
+    /// Effective foreground for interior `fill` spans: falls back to `fg` when
+    /// `fill_fg` is unset.
+    #[inline]
+    #[must_use]
+    pub const fn fill_fg_or_fg(&self) -> Color {
+        match self.fill_fg {
+            Some(fill_fg) => fill_fg,
+            None => self.fg,
         }
     }
 
@@ -107,12 +123,13 @@ impl SurfaceColors {
     }
 
     /// Return an ANSI [`Style`] combining the fill color (or canvas fallback)
-    /// and foreground text colors.
+    /// and foreground text colors (using `fill_fg` on filled surfaces when
+    /// configured).
     #[inline]
     #[must_use]
     pub const fn text_with_fill_style(&self) -> Style {
         match self.fill {
-            Some(fill) => Style::new().bg(fill).fg(self.fg),
+            Some(fill) => Style::new().bg(fill).fg(self.fill_fg_or_fg()),
             None => Style::new().bg(self.bg).fg(self.fg),
         }
     }
@@ -125,6 +142,7 @@ impl Default for SurfaceColors {
             bg: Color::Primary,
             fill: None,
             fg: Color::Primary,
+            fill_fg: None,
             path: None,
         }
     }
@@ -195,10 +213,29 @@ mod tests {
     }
 
     #[test]
+    fn test_surface_colors_fill_fg_layer() {
+        let unset =
+            SurfaceColors::with_fill(Color::Fixed(233), Color::Fixed(30), Color::Fixed(120));
+        assert_eq!(unset.fill_fg, None);
+        assert_eq!(unset.fill_fg_or_fg(), Color::Fixed(120));
+
+        let with_fill_fg = SurfaceColors {
+            fill_fg: Some(Color::Fixed(231)),
+            ..unset
+        };
+        assert_eq!(with_fill_fg.fill_fg_or_fg(), Color::Fixed(231));
+        assert_eq!(
+            with_fill_fg.text_with_fill_style(),
+            Style::new().bg(Color::Fixed(30)).fg(Color::Fixed(231))
+        );
+    }
+
+    #[test]
     fn test_surface_colors_default() {
         let sc = SurfaceColors::default();
         assert_eq!(sc.bg, Color::Primary);
         assert_eq!(sc.fill, None);
         assert_eq!(sc.fg, Color::Primary);
+        assert_eq!(sc.fill_fg, None);
     }
 }

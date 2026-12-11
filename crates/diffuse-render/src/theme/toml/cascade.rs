@@ -239,6 +239,7 @@ impl<'a> Compiler<'a> {
         let bg = channels.iter().find_map(|c| c.bg.as_ref());
         let fill = channels.iter().find_map(|c| c.fill.as_ref());
         let fg = channels.iter().find_map(|c| c.fg.as_ref());
+        let fill_fg = channels.iter().find_map(|c| c.fill_fg.as_ref());
         let num = channels.iter().find_map(|c| c.num.as_ref());
         let icon = channels.iter().find_map(|c| c.icon.as_ref());
         let syntax_maps: Vec<Option<&BTreeMap<String, ColorValue>>> =
@@ -262,6 +263,17 @@ impl<'a> Compiler<'a> {
             fg: match fg {
                 Some(value) => resolve_color(value, &self.primitives, &format!("{section}.fg"))?,
                 None => self.primitives.base_fg,
+            },
+            fill_fg: match fill_fg {
+                // `fill_fg = "none"` explicitly clears an inherited fill
+                // foreground.
+                Some(ColorValue::Clear) => None,
+                Some(value) => Some(resolve_color(
+                    value,
+                    &self.primitives,
+                    &format!("{section}.fill_fg"),
+                )?),
+                None => None,
             },
             path: None, // diff rows carry no banner path data
         };
@@ -396,6 +408,7 @@ impl<'a> Compiler<'a> {
                 None => None,
             },
             fg,
+            fill_fg: None,
             path: Some(path),
         })
     }
@@ -924,5 +937,53 @@ mod tests {
         );
         let empty = primitives_for(&[], Mode::Light).unwrap();
         assert_eq!(empty, PrimitivePalette::light());
+    }
+
+    #[test]
+    fn test_fill_fg_cascades_and_clears_with_none() {
+        let palette = compile_model(
+            r##"
+            [rest.del]
+            bg = "#301214"
+            fill = "#5d2025"
+            fg = "#ff9696"
+            fill_fg = "#ffb0b0"
+            [rest.movsrc]
+            bg = "#4e2747"
+            fill = "#743669"
+            fg = "#fcc2e0"
+            fill_fg = "none"
+            "##,
+        )
+        .unwrap();
+
+        let del = palette[Cursor::Rest][DiffKind::Del].surface;
+        assert_eq!(del.fg, Color::Rgb(255, 150, 150));
+        assert_eq!(del.fill_fg, Some(Color::Rgb(255, 176, 176)));
+        assert_eq!(del.fill_fg_or_fg(), Color::Rgb(255, 176, 176));
+
+        // `fill_fg = "none"` clears the inherited `del.fill_fg` so `movsrc`
+        // falls back to its own `fg`.
+        let movsrc = palette[Cursor::Rest][DiffKind::MovSrc].surface;
+        assert_eq!(movsrc.fg, Color::Rgb(252, 194, 224));
+        assert_eq!(movsrc.fill_fg, None);
+        assert_eq!(movsrc.fill_fg_or_fg(), Color::Rgb(252, 194, 224));
+
+        // Unresolved variable on `fill_fg` surfaces with its section path.
+        let err = compile_model(
+            r#"
+            [rest.del]
+            fill_fg = "$missing"
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ThemeParseError::UnresolvedVariable { ref name, ref path }
+                    if name == "missing" && path.ends_with(".fill_fg")
+            ),
+            "unexpected error: {err:?}"
+        );
     }
 }

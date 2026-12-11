@@ -957,7 +957,7 @@ index 6f6222d..4aa7a1d 100644
         l.contains("\x1b[48;5;237m")
             || l.contains("\x1b[48;2;54;54;54m")
             || l.contains("\x1b[48;2;36;56;37m")
-            || l.contains("\x1b[48;2;68;24;26m")
+            || l.contains("\x1b[48;2;77;31;33m")
     };
     let raw_115_cursor_line = frame_raw_115
         .lines()

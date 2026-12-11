@@ -104,9 +104,18 @@ fn test_default_theme_palette() {
     // Row surfaces & foregrounds (rest tier) and cursor backgrounds (row
     // tier), frozen from the legacy flat values.
     assert_eq!(rest[DiffKind::Add].surface.fg, Color::Fixed(120));
-    assert_eq!(rest[DiffKind::Del].surface.fg, Color::Fixed(203));
+    assert_eq!(rest[DiffKind::Del].surface.fg, Color::Rgb(255, 116, 110));
     assert_eq!(rest[DiffKind::Add].surface.bg, Color::Rgb(28, 50, 30));
-    assert_eq!(rest[DiffKind::Del].surface.bg, Color::Rgb(38, 12, 14));
+    assert_eq!(rest[DiffKind::Del].surface.bg, Color::Rgb(48, 18, 20));
+    assert_eq!(
+        rest[DiffKind::Del].surface.fill,
+        Some(Color::Rgb(93, 32, 37))
+    );
+    assert_eq!(
+        row[DiffKind::Del].surface.bg,
+        Color::Rgb(77, 31, 33),
+        "del cursor background"
+    );
     assert_eq!(
         rest[DiffKind::Add].surface.fill,
         Some(Color::Rgb(30, 96, 50))
@@ -188,6 +197,7 @@ fn test_row_style_palette_parity() {
         );
         assert_eq!(del.fill_cursor_bg, None);
         assert_eq!(del.fg, legacy.del_fg);
+        assert_eq!(del.fill_fg, legacy.del_fill_fg);
 
         let r#mod = theme.row_style(diffuse_core::parse::RowKind::Mod);
         assert_eq!(r#mod.tint_bg, legacy.mod_tint_bg);
@@ -202,6 +212,7 @@ fn test_row_style_palette_parity() {
         assert_eq!(movsrc.fill_bg, Some(legacy.movsrc_fill_bg));
         assert_eq!(movsrc.fill_cursor_bg, None);
         assert_eq!(movsrc.fg, legacy.movsrc_fg);
+        assert_eq!(movsrc.fill_fg, legacy.movsrc_fill_fg);
 
         let movtgt = theme.row_style_for_diff(DiffKind::MovTgt);
         assert_eq!(movtgt.tint_bg, legacy.ctx_tint_bg);
@@ -482,7 +493,7 @@ fn test_channel_syntax_palettes_resolve_and_override_independently() {
     );
     assert_eq!(
         del.token_color(TokenColor::Default),
-        Some(Color::Fixed(203))
+        Some(Color::Rgb(255, 116, 110))
     );
 
     // The syntax palettes are `Copy`, so an overridden clone resolves
@@ -624,7 +635,7 @@ fn test_syntax_text_token_colors() {
     );
     assert_eq!(
         syntax(&dark, RowKind::Del).token_color(TokenColor::Default),
-        Some(Color::Fixed(203))
+        Some(Color::Rgb(255, 116, 110))
     );
     assert_eq!(
         syntax(&dark, RowKind::Mod).token_color(TokenColor::Default),
@@ -673,11 +684,24 @@ fn srgb_to_linear(val: u8) -> f64 {
 }
 
 fn color_luminance(c: Color) -> f64 {
-    match c {
-        Color::Rgb(r, g, b) => {
+    let rgb = match c {
+        Color::Rgb(r, g, b) => Some((r, g, b)),
+        Color::Fixed(idx @ 16..=231) => {
+            const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+            let n = usize::from(idx - 16);
+            Some((LEVELS[n / 36], LEVELS[(n / 6) % 6], LEVELS[n % 6]))
+        }
+        Color::Fixed(idx @ 232..=255) => {
+            let v = 8 + (idx - 232) * 10;
+            Some((v, v, v))
+        }
+        _ => None,
+    };
+    match rgb {
+        Some((r, g, b)) => {
             0.2126 * srgb_to_linear(r) + 0.7152 * srgb_to_linear(g) + 0.0722 * srgb_to_linear(b)
         }
-        _ => 0.5,
+        None => 0.5,
     }
 }
 
@@ -769,14 +793,71 @@ fn test_light_palette_contrast_ratios() {
         "dark movsrc fg must have >= 4.5 contrast against movsrc tint"
     );
     assert!(
-        contrast_ratio(d_movsrc_rest.fg, d_movsrc_rest.fill.unwrap()) >= 4.5,
-        "dark movsrc fg must have >= 4.5 contrast against movsrc fill"
+        contrast_ratio(d_movsrc_rest.fill_fg_or_fg(), d_movsrc_rest.fill.unwrap()) >= 4.5,
+        "dark movsrc fill_fg must have >= 4.5 contrast against movsrc fill"
     );
     assert!(
         contrast_ratio(d_movsrc_row.fg, d_movsrc_row.bg) >= 4.5,
         "dark movsrc fg must have >= 4.5 contrast against movsrc cursor bg"
     );
 }
+
+#[test]
+fn test_dark_del_and_movsrc_background_luminance_parity() {
+    let d = DiffuseTheme::dark();
+    let base_lum = color_luminance(d.palette.ui.bg_base);
+    let del_rest = d.palette[Cursor::Rest][DiffKind::Del].surface;
+    let del_row = d.palette[Cursor::Row][DiffKind::Del].surface;
+    let mov_rest = d.palette[Cursor::Rest][DiffKind::MovSrc].surface;
+    let mov_row = d.palette[Cursor::Row][DiffKind::MovSrc].surface;
+
+    let del_lum = color_luminance(del_rest.bg);
+    let del_cursor_lum = color_luminance(del_row.bg);
+    let del_fill_lum = color_luminance(del_rest.fill.expect("del fill"));
+    let mov_lum = color_luminance(mov_rest.bg);
+    let mov_cursor_lum = color_luminance(mov_row.bg);
+    let mov_fill_lum = color_luminance(mov_rest.fill.expect("movsrc fill"));
+
+    // Both `del` and `movsrc` tints sit visibly above `ui.bg_base`, with
+    // `movsrc` stepping brighter than `del` across rest, cursor, and fill
+    // tiers.
+    assert!(
+        del_lum > base_lum * 1.5,
+        "dark del bg ({del_lum:.4}) must lift cleanly above bg_base ({base_lum:.4})"
+    );
+    assert!(
+        mov_lum > del_lum,
+        "dark movsrc bg ({mov_lum:.4}) must sit cleanly above dark del bg ({del_lum:.4})"
+    );
+    assert!(
+        mov_cursor_lum > del_cursor_lum,
+        "dark movsrc cursor ({mov_cursor_lum:.4}) must sit cleanly above dark del cursor ({del_cursor_lum:.4})"
+    );
+    assert!(
+        mov_fill_lum > del_fill_lum,
+        "dark movsrc fill ({mov_fill_lum:.4}) must sit cleanly above dark del fill ({del_fill_lum:.4})"
+    );
+    assert!(
+        contrast_ratio(del_rest.fg, del_rest.bg) >= 4.5,
+        "dark del fg must maintain >= 4.5 contrast on del bg"
+    );
+    assert!(
+        contrast_ratio(del_rest.fill_fg_or_fg(), del_rest.fill.expect("del fill")) >= 4.5,
+        "dark del fill_fg must maintain >= 4.5 contrast on del fill"
+    );
+
+    // Cursor row and inline strike fill must step cleanly brighter than the
+    // resting line tint for both `del` and `movsrc`.
+    assert!(
+        del_lum < del_cursor_lum && del_cursor_lum < del_fill_lum,
+        "expected monotonic del luminance: rest={del_lum:.4} < cursor={del_cursor_lum:.4} < fill={del_fill_lum:.4}"
+    );
+    assert!(
+        mov_lum < mov_cursor_lum && mov_cursor_lum < mov_fill_lum,
+        "expected monotonic movsrc luminance: rest={mov_lum:.4} < cursor={mov_cursor_lum:.4} < fill={mov_fill_lum:.4}"
+    );
+}
+
 #[test]
 fn test_colorfgbg_parsing() {
     assert_eq!(parse_colorfgbg("15;0"), Some(TerminalMode::Dark));

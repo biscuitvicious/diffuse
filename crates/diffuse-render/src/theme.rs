@@ -55,6 +55,7 @@ pub struct RowStyle {
     pub fill_bg: Option<Color>,
     pub fill_cursor_bg: Option<Color>,
     pub fg: Color,
+    pub fill_fg: Color,
 }
 
 impl RowStyle {
@@ -202,6 +203,7 @@ impl DiffuseTheme {
                 fill_bg: rest[DiffKind::Ctx].surface.fill,
                 fill_cursor_bg: row[DiffKind::Ctx].surface.fill,
                 fg: rest[DiffKind::Ctx].surface.fg,
+                fill_fg: rest[DiffKind::Ctx].surface.fill_fg_or_fg(),
             },
             DiffKind::Add => RowStyle {
                 icon: "+",
@@ -210,6 +212,7 @@ impl DiffuseTheme {
                 fill_bg: rest[DiffKind::Add].surface.fill,
                 fill_cursor_bg: row[DiffKind::Add].surface.fill,
                 fg: rest[DiffKind::Add].surface.fg,
+                fill_fg: rest[DiffKind::Add].surface.fill_fg_or_fg(),
             },
             DiffKind::Del => RowStyle {
                 icon: "-",
@@ -221,6 +224,7 @@ impl DiffuseTheme {
                 fill_bg: rest[DiffKind::Del].surface.fill,
                 fill_cursor_bg: None,
                 fg: rest[DiffKind::Del].surface.fg,
+                fill_fg: rest[DiffKind::Del].surface.fill_fg_or_fg(),
             },
             DiffKind::Mod => RowStyle {
                 icon: "~",
@@ -229,6 +233,7 @@ impl DiffuseTheme {
                 fill_bg: rest[DiffKind::Mod].surface.fill,
                 fill_cursor_bg: row[DiffKind::Mod].surface.fill,
                 fg: rest[DiffKind::Mod].surface.fg,
+                fill_fg: rest[DiffKind::Mod].surface.fill_fg_or_fg(),
             },
             DiffKind::MovSrc => RowStyle {
                 icon: "≈",
@@ -237,6 +242,7 @@ impl DiffuseTheme {
                 fill_bg: rest[DiffKind::MovSrc].surface.fill,
                 fill_cursor_bg: None,
                 fg: rest[DiffKind::MovSrc].surface.fg,
+                fill_fg: rest[DiffKind::MovSrc].surface.fill_fg_or_fg(),
             },
             DiffKind::MovTgt => RowStyle {
                 icon: "≈",
@@ -245,6 +251,7 @@ impl DiffuseTheme {
                 fill_bg: rest[DiffKind::MovTgt].surface.fill,
                 fill_cursor_bg: row[DiffKind::MovTgt].surface.fill,
                 fg: rest[DiffKind::MovTgt].surface.fg,
+                fill_fg: rest[DiffKind::MovTgt].surface.fill_fg_or_fg(),
             },
         }
     }

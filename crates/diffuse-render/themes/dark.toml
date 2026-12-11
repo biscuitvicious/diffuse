@@ -80,9 +80,10 @@ icon = 120
 url = 250               # explicit `add_url` (differs from the ctx comment mapping)
 
 [rest.del]
-bg = "#260c0e"
-fill = "#521c20"
-fg = 203
+bg = "#301214"
+fill = "#5d2025"
+fg = "#ff746e"
+fill_fg = "#ffa2a2"
 num = { color = 203, italic = true }
 icon = 203
 
@@ -94,14 +95,14 @@ number = 222
 literal = 222
 comment = 224
 operator = 153
-text = 203              # deleted plain text uses the deletion foreground
+text = "#ff746e"        # deleted plain text uses the deletion foreground
 bold = 222
 italic = 224
 link = 153
 url = 248
-string = 203
+string = "#ff746e"
 char_literal = 210
-code = 203
+code = "#ff746e"
 table_header = 224
 
 [rest.mod]              # modification rows inherit their syntax from ctx
@@ -112,17 +113,18 @@ num = 214
 icon = 214
 
 [rest.movsrc]           # pre-image relocation source (cascades from del, 50/50 del + mov purple)
-bg = "#220f1e"
-fill = "#4a2042"
-fg = "#d787af"
-num = { color = "#d787af", italic = true }
+bg = "#4e2747"
+fill = "#743669"
+fg = "#ffd2ea"
+fill_fg = "#f9add4"
+num = { color = "#ffd2ea", italic = true }
 icon = 117
 
 [rest.movsrc.syntax]
 text = 231
-string = "#d787af"
+string = "#ffd2ea"
 char_literal = "#eb9bc3"
-code = "#d787af"
+code = "#ffd2ea"
 
 [rest.movtgt]           # post-image relocation target (inherits ctx; overridable)
 icon = 117
@@ -158,9 +160,9 @@ fill = "#257841"
 fg = 120
 
 [row.del]               # legacy `del_cursor_bg` (fill-cursor: RowStyle carries none)
-bg = "#44181a"
+bg = "#4d1f21"
 fill = "none"
-fg = 203
+fg = "#ff746e"
 
 [row.mod]               # legacy `mod_cursor_bg` / `mod_fill_cursor_bg`
 bg = "#424242"
@@ -168,6 +170,6 @@ fill = "#257841"
 fg = 245
 
 [row.movsrc]            # cursor row on MovSrc (mirrors row.del, 50/50 del + mov purple)
-bg = "#3d1c36"
+bg = "#613057"
 fill = "none"
-fg = "#d787af"
+fg = "#ffd2ea"
