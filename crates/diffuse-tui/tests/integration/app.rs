@@ -2403,19 +2403,19 @@ fn test_raw_diff_file_and_hunk_headers_colored() {
 
     assert_eq!(py, my + 1, "+++ line must immediately follow --- line");
 
-    // Check color of current file headers: current file header yellow (220 in
-    // dark mode)
+    // Check color of current file headers: brightened current file header
+    // yellow
     let minus_cell = &buf[(0, my)];
     assert_eq!(
         minus_cell.fg,
-        ratatui::style::Color::Indexed(220),
-        "minus line must be colored in current file header yellow (220)"
+        ratatui::style::Color::Rgb(255, 225, 74),
+        "minus line must be colored in current file header yellow"
     );
     let plus_cell = &buf[(0, py)];
     assert_eq!(
         plus_cell.fg,
-        ratatui::style::Color::Indexed(220),
-        "plus line must be colored in current file header yellow (220)"
+        ratatui::style::Color::Rgb(255, 225, 74),
+        "plus line must be colored in current file header yellow"
     );
 
     // Check color of hunk header: hunk header purple (213 in dark mode)
@@ -3703,10 +3703,14 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
     let ctx_rest_bg = to_ratatui(theme.palette[Cursor::Rest][DiffKind::Ctx].surface.bg);
     let ctx_hunk_num = to_ratatui(theme.palette[Cursor::Hunk][DiffKind::Ctx].gutter.num.color);
     let ctx_rest_num = to_ratatui(theme.palette[Cursor::Rest][DiffKind::Ctx].gutter.num.color);
-    let file_hdr_cur_bg = to_ratatui(theme.palette[Cursor::File].file_header.bg);
+    let file_hdr_cur_fg = to_ratatui(theme.palette[Cursor::File].file_header.fg);
+    let file_hdr_rest_fg = to_ratatui(theme.palette[Cursor::Rest].file_header.fg);
     let file_hdr_rest_bg = to_ratatui(theme.palette[Cursor::Rest].file_header.bg);
-    let hunk_div_cur_bg = to_ratatui(theme.palette[Cursor::File].hunk_divider.bg);
+    let file_hdr_row_bg = to_ratatui(theme.palette[Cursor::Row].file_header.bg);
+    let hunk_div_cur_fg = to_ratatui(theme.palette[Cursor::File].hunk_divider.fg);
+    let hunk_div_rest_fg = to_ratatui(theme.palette[Cursor::Rest].hunk_divider.fg);
     let hunk_div_rest_bg = to_ratatui(theme.palette.ui.bg_base);
+    let hunk_div_row_bg = to_ratatui(theme.palette[Cursor::Row].hunk_divider.bg);
 
     let (w, h) = (120u16, 60u16);
     let mut state =
@@ -3768,8 +3772,10 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
     // render in resting styles.
     let before = state.render_to_buffer(w, h);
     assert_eq!(before[(20, hover_row_y)].bg, ctx_rest_bg);
-    assert_eq!(before[(10, hover_file_hdr_y)].bg, file_hdr_rest_bg);
-    assert_eq!(before[(10, hover_hunk_div_y)].bg, hunk_div_rest_bg);
+    assert_eq!(before[(1, hover_file_hdr_y)].fg, file_hdr_rest_fg);
+    assert_eq!(before[(1, hover_file_hdr_y)].bg, file_hdr_rest_bg);
+    assert_eq!(before[(1, hover_hunk_div_y)].fg, hunk_div_rest_fg);
+    assert_eq!(before[(1, hover_hunk_div_y)].bg, hunk_div_rest_bg);
 
     // Move mouse pointer onto `hover_row_y`.
     handle_event(
@@ -3787,11 +3793,17 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
     );
 
     let after = state.render_to_buffer(w, h);
-    // Keyboard cursor's file header remains highlighted (additive hover).
+    // Keyboard cursor's file header fg remains brightened (additive hover),
+    // with no bg highlight because the cursor is on a diff row, not the header.
     assert_eq!(
-        after[(10, file0_hdr_y)].bg,
-        file_hdr_cur_bg,
-        "keyboard cursor file header must stay lit while hovering another file"
+        after[(1, file0_hdr_y)].fg,
+        file_hdr_cur_fg,
+        "keyboard cursor file header fg must stay brightened while hovering another file"
+    );
+    assert_eq!(
+        after[(1, file0_hdr_y)].bg,
+        file_hdr_rest_bg,
+        "file header bg must stay at rest when cursor is on a diff row"
     );
     // Hovered row lights up with hover row bg.
     assert_eq!(
@@ -3799,17 +3811,27 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
         ctx_cursor_bg,
         "hovered Ctx row must light up with hover row background"
     );
-    // Hovered file header lights up.
+    // Hovered file header fg brightens while bg stays at rest.
     assert_eq!(
-        after[(10, hover_file_hdr_y)].bg,
-        file_hdr_cur_bg,
-        "hovered row's file header must light up"
+        after[(1, hover_file_hdr_y)].fg,
+        file_hdr_cur_fg,
+        "hovered row's file header fg must brighten"
     );
-    // Hovered hunk header lights up.
     assert_eq!(
-        after[(10, hover_hunk_div_y)].bg,
-        hunk_div_cur_bg,
-        "hovered row's hunk header must light up"
+        after[(1, hover_file_hdr_y)].bg,
+        file_hdr_rest_bg,
+        "hovered row's file header bg must stay at rest"
+    );
+    // Hovered hunk header fg brightens while bg stays at rest.
+    assert_eq!(
+        after[(1, hover_hunk_div_y)].fg,
+        hunk_div_cur_fg,
+        "hovered row's hunk header fg must brighten"
+    );
+    assert_eq!(
+        after[(1, hover_hunk_div_y)].bg,
+        hunk_div_rest_bg,
+        "hovered row's hunk header bg must stay at rest"
     );
     // Hovered hunk gutter (context line number digit) lights up.
     let digit_col = (0..10u16)
@@ -3827,6 +3849,31 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
         "hovered hunk gutter must light up with hover hunk color"
     );
 
+    // Hovering directly over the file header / hunk divider DOES light up its
+    // bg.
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 10,
+            row: hover_file_hdr_y,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    let on_fhdr = state.render_to_buffer(w, h);
+    assert_eq!(on_fhdr[(1, hover_file_hdr_y)].bg, file_hdr_row_bg);
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 10,
+            row: hover_hunk_div_y,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    let on_hdiv = state.render_to_buffer(w, h);
+    assert_eq!(on_hdiv[(1, hover_hunk_div_y)].bg, hunk_div_row_bg);
+
     // Moving the pointer off the diff viewport (header bar at row 0) clears
     // hover and restores resting styles.
     handle_event(
@@ -3840,8 +3887,10 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
     );
     let cleared = state.render_to_buffer(w, h);
     assert_eq!(cleared[(20, hover_row_y)].bg, ctx_rest_bg);
-    assert_eq!(cleared[(10, hover_file_hdr_y)].bg, file_hdr_rest_bg);
-    assert_eq!(cleared[(10, hover_hunk_div_y)].bg, hunk_div_rest_bg);
+    assert_eq!(cleared[(1, hover_file_hdr_y)].fg, file_hdr_rest_fg);
+    assert_eq!(cleared[(1, hover_file_hdr_y)].bg, file_hdr_rest_bg);
+    assert_eq!(cleared[(1, hover_hunk_div_y)].fg, hunk_div_rest_fg);
+    assert_eq!(cleared[(1, hover_hunk_div_y)].bg, hunk_div_rest_bg);
     assert_eq!(cleared[(digit_col, hover_row_y)].fg, ctx_rest_num);
 
     // Hover again, then press a keyboard key -> hover persists cleanly.
@@ -3863,7 +3912,7 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
     );
     let after_key = state.render_to_buffer(w, h);
     assert_eq!(after_key[(20, hover_row_y)].bg, ctx_cursor_bg);
-    assert_eq!(after_key[(10, hover_file_hdr_y)].bg, file_hdr_cur_bg);
+    assert_eq!(after_key[(1, hover_file_hdr_y)].fg, file_hdr_cur_fg);
 
     // Custom theme with distinct `[hover.*]` colors: hovering paints the
     // hovered row, hunk gutter, hunk header, and file header with the hover
@@ -3952,9 +4001,14 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
         );
         let buf = s.render_to_buffer(tw, th);
         assert_eq!(
-            buf[(10, f0_hdr_y)].bg,
-            file_hdr_cur_bg,
-            "cursor file header keeps cursor color (sbs={side_by_side})"
+            buf[(1, f0_hdr_y)].fg,
+            file_hdr_cur_fg,
+            "cursor file header keeps cursor fg (sbs={side_by_side})"
+        );
+        assert_eq!(
+            buf[(1, f0_hdr_y)].bg,
+            file_hdr_rest_bg,
+            "cursor file header keeps rest bg when cursor is on a diff row (sbs={side_by_side})"
         );
         assert_eq!(
             buf[(10, h_fhdr_y)].bg,
@@ -3983,4 +4037,108 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
             "hovered hunk gutter uses hover.hunk.ctx.num (sbs={side_by_side})"
         );
     }
+}
+
+#[test]
+fn test_file_header_focus_does_not_highlight_hunk_and_active_header_fgs_brighten_golden() {
+    use crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
+    use diffuse_render::{
+        ansi::Color as YColor,
+        theme::{Cursor, DiffuseTheme},
+    };
+    use diffuse_tui::event::handle_event;
+    use ratatui::style::Color as RColor;
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+
+    let to_ratatui = |c: YColor| match c {
+        YColor::Fixed(idx) => RColor::Indexed(idx),
+        YColor::Rgb(r, g, b) => RColor::Rgb(r, g, b),
+        _ => RColor::Reset,
+    };
+
+    let theme = DiffuseTheme::dark();
+    let hunk_div_rest_fg = to_ratatui(theme.palette[Cursor::Rest].hunk_divider.fg);
+    let hunk_div_cur_fg = to_ratatui(theme.palette[Cursor::File].hunk_divider.fg);
+    let hunk_div_rest_bg = to_ratatui(theme.palette.ui.bg_base);
+    let file_hdr_rest_fg = to_ratatui(theme.palette[Cursor::Rest].file_header.fg);
+    let file_hdr_cur_fg = to_ratatui(theme.palette[Cursor::File].file_header.fg);
+
+    // Active hunk & file header fgs must be strictly distinct (brighter) from
+    // rest fgs.
+    assert_ne!(
+        hunk_div_cur_fg, hunk_div_rest_fg,
+        "active hunk header fg must brighten over rest hunk header fg"
+    );
+    assert_ne!(
+        file_hdr_cur_fg, file_hdr_rest_fg,
+        "active file header fg must brighten over rest file header fg"
+    );
+
+    let (w, h) = (120u16, 60u16);
+    let mut state =
+        AppState::new(out, "test".into(), temp_notes_path(), theme).with_side_by_side(false);
+    let _ = state.render_to_buffer(w, h);
+    let (starts, _, _, _) = state.visual_geometry(state.last_content_width);
+
+    // 1. Place keyboard cursor literally on file 0's FileHeader: hunk 0's
+    //    divider must NOT highlight.
+    let f0_hdr_flat = state.file_header_row_idx(0).expect("file 0 header");
+    let f0_h0_flat = state
+        .hunk_starts
+        .iter()
+        .find(|hs| hs.file == 0 && hs.hunk == 0)
+        .expect("file 0 hunk 0")
+        .flat;
+    state.row_idx = f0_hdr_flat;
+    state.vis_line = 0;
+    let buf_cur = state.render_to_buffer(w, h);
+    let f0_h0_y =
+        (state.last_viewport_start + starts[f0_h0_flat].saturating_sub(state.scroll)) as u16;
+    assert_eq!(
+        buf_cur[(1, f0_h0_y)].bg,
+        hunk_div_rest_bg,
+        "hunk 0 divider bg must stay at rest when keyboard cursor is on file header"
+    );
+    assert_eq!(
+        buf_cur[(1, f0_h0_y)].fg,
+        hunk_div_rest_fg,
+        "hunk 0 divider fg must stay at rest when keyboard cursor is on file header"
+    );
+
+    // 2. Hover literally over file 1's FileHeader: file 1's hunk 0 divider must
+    //    NOT highlight.
+    let f1_hdr_flat = state.file_header_row_idx(1).expect("file 1 header");
+    let f1_h0_flat = state
+        .hunk_starts
+        .iter()
+        .find(|hs| hs.file == 1 && hs.hunk == 0)
+        .expect("file 1 hunk 0")
+        .flat;
+    let f1_hdr_y =
+        (state.last_viewport_start + starts[f1_hdr_flat].saturating_sub(state.scroll)) as u16;
+    let f1_h0_y =
+        (state.last_viewport_start + starts[f1_h0_flat].saturating_sub(state.scroll)) as u16;
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 10,
+            row: f1_hdr_y,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    let buf_hov = state.render_to_buffer(w, h);
+    assert_eq!(
+        buf_hov[(1, f1_h0_y)].bg,
+        hunk_div_rest_bg,
+        "file 1 hunk 0 divider bg must stay at rest when hovering file 1 header"
+    );
+    assert_eq!(
+        buf_hov[(1, f1_h0_y)].fg,
+        hunk_div_rest_fg,
+        "file 1 hunk 0 divider fg must stay at rest when hovering file 1 header"
+    );
 }

@@ -412,7 +412,7 @@ mod equivalence {
             (
                 Cursor::File,
                 legacy.hunk_divider_bg_current,
-                legacy.hunk_divider_fg,
+                legacy.hunk_divider_fg_current,
             ),
             (
                 Cursor::Row,

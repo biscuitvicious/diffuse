@@ -129,14 +129,14 @@ code = "#ffd2ea"
 [rest.movtgt]           # post-image relocation target (inherits ctx; overridable)
 icon = 117
 
-[file.file_header]      # current-file state
-bg = 235
-fg = 220
-path = 254              # legacy `file_header_path_current`
+[file.file_header]      # current-file state (fg lifts; bg only lifts when cursor is on header)
+bg = 233
+fg = "#ffe14a"
+path = "#e9e9e9"        # legacy `file_header_path_current`
 
 [file.hunk_divider]
-bg = 235
-fg = 213
+bg = "primary"
+fg = "#ffa0ff"
 
 [hunk.ctx]              # context rows inside the current hunk
 num = 245
@@ -144,12 +144,12 @@ icon = 243
 
 [row.file_header]       # selected state
 bg = 238
-fg = 221
+fg = "#ffe98c"
 path = 255              # legacy `file_header_path_selected`
 
 [row.hunk_divider]
 bg = 238
-fg = "#ff9bff"
+fg = "#ffb8ff"
 
 [row.ctx]               # legacy `ctx_cursor_bg`
 bg = 237
@@ -175,13 +175,13 @@ fill = "none"
 fg = "#ffd2ea"
 
 [hover.file.file_header] # hovered-file state (mirrors file.file_header initially)
-bg = 235
-fg = 220
-path = 254
+bg = 233
+fg = "#ffe14a"
+path = "#e9e9e9"
 
 [hover.file.hunk_divider]
-bg = 235
-fg = 213
+bg = "primary"
+fg = "#ffa0ff"
 
 [hover.hunk.ctx]        # context rows inside the hovered hunk
 num = 245
@@ -189,12 +189,12 @@ icon = 243
 
 [hover.row.file_header] # hovered banner state (mirrors row.file_header initially)
 bg = 238
-fg = 221
+fg = "#ffe98c"
 path = 255
 
 [hover.row.hunk_divider]
 bg = 238
-fg = "#ff9bff"
+fg = "#ffb8ff"
 
 [hover.row.ctx]         # hovered context row
 bg = 237

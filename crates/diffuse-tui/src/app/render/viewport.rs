@@ -193,12 +193,29 @@ impl AppState {
 
         let band = self.selection_band();
         let cur_fi = self.current_file_idx();
-        let hunk_extent = self.current_hunk_ctx_extent();
-        let cur_hunk = self.current_hunk();
+        let cursor_on_file_header = self
+            .flat
+            .get(self.row_idx)
+            .is_some_and(|r| r.is_file_header());
+        let cur_hunk = if cursor_on_file_header {
+            None
+        } else {
+            self.current_hunk()
+        };
+        let hunk_extent = if cursor_on_file_header {
+            None
+        } else {
+            self.current_hunk_ctx_extent()
+        };
 
         let hover = self.hover.filter(|h| h.flat_idx < self.flat.len());
         let hover_fi = hover.map(|h| self.flat[h.flat_idx].file_idx);
-        let hover_hunk = hover.and_then(|h| self.hunk_at_row(h.flat_idx));
+        let hover_on_file_header = hover.is_some_and(|h| self.flat[h.flat_idx].is_file_header());
+        let hover_hunk = if hover_on_file_header {
+            None
+        } else {
+            hover.and_then(|h| self.hunk_at_row(h.flat_idx))
+        };
         let hover_hunk_extent = hover_fi
             .zip(hover_hunk)
             .and_then(|(fi, hi)| self.hunk_ctx_extent_for(fi, hi));

@@ -111,14 +111,14 @@ code = "#872664"
 [rest.movtgt]           # post-image relocation target (inherits ctx; overridable)
 icon = "#6e2882"
 
-[file.file_header]      # current-file state
-bg = "#e4ecf8"
+[file.file_header]      # current-file state (fg lifts; bg only lifts when cursor is on header)
+bg = "#f0f3f8"
 fg = "#194ba0"
 path = "#0f234b"        # legacy `file_header_path_current`
 
 [file.hunk_divider]
-bg = "#eeeef6"
-fg = "#6e2882"
+bg = "primary"
+fg = "#7d2b94"
 
 [hunk.ctx]              # context rows inside the current hunk
 num = "#656d76"
@@ -157,13 +157,13 @@ fill = "none"
 fg = "#932252"
 
 [hover.file.file_header] # hovered-file state (mirrors file.file_header initially)
-bg = "#e4ecf8"
+bg = "#f0f3f8"
 fg = "#194ba0"
 path = "#0f234b"
 
 [hover.file.hunk_divider]
-bg = "#eeeef6"
-fg = "#6e2882"
+bg = "primary"
+fg = "#7d2b94"
 
 [hover.hunk.ctx]        # context rows inside the hovered hunk
 num = "#656d76"

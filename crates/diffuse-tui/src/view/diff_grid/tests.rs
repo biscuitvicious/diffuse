@@ -77,13 +77,13 @@ fn test_file_header_has_background_stripe() {
     let style = current_file.spans[0].style;
     assert_eq!(
         style.bg,
-        Some(Color::Indexed(235)),
-        "current file header must have default file_header_bg_current (235)"
+        Some(Color::Indexed(233)),
+        "current file header keeps rest bg (bg only highlights when selected/hovered directly)"
     );
     assert_eq!(
         style.fg,
-        Some(Color::Indexed(220)),
-        "current file header must have default file_header_fg_current (220)"
+        Some(Color::Rgb(255, 225, 74)),
+        "current file header must have brightened file_header_fg_current"
     );
 
     let selected = file_header_line(&f, badge, false, true, true, false, 80, &theme);
@@ -95,8 +95,8 @@ fn test_file_header_has_background_stripe() {
     );
     assert_eq!(
         style.fg,
-        Some(Color::Indexed(221)),
-        "selected file header must have default file_header_fg_selected (221)"
+        Some(Color::Rgb(255, 233, 140)),
+        "selected file header must have brightest file_header_fg_selected"
     );
 }
 
@@ -172,13 +172,12 @@ fn test_hunk_divider_is_orange() {
     );
     assert_eq!(
         current.spans[0].style.fg,
-        Some(Color::Indexed(213)),
-        "current hunk divider must have brighter yellow-orange foreground 213"
+        Some(Color::Rgb(255, 160, 255)),
+        "current hunk divider must have brighter purple foreground"
     );
     assert_eq!(
-        current.spans[0].style.bg,
-        Some(Color::Indexed(235)),
-        "current hunk divider must have default hunk_divider_bg_current (235)"
+        current.spans[0].style.bg, None,
+        "current hunk divider keeps rest bg (bg only highlights when selected/hovered directly)"
     );
 
     let theme = DiffuseTheme::dark();
@@ -197,8 +196,8 @@ fn test_hunk_divider_is_orange() {
     );
     assert_eq!(
         selected.spans[0].style.fg,
-        Some(Color::Rgb(255, 155, 255)),
-        "selected hunk divider must have brighter purple foreground"
+        Some(Color::Rgb(255, 184, 255)),
+        "selected hunk divider must have brightest purple foreground"
     );
     assert_eq!(
         selected.spans[0].style.bg,
@@ -1058,8 +1057,8 @@ fn test_file_header_counts_colored_like_status_bar() {
             .spans
             .iter()
             .any(|s| s.content.contains("src/main.rs")
-                && s.style.fg == Some(ratatui::style::Color::Indexed(254))),
-        "current-state filename must keep mid white: {seg_cur:?}"
+                && s.style.fg == Some(ratatui::style::Color::Rgb(233, 233, 233))),
+        "current-state filename must brighten over rest: {seg_cur:?}"
     );
     let seg_sel = file_header_segment_line(
         &f,
@@ -1181,8 +1180,8 @@ fn test_raw_file_header_segment_line_formatting_and_colors() {
     let seg_sel = raw_file_header_segment_line(&f, 0, 80, &theme, true, false, false);
     assert_eq!(
         seg_sel.spans[0].style.fg,
-        Some(ratatui::style::Color::Indexed(221)),
-        "selected file header must use selected yellow (221)"
+        Some(ratatui::style::Color::Rgb(255, 233, 140)),
+        "selected file header must use brightest selected yellow"
     );
 
     // Added file uses /dev/null on minus side
