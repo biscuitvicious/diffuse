@@ -3275,8 +3275,8 @@ fn tui_late_osc11_reply_never_echoes_and_updates_theme_on_termina() {
     let started = Instant::now();
     let mut seen = Vec::new();
     let mut query_seen_at: Option<Instant> = None;
-    let mut answered = false;
-    let mut alt_screen_seen_at: Option<Duration> = None;
+    let mut answered_at: Option<Instant> = None;
+    let mut alt_screen_seen_at: Option<Instant> = None;
     let mut chunk = [0u8; 4096];
     let delay = Duration::from_millis(75);
     let budget = Duration::from_secs(2);
@@ -3287,7 +3287,7 @@ fn tui_late_osc11_reply_never_echoes_and_updates_theme_on_termina() {
             Ok(n) => {
                 seen.extend_from_slice(&chunk[..n]);
                 if alt_screen_seen_at.is_none() && seen.windows(5).any(|w| w == b"?1049") {
-                    alt_screen_seen_at = Some(started.elapsed());
+                    alt_screen_seen_at = Some(Instant::now());
                 }
                 if query_seen_at.is_none() && seen.windows(6).any(|w| w == b"\x1b]11;?") {
                     query_seen_at = Some(Instant::now());
@@ -3296,16 +3296,16 @@ fn tui_late_osc11_reply_never_echoes_and_updates_theme_on_termina() {
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
             Err(_) => break,
         }
-        if !answered
+        if answered_at.is_none()
             && let Some(t) = query_seen_at
             && t.elapsed() >= delay
         {
-            answered = true;
+            answered_at = Some(Instant::now());
             pty.master
                 .write_all(OSC11_LIGHT_REPLY)
                 .expect("failed to answer delayed OSC 11 query");
         }
-        if answered
+        if answered_at.is_some()
             && seen
                 .windows(LIGHT_PALETTE_BG.len())
                 .any(|w| w == LIGHT_PALETTE_BG)
@@ -3316,8 +3316,12 @@ fn tui_late_osc11_reply_never_echoes_and_updates_theme_on_termina() {
     }
 
     assert!(
-        alt_screen_seen_at.is_some_and(|d| d < delay),
-        "TUI must enter alternate screen before a delayed 75ms OSC 11 reply, alt_screen_seen_at={alt_screen_seen_at:?}"
+        alt_screen_seen_at
+            .zip(answered_at)
+            .is_some_and(|(alt, ans)| alt < ans),
+        "TUI must enter alternate screen before the delayed 75ms OSC 11 reply is sent, alt_screen={:?}, answered={:?}",
+        alt_screen_seen_at.map(|t| t.duration_since(started)),
+        answered_at.map(|t| t.duration_since(started)),
     );
     assert!(
         !seen.windows(7).any(|w| w == b"11;rgb:"),
