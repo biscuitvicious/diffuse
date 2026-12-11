@@ -18,7 +18,7 @@ use crate::{
         styled_prefix_spans,
     },
     span::{StyledSpan, pad_spans},
-    theme::{Cursor, DiffKind, DiffuseTheme},
+    theme::{Cursor, DiffKind, DiffuseTheme, FocusCategory},
     width::display_width,
 };
 
@@ -326,8 +326,39 @@ pub fn render_note_callout_spans(
     width: usize,
     focus: Option<NoteCalloutFocus>,
 ) -> Vec<Vec<StyledSpan>> {
+    render_note_callout_spans_for_focus(
+        status,
+        text,
+        source_rows,
+        show_source,
+        syntax_on,
+        theme,
+        width,
+        focus,
+        FocusCategory::Cursor,
+    )
+}
+
+/// Same as [`render_note_callout_spans`], resolving the focused cursor line
+/// background from the given [`FocusCategory`] (`Cursor` or `Hover`).
+#[allow(clippy::too_many_arguments)]
+pub fn render_note_callout_spans_for_focus(
+    status: NoteStatus,
+    text: &str,
+    source_rows: &[OutputRow],
+    show_source: bool,
+    syntax_on: bool,
+    theme: &DiffuseTheme,
+    width: usize,
+    focus: Option<NoteCalloutFocus>,
+    category: FocusCategory,
+) -> Vec<Vec<StyledSpan>> {
     let note_bg = Some(NOTE_BG);
-    let cursor_bg = Some(theme.palette[Cursor::Row][DiffKind::Ctx].surface.bg);
+    let cursor_bg = Some(
+        theme.palette.tier_for(category, Cursor::Row)[DiffKind::Ctx]
+            .surface
+            .bg,
+    );
     let (stripe_color, glyph) = note_stripe(status);
 
     let mut out: Vec<Vec<StyledSpan>> = Vec::new();

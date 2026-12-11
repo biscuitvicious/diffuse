@@ -67,15 +67,31 @@ impl AppState {
         out
     }
 
-    /// Re-render the note block attached to `row_idx` as styled lines,
-    /// highlighting the focused note (cursor stripe plus cursor-background
-    /// cursor line) when `focus` is set. Unfocused rows use the cached
-    /// [`Self::note_callouts`] lines instead.
+    #[cfg(test)]
     pub(crate) fn note_block_lines(
         &self,
         row_idx: usize,
         content_width: usize,
         focus: Option<NoteRowFocus>,
+    ) -> Vec<Line<'static>> {
+        self.note_block_lines_for_focus(
+            row_idx,
+            content_width,
+            focus,
+            crate::render::FocusCategory::Cursor,
+        )
+    }
+
+    /// Re-render the note block attached to `row_idx` as styled lines,
+    /// highlighting the focused note (cursor stripe plus cursor/hover
+    /// background on the focused line) when `focus` is set. Unfocused rows use
+    /// the cached [`Self::note_callouts`] lines instead.
+    pub(crate) fn note_block_lines_for_focus(
+        &self,
+        row_idx: usize,
+        content_width: usize,
+        focus: Option<NoteRowFocus>,
+        category: crate::render::FocusCategory,
     ) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         let Some(file_idx) = self.flat.get(row_idx).map(|r| r.file_idx) else {
@@ -110,7 +126,7 @@ impl AppState {
                     cursor: Some(focus.line_idx),
                 })
             });
-            let rendered_lines = render_note_callout_spans(
+            let rendered_lines = crate::render::render_note_callout_spans_for_focus(
                 n.status,
                 &n.text,
                 &n.original_source_rows,
@@ -119,6 +135,7 @@ impl AppState {
                 &self.theme,
                 content_width,
                 note_focus,
+                category,
             );
             out.extend(rendered_lines.into_iter().map(line_from_spans));
             note_idx += 1;

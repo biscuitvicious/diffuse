@@ -14,7 +14,7 @@ use diffuse_syntax::color::TokenColor;
 use yansi::Color;
 
 use super::{
-    cursor::Cursor,
+    cursor::{Cursor, FocusCategory},
     diff::{DiffKind, DiffPalette},
     surface::SurfaceColors,
 };
@@ -150,6 +150,8 @@ pub struct UiPalette {
 pub struct ThemePalette {
     /// One palette per cursor tier, ordered by [`Cursor`] discriminant.
     pub tiers: [CursorPalette; Cursor::COUNT],
+    /// One palette per hover tier, ordered by [`Cursor`] discriminant.
+    pub hover: [CursorPalette; Cursor::COUNT],
     /// UI chrome outside the cursor axis.
     pub ui: UiPalette,
 }
@@ -164,11 +166,27 @@ impl ops::Index<Cursor> for ThemePalette {
 }
 
 impl ThemePalette {
-    /// Construct a theme palette from its cursor-tier arrays and UI chrome.
+    /// Construct a theme palette from its cursor-tier arrays and UI chrome,
+    /// mirroring the cursor tiers for hover.
     #[inline]
     #[must_use]
     pub const fn new(tiers: [CursorPalette; Cursor::COUNT], ui: UiPalette) -> Self {
-        Self { tiers, ui }
+        Self {
+            tiers,
+            hover: tiers,
+            ui,
+        }
+    }
+
+    /// Construct a theme palette with distinct cursor and hover tier arrays.
+    #[inline]
+    #[must_use]
+    pub const fn with_hover(
+        tiers: [CursorPalette; Cursor::COUNT],
+        hover: [CursorPalette; Cursor::COUNT],
+        ui: UiPalette,
+    ) -> Self {
+        Self { tiers, hover, ui }
     }
 
     /// The palette for a cursor tier.
@@ -176,6 +194,23 @@ impl ThemePalette {
     #[must_use]
     pub const fn tier(&self, cursor: Cursor) -> &CursorPalette {
         &self.tiers[cursor as usize]
+    }
+
+    /// The palette for a hover tier.
+    #[inline]
+    #[must_use]
+    pub const fn hover(&self, cursor: Cursor) -> &CursorPalette {
+        &self.hover[cursor as usize]
+    }
+
+    /// The palette for a focus category (`Cursor` or `Hover`) at `cursor`.
+    #[inline]
+    #[must_use]
+    pub const fn tier_for(&self, category: FocusCategory, cursor: Cursor) -> &CursorPalette {
+        match category {
+            FocusCategory::Cursor => &self.tiers[cursor as usize],
+            FocusCategory::Hover => &self.hover[cursor as usize],
+        }
     }
 
     /// The palette for a diff kind within a cursor tier, resolving the
@@ -279,6 +314,33 @@ mod tests {
         for (i, cursor) in Cursor::cascade().into_iter().enumerate().rev() {
             assert_eq!(copy.tiers[i], palette[cursor]);
         }
+    }
+
+    #[test]
+    fn test_theme_palette_hover_tiers_resolve_independently() {
+        let mut tiers = [CursorPalette::default(); Cursor::COUNT];
+        tiers[Cursor::Row as usize].file_header =
+            SurfaceColors::new(Color::Fixed(238), Color::Fixed(221));
+        let mut hover = tiers;
+        hover[Cursor::Row as usize].file_header =
+            SurfaceColors::new(Color::Fixed(236), Color::Fixed(220));
+        let palette = ThemePalette::with_hover(tiers, hover, UiPalette::default());
+
+        assert_eq!(
+            palette
+                .tier_for(FocusCategory::Cursor, Cursor::Row)
+                .file_header
+                .bg,
+            Color::Fixed(238)
+        );
+        assert_eq!(
+            palette
+                .tier_for(FocusCategory::Hover, Cursor::Row)
+                .file_header
+                .bg,
+            Color::Fixed(236)
+        );
+        assert_eq!(palette.hover(Cursor::Row).file_header.bg, Color::Fixed(236));
     }
 
     #[test]

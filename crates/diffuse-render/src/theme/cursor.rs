@@ -5,6 +5,18 @@
 //! \text{Row}$. A palette lookup resolves styling at the innermost active
 //! cursor tier and falls back outward along this axis.
 
+/// Interactive focus category for palette resolution: keyboard cursor
+/// (`[rest]`, `[file]`, `[hunk]`, `[row]`) or mouse pointer hover
+/// (`[hover.file]`, `[hover.hunk]`, `[hover.row]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum FocusCategory {
+    /// Keyboard cursor focus.
+    #[default]
+    Cursor,
+    /// Mouse pointer hover focus.
+    Hover,
+}
+
 /// Depth of the interactive focus when a rendered element resolves its
 /// palette: the rest baseline, inside the current file, inside the current
 /// hunk, or at the cursor row itself.
@@ -60,6 +72,31 @@ impl Cursor {
             Cursor::Rest
         }
     }
+
+    /// Resolve `(FocusCategory, Cursor)` for a banner or divider banner from
+    /// additive cursor and hover flags. Cursor states take precedence over
+    /// hover states at the same depth; direct row focus beats enclosing file
+    /// or hunk membership.
+    #[inline]
+    #[must_use]
+    pub const fn resolve_banner_focus(
+        is_selected: bool,
+        is_hovered: bool,
+        is_current: bool,
+        is_hover_current: bool,
+    ) -> (FocusCategory, Cursor) {
+        if is_selected {
+            (FocusCategory::Cursor, Cursor::Row)
+        } else if is_hovered {
+            (FocusCategory::Hover, Cursor::Row)
+        } else if is_current {
+            (FocusCategory::Cursor, Cursor::File)
+        } else if is_hover_current {
+            (FocusCategory::Hover, Cursor::File)
+        } else {
+            (FocusCategory::Cursor, Cursor::Rest)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -112,5 +149,29 @@ mod tests {
         assert_eq!(Cursor::from_banner_state(true, false), Cursor::Row);
         assert_eq!(Cursor::from_banner_state(false, true), Cursor::File);
         assert_eq!(Cursor::from_banner_state(false, false), Cursor::Rest);
+    }
+
+    #[test]
+    fn test_resolve_banner_focus_precedence() {
+        assert_eq!(
+            Cursor::resolve_banner_focus(true, true, true, true),
+            (FocusCategory::Cursor, Cursor::Row)
+        );
+        assert_eq!(
+            Cursor::resolve_banner_focus(false, true, true, false),
+            (FocusCategory::Hover, Cursor::Row)
+        );
+        assert_eq!(
+            Cursor::resolve_banner_focus(false, false, true, true),
+            (FocusCategory::Cursor, Cursor::File)
+        );
+        assert_eq!(
+            Cursor::resolve_banner_focus(false, false, false, true),
+            (FocusCategory::Hover, Cursor::File)
+        );
+        assert_eq!(
+            Cursor::resolve_banner_focus(false, false, false, false),
+            (FocusCategory::Cursor, Cursor::Rest)
+        );
     }
 }

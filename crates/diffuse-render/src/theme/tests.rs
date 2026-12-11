@@ -859,6 +859,20 @@ fn test_dark_del_and_movsrc_background_luminance_parity() {
 }
 
 #[test]
+fn test_builtin_themes_hover_matches_cursor_initially() {
+    for theme in [DiffuseTheme::dark(), DiffuseTheme::light()] {
+        for tier in [Cursor::Rest, Cursor::File, Cursor::Hunk, Cursor::Row] {
+            assert_eq!(
+                theme.palette.hover(tier),
+                theme.palette.tier(tier),
+                "{:?} hover.{tier:?} must match cursor.{tier:?} initially",
+                theme.mode
+            );
+        }
+    }
+}
+
+#[test]
 fn test_colorfgbg_parsing() {
     assert_eq!(parse_colorfgbg("15;0"), Some(TerminalMode::Dark));
     assert_eq!(parse_colorfgbg("0;15"), Some(TerminalMode::Light));

@@ -62,6 +62,7 @@ impl AppState {
             flat,
             row_idx: start_row,
             vis_line: start_vis_line,
+            hover: None,
             scroll: 0,
             col_offset: 0,
             num_buffer: String::new(),

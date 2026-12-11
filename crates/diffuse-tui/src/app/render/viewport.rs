@@ -9,19 +9,20 @@ use super::buffer::escape_ansi_for_diagnostic;
 use crate::{
     app::{AppState, notes::NoteRowFocus},
     render::{
-        continuation_prefix_spans_with_group_glyph_and_widths, raw_hunk_header_spans,
-        raw_row_spans, row_segment_spans, side_by_side_row_segment_spans, slice_by_visual_width,
-        span::StyledSpan, split_pane_widths, styled_prefix_spans_with_widths,
+        Cursor, FocusCategory, continuation_prefix_spans_with_group_glyph_and_widths,
+        raw_hunk_header_spans_for_focus, raw_row_spans_for_focus, row_segment_spans_for_focus,
+        side_by_side_row_segment_spans_for_focus, slice_by_visual_width, span::StyledSpan,
+        split_pane_widths, styled_prefix_spans_with_widths_for_focus,
         styled_split_left_continuation_prefix_spans_with_group_glyph,
-        styled_split_left_prefix_spans_with_group_glyph,
+        styled_split_left_prefix_spans_with_group_glyph_for_focus,
         styled_split_right_continuation_prefix_spans_with_group_glyph,
-        styled_split_right_prefix_spans_with_group_glyph,
+        styled_split_right_prefix_spans_with_group_glyph_for_focus,
     },
-    types::{FlatRowKind, StickyHeaderInfo, StickyHunkInfo},
+    types::{FlatRowKind, HoverTarget, StickyHeaderInfo, StickyHunkInfo},
     view::{
         diff_grid::{
-            bottom_gap_divider_segment_line, file_header_segment_line, hunk_divider_segment_line,
-            raw_file_header_segment_line,
+            bottom_gap_divider_segment_line_for_focus, file_header_segment_line_for_focus,
+            hunk_divider_segment_line_for_focus, raw_file_header_segment_line_for_focus,
         },
         span::fit_line,
     },
@@ -191,8 +192,16 @@ impl AppState {
         let mut line_src: Vec<Option<usize>> = Vec::new();
 
         let band = self.selection_band();
+        let cur_fi = self.current_file_idx();
         let hunk_extent = self.current_hunk_ctx_extent();
         let cur_hunk = self.current_hunk();
+
+        let hover = self.hover.filter(|h| h.flat_idx < self.flat.len());
+        let hover_fi = hover.map(|h| self.flat[h.flat_idx].file_idx);
+        let hover_hunk = hover.and_then(|h| self.hunk_at_row(h.flat_idx));
+        let hover_hunk_extent = hover_fi
+            .zip(hover_hunk)
+            .and_then(|(fi, hi)| self.hunk_ctx_extent_for(fi, hi));
 
         // Compute visual geometry with content_width, reusing the cached
         // layout when inputs are unchanged instead of remeasuring the
@@ -265,20 +274,31 @@ impl AppState {
         if let Some(s) = sticky {
             let file_obj = &self.output.files[s.file_idx];
             let is_collapsed = self.collapsed_files.contains(&s.file_idx);
-            let is_current = s.file_idx == self.current_file_idx();
+            let is_current = s.file_idx == cur_fi;
+            let is_hover_file = hover_fi == Some(s.file_idx);
             let in_band = band.contains(self, s.banner_row);
             let text_cols = content_width.max(1);
             for s_idx in s.sticky_start_seg..s.banner_len {
                 let is_selected = s.banner_row == self.row_idx && self.vis_line == s_idx;
+                let is_hovered = hover
+                    == Some(HoverTarget {
+                        flat_idx: s.banner_row,
+                        vis_line: s_idx,
+                    });
+                let (cat, tier) = Cursor::resolve_banner_focus(
+                    is_selected,
+                    is_hovered,
+                    is_current || in_band,
+                    is_hover_file,
+                );
                 let seg_start = s_idx * text_cols;
                 line_src.push(Some(s.banner_row));
-                lines.push(file_header_segment_line(
+                lines.push(file_header_segment_line_for_focus(
                     file_obj,
                     self.file_badge(s.file_idx),
                     is_collapsed,
-                    is_selected,
-                    is_current,
-                    in_band,
+                    cat,
+                    tier,
                     seg_start,
                     text_cols,
                     &self.theme,
@@ -288,20 +308,28 @@ impl AppState {
             if let Some(h) = s.hunk {
                 let hunk_obj = &self.output.files[h.file_idx].hunks[h.hunk_idx];
                 let hidden_gap = self.hunk_leading_gap(h.file_idx, h.hunk_idx);
-                let is_cur = h.file_idx == self.current_file_idx() && cur_hunk == Some(h.hunk_idx);
+                let is_cur = h.file_idx == cur_fi && cur_hunk == Some(h.hunk_idx);
+                let is_hover_cur = hover_fi == Some(h.file_idx) && hover_hunk == Some(h.hunk_idx);
                 for s_idx in h.sticky_start_seg..h.hunk_len {
                     let is_selected = h.flat_row == self.row_idx && self.vis_line == s_idx;
+                    let is_hovered = hover
+                        == Some(HoverTarget {
+                            flat_idx: h.flat_row,
+                            vis_line: s_idx,
+                        });
+                    let (cat, tier) =
+                        Cursor::resolve_banner_focus(is_selected, is_hovered, is_cur, is_hover_cur);
                     let seg_start = s_idx * text_cols;
                     line_src.push(Some(h.flat_row));
-                    lines.push(hunk_divider_segment_line(
+                    lines.push(hunk_divider_segment_line_for_focus(
                         crate::render::Badge {
                             idx: h.hunk_idx,
                             total: Some(self.output.files[h.file_idx].hunks.len()),
                         },
                         hunk_obj,
                         hidden_gap,
-                        is_cur,
-                        is_selected,
+                        cat,
+                        tier,
                         seg_start,
                         content_width,
                         &self.theme,
@@ -323,12 +351,15 @@ impl AppState {
                 .saturating_sub(1)
         };
         let mut vis_i = starts.get(first_idx).copied().unwrap_or(0);
-        let gutter_icon_rest = self.theme.palette[crate::render::Cursor::Rest]
-            [diffuse_render::DiffKind::Ctx]
+        let gutter_icon_rest = self.theme.palette[Cursor::Rest][diffuse_render::DiffKind::Ctx]
             .gutter
             .icon
             .color;
-        let gutter_icon_hunk = self.theme.palette[crate::render::Cursor::Hunk]
+        let gutter_icon_hunk = self.theme.palette[Cursor::Hunk][diffuse_render::DiffKind::Ctx]
+            .gutter
+            .icon
+            .color;
+        let gutter_icon_hover_hunk = self.theme.palette.hover(Cursor::Hunk)
             [diffuse_render::DiffKind::Ctx]
             .gutter
             .icon
@@ -360,7 +391,15 @@ impl AppState {
                 break;
             }
             let in_band = band.contains(self, idx);
-            let in_hunk_extent = !in_band && hunk_extent.is_some_and(|e| e.contains(self, idx));
+            let hunk_focus = if in_band {
+                None
+            } else if hunk_extent.is_some_and(|e| e.contains(self, idx)) {
+                Some(FocusCategory::Cursor)
+            } else if hover_hunk_extent.is_some_and(|e| e.contains(self, idx)) {
+                Some(FocusCategory::Hover)
+            } else {
+                None
+            };
 
             let is_sticky_hunk = sticky
                 .and_then(|s| s.hunk)
@@ -386,23 +425,35 @@ impl AppState {
             let div_segs = if let Some((div_fi, div_hi)) = div_match {
                 let h = &self.output.files[div_fi].hunks[div_hi];
                 let hidden_gap = self.hunk_leading_gap(div_fi, div_hi);
-                let is_cur = div_fi == self.current_file_idx() && cur_hunk == Some(div_hi);
+                let is_cur = div_fi == cur_fi && cur_hunk == Some(div_hi);
+                let is_hover_cur = hover_fi == Some(div_fi) && hover_hunk == Some(div_hi);
                 let d_segs = self.hunk_div_seg_count(div_fi, div_hi, content_width);
                 let text_cols = content_width.max(1);
                 for s_idx in 0..d_segs {
                     if !is_sticky_hunk && vis_i >= content_start_vis && vis_i < content_end_vis {
                         let is_selected = idx == self.row_idx && self.vis_line == s_idx;
+                        let is_hovered = hover
+                            == Some(HoverTarget {
+                                flat_idx: idx,
+                                vis_line: s_idx,
+                            });
+                        let (cat, tier) = Cursor::resolve_banner_focus(
+                            is_selected,
+                            is_hovered,
+                            is_cur,
+                            is_hover_cur,
+                        );
                         let seg_start = s_idx * text_cols;
                         line_src.push(Some(idx));
-                        lines.push(hunk_divider_segment_line(
+                        lines.push(hunk_divider_segment_line_for_focus(
                             crate::render::Badge {
                                 idx: div_hi,
                                 total: Some(self.output.files[div_fi].hunks.len()),
                             },
                             h,
                             hidden_gap,
-                            is_cur,
-                            is_selected,
+                            cat,
+                            tier,
                             seg_start,
                             content_width,
                             &self.theme,
@@ -421,31 +472,41 @@ impl AppState {
                     let is_collapsed = self.collapsed_files.contains(&item.file_idx);
                     let seg_count = seg_counts[idx];
                     let is_sticky = sticky.is_some_and(|s| s.banner_row == idx);
+                    let is_current = item.file_idx == cur_fi;
+                    let is_hover_file = hover_fi == Some(item.file_idx);
                     for s_idx in 0..seg_count {
                         if !is_sticky && vis_i >= content_start_vis && vis_i < content_end_vis {
                             let is_selected = idx == self.row_idx && self.vis_line == s_idx;
-                            let is_current = item.file_idx == self.current_file_idx();
+                            let is_hovered = hover
+                                == Some(HoverTarget {
+                                    flat_idx: idx,
+                                    vis_line: s_idx,
+                                });
+                            let (cat, tier) = Cursor::resolve_banner_focus(
+                                is_selected,
+                                is_hovered,
+                                is_current || in_band,
+                                is_hover_file,
+                            );
                             let text_cols = content_width.max(1);
                             let seg_start = s_idx * text_cols;
                             line_src.push(Some(idx));
                             if self.raw_diff {
-                                lines.push(raw_file_header_segment_line(
+                                lines.push(raw_file_header_segment_line_for_focus(
                                     file_obj,
                                     s_idx,
                                     content_width,
                                     &self.theme,
-                                    is_selected,
-                                    is_current,
-                                    in_band,
+                                    cat,
+                                    tier,
                                 ));
                             } else {
-                                lines.push(file_header_segment_line(
+                                lines.push(file_header_segment_line_for_focus(
                                     file_obj,
                                     self.file_badge(item.file_idx),
                                     is_collapsed,
-                                    is_selected,
-                                    is_current,
-                                    in_band,
+                                    cat,
+                                    tier,
                                     seg_start,
                                     text_cols,
                                     &self.theme,
@@ -471,14 +532,26 @@ impl AppState {
                     for s_idx in 0..seg_count {
                         if vis_i >= content_start_vis && vis_i < content_end_vis {
                             let is_selected = idx == self.row_idx && self.vis_line == s_idx;
+                            let is_hovered = hover
+                                == Some(HoverTarget {
+                                    flat_idx: idx,
+                                    vis_line: s_idx,
+                                });
+                            let row_focus = if is_selected {
+                                Some(FocusCategory::Cursor)
+                            } else if is_hovered {
+                                Some(FocusCategory::Hover)
+                            } else {
+                                None
+                            };
                             let text_cols = content_width.max(1);
                             let piece =
                                 slice_by_visual_width(&sep_text, s_idx * text_cols, text_cols);
                             line_src.push(Some(idx));
-                            let raw = raw_hunk_header_spans(
+                            let raw = raw_hunk_header_spans_for_focus(
                                 &piece,
-                                is_selected,
-                                in_band && !is_selected,
+                                row_focus,
+                                in_band && row_focus.is_none(),
                                 &self.theme,
                             );
                             lines.push(fit_line(raw.spans, content_width, raw.line_bg));
@@ -489,17 +562,28 @@ impl AppState {
                 FlatRowKind::BottomGapDivider { .. } => {
                     let gap = self.hunk_trailing_gap(item.file_idx);
                     let bot_segs = seg_counts[idx];
-                    let is_cur = item.file_idx == self.current_file_idx() && idx == self.row_idx;
+                    let is_cur = item.file_idx == cur_fi && idx == self.row_idx;
                     let text_cols = content_width.max(1);
                     for s_idx in 0..bot_segs {
                         if vis_i >= content_start_vis && vis_i < content_end_vis {
                             let is_selected = idx == self.row_idx && self.vis_line == s_idx;
+                            let is_hovered = hover
+                                == Some(HoverTarget {
+                                    flat_idx: idx,
+                                    vis_line: s_idx,
+                                });
+                            let (cat, tier) = Cursor::resolve_banner_focus(
+                                is_selected,
+                                is_hovered,
+                                is_cur,
+                                is_hovered,
+                            );
                             let seg_start = s_idx * text_cols;
                             line_src.push(Some(idx));
-                            lines.push(bottom_gap_divider_segment_line(
+                            lines.push(bottom_gap_divider_segment_line_for_focus(
                                 gap,
-                                is_cur,
-                                is_selected,
+                                cat,
+                                tier,
                                 seg_start,
                                 content_width,
                                 &self.theme,
@@ -513,10 +597,10 @@ impl AppState {
                         continue;
                     };
                     let seg_count = seg_counts[idx];
-                    let gutter_icon_color = if in_hunk_extent {
-                        gutter_icon_hunk
-                    } else {
-                        gutter_icon_rest
+                    let gutter_icon_color = match hunk_focus {
+                        Some(FocusCategory::Cursor) => gutter_icon_hunk,
+                        Some(FocusCategory::Hover) => gutter_icon_hover_hunk,
+                        None => gutter_icon_rest,
                     };
 
                     let make_expand_span = |expand_icon: Option<crate::types::HunkExpandIcon>,
@@ -543,19 +627,31 @@ impl AppState {
                             if vis_i >= content_start_vis && vis_i < content_end_vis {
                                 let is_selected =
                                     idx == self.row_idx && self.vis_line == div_segs + s_idx;
+                                let is_hovered = hover
+                                    == Some(HoverTarget {
+                                        flat_idx: idx,
+                                        vis_line: div_segs + s_idx,
+                                    });
+                                let row_focus = if is_selected {
+                                    Some(FocusCategory::Cursor)
+                                } else if is_hovered {
+                                    Some(FocusCategory::Hover)
+                                } else {
+                                    None
+                                };
                                 let seg_glyph = diffuse_core::GroupGlyph::for_wrapped_segment(
                                     group_glyph,
                                     s_idx,
                                     seg_count,
                                 );
                                 let mut l_pref = if s_idx == 0 {
-                                    styled_split_left_prefix_spans_with_group_glyph(
+                                    styled_split_left_prefix_spans_with_group_glyph_for_focus(
                                         r.kind,
                                         r.mov_side,
                                         r.group,
                                         seg_glyph,
                                         r.old_line,
-                                        in_hunk_extent,
+                                        hunk_focus,
                                         None,
                                         &self.theme,
                                         sbs_old_w,
@@ -573,13 +669,13 @@ impl AppState {
                                 let l_icon = make_expand_span(expand_icon, &l_pref);
                                 l_pref.insert(0, l_icon);
                                 let mut r_pref = if s_idx == 0 {
-                                    styled_split_right_prefix_spans_with_group_glyph(
+                                    styled_split_right_prefix_spans_with_group_glyph_for_focus(
                                         r.kind,
                                         r.mov_side,
                                         r.group,
                                         seg_glyph,
                                         r.new_line,
-                                        in_hunk_extent,
+                                        hunk_focus,
                                         None,
                                         &self.theme,
                                         sbs_new_w,
@@ -595,15 +691,15 @@ impl AppState {
                                 let r_icon = make_expand_span(expand_icon, &r_pref);
                                 r_pref.insert(0, r_icon);
 
-                                let row = side_by_side_row_segment_spans(
+                                let row = side_by_side_row_segment_spans_for_focus(
                                     r,
                                     s_idx,
                                     sbs_left_w,
                                     sbs_right_w,
                                     l_pref,
                                     r_pref,
-                                    is_selected,
-                                    in_band && !is_selected,
+                                    row_focus,
+                                    in_band && row_focus.is_none(),
                                     self.col_offset,
                                     self.word_diff,
                                     self.syntax_on,
@@ -627,13 +723,25 @@ impl AppState {
                             if vis_i >= content_start_vis && vis_i < content_end_vis {
                                 let is_selected =
                                     idx == self.row_idx && self.vis_line == div_segs + s_idx;
+                                let is_hovered = hover
+                                    == Some(HoverTarget {
+                                        flat_idx: idx,
+                                        vis_line: div_segs + s_idx,
+                                    });
+                                let row_focus = if is_selected {
+                                    Some(FocusCategory::Cursor)
+                                } else if is_hovered {
+                                    Some(FocusCategory::Hover)
+                                } else {
+                                    None
+                                };
                                 let seg_group_glyph = diffuse_core::GroupGlyph::for_wrapped_segment(
                                     group_glyph,
                                     s_idx,
                                     seg_count,
                                 );
                                 let mut prefix = if s_idx == 0 {
-                                    styled_prefix_spans_with_widths(
+                                    styled_prefix_spans_with_widths_for_focus(
                                         r.kind,
                                         r.mov_side,
                                         mod_side,
@@ -642,7 +750,7 @@ impl AppState {
                                         r.new_line,
                                         r.old_line,
                                         &r.runs,
-                                        in_hunk_extent,
+                                        hunk_focus,
                                         None,
                                         &self.theme,
                                         old_line_w,
@@ -668,12 +776,12 @@ impl AppState {
                                         diff_text_cols,
                                     );
                                     let is_last_seg = s_idx + 1 == seg_count;
-                                    let raw = raw_row_spans(
+                                    let raw = raw_row_spans_for_focus(
                                         r.kind,
                                         prefix,
                                         &piece,
-                                        is_selected,
-                                        in_band && !is_selected,
+                                        row_focus,
+                                        in_band && row_focus.is_none(),
                                         is_last_seg,
                                         &self.theme,
                                     );
@@ -681,7 +789,7 @@ impl AppState {
                                 } else {
                                     let seg_start = s_idx * diff_text_cols;
                                     let seg_end = seg_start + diff_text_cols;
-                                    let row = row_segment_spans(
+                                    let row = row_segment_spans_for_focus(
                                         &row_text,
                                         r.is_peer(),
                                         r.kind,
@@ -691,8 +799,8 @@ impl AppState {
                                         seg_start,
                                         seg_end,
                                         prefix,
-                                        is_selected,
-                                        in_band && !is_selected,
+                                        row_focus,
+                                        in_band && row_focus.is_none(),
                                         self.col_offset,
                                         self.word_diff,
                                         self.syntax_on,
@@ -710,26 +818,36 @@ impl AppState {
             }
 
             if callouts.contains_key(&idx) {
-                // Focused rows re-render their note block with the cursor
-                // note highlighted; other rows use the cached lines.
-                let focus = if idx == self.row_idx {
-                    match self.visual_target_at(self.row_idx, self.vis_line) {
+                // Focused (or hovered) rows re-render their note block with the
+                // focused note highlighted; other rows use the cached lines.
+                let note_start = div_segs + seg_counts[idx];
+                let note_focus_for = |target_vis_line: usize| -> Option<NoteRowFocus> {
+                    if target_vis_line < note_start {
+                        return None;
+                    }
+                    match self.visual_target_at(idx, target_vis_line) {
                         Some(super::super::notes::VisualTarget::Note {
                             note_idx,
                             line_idx,
                             ..
-                        }) => {
-                            let note_start = div_segs + seg_counts[idx];
-                            (self.vis_line >= note_start)
-                                .then_some(NoteRowFocus { note_idx, line_idx })
-                        }
+                        }) => Some(NoteRowFocus { note_idx, line_idx }),
                         _ => None,
                     }
+                };
+                let cursor_note_focus = if idx == self.row_idx {
+                    note_focus_for(self.vis_line)
                 } else {
                     None
                 };
+                let (focus, focus_cat) = if cursor_note_focus.is_some() {
+                    (cursor_note_focus, FocusCategory::Cursor)
+                } else if let Some(h) = hover.filter(|h| h.flat_idx == idx) {
+                    (note_focus_for(h.vis_line), FocusCategory::Hover)
+                } else {
+                    (None, FocusCategory::Cursor)
+                };
                 let block = if focus.is_some() {
-                    self.note_block_lines(idx, content_width, focus)
+                    self.note_block_lines_for_focus(idx, content_width, focus, focus_cat)
                 } else {
                     callouts.get(&idx).cloned().unwrap_or_default()
                 };

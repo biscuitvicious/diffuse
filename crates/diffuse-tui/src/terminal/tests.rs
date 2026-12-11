@@ -150,7 +150,7 @@ fn test_backend_kind_parse_and_label() {
 }
 
 #[test]
-fn test_termina_mode_sequences_skip_hover_1003() {
+fn test_termina_mode_sequences_enable_hover_1003() {
     use super::{write_termina_enter_modes, write_termina_leave_modes};
 
     let mut enter = Vec::new();
@@ -159,18 +159,16 @@ fn test_termina_mode_sequences_skip_hover_1003() {
     assert!(enter_s.contains("\x1b[?1049h"));
     assert!(enter_s.contains("\x1b[?1000h"));
     assert!(enter_s.contains("\x1b[?1002h"));
+    assert!(enter_s.contains("\x1b[?1003h"));
     assert!(enter_s.contains("\x1b[?1006h"));
     assert!(enter_s.contains("\x1b[?2004h"));
     assert!(enter_s.contains("\x1b[?25l"));
-    assert!(
-        !enter_s.contains("1003"),
-        "termina mode setup must not enable noisy AnyEventMouse (1003) hover tracking"
-    );
 
     let mut leave = Vec::new();
     write_termina_leave_modes(&mut leave).unwrap();
     let leave_s = String::from_utf8(leave).unwrap();
     assert!(leave_s.contains("\x1b[?2026l"));
+    assert!(leave_s.contains("\x1b[?1003l"));
     assert!(leave_s.contains("\x1b[?1049l"));
     assert!(leave_s.contains("\x1b[?25h"));
 }

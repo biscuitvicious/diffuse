@@ -6,7 +6,7 @@ use ratatui::text::Line;
 use crate::{
     core::wire::OutputHunk,
     render::{
-        Badge, DiffuseTheme, slice_by_visual_width,
+        Badge, Cursor, DiffuseTheme, FocusCategory, slice_by_visual_width,
         span::{StyledSpan, slice_spans, spans_width},
         width::display_width,
     },
@@ -89,8 +89,33 @@ pub fn hunk_divider_segment_line(
     content_width: usize,
     theme: &DiffuseTheme,
 ) -> Line<'static> {
-    let tier = crate::render::Cursor::from_banner_state(is_selected, is_current);
-    let divider = &theme.palette[tier].hunk_divider;
+    let tier = Cursor::from_banner_state(is_selected, is_current);
+    hunk_divider_segment_line_for_focus(
+        badge,
+        hunk,
+        hidden_gap,
+        FocusCategory::Cursor,
+        tier,
+        seg_start,
+        content_width,
+        theme,
+    )
+}
+
+/// Same as [`hunk_divider_segment_line`], styling the divider surface from an
+/// explicit `(FocusCategory, Cursor)` tier.
+#[allow(clippy::too_many_arguments)]
+pub fn hunk_divider_segment_line_for_focus(
+    badge: Badge,
+    hunk: &OutputHunk,
+    hidden_gap: usize,
+    category: FocusCategory,
+    tier: Cursor,
+    seg_start: usize,
+    content_width: usize,
+    theme: &DiffuseTheme,
+) -> Line<'static> {
+    let divider = &theme.palette.tier_for(category, tier).hunk_divider;
     let bg = if divider.bg != crate::render::Color::Primary {
         Some(divider.bg)
     } else {
@@ -142,9 +167,29 @@ pub fn bottom_gap_divider_segment_line(
     content_width: usize,
     theme: &DiffuseTheme,
 ) -> Line<'static> {
+    let tier = Cursor::from_banner_state(is_selected, is_current);
+    bottom_gap_divider_segment_line_for_focus(
+        hidden_gap,
+        FocusCategory::Cursor,
+        tier,
+        seg_start,
+        content_width,
+        theme,
+    )
+}
+
+/// Same as [`bottom_gap_divider_segment_line`], styling the divider surface
+/// from an explicit `(FocusCategory, Cursor)` tier.
+pub fn bottom_gap_divider_segment_line_for_focus(
+    hidden_gap: usize,
+    category: FocusCategory,
+    tier: Cursor,
+    seg_start: usize,
+    content_width: usize,
+    theme: &DiffuseTheme,
+) -> Line<'static> {
     let txt = bottom_gap_divider_text(hidden_gap);
-    let divider = theme.palette[crate::render::Cursor::from_banner_state(is_selected, is_current)]
-        .hunk_divider;
+    let divider = theme.palette.tier_for(category, tier).hunk_divider;
     let total_w = display_width(&txt);
     if seg_start >= total_w {
         return line_from_spans(vec![divider_span("─".repeat(content_width), &divider)]);

@@ -19,7 +19,7 @@ use super::{
 };
 use crate::theme::{
     Color,
-    cursor::Cursor,
+    cursor::{Cursor, FocusCategory},
     diff::{DiffKind, DiffPalette},
     palette::{CursorPalette, ThemePalette, UiPalette},
     primitive::PrimitivePalette,
@@ -201,6 +201,14 @@ impl<'a> Compiler<'a> {
             .find_map(|model| model.cursor(cursor).and_then(|s| s.slot(kind)))
     }
 
+    /// The first hover diff model defining `kind` at `cursor`, searching the
+    /// chain self-first.
+    fn hover_slot(&self, cursor: Cursor, kind: DiffKind) -> Option<&'a DiffModel> {
+        self.models
+            .iter()
+            .find_map(|model| model.hover(cursor).and_then(|s| s.slot(kind)))
+    }
+
     /// The first surface model defining `surface` at `cursor`, searching the
     /// chain self-first.
     fn surface_channel(&self, cursor: Cursor, surface: Surface) -> Option<&'a SurfaceModel> {
@@ -213,16 +221,43 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    /// Resolution-ordered diff channel list for `(cursor, kind)`: for each
-    /// channel tier (kind channel, `ctx`), the cursor walk innermost-first
-    /// with the inherit chain self-first.
-    fn diff_channels(&self, cursor: Cursor, kind: DiffKind) -> Vec<&'a DiffModel> {
+    /// The first hover surface model defining `surface` at `cursor`, searching
+    /// the chain self-first.
+    fn hover_surface_channel(&self, cursor: Cursor, surface: Surface) -> Option<&'a SurfaceModel> {
+        self.models.iter().find_map(|model| {
+            model.hover(cursor).and_then(|s| match surface {
+                Surface::FileHeader => s.file_header.as_ref(),
+                Surface::HunkDivider => s.hunk_divider.as_ref(),
+                Surface::Band => s.band.as_ref(),
+            })
+        })
+    }
+
+    /// Resolution-ordered diff channel list for `(category, cursor, kind)`:
+    /// for each channel tier (kind channel, optional semantic parent, `ctx`),
+    /// walks hover tiers (when `Hover`) then cursor tiers innermost-first with
+    /// the inherit chain self-first.
+    fn diff_channels(
+        &self,
+        category: FocusCategory,
+        cursor: Cursor,
+        kind: DiffKind,
+    ) -> Vec<&'a DiffModel> {
         let mut channels = Vec::new();
         for tier in diff_tiers(kind).into_iter().flatten() {
+            if category == FocusCategory::Hover {
+                let mut current = Some(cursor);
+                while let Some(c) = current {
+                    current = c.outer();
+                    if let Some(diff) = self.hover_slot(c, tier) {
+                        channels.push(diff);
+                    }
+                }
+            }
             let mut current = Some(cursor);
-            while let Some(cursor) = current {
-                current = cursor.outer();
-                if let Some(diff) = self.cursor_slot(cursor, tier) {
+            while let Some(c) = current {
+                current = c.outer();
+                if let Some(diff) = self.cursor_slot(c, tier) {
                     channels.push(diff);
                 }
             }
@@ -232,9 +267,17 @@ impl<'a> Compiler<'a> {
 
     /// Compile one diff kind palette: explicit channels then mode-baseline
     /// fallbacks.
-    fn build_diff(&self, cursor: Cursor, kind: DiffKind) -> Result<DiffPalette, ThemeParseError> {
-        let channels = self.diff_channels(cursor, kind);
-        let section = format!("{}.{}", cursor_key(cursor), kind.name());
+    fn build_diff(
+        &self,
+        category: FocusCategory,
+        cursor: Cursor,
+        kind: DiffKind,
+    ) -> Result<DiffPalette, ThemeParseError> {
+        let channels = self.diff_channels(category, cursor, kind);
+        let section = match category {
+            FocusCategory::Cursor => format!("{}.{}", cursor_key(cursor), kind.name()),
+            FocusCategory::Hover => format!("hover.{}.{}", cursor_key(cursor), kind.name()),
+        };
 
         let bg = channels.iter().find_map(|c| c.bg.as_ref());
         let fill = channels.iter().find_map(|c| c.fill.as_ref());
@@ -364,19 +407,32 @@ impl<'a> Compiler<'a> {
     /// Compile one banner surface.
     fn build_surface(
         &self,
+        category: FocusCategory,
         cursor: Cursor,
         surface: Surface,
     ) -> Result<SurfaceColors, ThemeParseError> {
         let mut channels = Vec::new();
+        if category == FocusCategory::Hover {
+            let mut current = Some(cursor);
+            while let Some(c) = current {
+                current = c.outer();
+                if let Some(model) = self.hover_surface_channel(c, surface) {
+                    channels.push(model);
+                }
+            }
+        }
         let mut current = Some(cursor);
-        while let Some(cursor) = current {
-            current = cursor.outer();
-            if let Some(model) = self.surface_channel(cursor, surface) {
+        while let Some(c) = current {
+            current = c.outer();
+            if let Some(model) = self.surface_channel(c, surface) {
                 channels.push(model);
             }
         }
 
-        let section = format!("{}.{}", cursor_key(cursor), surface.key());
+        let section = match category {
+            FocusCategory::Cursor => format!("{}.{}", cursor_key(cursor), surface.key()),
+            FocusCategory::Hover => format!("hover.{}.{}", cursor_key(cursor), surface.key()),
+        };
         let bg = channels.iter().find_map(|c| c.bg.as_ref());
         let fill = channels.iter().find_map(|c| c.fill.as_ref());
         let fg = channels.iter().find_map(|c| c.fg.as_ref());
@@ -415,13 +471,17 @@ impl<'a> Compiler<'a> {
 
     /// Compile one cursor-tier palette: both banners, the band surface, and
     /// every diff kind.
-    fn build_cursor(&self, cursor: Cursor) -> Result<CursorPalette, ThemeParseError> {
-        let file_header = self.build_surface(cursor, Surface::FileHeader)?;
-        let hunk_divider = self.build_surface(cursor, Surface::HunkDivider)?;
-        let band = self.build_surface(cursor, Surface::Band)?;
+    fn build_cursor(
+        &self,
+        category: FocusCategory,
+        cursor: Cursor,
+    ) -> Result<CursorPalette, ThemeParseError> {
+        let file_header = self.build_surface(category, cursor, Surface::FileHeader)?;
+        let hunk_divider = self.build_surface(category, cursor, Surface::HunkDivider)?;
+        let band = self.build_surface(category, cursor, Surface::Band)?;
         let mut diffs = [DiffPalette::default(); DiffKind::COUNT];
         for (index, kind) in DIFF_KINDS.iter().enumerate() {
-            diffs[index] = self.build_diff(cursor, *kind)?;
+            diffs[index] = self.build_diff(category, cursor, *kind)?;
         }
         Ok(CursorPalette::new(file_header, hunk_divider, band, diffs))
     }
@@ -475,10 +535,15 @@ pub(super) fn compile(models: &[ThemeModel], mode: Mode) -> Result<ThemePalette,
     };
     let mut tiers = [CursorPalette::default(); Cursor::COUNT];
     for cursor in [Cursor::Rest, Cursor::File, Cursor::Hunk, Cursor::Row] {
-        tiers[cursor as usize] = compiler.build_cursor(cursor)?;
+        tiers[cursor as usize] = compiler.build_cursor(FocusCategory::Cursor, cursor)?;
+    }
+    let mut hover = [CursorPalette::default(); Cursor::COUNT];
+    hover[Cursor::Rest as usize] = tiers[Cursor::Rest as usize];
+    for cursor in [Cursor::File, Cursor::Hunk, Cursor::Row] {
+        hover[cursor as usize] = compiler.build_cursor(FocusCategory::Hover, cursor)?;
     }
     let ui = compiler.build_ui()?;
-    Ok(ThemePalette::new(tiers, ui))
+    Ok(ThemePalette::with_hover(tiers, hover, ui))
 }
 
 #[cfg(test)]
@@ -984,6 +1049,78 @@ mod tests {
                     if name == "missing" && path.ends_with(".fill_fg")
             ),
             "unexpected error: {err:?}"
+        );
+    }
+
+    #[test]
+    fn test_hover_tiers_override_and_fallback_to_cursor() {
+        let palette = compile_model(
+            r##"
+            [rest.ctx]
+            bg = 233
+            num = 238
+            [file.file_header]
+            bg = 235
+            fg = 220
+            [file.hunk_divider]
+            bg = 235
+            fg = 213
+            [hunk.ctx]
+            num = 245
+            [row.ctx]
+            bg = 237
+            [row.add]
+            bg = "#2e4a30"
+            [hover.file.file_header]
+            bg = 236
+            [hover.hunk.ctx]
+            num = 248
+            [hover.row.ctx]
+            bg = 239
+            "##,
+        )
+        .unwrap();
+
+        // Explicit hover overrides resolve independently of cursor tiers.
+        assert_eq!(palette[Cursor::File].file_header.bg, Color::Fixed(235));
+        assert_eq!(
+            palette.hover(Cursor::File).file_header.bg,
+            Color::Fixed(236)
+        );
+        assert_eq!(
+            palette.hover(Cursor::File).file_header.fg,
+            Color::Fixed(220),
+            "unset hover.file.file_header.fg falls back to file.file_header.fg"
+        );
+        assert_eq!(
+            palette.hover(Cursor::File).hunk_divider.bg,
+            Color::Fixed(235),
+            "unset hover.file.hunk_divider falls back to file.hunk_divider"
+        );
+        assert_eq!(
+            palette[Cursor::Hunk][DiffKind::Ctx].gutter.num.color,
+            Color::Fixed(245)
+        );
+        assert_eq!(
+            palette.hover(Cursor::Hunk)[DiffKind::Ctx].gutter.num.color,
+            Color::Fixed(248)
+        );
+        assert_eq!(
+            palette[Cursor::Row][DiffKind::Ctx].surface.bg,
+            Color::Fixed(237)
+        );
+        assert_eq!(
+            palette.hover(Cursor::Row)[DiffKind::Ctx].surface.bg,
+            Color::Fixed(239)
+        );
+        assert_eq!(
+            palette.hover(Cursor::Row)[DiffKind::Add].surface.bg,
+            Color::Rgb(46, 74, 48),
+            "unset hover.row.add falls back to row.add"
+        );
+        assert_eq!(
+            palette.hover(Cursor::Rest)[DiffKind::Ctx].surface.bg,
+            Color::Fixed(233)
         );
     }
 }

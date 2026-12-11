@@ -16,7 +16,7 @@ use crate::{
     core::{parse::FileStatus, wire::OutputFile},
     counts::{count_cells, format_counts_plain},
     span::{StyledSpan, slice_spans},
-    theme::{Cursor, DiffuseTheme, SurfaceColors, UiPalette},
+    theme::{Cursor, DiffuseTheme, FocusCategory, SurfaceColors, UiPalette},
     width::{display_width, grapheme_width, is_printable_ascii},
 };
 
@@ -172,12 +172,25 @@ pub fn file_header_banner(
     theme: &DiffuseTheme,
     tier: Cursor,
 ) -> FileHeaderBanner {
+    file_header_banner_for_focus(file, spec, theme, FocusCategory::Cursor, tier)
+}
+
+/// The canonical banner: text, styled runs, and the surface for `(category,
+/// tier)`.
+#[must_use]
+pub fn file_header_banner_for_focus(
+    file: &OutputFile,
+    spec: &FileHeaderSpec<'_>,
+    theme: &DiffuseTheme,
+    category: FocusCategory,
+    tier: Cursor,
+) -> FileHeaderBanner {
     let (text, mut spans) = walk(file, spec, Some(&theme.palette.ui));
     // A text-only walk leaves the count runs unexpanded; rebuild nothing here
     // because the palette path above always expands them.
     spans.shrink_to_fit();
     FileHeaderBanner {
-        surface: theme.palette[tier].file_header,
+        surface: theme.palette.tier_for(category, tier).file_header,
         text,
         spans,
     }

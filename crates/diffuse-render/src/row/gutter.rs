@@ -13,7 +13,7 @@ use crate::{
         wire::{GroupGlyph, ModSide, MovSide, OutputRun},
     },
     span::StyledSpan,
-    theme::{Cursor, DiffKind, DiffuseTheme, FG_RESET, StyledColor},
+    theme::{Cursor, DiffKind, DiffuseTheme, FG_RESET, FocusCategory, StyledColor},
 };
 
 /// Maximum line number width in columns.
@@ -836,11 +836,54 @@ pub fn styled_prefix_spans_with_widths(
     old_line_width: usize,
     new_line_width: usize,
 ) -> Vec<StyledSpan> {
+    styled_prefix_spans_with_widths_for_focus(
+        kind,
+        mov_side,
+        mod_side,
+        group_glyph,
+        group,
+        new_line,
+        old_line,
+        runs,
+        in_hunk.then_some(FocusCategory::Cursor),
+        bg,
+        theme,
+        old_line_width,
+        new_line_width,
+    )
+}
+
+/// Same as [`styled_prefix_spans_with_widths`], resolving hunk gutter colors
+/// from `hunk_focus` (`Some(Cursor)` / `Some(Hover)` at [`Cursor::Hunk`], or
+/// `None` at [`Cursor::Rest`]).
+#[allow(clippy::too_many_arguments)]
+pub fn styled_prefix_spans_with_widths_for_focus(
+    kind: RowKind,
+    mov_side: Option<MovSide>,
+    mod_side: Option<ModSide>,
+    group_glyph: Option<GroupGlyph>,
+    group: Option<PeerGroup>,
+    new_line: Option<u32>,
+    old_line: Option<u32>,
+    runs: &[OutputRun],
+    hunk_focus: Option<FocusCategory>,
+    bg: Option<Color>,
+    theme: &DiffuseTheme,
+    old_line_width: usize,
+    new_line_width: usize,
+) -> Vec<StyledSpan> {
     let palette = theme.palette;
-    let ctx_cursor = if in_hunk { Cursor::Hunk } else { Cursor::Rest };
-    let ctx_num = palette[ctx_cursor][DiffKind::Ctx].gutter.num;
+    let (ctx_cat, ctx_cursor) = match hunk_focus {
+        Some(cat) => (cat, Cursor::Hunk),
+        None => (FocusCategory::Cursor, Cursor::Rest),
+    };
+    let ctx_num = palette.tier_for(ctx_cat, ctx_cursor)[DiffKind::Ctx]
+        .gutter
+        .num;
     let movsrc_num = palette[Cursor::Rest][DiffKind::MovSrc].gutter.num;
-    let movtgt_num = palette[ctx_cursor][DiffKind::MovTgt].gutter.num;
+    let movtgt_num = palette.tier_for(ctx_cat, ctx_cursor)[DiffKind::MovTgt]
+        .gutter
+        .num;
     let add = &palette[Cursor::Rest][DiffKind::Add].gutter;
     let del = &palette[Cursor::Rest][DiffKind::Del].gutter;
     let r#mod = &palette[Cursor::Rest][DiffKind::Mod].gutter;
@@ -1240,6 +1283,33 @@ pub fn styled_split_left_prefix_spans_with_group_glyph(
     theme: &DiffuseTheme,
     old_line_width: usize,
 ) -> Vec<StyledSpan> {
+    styled_split_left_prefix_spans_with_group_glyph_for_focus(
+        kind,
+        mov_side,
+        group,
+        group_glyph,
+        old_line,
+        in_hunk.then_some(FocusCategory::Cursor),
+        bg,
+        theme,
+        old_line_width,
+    )
+}
+
+/// Same as [`styled_split_left_prefix_spans_with_group_glyph`], resolving hunk
+/// gutter colors from `hunk_focus`.
+#[allow(clippy::too_many_arguments)]
+pub fn styled_split_left_prefix_spans_with_group_glyph_for_focus(
+    kind: RowKind,
+    mov_side: Option<MovSide>,
+    group: Option<PeerGroup>,
+    group_glyph: Option<GroupGlyph>,
+    old_line: Option<u32>,
+    hunk_focus: Option<FocusCategory>,
+    bg: Option<Color>,
+    theme: &DiffuseTheme,
+    old_line_width: usize,
+) -> Vec<StyledSpan> {
     let multiline_frame = if group_glyph.is_some() || group.is_some_and(PeerGroup::is_multiline) {
         group_box_str(group, group_glyph)
     } else {
@@ -1249,7 +1319,11 @@ pub fn styled_split_left_prefix_spans_with_group_glyph(
         return split_blank_gutter_spans(old_line_width, multiline_frame, theme, bg);
     }
     let palette = theme.palette;
-    let ctx_num = palette[if in_hunk { Cursor::Hunk } else { Cursor::Rest }][DiffKind::Ctx]
+    let (ctx_cat, ctx_cursor) = match hunk_focus {
+        Some(cat) => (cat, Cursor::Hunk),
+        None => (FocusCategory::Cursor, Cursor::Rest),
+    };
+    let ctx_num = palette.tier_for(ctx_cat, ctx_cursor)[DiffKind::Ctx]
         .gutter
         .num;
     let del = &palette[Cursor::Rest][DiffKind::Del].gutter;
@@ -1333,6 +1407,33 @@ pub fn styled_split_right_prefix_spans_with_group_glyph(
     theme: &DiffuseTheme,
     new_line_width: usize,
 ) -> Vec<StyledSpan> {
+    styled_split_right_prefix_spans_with_group_glyph_for_focus(
+        kind,
+        mov_side,
+        group,
+        group_glyph,
+        new_line,
+        in_hunk.then_some(FocusCategory::Cursor),
+        bg,
+        theme,
+        new_line_width,
+    )
+}
+
+/// Same as [`styled_split_right_prefix_spans_with_group_glyph`], resolving hunk
+/// gutter colors from `hunk_focus`.
+#[allow(clippy::too_many_arguments)]
+pub fn styled_split_right_prefix_spans_with_group_glyph_for_focus(
+    kind: RowKind,
+    mov_side: Option<MovSide>,
+    group: Option<PeerGroup>,
+    group_glyph: Option<GroupGlyph>,
+    new_line: Option<u32>,
+    hunk_focus: Option<FocusCategory>,
+    bg: Option<Color>,
+    theme: &DiffuseTheme,
+    new_line_width: usize,
+) -> Vec<StyledSpan> {
     let multiline_frame = if group_glyph.is_some() || group.is_some_and(PeerGroup::is_multiline) {
         group_box_str(group, group_glyph)
     } else {
@@ -1342,7 +1443,11 @@ pub fn styled_split_right_prefix_spans_with_group_glyph(
         return split_blank_gutter_spans(new_line_width, multiline_frame, theme, bg);
     }
     let palette = theme.palette;
-    let ctx_num = palette[if in_hunk { Cursor::Hunk } else { Cursor::Rest }][DiffKind::Ctx]
+    let (ctx_cat, ctx_cursor) = match hunk_focus {
+        Some(cat) => (cat, Cursor::Hunk),
+        None => (FocusCategory::Cursor, Cursor::Rest),
+    };
+    let ctx_num = palette.tier_for(ctx_cat, ctx_cursor)[DiffKind::Ctx]
         .gutter
         .num;
     let add = &palette[Cursor::Rest][DiffKind::Add].gutter;
@@ -1352,8 +1457,7 @@ pub fn styled_split_right_prefix_spans_with_group_glyph(
     let pad = format_line_num(new_line, new_line_width, &mut buf);
 
     if kind == RowKind::Mov && mov_side == Some(MovSide::Tgt) {
-        let movtgt_num = palette[if in_hunk { Cursor::Hunk } else { Cursor::Rest }]
-            [DiffKind::MovTgt]
+        let movtgt_num = palette.tier_for(ctx_cat, ctx_cursor)[DiffKind::MovTgt]
             .gutter
             .num;
         let mut spans = vec![movtgt_num.span(pad, bg)];

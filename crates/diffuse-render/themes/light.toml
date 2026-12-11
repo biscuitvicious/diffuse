@@ -155,3 +155,48 @@ fg = "#24292f"
 bg = "#f3d9ea"
 fill = "none"
 fg = "#932252"
+
+[hover.file.file_header] # hovered-file state (mirrors file.file_header initially)
+bg = "#e4ecf8"
+fg = "#194ba0"
+path = "#0f234b"
+
+[hover.file.hunk_divider]
+bg = "#eeeef6"
+fg = "#6e2882"
+
+[hover.hunk.ctx]        # context rows inside the hovered hunk
+num = "#656d76"
+icon = "#76808a"
+
+[hover.row.file_header] # hovered banner state (mirrors row.file_header initially)
+bg = "#d7e4fa"
+fg = "#0f3c8c"
+path = "#051941"
+
+[hover.row.hunk_divider]
+bg = "#e1e1ee"
+fg = "#8c2da5"
+
+[hover.row.ctx]         # hovered context row
+bg = "#e8ebf0"
+
+[hover.row.add]         # hovered addition row
+bg = "#cdeed7"
+fill = "#91d2a2"
+fg = "#1a7f37"
+
+[hover.row.del]         # hovered deletion row
+bg = "#ffd4d7"
+fill = "none"
+fg = "#cf222e"
+
+[hover.row.mod]         # hovered modification row
+bg = "#e6e8ec"
+fill = "#91d2a2"
+fg = "#24292f"
+
+[hover.row.movsrc]      # hovered relocation source row
+bg = "#f3d9ea"
+fill = "none"
+fg = "#932252"

@@ -27,21 +27,27 @@ pub use gutter::{
     split_left_glyph_with_group, split_left_prefix_of, split_pane_layout, split_pane_widths,
     split_right_continuation_prefix_plain, split_right_glyph, split_right_glyph_with_group,
     split_right_prefix_of, static_spaces, styled_prefix_spans, styled_prefix_spans_with_width,
-    styled_prefix_spans_with_widths, styled_split_left_continuation_prefix_spans,
+    styled_prefix_spans_with_widths, styled_prefix_spans_with_widths_for_focus,
+    styled_split_left_continuation_prefix_spans,
     styled_split_left_continuation_prefix_spans_with_group_glyph, styled_split_left_prefix_spans,
-    styled_split_left_prefix_spans_with_group_glyph, styled_split_right_continuation_prefix_spans,
+    styled_split_left_prefix_spans_with_group_glyph,
+    styled_split_left_prefix_spans_with_group_glyph_for_focus,
+    styled_split_right_continuation_prefix_spans,
     styled_split_right_continuation_prefix_spans_with_group_glyph, styled_split_right_prefix_spans,
-    styled_split_right_prefix_spans_with_group_glyph, write_gutter_prefix,
+    styled_split_right_prefix_spans_with_group_glyph,
+    styled_split_right_prefix_spans_with_group_glyph_for_focus, write_gutter_prefix,
 };
 pub use note::{note_segment_spans, render_note_segment, write_note_segment};
 pub use raw::{
-    raw_hunk_header_spans, raw_row_spans, render_raw_row, write_raw_hunk_header, write_raw_row,
+    raw_hunk_header_spans, raw_hunk_header_spans_for_focus, raw_row_spans, raw_row_spans_for_focus,
+    render_raw_row, write_raw_hunk_header, write_raw_row,
 };
 pub use segment::{
     RowSegmentLine, is_common_only_row, is_pure_deletion_mod, pane_text_seg_count,
     render_row_segment, render_side_by_side_row_segment, row_segment_spans,
-    side_by_side_row_seg_count, side_by_side_row_segment_spans, write_row_segment,
-    write_side_by_side_row_segment, write_spans_ansi,
+    row_segment_spans_for_focus, side_by_side_row_seg_count, side_by_side_row_segment_spans,
+    side_by_side_row_segment_spans_for_focus, write_row_segment, write_side_by_side_row_segment,
+    write_spans_ansi,
 };
 pub(crate) use segment::{
     is_plain_old_side, run_included_for_segment, write_row_segment_with_width,

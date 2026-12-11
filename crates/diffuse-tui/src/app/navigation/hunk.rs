@@ -58,15 +58,25 @@ impl AppState {
     }
 
     pub fn current_hunk(&self) -> Option<usize> {
-        let fi = self.current_file_idx();
+        self.hunk_at_row(self.row_idx)
+    }
+
+    /// Hunk index enclosing `flat_idx` within its owning file, or `None` if
+    /// the file has no hunks.
+    pub(crate) fn hunk_at_row(&self, flat_idx: usize) -> Option<usize> {
+        let item = self.flat.get(flat_idx)?;
+        let fi = item.file_idx;
         let f = self.output.files.get(fi)?;
         if f.hunks.is_empty() {
             return None;
         }
+        if let Some(hi) = item.hunk_idx() {
+            return Some(hi);
+        }
         let lo = self.hunk_starts.partition_point(|hs| hs.file < fi);
         let hi = lo + self.hunk_starts[lo..].partition_point(|hs| hs.file == fi);
         let file_hunks = &self.hunk_starts[lo..hi];
-        let pos = file_hunks.partition_point(|hs| hs.flat <= self.row_idx);
+        let pos = file_hunks.partition_point(|hs| hs.flat <= flat_idx);
         Some(pos.checked_sub(1).map_or(0, |i| file_hunks[i].hunk))
     }
 

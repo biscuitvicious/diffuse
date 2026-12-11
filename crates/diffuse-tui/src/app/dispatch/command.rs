@@ -279,6 +279,7 @@ impl AppState {
                 // Divider arrows stay clickable across the row's content
                 // columns via the divider hit-test below.
                 if is_on_scrollbar {
+                    self.clear_hover();
                     self.on_scrollbar_click(row, col);
                 } else {
                     self.is_dragging_scrollbar = false;
@@ -456,10 +457,14 @@ impl AppState {
                                 break;
                             }
                         }
+                        self.on_mouse_move(row, col);
+                    } else {
+                        self.clear_hover();
                     }
                 }
             }
             TuiCommand::MouseDrag { row, col: _, shift } => {
+                self.clear_hover();
                 let header_offset = self.last_viewport_start;
                 let vh = self.viewport_height;
                 tracing::debug!(

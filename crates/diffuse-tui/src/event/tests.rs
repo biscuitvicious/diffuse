@@ -1066,8 +1066,8 @@ fn test_dispatch_event_batch_global_coalescing_policies() {
         "modal typing must never coalesce repeated keys"
     );
 
-    // 8. Pure MouseEventKind::Moved batches return `false` so the event loop
-    //    skips redundant repaints on mouse hover.
+    // 8. Pure MouseEventKind::Moved batches while a modal is open return
+    //    `false` so the event loop skips redundant repaints.
     let moved_ev = Event::Mouse(MouseEvent {
         kind: MouseEventKind::Moved,
         column: 20,
@@ -1076,8 +1076,99 @@ fn test_dispatch_event_batch_global_coalescing_policies() {
     });
     assert!(
         !dispatch_event_batch(&mut s, vec![moved_ev.clone(), moved_ev]),
-        "hover-only MouseEventKind::Moved batches must report handled=false"
+        "modal hover-only MouseEventKind::Moved batches must report handled=false"
     );
+}
+
+#[test]
+fn test_mouse_hover_batch_repaint_gating_and_scroll_tracking() {
+    use crossterm::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
+
+    let mut diff = String::from(
+        "diff --git a/big.rs b/big.rs\n--- a/big.rs\n+++ b/big.rs\n@@ -1,20 +1,20 @@\n",
+    );
+    for i in 1..=20 {
+        if i == 10 {
+            diff.push_str("-old line 10\n+new line 10\n");
+        } else {
+            diff.push_str(&format!(" ctx line {i}\n"));
+        }
+    }
+    let mut s = AppState::new(
+        run_pipeline_full(&diff, None, None, PipelineOptions::default()),
+        "test_repo".into(),
+        unique_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    )
+    .with_side_by_side(false);
+    s.render_frame(80, 12);
+    let vp_top = s.last_viewport_start as u16;
+
+    let moved = |col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+
+    // Moving onto a diff row sets hover and returns `true`.
+    assert!(dispatch_event_batch(&mut s, vec![moved(10, vp_top + 2)]));
+    let first_hover = s.hover.expect("hover target set on diff row");
+
+    // Moving horizontally across the same row keeps the same target and skips
+    // repaint (`false`).
+    assert!(!dispatch_event_batch(
+        &mut s,
+        vec![moved(20, vp_top + 2), moved(35, vp_top + 2)]
+    ));
+    assert_eq!(s.hover, Some(first_hover));
+
+    // Moving vertically onto another row updates hover and returns `true`.
+    assert!(dispatch_event_batch(&mut s, vec![moved(20, vp_top + 4)]));
+    let second_hover = s.hover.expect("hover target moved to row +4");
+    assert_ne!(second_hover, first_hover);
+
+    // Mouse-wheel scroll updates hover to the newly exposed line under the
+    // stationary pointer.
+    let scroll_down = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 20,
+        row: vp_top + 4,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert!(dispatch_event_batch(&mut s, vec![scroll_down]));
+    assert_ne!(
+        s.hover,
+        Some(second_hover),
+        "scroll must update hover to the new line under the pointer"
+    );
+
+    // Moving onto the scrollbar column or header clears hover (`true`), and
+    // staying outside reports `false`.
+    let bar_col = s.last_content_width as u16;
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![moved(bar_col, vp_top + 2)]
+    ));
+    assert!(s.hover.is_none(), "hover must clear over scrollbar");
+    assert!(!dispatch_event_batch(&mut s, vec![moved(10, 0)]));
+
+    // Moving back in, then pressing a key keeps hover active; resize clears it.
+    assert!(dispatch_event_batch(&mut s, vec![moved(10, vp_top + 2)]));
+    let hovered = s.hover;
+    assert!(hovered.is_some());
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![Event::Key(KeyEvent::new(
+            KeyCode::Char('j'),
+            KeyModifiers::NONE
+        ))]
+    ));
+    assert_eq!(s.hover, hovered, "keyboard input must preserve hover");
+    assert!(dispatch_event_batch(&mut s, vec![Event::Resize(80, 12)]));
+    assert!(s.hover.is_none(), "terminal resize must clear hover");
 }
 
 #[test]

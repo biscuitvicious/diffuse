@@ -19,7 +19,7 @@ use crate::{
         wire::{ModSide, MovSide, OutputRow, OutputRun},
     },
     span::{StyledSpan, pad_spans, spans_width, write_span_token, write_styled_slice},
-    theme::{Cursor, DiffKind, DiffuseTheme},
+    theme::{Cursor, DiffKind, DiffuseTheme, FocusCategory},
     width::{display_width, grapheme_width, is_printable_ascii},
 };
 
@@ -654,6 +654,45 @@ pub fn row_segment_spans(
     syntax_on: bool,
     theme: &DiffuseTheme,
 ) -> RowSegmentLine {
+    row_segment_spans_for_focus(
+        text,
+        is_peer_row,
+        kind,
+        mov_side,
+        mod_side,
+        runs,
+        seg_start,
+        seg_end,
+        prefix,
+        selected.then_some(FocusCategory::Cursor),
+        band,
+        col_offset,
+        word_diff,
+        syntax_on,
+        theme,
+    )
+}
+
+/// Same as [`row_segment_spans`], resolving row highlight from `row_focus`
+/// (`Some(Cursor)` / `Some(Hover)` or `None`).
+#[allow(clippy::too_many_arguments)]
+pub fn row_segment_spans_for_focus(
+    text: &str,
+    is_peer_row: bool,
+    kind: RowKind,
+    mov_side: Option<MovSide>,
+    mod_side: Option<ModSide>,
+    runs: &[OutputRun],
+    seg_start: usize,
+    seg_end: usize,
+    prefix: Vec<StyledSpan>,
+    row_focus: Option<FocusCategory>,
+    band: bool,
+    col_offset: usize,
+    word_diff: bool,
+    syntax_on: bool,
+    theme: &DiffuseTheme,
+) -> RowSegmentLine {
     let is_ctx = matches!(kind, RowKind::Ctx) || is_common_only_row(kind, runs);
     let effective_kind = effective_row_kind(kind, mod_side);
     let is_mov_src = mov_side == Some(MovSide::Src);
@@ -661,18 +700,23 @@ pub fn row_segment_spans(
     let is_del_row = !is_ctx && effective_kind == RowKind::Del;
     let is_mod_row = effective_kind == RowKind::Mod;
 
+    let focus_cat = row_focus.unwrap_or(FocusCategory::Cursor);
+    let is_focused = row_focus.is_some();
+
     let band_bg = theme.palette[Cursor::Row].band.bg;
-    let ctx_cursor_bg = theme.palette[Cursor::Row][DiffKind::Ctx].surface.bg;
+    let ctx_cursor_bg = theme.palette.tier_for(focus_cat, Cursor::Row)[DiffKind::Ctx]
+        .surface
+        .bg;
     let ctx_tint_bg = theme.palette[Cursor::Rest][DiffKind::Ctx].surface.bg;
 
-    let s_mod = theme.row_style(RowKind::Mod);
-    let s_del = theme.row_style(RowKind::Del);
-    let s_add = theme.row_style(RowKind::Add);
-    let s_movsrc = theme.row_style_for_diff(DiffKind::MovSrc);
-    let s_movtgt = theme.row_style_for_diff(DiffKind::MovTgt);
+    let s_mod = theme.row_style_for_focus(focus_cat, DiffKind::Mod);
+    let s_del = theme.row_style_for_focus(focus_cat, DiffKind::Del);
+    let s_add = theme.row_style_for_focus(focus_cat, DiffKind::Add);
+    let s_movsrc = theme.row_style_for_focus(focus_cat, DiffKind::MovSrc);
+    let s_movtgt = theme.row_style_for_focus(focus_cat, DiffKind::MovTgt);
 
     let line_bg = if is_ctx {
-        if selected {
+        if is_focused {
             Some(ctx_cursor_bg)
         } else if band {
             Some(band_bg)
@@ -680,7 +724,7 @@ pub fn row_segment_spans(
             Some(ctx_tint_bg)
         }
     } else if is_mod_row {
-        if selected {
+        if is_focused {
             Some(s_mod.cursor_bg)
         } else if band {
             Some(band_bg)
@@ -688,7 +732,7 @@ pub fn row_segment_spans(
             Some(s_mod.tint_bg)
         }
     } else if is_mov_src {
-        if selected {
+        if is_focused {
             Some(s_movsrc.cursor_bg)
         } else if band {
             Some(band_bg)
@@ -696,7 +740,7 @@ pub fn row_segment_spans(
             Some(s_movsrc.tint_bg)
         }
     } else if is_mov_tgt {
-        if selected {
+        if is_focused {
             Some(s_movtgt.cursor_bg)
         } else if band {
             Some(band_bg)
@@ -704,14 +748,14 @@ pub fn row_segment_spans(
             Some(s_movtgt.tint_bg)
         }
     } else if is_del_row {
-        if selected {
+        if is_focused {
             Some(s_del.cursor_bg)
         } else if band {
             Some(band_bg)
         } else {
             Some(s_del.tint_bg)
         }
-    } else if selected {
+    } else if is_focused {
         Some(s_add.cursor_bg)
     } else if band {
         Some(band_bg)
@@ -719,7 +763,7 @@ pub fn row_segment_spans(
         Some(s_add.tint_bg)
     };
 
-    let word_bg = if selected {
+    let word_bg = if is_focused {
         s_mod.fill_cursor_bg
     } else {
         s_mod.fill_bg
@@ -1054,7 +1098,7 @@ fn build_pane_segment_spans(
     seg_idx: usize,
     pane_width: usize,
     prefix: Vec<StyledSpan>,
-    selected: bool,
+    row_focus: Option<FocusCategory>,
     band: bool,
     col_offset: usize,
     word_diff: bool,
@@ -1065,8 +1109,8 @@ fn build_pane_segment_spans(
     let cols = pane_width.saturating_sub(gutter_w).max(1);
     let seg_start = seg_idx * cols;
     let seg_end = seg_start + cols;
-    let line = row_segment_spans(
-        text, is_peer, kind, mov_side, mod_side, runs, seg_start, seg_end, prefix, selected, band,
+    let line = row_segment_spans_for_focus(
+        text, is_peer, kind, mov_side, mod_side, runs, seg_start, seg_end, prefix, row_focus, band,
         col_offset, word_diff, syntax_on, theme,
     );
     let padded = pad_spans(line.spans, pane_width, line.line_bg);
@@ -1091,6 +1135,39 @@ pub fn side_by_side_row_segment_spans(
     syntax_on: bool,
     theme: &DiffuseTheme,
 ) -> RowSegmentLine {
+    side_by_side_row_segment_spans_for_focus(
+        row,
+        s_idx,
+        left_width,
+        right_width,
+        left_prefix,
+        right_prefix,
+        selected.then_some(FocusCategory::Cursor),
+        band,
+        col_offset,
+        word_diff,
+        syntax_on,
+        theme,
+    )
+}
+
+/// Same as [`side_by_side_row_segment_spans`], resolving row highlight from
+/// `row_focus` (`Some(Cursor)` / `Some(Hover)` or `None`).
+#[allow(clippy::too_many_arguments)]
+pub fn side_by_side_row_segment_spans_for_focus(
+    row: &OutputRow,
+    s_idx: usize,
+    left_width: usize,
+    right_width: usize,
+    left_prefix: Vec<StyledSpan>,
+    right_prefix: Vec<StyledSpan>,
+    row_focus: Option<FocusCategory>,
+    band: bool,
+    col_offset: usize,
+    word_diff: bool,
+    syntax_on: bool,
+    theme: &DiffuseTheme,
+) -> RowSegmentLine {
     if left_width == 0 && right_width == 0 {
         return RowSegmentLine {
             spans: Vec::new(),
@@ -1099,10 +1176,10 @@ pub fn side_by_side_row_segment_spans(
     }
 
     let ctx_bg = theme.palette[Cursor::Rest][DiffKind::Ctx].surface.bg;
-    let blank_bg = if selected || band {
-        Some(theme.palette[Cursor::Row].band.bg)
-    } else {
-        Some(ctx_bg)
+    let blank_bg = match row_focus {
+        Some(cat) => Some(theme.palette.tier_for(cat, Cursor::Row).band.bg),
+        None if band => Some(theme.palette[Cursor::Row].band.bg),
+        None => Some(ctx_bg),
     };
 
     let (left_spans, left_bg) = if left_width == 0 {
@@ -1124,7 +1201,7 @@ pub fn side_by_side_row_segment_spans(
             s_idx,
             left_width,
             left_prefix,
-            selected,
+            row_focus,
             band,
             col_offset,
             word_diff,
@@ -1154,7 +1231,7 @@ pub fn side_by_side_row_segment_spans(
             s_idx,
             right_width,
             right_prefix,
-            selected,
+            row_focus,
             band,
             col_offset,
             word_diff,

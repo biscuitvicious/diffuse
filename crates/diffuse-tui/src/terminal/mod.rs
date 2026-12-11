@@ -373,10 +373,11 @@ fn write_termina_enter_modes<W: Write>(out: &mut W) -> io::Result<()> {
     ));
     write!(
         out,
-        "{kitty}{}{}{}{}{}{}",
+        "{kitty}{}{}{}{}{}{}{}",
         set(DecPrivateModeCode::ClearAndEnableAlternateScreen),
         set(DecPrivateModeCode::MouseTracking),
         set(DecPrivateModeCode::ButtonEventMouse),
+        set(DecPrivateModeCode::AnyEventMouse),
         set(DecPrivateModeCode::SGRMouse),
         set(DecPrivateModeCode::BracketedPaste),
         reset(DecPrivateModeCode::ShowCursor),
@@ -392,10 +393,11 @@ fn write_termina_leave_modes<W: Write>(out: &mut W) -> io::Result<()> {
     let pop_kitty = Csi::Keyboard(Keyboard::PopFlags(1));
     write!(
         out,
-        "{}{}{}{}{}{}{}{pop_kitty}",
+        "{}{}{}{}{}{}{}{}{pop_kitty}",
         reset(DecPrivateModeCode::SynchronizedOutput),
         reset(DecPrivateModeCode::BracketedPaste),
         reset(DecPrivateModeCode::SGRMouse),
+        reset(DecPrivateModeCode::AnyEventMouse),
         reset(DecPrivateModeCode::ButtonEventMouse),
         reset(DecPrivateModeCode::MouseTracking),
         reset(DecPrivateModeCode::ClearAndEnableAlternateScreen),

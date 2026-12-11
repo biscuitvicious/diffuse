@@ -218,16 +218,30 @@ pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) -> 
     let mut handled_any = false;
 
     for ev in events {
-        if matches!(
-            ev,
-            Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Moved,
-                ..
-            })
-        ) {
+        if let Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column,
+            row,
+            ..
+        }) = ev
+        {
+            if !state.is_in_modal() {
+                if let Some(p) = pending.take() {
+                    state.execute_repeated(p.cmd, p.repeat);
+                }
+                let col = (column as i16).max(0) as usize;
+                let row = (row as i16).max(0) as usize;
+                if state.on_mouse_move(row, col) {
+                    handled_any = true;
+                }
+            }
             continue;
         }
         handled_any = true;
+
+        if matches!(ev, Event::Resize(_, _)) {
+            state.clear_hover();
+        }
 
         if state.is_in_modal() {
             if let Some(p) = pending.take() {
@@ -331,6 +345,7 @@ pub fn handle_event(state: &mut AppState, event: Event) {
         Event::Mouse(mouse) => handle_mouse_event(state, mouse),
         Event::Paste(text) => handle_paste_event(state, &text),
         Event::Resize(width, height) => {
+            state.clear_hover();
             state.screen_height = height as usize;
             state.terminal_width = width as usize;
             state.adapt_side_by_side_to_width(width as usize);
@@ -668,6 +683,14 @@ fn resolve_mouse_command(state: &AppState, mouse: MouseEvent) -> Option<TuiComma
 }
 
 fn handle_mouse_event(state: &mut AppState, mouse: MouseEvent) {
+    if mouse.kind == MouseEventKind::Moved {
+        if !state.is_in_modal() {
+            let col = (mouse.column as i16).max(0) as usize;
+            let row = (mouse.row as i16).max(0) as usize;
+            state.on_mouse_move(row, col);
+        }
+        return;
+    }
     if let Some(cmd) = resolve_mouse_command(state, mouse) {
         state.execute(cmd);
     }

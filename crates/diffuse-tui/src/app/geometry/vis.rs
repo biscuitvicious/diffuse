@@ -107,6 +107,7 @@ impl AppState {
     pub(crate) fn bump_content(&mut self) {
         self.geo_cache.iter_mut().for_each(|slot| *slot = None);
         self.intrinsic_widths = None;
+        self.hover = None;
         tracing::debug!(
             caller = %Location::caller(),
             "geometry cache invalidated (content)"
@@ -118,6 +119,7 @@ impl AppState {
     #[track_caller]
     pub(crate) fn bump_notes(&mut self) {
         self.geo_cache.iter_mut().for_each(|slot| *slot = None);
+        self.hover = None;
         tracing::debug!(
             caller = %Location::caller(),
             "geometry cache invalidated (notes)"

@@ -3,8 +3,8 @@ use ratatui::text::Line;
 use crate::{
     core::wire::OutputFile,
     render::{
-        Badge, Cursor, DiffuseTheme, FileHeaderBanner, FileHeaderSpec, HeaderRole, banner_spans,
-        file_header_banner, file_header_text as canonical_file_header_text,
+        Badge, Cursor, DiffuseTheme, FileHeaderBanner, FileHeaderSpec, FocusCategory, HeaderRole,
+        banner_spans, file_header_banner_for_focus, file_header_text as canonical_file_header_text,
         span::{StyledSpan, slice_spans, spans_width},
         width::display_width,
     },
@@ -109,10 +109,36 @@ pub fn file_header_segment_line(
     theme: &DiffuseTheme,
     common_prefix: Option<&str>,
 ) -> Line<'static> {
-    // Selected banners lift to the row tier; current / in-band banners sit
-    // at the file tier; everything else rests.
     let tier = Cursor::from_banner_state(is_selected, is_current || in_band);
-    let banner = file_header_banner(
+    file_header_segment_line_for_focus(
+        file,
+        badge,
+        is_collapsed,
+        FocusCategory::Cursor,
+        tier,
+        seg_start,
+        content_width,
+        theme,
+        common_prefix,
+    )
+}
+
+/// Same as [`file_header_segment_line`], styling the banner surface from an
+/// explicit `(FocusCategory, Cursor)` tier (supporting cursor and hover
+/// highlights independently).
+#[allow(clippy::too_many_arguments)]
+pub fn file_header_segment_line_for_focus(
+    file: &OutputFile,
+    badge: Badge,
+    is_collapsed: bool,
+    category: FocusCategory,
+    tier: Cursor,
+    seg_start: usize,
+    content_width: usize,
+    theme: &DiffuseTheme,
+    common_prefix: Option<&str>,
+) -> Line<'static> {
+    let banner = file_header_banner_for_focus(
         file,
         &FileHeaderSpec {
             badge: Some(badge),
@@ -120,6 +146,7 @@ pub fn file_header_segment_line(
             common_prefix,
         },
         theme,
+        category,
         tier,
     );
     let ruler = || {
@@ -191,6 +218,27 @@ pub fn raw_file_header_segment_line(
     is_current: bool,
     in_band: bool,
 ) -> Line<'static> {
+    let tier = Cursor::from_banner_state(is_selected, is_current || in_band);
+    raw_file_header_segment_line_for_focus(
+        file,
+        s_idx,
+        content_width,
+        theme,
+        FocusCategory::Cursor,
+        tier,
+    )
+}
+
+/// Same as [`raw_file_header_segment_line`], styling the raw header surface
+/// from an explicit `(FocusCategory, Cursor)` tier.
+pub fn raw_file_header_segment_line_for_focus(
+    file: &OutputFile,
+    s_idx: usize,
+    content_width: usize,
+    theme: &DiffuseTheme,
+    category: FocusCategory,
+    tier: Cursor,
+) -> Line<'static> {
     let (l1, l2) = crate::render::raw_file_header_lines(file);
     let text_cols = content_width.max(1);
     let s1 = display_width(&l1).div_ceil(text_cols).max(1);
@@ -200,9 +248,9 @@ pub fn raw_file_header_segment_line(
         crate::render::slice_by_visual_width(&l2, (s_idx - s1) * text_cols, text_cols)
     };
 
-    let tier = Cursor::from_banner_state(is_selected, is_current || in_band);
-    let fg = theme.palette[tier].file_header.fg;
-    let bg = Some(theme.palette[tier].file_header.bg);
+    let surface = theme.palette.tier_for(category, tier).file_header;
+    let fg = surface.fg;
+    let bg = Some(surface.bg);
 
     fit_line(
         vec![StyledSpan::styled(piece, Some(fg), bg)],

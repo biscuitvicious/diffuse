@@ -8,7 +8,7 @@ use crate::{
     ansi::{Color, ColorExt},
     core::parse::RowKind,
     span::StyledSpan,
-    theme::{Cursor, DiffKind, DiffuseTheme},
+    theme::{Cursor, DiffKind, DiffuseTheme, FocusCategory},
 };
 
 /// Background escape for an optional line color: [`None`] and
@@ -161,6 +161,28 @@ pub fn raw_row_spans(
     highlight_trailing: bool,
     theme: &DiffuseTheme,
 ) -> RowSegmentLine {
+    raw_row_spans_for_focus(
+        kind,
+        prefix,
+        text,
+        selected.then_some(FocusCategory::Cursor),
+        band,
+        highlight_trailing,
+        theme,
+    )
+}
+
+/// Same as [`raw_row_spans`], resolving row highlight from `row_focus`
+/// (`Some(Cursor)` / `Some(Hover)` or `None`).
+pub fn raw_row_spans_for_focus(
+    kind: RowKind,
+    prefix: Vec<StyledSpan>,
+    text: &str,
+    row_focus: Option<FocusCategory>,
+    band: bool,
+    highlight_trailing: bool,
+    theme: &DiffuseTheme,
+) -> RowSegmentLine {
     let palette = theme.palette;
     let (fg_color, sub_bg_color, sub_fg_color) = match kind {
         RowKind::Add => (
@@ -183,12 +205,10 @@ pub fn raw_row_spans(
         ),
     };
 
-    let line_bg = if selected {
-        Some(palette[Cursor::Row][DiffKind::Ctx].surface.bg)
-    } else if band {
-        Some(palette[Cursor::Row].band.bg)
-    } else {
-        Some(palette[Cursor::Rest][DiffKind::Ctx].surface.bg)
+    let line_bg = match row_focus {
+        Some(cat) => Some(palette.tier_for(cat, Cursor::Row)[DiffKind::Ctx].surface.bg),
+        None if band => Some(palette[Cursor::Row].band.bg),
+        None => Some(palette[Cursor::Rest][DiffKind::Ctx].surface.bg),
     };
 
     let mut spans: Vec<StyledSpan> = prefix;
@@ -232,15 +252,27 @@ pub fn raw_hunk_header_spans(
     band: bool,
     theme: &DiffuseTheme,
 ) -> RowSegmentLine {
+    raw_hunk_header_spans_for_focus(text, selected.then_some(FocusCategory::Cursor), band, theme)
+}
+
+/// Same as [`raw_hunk_header_spans`], resolving row highlight from `row_focus`.
+#[must_use]
+pub fn raw_hunk_header_spans_for_focus(
+    text: &str,
+    row_focus: Option<FocusCategory>,
+    band: bool,
+    theme: &DiffuseTheme,
+) -> RowSegmentLine {
     let palette = theme.palette;
-    let tier = if selected { Cursor::Row } else { Cursor::Rest };
-    let fg_color = palette[tier].hunk_divider.fg;
-    let line_bg = if selected {
-        Some(palette[Cursor::Row][DiffKind::Ctx].surface.bg)
-    } else if band {
-        Some(palette[Cursor::Row].band.bg)
-    } else {
-        Some(palette[Cursor::Rest][DiffKind::Ctx].surface.bg)
+    let (cat, tier) = match row_focus {
+        Some(cat) => (cat, Cursor::Row),
+        None => (FocusCategory::Cursor, Cursor::Rest),
+    };
+    let fg_color = palette.tier_for(cat, tier).hunk_divider.fg;
+    let line_bg = match row_focus {
+        Some(cat) => Some(palette.tier_for(cat, Cursor::Row)[DiffKind::Ctx].surface.bg),
+        None if band => Some(palette[Cursor::Row].band.bg),
+        None => Some(palette[Cursor::Rest][DiffKind::Ctx].surface.bg),
     };
 
     RowSegmentLine {

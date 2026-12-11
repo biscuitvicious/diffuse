@@ -1,4 +1,7 @@
-use crate::app::{AppState, geometry::ScrollbarCell};
+use crate::{
+    app::{AppState, geometry::ScrollbarCell},
+    types::HoverTarget,
+};
 
 impl AppState {
     /// Minimum visual lines scrolled per mouse-wheel tick (mobile / compact
@@ -73,6 +76,70 @@ impl AppState {
                 self.scroll_to_visual(self.scroll.saturating_add(delta));
             }
         }
+        if self.hover.is_some() && !self.is_dragging_scrollbar {
+            self.on_mouse_move(row, col);
+        }
+    }
+
+    /// Resolve a terminal `(row, col)` to the diff viewport [`HoverTarget`]
+    /// directly under the pointer, or `None` when the pointer is outside the
+    /// diff grid (header, status bar, bottom ribbon, scrollbar, or padding
+    /// below the last line).
+    #[must_use]
+    pub fn hover_target_at(&mut self, row: usize, col: usize) -> Option<HoverTarget> {
+        let header_offset = self.last_viewport_start;
+        let vh = self.viewport_height;
+        let cw = self.last_content_width;
+        if self.flat.is_empty()
+            || cw == 0
+            || row < header_offset
+            || row >= header_offset + vh
+            || col >= cw
+        {
+            return None;
+        }
+        let row_in_viewport = row - header_offset;
+        let target_vis = self.viewport_row_to_visual(row_in_viewport);
+        let geo = self.cached_geometry(cw);
+        if target_vis >= geo.total_vis_lines {
+            return None;
+        }
+        let i = geo
+            .starts
+            .partition_point(|&s| s <= target_vis)
+            .saturating_sub(1);
+        let (&start, &count) = (geo.starts.get(i)?, geo.counts.get(i)?);
+        if target_vis >= start && target_vis < start + count {
+            Some(HoverTarget {
+                flat_idx: i,
+                vis_line: target_vis - start,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Update the transient mouse hover target for pointer position `(row,
+    /// col)`. Returns `true` iff the resolved hover target changed (so the
+    /// event loop can skip redundant repaints when sweeping horizontally
+    /// across the same row).
+    pub fn on_mouse_move(&mut self, row: usize, col: usize) -> bool {
+        if self.is_in_modal() || self.is_dragging_scrollbar || self.anchor.is_some() {
+            return self.clear_hover();
+        }
+        let next = self.hover_target_at(row, col);
+        if self.hover != next {
+            self.hover = next;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Clear any active mouse hover highlight. Returns `true` if one was
+    /// previously active.
+    pub fn clear_hover(&mut self) -> bool {
+        self.hover.take().is_some()
     }
 
     pub(crate) fn on_scrollbar_click(&mut self, row: usize, col: usize) {

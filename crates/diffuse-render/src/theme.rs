@@ -18,7 +18,7 @@ pub mod primitive;
 pub use primitive::PrimitivePalette;
 
 pub mod cursor;
-pub use cursor::Cursor;
+pub use cursor::{Cursor, FocusCategory};
 
 pub mod diff;
 pub use diff::{DiffKind, DiffPalette};
@@ -192,9 +192,16 @@ impl DiffuseTheme {
     /// channel (distinguishing `MovSrc` and `MovTgt`).
     #[must_use]
     pub fn row_style_for_diff(&self, diff_kind: DiffKind) -> RowStyle {
+        self.row_style_for_focus(FocusCategory::Cursor, diff_kind)
+    }
+
+    /// Get the row background and icon style for a specific [`FocusCategory`]
+    /// (`Cursor` or `Hover`) and [`DiffKind`] channel.
+    #[must_use]
+    pub fn row_style_for_focus(&self, category: FocusCategory, diff_kind: DiffKind) -> RowStyle {
         let palette = self.palette;
         let rest = &palette[Cursor::Rest];
-        let row = &palette[Cursor::Row];
+        let row = palette.tier_for(category, Cursor::Row);
         match diff_kind {
             DiffKind::Ctx => RowStyle {
                 icon: " ",

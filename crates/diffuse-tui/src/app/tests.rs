@@ -5653,3 +5653,110 @@ fn test_explicit_line_num_width_override() {
     assert_eq!(state.new_line_num.width, 4);
     assert_eq!(state.gutter_width(), 7);
 }
+
+#[test]
+fn test_hover_sticky_headers_raw_mode_and_bottom_gap_divider() {
+    use ratatui::style::Color as RColor;
+
+    let parsed = diffuse_render::parse_theme_str(
+        r##"
+        name = "hover-edge"
+        inherits = "dark"
+        [hover.file.file_header]
+        bg = "#102030"
+        [hover.row.file_header]
+        bg = "#123456"
+        [hover.row.hunk_divider]
+        bg = "#654321"
+        [hover.row.ctx]
+        bg = "#334455"
+        "##,
+    )
+    .expect("theme parses");
+    let palette: &'static diffuse_render::ThemePalette = Box::leak(Box::new(parsed.palette));
+    let theme = DiffuseTheme {
+        name: "hover-edge",
+        mode: parsed.mode,
+        palette,
+    };
+
+    // Build a diff with enough lines to scroll into sticky file + hunk headers.
+    let mut diff =
+        String::from("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,20 +1,20 @@\n");
+    for i in 1..=20 {
+        if i == 10 {
+            diff.push_str("-old line 10\n+new line 10\n");
+        } else {
+            diff.push_str(&format!(" ctx line {i}\n"));
+        }
+    }
+    let out = crate::core::pipeline::run_pipeline_full(
+        &diff,
+        None,
+        None,
+        crate::core::PipelineOptions::default(),
+    );
+    let mut state =
+        AppState::new(out, "repo".into(), temp_notes_path(), theme).with_side_by_side(false);
+    // Scroll down so both sticky file header (vp row 0) and sticky hunk
+    // divider (vp row 1) are pinned, while keyboard cursor sits further down.
+    let _ = state.render_to_buffer(80, 14);
+    state.row_idx = state.flat.len() - 1;
+    state.vis_line = 0;
+    let _ = state.render_to_buffer(80, 14);
+    let vp_top = state.last_viewport_start;
+    assert!(state.sticky_header_info(state.last_content_width).is_some());
+
+    // Hover directly over the sticky file header (vp row 0) -> lifts to
+    // `hover.row.file_header.bg`.
+    assert!(state.on_mouse_move(vp_top, 10));
+    let buf_sticky_file = state.render_to_buffer(80, 14);
+    assert_eq!(
+        buf_sticky_file[(10, vp_top as u16)].bg,
+        RColor::Rgb(0x12, 0x34, 0x56),
+        "hovering sticky file header must use hover.row.file_header.bg"
+    );
+
+    // Hover directly over the sticky hunk divider (vp row 1) -> lifts to
+    // `hover.row.hunk_divider.bg`.
+    assert!(state.on_mouse_move(vp_top + 1, 10));
+    let buf_sticky_hunk = state.render_to_buffer(80, 14);
+    assert_eq!(
+        buf_sticky_hunk[(10, (vp_top + 1) as u16)].bg,
+        RColor::Rgb(0x65, 0x43, 0x21),
+        "hovering sticky hunk divider must use hover.row.hunk_divider.bg"
+    );
+
+    // Raw diff mode: hover over raw hunk header (`@@ ... @@`) and a raw diff
+    // row use `hover.row.ctx.bg` while keyboard cursor stays elsewhere.
+    state.execute(TuiCommand::ToggleRawDiff);
+    state.row_idx = state.flat.len() - 1;
+    state.vis_line = 0;
+    state.scroll = 0;
+    let _ = state.render_to_buffer(80, 14);
+    let raw_hunk_flat = state
+        .flat
+        .iter()
+        .position(|r| r.is_hunk_divider())
+        .expect("raw hunk divider");
+    let raw_diff_flat = raw_hunk_flat + 1;
+    let (starts, _, _, _) = state.visual_geometry(state.last_content_width);
+    let raw_hunk_y = state.last_viewport_start + starts[raw_hunk_flat];
+    let raw_diff_y = state.last_viewport_start + starts[raw_diff_flat];
+
+    assert!(state.on_mouse_move(raw_hunk_y, 5));
+    let buf_raw_hunk = state.render_to_buffer(80, 14);
+    assert_eq!(
+        buf_raw_hunk[(5, raw_hunk_y as u16)].bg,
+        RColor::Rgb(0x33, 0x44, 0x55),
+        "hovering raw hunk divider must use hover.row.ctx.bg"
+    );
+
+    assert!(state.on_mouse_move(raw_diff_y, 10));
+    let buf_raw_diff = state.render_to_buffer(80, 14);
+    assert_eq!(
+        buf_raw_diff[(10, raw_diff_y as u16)].bg,
+        RColor::Rgb(0x33, 0x44, 0x55),
+        "hovering raw diff row must use hover.row.ctx.bg"
+    );
+}

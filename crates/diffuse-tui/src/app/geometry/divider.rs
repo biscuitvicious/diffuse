@@ -124,15 +124,14 @@ impl AppState {
     pub(crate) fn current_hunk_ctx_extent(&self) -> Option<HunkCtxExtent> {
         let hi = self.current_hunk()?;
         let fi = self.current_file_idx();
-        let f = self
-            .output
-            .files
-            .get(fi)
-            .expect("current file index out of bounds in output.files");
-        let h = f
-            .hunks
-            .get(hi)
-            .expect("current hunk index out of bounds in f.hunks");
+        self.hunk_ctx_extent_for(fi, hi)
+    }
+
+    /// Compact O(1) line-number envelope of `(fi, hi)` for gutter
+    /// highlighting.
+    pub(crate) fn hunk_ctx_extent_for(&self, fi: usize, hi: usize) -> Option<HunkCtxExtent> {
+        let f = self.output.files.get(fi)?;
+        let h = f.hunks.get(hi)?;
         Some(HunkCtxExtent {
             file_idx: fi,
             old_lo: h.old_start,

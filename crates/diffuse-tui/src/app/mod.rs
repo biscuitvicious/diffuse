@@ -37,6 +37,9 @@ pub struct AppState {
     pub flat: Vec<FlatRow>,
     pub row_idx: usize,
     pub vis_line: usize,
+    /// Transient mouse-pointer hover target in the diff viewport, independent
+    /// of the keyboard cursor (`row_idx` / `vis_line`).
+    pub hover: Option<crate::types::HoverTarget>,
     pub scroll: usize,
     pub col_offset: usize,
     pub num_buffer: String,

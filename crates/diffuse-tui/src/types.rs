@@ -364,6 +364,16 @@ impl StickyHeaderInfo {
     }
 }
 
+/// Visual viewport target currently under the mouse pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HoverTarget {
+    /// Flat row index in [`crate::app::AppState::flat`].
+    pub flat_idx: usize,
+    /// Visual segment offset within `flat_idx` (`0..counts[flat_idx]`),
+    /// matching [`crate::app::AppState::vis_line`].
+    pub vis_line: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

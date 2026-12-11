@@ -240,6 +240,31 @@ pub struct UiModel {
     pub count_notes: Option<ColorValue>,
 }
 
+/// Hover-state overrides mirroring the interactive cursor tiers (`file`,
+/// `hunk`, `row`). Unset slots cascade through the matching cursor tier
+/// before falling back to `rest`.
+#[derive(Clone, Default, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoverModel {
+    pub file: Option<CursorModel>,
+    pub hunk: Option<CursorModel>,
+    pub row: Option<CursorModel>,
+}
+
+impl HoverModel {
+    /// The override table for a hover tier (`file`, `hunk`, `row`).
+    #[inline]
+    #[must_use]
+    pub fn cursor(&self, cursor: Cursor) -> Option<&CursorModel> {
+        match cursor {
+            Cursor::Rest => None,
+            Cursor::File => self.file.as_ref(),
+            Cursor::Hunk => self.hunk.as_ref(),
+            Cursor::Row => self.row.as_ref(),
+        }
+    }
+}
+
 /// Complete intermediate theme model, one per TOML document.
 #[derive(Clone, Default, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -257,6 +282,7 @@ pub struct ThemeModel {
     pub file: Option<CursorModel>,
     pub hunk: Option<CursorModel>,
     pub row: Option<CursorModel>,
+    pub hover: Option<HoverModel>,
 }
 
 impl ThemeModel {
@@ -272,6 +298,14 @@ impl ThemeModel {
             Cursor::Row => &self.row,
         }
         .as_ref()
+    }
+
+    /// The override table for a hover tier (TOML keys `hover.file`,
+    /// `hover.hunk`, `hover.row`).
+    #[inline]
+    #[must_use]
+    pub fn hover(&self, cursor: Cursor) -> Option<&CursorModel> {
+        self.hover.as_ref().and_then(|h| h.cursor(cursor))
     }
 
     /// The theme's declared mode, or the provided default when absent.
