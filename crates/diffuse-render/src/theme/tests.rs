@@ -109,7 +109,7 @@ fn test_default_theme_palette() {
     assert_eq!(rest[DiffKind::Del].surface.bg, Color::Rgb(48, 18, 20));
     assert_eq!(
         rest[DiffKind::Del].surface.fill,
-        Some(Color::Rgb(93, 32, 37))
+        Some(Color::Rgb(87, 30, 35))
     );
     assert_eq!(
         row[DiffKind::Del].surface.bg,

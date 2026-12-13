@@ -81,9 +81,9 @@ url = 250               # explicit `add_url` (differs from the ctx comment mappi
 
 [rest.del]
 bg = "#301214"
-fill = "#5d2025"
+fill = "#571e23"
 fg = "#ff746e"
-fill_fg = "#ffa2a2"
+fill_fg = "#eb9595"
 num = { color = 203, italic = true }
 icon = 203
 
@@ -114,9 +114,9 @@ icon = 214
 
 [rest.movsrc]           # pre-image relocation source (cascades from del, 50/50 del + mov purple)
 bg = "#4e2747"
-fill = "#743669"
+fill = "#66305c"
 fg = "#ffd2ea"
-fill_fg = "#f9add4"
+fill_fg = "#e59fc3"
 num = { color = "#ffd2ea", italic = true }
 icon = 117
 

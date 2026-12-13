@@ -2572,12 +2572,15 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
         true,
         &theme,
     );
+    let del_surface = &theme.palette[Cursor::Rest][DiffKind::Del].surface;
+    let expected_del_fg = format!("{}let ", del_surface.fg.fg_code());
+    let expected_del_fill_fg = format!("{}old", del_surface.fill_fg.unwrap().fg_code());
     assert!(
-        del_ansi.contains("\x1b[38;2;255;116;110mlet "),
+        del_ansi.contains(&expected_del_fg),
         "ANSI fast path must render ModSide::Del Ctx tokens in uniform del_fg: {del_ansi:?}"
     );
     assert!(
-        del_ansi.contains("\x1b[38;2;255;162;162mold"),
+        del_ansi.contains(&expected_del_fill_fg),
         "ANSI fast path must render struck ModSide::Del spans in del_fill_fg: {del_ansi:?}"
     );
     assert!(
