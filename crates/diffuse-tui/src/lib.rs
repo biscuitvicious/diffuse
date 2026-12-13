@@ -634,17 +634,7 @@ pub fn run_session<S: Session + ?Sized>(
                         if let (Some(snapshot), Some(seen)) =
                             (reload_snapshot.take(), reload_seen_paths.take())
                         {
-                            state.output.files.retain(|f| seen.contains(&f.path));
-                            if state.output.files.is_empty() {
-                                let empty_out = diffuse_core::wire::PipelineOutput {
-                                    files: Vec::new(),
-                                    branch: state.output.branch.clone(),
-                                    untracked_skipped: state.output.untracked_skipped.clone(),
-                                };
-                                state.reload(empty_out);
-                            } else {
-                                state.rebuild_flat_preserving_snapshot(&snapshot);
-                            }
+                            state.retain_files_preserving_snapshot(&seen, &snapshot);
                         }
                         if state
                             .status_message

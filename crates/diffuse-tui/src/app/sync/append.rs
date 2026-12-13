@@ -1,20 +1,36 @@
 use crate::{
     app::AppState,
-    core::{parse::RowKind, wire::OutputFile},
-    types::{FlatRow, HunkStart, ModRowKey},
+    core::wire::OutputFile,
+    types::{FlatRow, HunkStart},
 };
 
 impl AppState {
     pub fn append_file(&mut self, file: OutputFile) {
         self.record_stream_activity();
+        let insert_pos = self
+            .output
+            .files
+            .binary_search_by(|f| crate::file_browser::cmp_tree_path(&f.path, &file.path))
+            .unwrap_or_else(|pos| pos);
+
+        if insert_pos < self.output.files.len() {
+            let snapshot = self.capture_cursor_snapshot();
+            self.shift_file_indices_after_insert(insert_pos);
+            if Self::should_default_collapse(&file) {
+                self.collapsed_files.insert(insert_pos);
+            }
+            if self.expand_mods == Some(true) {
+                self.insert_expanded_mods_for_file(insert_pos, &file);
+            }
+            self.output.files.insert(insert_pos, file);
+            self.sync_file_notes(insert_pos);
+            self.rebuild_flat_preserving_snapshot(&snapshot);
+            self.recalculate_line_num_width();
+            return;
+        }
+
         let fi = self.output.files.len();
-        let has_content_changes =
-            file.counts.adds > 0 || file.counts.dels > 0 || file.counts.mods > 0;
-        if file.is_binary
-            || file.status == "untracked"
-            || file.status == "deleted"
-            || ((file.status == "renamed" || file.status == "mode changed") && !has_content_changes)
-        {
+        if Self::should_default_collapse(&file) {
             self.collapsed_files.insert(fi);
         }
 
@@ -23,21 +39,7 @@ impl AppState {
         self.hunk_meta.push(meta);
 
         if self.expand_mods == Some(true) {
-            if !file.rows.is_empty() {
-                for r in &file.rows {
-                    if r.kind == RowKind::Mod {
-                        self.expanded_mods.insert(ModRowKey::new(fi, r));
-                    }
-                }
-            } else {
-                for h in &file.hunks {
-                    for r in &h.rows {
-                        if r.kind == RowKind::Mod {
-                            self.expanded_mods.insert(ModRowKey::new(fi, r));
-                        }
-                    }
-                }
-            }
+            self.insert_expanded_mods_for_file(fi, &file);
         }
 
         let file_header_idx = self.flat.len();

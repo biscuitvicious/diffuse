@@ -1119,7 +1119,7 @@ index 1111111..2222222 100644
     out.files.insert(
         0,
         OutputFile {
-            path: "untracked.rs".to_string(),
+            path: "a_untracked.rs".to_string(),
             old_path: None,
             old_mode: None,
             new_mode: None,

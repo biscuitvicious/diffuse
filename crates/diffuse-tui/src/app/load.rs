@@ -120,26 +120,33 @@ impl AppState {
     }
 
     pub fn finish_on_demand_expand(&mut self, fi: usize, rendered: OutputFile) {
+        let live_fi = self
+            .output
+            .files
+            .iter()
+            .position(|f| f.path == rendered.path)
+            .unwrap_or(fi);
         self.loading_files.remove(&fi);
+        self.loading_files.remove(&live_fi);
         self.record_stream_activity();
-        if fi < self.output.files.len() {
-            self.output.files[fi] = rendered;
-            self.sync_file_notes(fi);
+        if live_fi < self.output.files.len() {
+            self.output.files[live_fi] = rendered;
+            self.sync_file_notes(live_fi);
             if self.expand_mods == Some(true) {
                 self.populate_all_expanded_mods();
             }
-            if fi < self.hunk_meta.len() {
-                self.hunk_meta[fi] = Self::build_file_hunk_meta(&self.output.files[fi]);
+            if live_fi < self.hunk_meta.len() {
+                self.hunk_meta[live_fi] = Self::build_file_hunk_meta(&self.output.files[live_fi]);
             }
-            if !self.collapsed_files.contains(&fi) {
-                self.rebuild_flat_preserving_cursor(fi);
+            if !self.collapsed_files.contains(&live_fi) {
+                self.rebuild_flat_preserving_cursor(live_fi);
                 self.recalculate_line_num_width();
                 if let Some((target_fi, expected_row, expected_scroll)) = self.auto_scroll_on_load
-                    && target_fi == fi
+                    && (target_fi == live_fi || target_fi == fi)
                     && self.row_idx == expected_row
                     && self.scroll == expected_scroll
                 {
-                    self.adjust_scroll_for_expanded_file(fi);
+                    self.adjust_scroll_for_expanded_file(live_fi);
                 }
             }
         }

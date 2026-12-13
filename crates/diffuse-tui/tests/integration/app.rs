@@ -4639,6 +4639,33 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
     let theme = diffuse_render::DiffuseTheme::dark();
     let mut state = AppState::new(out, "test".into(), temp_notes_path(), theme);
 
+    // 0. Files in the UI are ordered to match the files-first file browser
+    //    tree, so file indices in the tree are strictly sequential 0..N and
+    //    `n`/`p` walks strictly downward/upward without jumping.
+    let tree_file_indices: Vec<usize> =
+        diffuse_tui::file_browser::build_file_tree(&state.output.files)
+            .into_iter()
+            .filter_map(|r| match r.kind {
+                diffuse_tui::file_browser::FileTreeRowKind::File { file_idx, .. } => Some(file_idx),
+                diffuse_tui::file_browser::FileTreeRowKind::Dir { .. } => None,
+            })
+            .collect();
+    let expected_seq: Vec<usize> = (0..state.output.files.len()).collect();
+    assert_eq!(
+        tree_file_indices, expected_seq,
+        "UI file order must match files-first file browser order strictly sequentially"
+    );
+    let mut visited = vec![state.current_file_idx()];
+    for _ in 1..state.output.files.len() {
+        state.next_file();
+        visited.push(state.current_file_idx());
+    }
+    assert_eq!(
+        visited, expected_seq,
+        "`n` navigation must step sequentially down the file browser tree"
+    );
+    state.goto_file_idx(0);
+
     // 1. Unified mode at narrow width (100 cols): remaining diff width after a
     //    >= 21-col file browser is < 100, so the pane stays auto-hidden.
     state.side_by_side = false;
@@ -4853,5 +4880,84 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
     assert!(
         r2_forced.chars().take(30).any(|c| c == '│'),
         "`F4` toggle must force the file browser visible even on narrow 100-col terminals: {r2_forced:?}"
+    );
+}
+
+#[test]
+fn test_streaming_append_slots_files_in_files_first_tree_order() {
+    let Some(out) = load_golden_corpus("theme-scrollbar-palette") else {
+        return;
+    };
+    let batch_state = AppState::new(
+        out.clone(),
+        "test".into(),
+        temp_notes_path(),
+        diffuse_render::DiffuseTheme::dark(),
+    );
+    let batch_paths: Vec<String> = batch_state
+        .output
+        .files
+        .iter()
+        .map(|f| f.path.clone())
+        .collect();
+
+    // Confirm raw pipeline order (git diff order) actually differs from UI
+    // files-first tree order on this corpus (so this test is non-vacuous).
+    let pipeline_paths: Vec<String> = out.files.iter().map(|f| f.path.clone()).collect();
+    assert_ne!(
+        pipeline_paths, batch_paths,
+        "theme-scrollbar-palette must have files whose git diff order differs from files-first tree order"
+    );
+
+    // Stream files in reverse pipeline order (worst-case slotting before
+    // already-ingested files) and confirm UI ends up in exact files-first tree
+    // order while keeping the active file anchored when earlier files slot in.
+    let mut empty = out.clone();
+    empty.files.clear();
+    let mut stream_state = AppState::new(
+        empty,
+        "test".into(),
+        temp_notes_path(),
+        diffuse_render::DiffuseTheme::dark(),
+    );
+    let mut rev_files = out.files.clone();
+    rev_files.reverse();
+    let first_path = rev_files[0].path.clone();
+    stream_state.append_file(rev_files[0].clone());
+    assert_eq!(stream_state.current_file().unwrap().path, first_path);
+
+    // Collapse the first streamed file and verify its collapsed state stays
+    // attached to the same path as earlier files slot in before it.
+    let first_fi = stream_state.current_file_idx();
+    stream_state.collapsed_files.insert(first_fi);
+
+    for f in rev_files.into_iter().skip(1) {
+        stream_state.append_file(f);
+    }
+
+    let streamed_paths: Vec<String> = stream_state
+        .output
+        .files
+        .iter()
+        .map(|f| f.path.clone())
+        .collect();
+    assert_eq!(
+        streamed_paths, batch_paths,
+        "streaming append_file must slot files into the exact same files-first tree order as batch load"
+    );
+    assert_eq!(
+        stream_state.current_file().unwrap().path,
+        first_path,
+        "slotting earlier files ahead during streaming must preserve cursor on the active file"
+    );
+    let new_first_fi = stream_state
+        .output
+        .files
+        .iter()
+        .position(|f| f.path == first_path)
+        .unwrap();
+    assert!(
+        stream_state.collapsed_files.contains(&new_first_fi),
+        "collapsed_files indices must shift cleanly when earlier files slot in"
     );
 }

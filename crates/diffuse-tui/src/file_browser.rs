@@ -1,6 +1,6 @@
 //! File browser tree model, single-child directory flattening, and pane layout.
 
-use std::collections::BTreeMap;
+use std::{cmp::Ordering, collections::BTreeMap};
 
 use crate::{
     core::{parse::FileStatus, wire::OutputFile},
@@ -66,9 +66,41 @@ struct DirNode {
     files: Vec<(String, usize)>,
 }
 
-/// Build the display-ordered file tree from `files`, separating directories
-/// from leaf filenames and flattening any directory chain whose intermediate
-/// directories contain only one subdirectory and no direct files.
+/// Compare two file paths in files-first tree order so that sorting files by
+/// this comparator matches the exact top-to-bottom DFS order of
+/// [`build_file_tree`]: at each directory level, direct leaf files sort
+/// alphabetically before subdirectories, and subdirectories sort alphabetically
+/// by component name.
+#[must_use]
+pub fn cmp_tree_path(a: &str, b: &str) -> Ordering {
+    let mut a_it = a.split('/').filter(|s| !s.is_empty()).peekable();
+    let mut b_it = b.split('/').filter(|s| !s.is_empty()).peekable();
+
+    loop {
+        match (a_it.next(), b_it.next()) {
+            (Some(ac), Some(bc)) => {
+                let a_is_dir = a_it.peek().is_some();
+                let b_is_dir = b_it.peek().is_some();
+                match (a_is_dir, b_is_dir) {
+                    (false, true) => return Ordering::Less,
+                    (true, false) => return Ordering::Greater,
+                    _ => match ac.cmp(bc) {
+                        Ordering::Equal => continue,
+                        ord => return ord,
+                    },
+                }
+            }
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+        }
+    }
+}
+
+/// Build the display-ordered file tree from `files`, emitting direct leaf
+/// filenames before subdirectories at each directory level and flattening any
+/// directory chain whose intermediate directories contain only one subdirectory
+/// and no direct files.
 #[must_use]
 pub fn build_file_tree(files: &[OutputFile]) -> Vec<FileTreeRow> {
     let mut root = DirNode::default();
@@ -91,6 +123,15 @@ pub fn build_file_tree(files: &[OutputFile]) -> Vec<FileTreeRow> {
 }
 
 fn emit_node(node: &mut DirNode, depth: usize, out: &mut Vec<FileTreeRow>) {
+    node.files
+        .sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (name, file_idx) in std::mem::take(&mut node.files) {
+        out.push(FileTreeRow {
+            depth,
+            kind: FileTreeRowKind::File { file_idx, name },
+        });
+    }
+
     let dirs = std::mem::take(&mut node.dirs);
     for (dir_name, mut child) in dirs {
         let mut label = dir_name;
@@ -105,15 +146,6 @@ fn emit_node(node: &mut DirNode, depth: usize, out: &mut Vec<FileTreeRow>) {
             kind: FileTreeRowKind::Dir { name: label },
         });
         emit_node(&mut child, depth + 1, out);
-    }
-
-    node.files
-        .sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    for (name, file_idx) in std::mem::take(&mut node.files) {
-        out.push(FileTreeRow {
-            depth,
-            kind: FileTreeRowKind::File { file_idx, name },
-        });
     }
 }
 
@@ -281,14 +313,30 @@ mod tests {
         assert_eq!(
             tree,
             vec![
+                // Files-first at every directory level: README.md precedes
+                // crates/diffuse-tui/src/, and lib.rs precedes app/.
                 // crates -> diffuse-tui -> src flattens because crates and
                 // diffuse-tui each have only one subdir and zero direct files;
-                // src stops flattening because it holds both `app/` and
-                // `lib.rs`.
+                // src stops flattening because it holds both `lib.rs` and
+                // `app/`.
+                FileTreeRow {
+                    depth: 0,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 3,
+                        name: "README.md".to_string(),
+                    },
+                },
                 FileTreeRow {
                     depth: 0,
                     kind: FileTreeRowKind::Dir {
                         name: "crates/diffuse-tui/src".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 1,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 2,
+                        name: "lib.rs".to_string(),
                     },
                 },
                 FileTreeRow {
@@ -309,20 +357,6 @@ mod tests {
                     kind: FileTreeRowKind::File {
                         file_idx: 0,
                         name: "render.rs".to_string(),
-                    },
-                },
-                FileTreeRow {
-                    depth: 1,
-                    kind: FileTreeRowKind::File {
-                        file_idx: 2,
-                        name: "lib.rs".to_string(),
-                    },
-                },
-                FileTreeRow {
-                    depth: 0,
-                    kind: FileTreeRowKind::File {
-                        file_idx: 3,
-                        name: "README.md".to_string(),
                     },
                 },
             ]
@@ -477,5 +511,54 @@ mod tests {
 
         f.counts.notes = 5;
         assert_eq!(file_note_badge(&f).as_deref(), Some("💬5"));
+    }
+
+    #[test]
+    fn test_cmp_tree_path_total_order_and_matches_build_file_tree() {
+        let paths = [
+            "",
+            "AGENTS.md",
+            "README.md",
+            "a",
+            "a-b.rs",
+            "a_b.rs",
+            "a/x.rs",
+            "a/b/c.rs",
+            "crates/diffuse/src/main.rs",
+            "crates/diffuse-tui/src/app.rs",
+            "crates/diffuse-tui/src/app_test.rs",
+            "crates/diffuse-tui/src/app/mod.rs",
+            "crates/diffuse-tui/src/app/render.rs",
+            "scripts/check.sh",
+        ];
+
+        // Strict weak ordering invariants: reflexivity, antisymmetry,
+        // transitivity.
+        for &x in &paths {
+            assert_eq!(cmp_tree_path(x, x), Ordering::Equal);
+            for &y in &paths {
+                assert_eq!(cmp_tree_path(x, y), cmp_tree_path(y, x).reverse());
+                for &z in &paths {
+                    if cmp_tree_path(x, y) == Ordering::Less
+                        && cmp_tree_path(y, z) == Ordering::Less
+                    {
+                        assert_eq!(cmp_tree_path(x, z), Ordering::Less);
+                    }
+                }
+            }
+        }
+
+        // Sorting files by cmp_tree_path yields strictly sequential 0..N
+        // file_idx values in build_file_tree DFS output.
+        let mut files: Vec<OutputFile> = paths.iter().rev().map(|p| dummy_file(p)).collect();
+        files.sort_by(|a, b| cmp_tree_path(&a.path, &b.path));
+        let tree_indices: Vec<usize> = build_file_tree(&files)
+            .into_iter()
+            .filter_map(|r| match r.kind {
+                FileTreeRowKind::File { file_idx, .. } => Some(file_idx),
+                FileTreeRowKind::Dir { .. } => None,
+            })
+            .collect();
+        assert_eq!(tree_indices, (0..files.len()).collect::<Vec<_>>());
     }
 }

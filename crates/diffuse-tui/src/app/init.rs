@@ -23,15 +23,13 @@ impl AppState {
     }
 
     /// Construct an [`AppState`] directly from a canonical [`ReviewSpec`].
-    pub fn from_spec(output: PipelineOutput, spec: ReviewSpec, theme: DiffuseTheme) -> Self {
+    pub fn from_spec(mut output: PipelineOutput, spec: ReviewSpec, theme: DiffuseTheme) -> Self {
+        output
+            .files
+            .sort_by(|a, b| crate::file_browser::cmp_tree_path(&a.path, &b.path));
         let mut collapsed_files = HashSet::new();
         for (fi, f) in output.files.iter().enumerate() {
-            let has_content_changes = f.counts.adds > 0 || f.counts.dels > 0 || f.counts.mods > 0;
-            if f.is_binary
-                || f.status == "untracked"
-                || f.status == "deleted"
-                || ((f.status == "renamed" || f.status == "mode changed") && !has_content_changes)
-            {
+            if Self::should_default_collapse(f) {
                 collapsed_files.insert(fi);
             }
         }

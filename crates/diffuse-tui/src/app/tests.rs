@@ -1188,10 +1188,10 @@ fn test_hunk_divider_arrow_click_and_syntax_highlighted_expansion() {
     let arrow_screen_row =
         state.last_viewport_start + (h2_div_vis + div_segs).saturating_sub(state.scroll);
 
-    // Click on the gutter '▲' column (col 0)
+    // Click on the diff gutter '▲' column
     state.execute(TuiCommand::MouseClick {
         row: arrow_screen_row,
-        col: 0,
+        col: state.last_diff_x,
         shift: false,
     });
 

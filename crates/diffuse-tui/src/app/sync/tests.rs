@@ -253,3 +253,107 @@ fn test_replace_or_insert_file_preserves_cursor() {
     assert_eq!(state.row_idx, 1);
     assert_eq!(state.output.files.len(), 1);
 }
+
+#[test]
+fn test_reload_insert_remove_retain_and_on_demand_preserve_tree_order_and_indices() {
+    use std::collections::HashSet;
+
+    let make_file = |path: &str, status: crate::core::parse::FileStatus| OutputFile {
+        path: path.to_string(),
+        status,
+        ..OutputFile::default()
+    };
+
+    // Start with a file inside a directory, then slot a root file ahead via
+    // replace_or_insert_file and verify files-first ordering + index shifting.
+    let initial = PipelineOutput {
+        files: vec![
+            make_file("dir/sub/z.rs", crate::core::parse::FileStatus::Modified),
+            make_file("dir/a.rs", crate::core::parse::FileStatus::Modified),
+        ],
+        branch: "main".into(),
+        untracked_skipped: Vec::new(),
+    };
+    let mut state = AppState::new(
+        initial,
+        "test".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    // Initial from_spec sorts files-first: dir/a.rs before dir/sub/z.rs.
+    let paths =
+        |s: &AppState| -> Vec<String> { s.output.files.iter().map(|f| f.path.clone()).collect() };
+    assert_eq!(paths(&state), vec!["dir/a.rs", "dir/sub/z.rs"]);
+
+    state.collapsed_files.insert(1); // dir/sub/z.rs
+    state.loading_files.insert(1);
+    state.auto_scroll_on_load = Some((1, 0, 0));
+    state.file_browser_last_synced_file = Some(1);
+
+    let snap = state.capture_cursor_snapshot();
+    state.replace_or_insert_file(
+        make_file("README.md", crate::core::parse::FileStatus::Modified),
+        &snap,
+    );
+    assert_eq!(paths(&state), vec!["README.md", "dir/a.rs", "dir/sub/z.rs"]);
+    assert!(state.collapsed_files.contains(&2));
+    assert!(state.loading_files.contains(&2));
+    assert_eq!(state.auto_scroll_on_load, Some((2, 0, 0)));
+    assert_eq!(state.file_browser_last_synced_file, Some(2));
+
+    // Async on-demand expand arriving with the old pre-insert index `1` still
+    // resolves by path to live index `2`.
+    state.finish_on_demand_expand(
+        1,
+        make_file("dir/sub/z.rs", crate::core::parse::FileStatus::Modified),
+    );
+    assert!(!state.loading_files.contains(&2));
+    assert_eq!(state.output.files[2].path, "dir/sub/z.rs");
+
+    // reload_files inserts a root file and removes dir/a.rs, shifting indices.
+    state.collapsed_files.insert(2);
+    state.file_browser_last_synced_file = Some(2);
+    state.reload_files(
+        vec![make_file(
+            "AGENTS.md",
+            crate::core::parse::FileStatus::Untracked,
+        )],
+        &["AGENTS.md".to_string(), "dir/a.rs".to_string()],
+    );
+    assert_eq!(
+        paths(&state),
+        vec!["AGENTS.md", "README.md", "dir/sub/z.rs"]
+    );
+    assert!(
+        state.collapsed_files.contains(&0),
+        "newly inserted untracked file collapses by default"
+    );
+    assert!(
+        state.collapsed_files.contains(&2),
+        "dir/sub/z.rs collapsed state remains attached after insert+remove"
+    );
+
+    // retain_files_preserving_snapshot drops AGENTS.md and shifts remaining
+    // indices.
+    let snap2 = state.capture_cursor_snapshot();
+    let seen: HashSet<String> = ["README.md", "dir/sub/z.rs"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    state.retain_files_preserving_snapshot(&seen, &snap2);
+    assert_eq!(paths(&state), vec!["README.md", "dir/sub/z.rs"]);
+    assert!(state.collapsed_files.contains(&1));
+
+    // Full reload sorts incoming pipeline output in files-first tree order and
+    // preserves collapsed state by path.
+    state.reload(PipelineOutput {
+        files: vec![
+            make_file("dir/sub/z.rs", crate::core::parse::FileStatus::Modified),
+            make_file("README.md", crate::core::parse::FileStatus::Modified),
+        ],
+        branch: "main".into(),
+        untracked_skipped: Vec::new(),
+    });
+    assert_eq!(paths(&state), vec!["README.md", "dir/sub/z.rs"]);
+    assert!(state.collapsed_files.contains(&1));
+}
