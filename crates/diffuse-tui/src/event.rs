@@ -507,7 +507,9 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
         (KeyModifiers::NONE, KeyCode::Char('^')) => {
             state.col_offset = 0;
         }
-        (KeyModifiers::SHIFT, KeyCode::Char('U')) => {
+        (KeyModifiers::NONE, KeyCode::Char('U')) | (KeyModifiers::SHIFT, KeyCode::Char('U'))
+            if state.hunk_edit =>
+        {
             match super::actions::unstage_action(state, true) {
                 Ok(()) => {
                     state.set_status_message("unstaged file".into(), true);
@@ -517,11 +519,13 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
             }
         }
         (KeyModifiers::NONE, KeyCode::Char('x')) => {
-            if !state.cycle_note_status() {
+            if !state.cycle_note_status() && state.hunk_edit {
                 state.execute(TuiCommand::Discard);
             }
         }
-        (KeyModifiers::SHIFT, KeyCode::Char('X')) => {
+        (KeyModifiers::NONE, KeyCode::Char('X')) | (KeyModifiers::SHIFT, KeyCode::Char('X'))
+            if state.hunk_edit =>
+        {
             match super::actions::discard_action(state, true) {
                 Ok(stash_ref) => {
                     let msg = if let Some(sr) = stash_ref {
@@ -634,13 +638,16 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
         (KeyModifiers::NONE, KeyCode::Char('o')) | (KeyModifiers::SHIFT, KeyCode::Char('O')) => {
             Some(TuiCommand::OpenEditor)
         }
-        (KeyModifiers::NONE, KeyCode::Char('s')) => Some(TuiCommand::Stage),
+        (KeyModifiers::NONE, KeyCode::Char('H')) | (KeyModifiers::SHIFT, KeyCode::Char('H')) => {
+            Some(TuiCommand::ToggleHunkEdit)
+        }
+        (KeyModifiers::NONE, KeyCode::Char('s')) if state.hunk_edit => Some(TuiCommand::Stage),
         (KeyModifiers::NONE, KeyCode::Char('t')) => Some(TuiCommand::ToggleStaged),
         (KeyModifiers::SHIFT, KeyCode::Char('T'))
         | (KeyModifiers::CONTROL, KeyCode::Char('t'))
         | (KeyModifiers::NONE, KeyCode::F(2)) => Some(TuiCommand::ToggleTheme),
         (KeyModifiers::SHIFT, KeyCode::Char('S')) => Some(TuiCommand::ToggleShowNoteSource),
-        (KeyModifiers::NONE, KeyCode::Char('u')) => Some(TuiCommand::Unstage),
+        (KeyModifiers::NONE, KeyCode::Char('u')) if state.hunk_edit => Some(TuiCommand::Unstage),
         _ => None,
     }
 }

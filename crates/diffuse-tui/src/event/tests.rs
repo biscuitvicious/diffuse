@@ -1629,3 +1629,77 @@ fn test_mouse_wheel_scroll_scales_with_viewport_height_and_preserves_scrollbar()
         "scrollbar-zone touch/scroll must keep exact 1:1 kinematic step"
     );
 }
+
+#[test]
+fn test_hunk_edit_mode_preserves_note_cycle_and_layered_esc() {
+    use crossterm::event::{KeyCode, KeyEvent};
+
+    let mut s = state_with_rows();
+    for _ in 0..3 {
+        s.move_down();
+    }
+    s.render_frame(80, 24);
+
+    // Add a review note on the current code row.
+    s.note_draft = Some("review note".into());
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)),
+    );
+    assert!(!s.hunk_edit);
+
+    // Outside hunk edit mode, `x` still cycles note status without discarding.
+    let status_before = crate::core::notes::notes_for_file(&s.notes, &s.repo, "", "filesystem.rs")
+        .next()
+        .expect("saved note")
+        .status;
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)),
+    );
+    let status_after = crate::core::notes::notes_for_file(&s.notes, &s.repo, "", "filesystem.rs")
+        .next()
+        .expect("saved note")
+        .status;
+    assert_ne!(
+        status_after, status_before,
+        "x must still cycle note status outside hunk edit mode"
+    );
+    assert!(
+        s.status_message
+            .as_ref()
+            .is_some_and(|(m, ok, _)| *ok && m.contains("note marked")),
+        "expected note-status feedback, not discard error: {:?}",
+        s.status_message
+    );
+
+    // Enter hunk edit mode, open help modal, then press Esc: first Esc closes
+    // help while keeping hunk edit active; second Esc exits hunk edit mode.
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT)),
+    );
+    assert!(s.hunk_edit);
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE)),
+    );
+    assert!(s.show_help);
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+    );
+    assert!(!s.show_help);
+    assert!(
+        s.hunk_edit,
+        "Esc closing a modal must not turn off hunk edit mode"
+    );
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+    );
+    assert!(
+        !s.hunk_edit,
+        "Esc with no modal/selection active exits hunk edit mode"
+    );
+}

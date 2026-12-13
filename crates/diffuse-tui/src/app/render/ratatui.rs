@@ -9,7 +9,7 @@ use ratatui::{
 use crate::{
     app::AppState,
     view::{
-        bottom_ribbon_line,
+        bottom_ribbon_line_for_mode,
         header::status_bar_line,
         modals::{render_finder_modal_widget, render_help_modal_widget, render_note_modal_widget},
         span::{render_line_to_buffer, render_lines_to_buffer},
@@ -53,6 +53,7 @@ impl AppState {
         let expanded_diff = !self.is_side_by_side() && self.expand_mods == Some(true);
         let show_status = status_msg_owned.is_some()
             || self.is_streaming
+            || self.hunk_edit
             || self.raw_diff
             || expanded_diff
             || self.col_offset > 0
@@ -173,6 +174,7 @@ impl AppState {
                     cur_hunk,
                     total_hunks: 0,
                     raw_diff: self.raw_diff,
+                    hunk_edit: self.hunk_edit,
                     side_by_side: self.is_side_by_side(),
                     expanded_diff,
                     col_offset: self.col_offset,
@@ -203,7 +205,8 @@ impl AppState {
                 );
             }
 
-            let rib_line = bottom_ribbon_line(main_width, &self.theme.palette.ui);
+            let rib_line =
+                bottom_ribbon_line_for_mode(main_width, &self.theme.palette.ui, self.hunk_edit);
             render_line_to_buffer(
                 &rib_line,
                 ribbon_area,
@@ -307,6 +310,7 @@ impl AppState {
                 cur_hunk,
                 total_hunks: file_ref.map_or(0, |fl| fl.hunks.len().max(1)),
                 raw_diff: self.raw_diff,
+                hunk_edit: self.hunk_edit,
                 side_by_side: self.is_side_by_side(),
                 expanded_diff,
                 col_offset: self.col_offset,
@@ -338,7 +342,8 @@ impl AppState {
         }
 
         // 6. Bottom Ribbon
-        let rib_line = bottom_ribbon_line(main_width, &self.theme.palette.ui);
+        let rib_line =
+            bottom_ribbon_line_for_mode(main_width, &self.theme.palette.ui, self.hunk_edit);
         let rib_bg = to_color(self.theme.palette.ui.bg_base);
         render_line_to_buffer(
             &rib_line,

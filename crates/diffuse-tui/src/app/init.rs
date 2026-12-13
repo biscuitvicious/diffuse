@@ -69,6 +69,7 @@ impl AppState {
             syntax_on: true,
             word_diff: true,
             raw_diff: false,
+            hunk_edit: false,
             show_help: false,
             note_draft: None,
             note_editor: None,

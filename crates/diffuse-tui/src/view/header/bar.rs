@@ -201,13 +201,21 @@ fn header_bar_spans(
 }
 
 /// Render the bottom navigation key-bindings ribbon as a styled Ratatui
-/// [`Line`].
+/// [`Line`] in normal review mode.
 pub fn bottom_ribbon_line(width: usize, ui: &UiPalette) -> Line<'static> {
+    bottom_ribbon_line_for_mode(width, ui, false)
+}
+
+/// Render the bottom navigation key-bindings ribbon as a styled Ratatui
+/// [`Line`], switching to hunk-editing hints when `hunk_edit` is active.
+pub fn bottom_ribbon_line_for_mode(width: usize, ui: &UiPalette, hunk_edit: bool) -> Line<'static> {
     let bg = crate::view::to_color(ui.bg_base);
-    let ribbon_text = truncate_pad(
-        " [?]help [q]uit [j/k]move [n/p]file [J/K]hunk [Enter]toggle [v]select [m]note [o]edit [s]tage [t]staged [T]theme [x]discard",
-        width,
-    );
+    let raw = if hunk_edit {
+        " [H/Esc]exit [s]tage [u]nstage [U]unstage file [x]discard [X]discard file [t]staged [j/k]move [J/K]hunk [n/p]file"
+    } else {
+        " [?]help [q]uit [j/k]move [n/p]file [J/K]hunk [Enter]toggle [v]select [m]note [o]edit [t]staged [T]theme"
+    };
+    let ribbon_text = truncate_pad(raw, width);
 
     Line::from(Span::styled(
         ribbon_text,

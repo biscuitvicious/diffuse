@@ -4142,3 +4142,141 @@ fn test_file_header_focus_does_not_highlight_hunk_and_active_header_fgs_brighten
         "file 1 hunk 0 divider fg must stay at rest when hovering file 1 header"
     );
 }
+
+#[test]
+fn test_hunk_edit_mode_gates_mutations_and_shows_orange_badge_golden() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use diffuse_render::{ansi::Color as YColor, theme::DiffuseTheme};
+    use diffuse_tui::event::handle_event;
+    use ratatui::style::{Color as RColor, Modifier};
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+
+    let to_ratatui = |c: YColor| match c {
+        YColor::Fixed(idx) => RColor::Indexed(idx),
+        YColor::Rgb(r, g, b) => RColor::Rgb(r, g, b),
+        _ => RColor::Reset,
+    };
+
+    let theme = DiffuseTheme::dark();
+    let orange = to_ratatui(theme.palette.ui.count_mods);
+    let (w, h) = (120u16, 36u16);
+    let mut state =
+        AppState::new(out, "test".into(), temp_notes_path(), theme).with_side_by_side(false);
+
+    let line_text = |buf: &ratatui::buffer::Buffer, y: u16| -> String {
+        (0..w).map(|x| buf[(x, y)].symbol()).collect()
+    };
+
+    // 1. Default mode: no "hunk edit" badge, no hunk-edit commands on ribbon,
+    //    and s / u / U / x (on diff row) / X are all gated (no-ops).
+    let buf0 = state.render_to_buffer(w, h);
+    assert!(
+        !line_text(&buf0, 1).contains("hunk edit"),
+        "hunk edit badge must be hidden by default"
+    );
+    let rib0 = line_text(&buf0, h - 1);
+    assert!(
+        !rib0.contains("[s]tage") && !rib0.contains("[x]discard"),
+        "default bottom ribbon must hide hunk editing commands: {rib0}"
+    );
+
+    for (code, mods) in [
+        (KeyCode::Char('s'), KeyModifiers::NONE),
+        (KeyCode::Char('u'), KeyModifiers::NONE),
+        (KeyCode::Char('U'), KeyModifiers::SHIFT),
+        (KeyCode::Char('x'), KeyModifiers::NONE),
+        (KeyCode::Char('X'), KeyModifiers::SHIFT),
+    ] {
+        handle_event(&mut state, Event::Key(KeyEvent::new(code, mods)));
+        assert!(
+            state.status_message.is_none(),
+            "key {code:?} must be ignored outside hunk edit mode, got {:?}",
+            state.status_message
+        );
+    }
+
+    // 2. Press `H` to enter hunk edit mode: orange badge appears on 2nd status
+    //    bar, ribbon reveals hunk-edit keys, navigation remains transparent,
+    //    and s/u/U/x/X all dispatch.
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT)),
+    );
+    let buf_on = state.render_to_buffer(w, h);
+    let status_on = line_text(&buf_on, 1);
+    let badge_pos = status_on
+        .find("hunk edit")
+        .expect("2nd status bar must show 'hunk edit' badge when active");
+    let badge_col = status_on[..badge_pos].chars().count() as u16;
+    assert_eq!(
+        buf_on[(badge_col, 1)].fg,
+        orange,
+        "hunk edit badge must render in orange"
+    );
+    assert!(
+        buf_on[(badge_col, 1)].modifier.contains(Modifier::BOLD),
+        "hunk edit badge must be bold"
+    );
+    let rib_on = line_text(&buf_on, h - 1);
+    assert!(
+        rib_on.contains("[s]tage") && rib_on.contains("[u]nstage") && rib_on.contains("[x]discard"),
+        "hunk edit ribbon must show hunk edit commands: {rib_on}"
+    );
+
+    // Transparency: normal navigation still works without leaving mode.
+    let row_before = state.row_idx;
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)),
+    );
+    assert_ne!(state.row_idx, row_before, "navigation remains transparent");
+
+    for (code, mods, expected_substr) in [
+        (KeyCode::Char('s'), KeyModifiers::NONE, "stage"),
+        (KeyCode::Char('u'), KeyModifiers::NONE, "unstage"),
+        (KeyCode::Char('U'), KeyModifiers::SHIFT, "unstage"),
+        (KeyCode::Char('x'), KeyModifiers::NONE, "discard"),
+        (KeyCode::Char('X'), KeyModifiers::SHIFT, "discard"),
+    ] {
+        state.status_message = None;
+        handle_event(&mut state, Event::Key(KeyEvent::new(code, mods)));
+        let msg = state
+            .status_message
+            .as_ref()
+            .map(|(m, _, _)| m.as_str())
+            .unwrap_or("");
+        assert!(
+            msg.contains(expected_substr),
+            "key {code:?} must dispatch {expected_substr} inside hunk edit mode, got {msg:?}"
+        );
+    }
+
+    // 3. Press `H` again -> exits hunk edit mode, badge disappears, keys gate.
+    state.status_message = None;
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT)),
+    );
+    let buf_off = state.render_to_buffer(w, h);
+    assert!(!line_text(&buf_off, 1).contains("hunk edit"));
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE)),
+    );
+    assert!(state.status_message.is_none());
+
+    // 4. Re-enter with `H`, then exit cleanly with `Esc`.
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::NONE)),
+    );
+    assert!(line_text(&state.render_to_buffer(w, h), 1).contains("hunk edit"));
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+    );
+    assert!(!line_text(&state.render_to_buffer(w, h), 1).contains("hunk edit"));
+}

@@ -56,6 +56,9 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     // Collect trailing segments following the common prefix
     let mut trailing: Vec<(Cow<'_, str>, Color, bool)> = Vec::new();
 
+    if ctx.hunk_edit {
+        trailing.push((Cow::Borrowed("hunk edit"), p.count_mods, true));
+    }
     if ctx.raw_diff {
         trailing.push((Cow::Borrowed("raw diff"), p.status_bar_accent, true));
     } else if !ctx.side_by_side && ctx.expanded_diff {
@@ -207,6 +210,7 @@ mod tests {
                 cur_hunk: 0,
                 total_hunks: 1,
                 raw_diff: false,
+                hunk_edit: false,
                 side_by_side: false,
                 expanded_diff: false,
                 col_offset: 0,
@@ -437,6 +441,7 @@ mod empty_state_tests {
             cur_hunk: 0,
             total_hunks: 0,
             raw_diff: false,
+            hunk_edit: false,
             side_by_side: false,
             expanded_diff: false,
             col_offset: 0,
@@ -503,5 +508,23 @@ mod empty_state_tests {
             "files present must not show the empty state: {}",
             plain(&layout)
         );
+    }
+
+    #[test]
+    fn test_layout_hunk_edit_badge_composes_transparently_in_orange() {
+        let mut c = empty_ctx(100);
+        c.total_files = 1;
+        c.hunk_edit = true;
+        c.raw_diff = true;
+        c.common_prefix = Some("crates/diffuse-tui/");
+        let layout = status_layout(&c);
+        assert_eq!(plain(&layout), "crates/diffuse-tui/ · hunk edit · raw diff");
+        let badge = layout
+            .segments
+            .iter()
+            .find(|s| s.text.trim() == "hunk edit")
+            .expect("hunk edit segment");
+        assert_eq!(badge.color, c.theme.palette.ui.count_mods);
+        assert!(badge.bold);
     }
 }

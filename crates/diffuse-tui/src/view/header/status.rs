@@ -15,6 +15,7 @@ pub struct StatusBarContext<'a> {
     pub cur_hunk: usize,
     pub total_hunks: usize,
     pub raw_diff: bool,
+    pub hunk_edit: bool,
     pub side_by_side: bool,
     pub expanded_diff: bool,
     pub col_offset: usize,

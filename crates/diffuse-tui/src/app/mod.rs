@@ -46,6 +46,9 @@ pub struct AppState {
     pub syntax_on: bool,
     pub word_diff: bool,
     pub raw_diff: bool,
+    /// Whether hunk/file git mutation keys (`s`/`u`/`U`/`x` discard/`X`) are
+    /// unlocked (toggled with `H`; otherwise transparent).
+    pub hunk_edit: bool,
     pub show_help: bool,
     pub note_draft: Option<String>,
     pub note_editor: Option<crate::editor::Editor>,

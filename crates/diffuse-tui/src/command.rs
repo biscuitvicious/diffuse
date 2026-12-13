@@ -53,6 +53,7 @@ pub enum TuiCommand {
     ToggleHelp,
     ToggleTheme,
     ToggleStaged,
+    ToggleHunkEdit,
     ForceReload,
 
     ToggleCollapseFile(Option<usize>),
@@ -147,6 +148,7 @@ impl TuiCommand {
             | Self::ToggleOldLineGutter
             | Self::ToggleSideBySide
             | Self::ToggleTheme
+            | Self::ToggleHunkEdit
             | Self::ToggleExpandAllMods
             | Self::ToggleShowResolvedNotes
             | Self::ToggleShowNoteSource

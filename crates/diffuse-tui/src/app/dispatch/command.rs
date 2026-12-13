@@ -75,6 +75,8 @@ impl AppState {
                     self.anchor = None;
                     self.confirmed_sel = None;
                     self.sel_pivot = None;
+                } else if self.hunk_edit {
+                    self.hunk_edit = false;
                 }
             }
             TuiCommand::MoveUp(n) => {
@@ -139,6 +141,7 @@ impl AppState {
                 Ok(()) => self.status_message = None,
                 Err(e) => self.set_status_message(e, false),
             },
+            TuiCommand::ToggleHunkEdit => self.hunk_edit = !self.hunk_edit,
             TuiCommand::ForceReload => {
                 self.pending_force_reload = true;
             }
