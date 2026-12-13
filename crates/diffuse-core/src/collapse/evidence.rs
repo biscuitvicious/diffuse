@@ -27,6 +27,10 @@ use crate::{
         merged_runs_for_texts_with_profile, tokenize_line,
     },
     merge::{Run, RunKind},
+    tape::mdl::{
+        CONTENT_ENTROPY_BITS_PER_CHAR, is_uniform_repeated_substitution, tape_mdl_summary,
+        tape_model_bits,
+    },
 };
 
 /// Evidence of a pair of all-blank lines.
@@ -321,14 +325,11 @@ pub(crate) fn pair_evidence_prepared(
     let smaller = u.char_count.min(v.char_count);
     let larger = u.char_count.max(v.char_count);
 
-    let affix = is_affix_pair(u.trimmed, v.trimmed);
-    let raw_content = if affix {
-        smaller as i64 * MATCHED_CHAR_REWARD - (larger - smaller) as i64 * UNMATCHED_CHAR_PENALTY
-    } else {
-        matched as i64 * MATCHED_CHAR_REWARD
-            - larger.saturating_sub(matched) as i64 * UNMATCHED_CHAR_PENALTY
-    };
+    let mdl = tape_mdl_summary(&runs);
+    let pure_content_containment = mdl.del_alnum == 0 || mdl.add_alnum == 0;
+    let uniform_repeat = mdl.islands >= 2 && is_uniform_repeated_substitution(&runs);
 
+    let affix = is_affix_pair(u.trimmed, v.trimmed);
     let equal_indent = u.indent == v.indent;
     let is_prefix =
         equal_indent && (u.trimmed.starts_with(v.trimmed) || v.trimmed.starts_with(u.trimmed));
@@ -347,13 +348,50 @@ pub(crate) fn pair_evidence_prepared(
         && v.has_salient
         && profile.is_some_and(|p| !p.continuation_prefixes.is_empty());
 
+    // Level 3 (Net MDL pair scoring): for heavily fragmented (`>= 3` edit
+    // islands) alignments, deduct combinatorial tape description bits in
+    // matched-character currency (`MATCHED_CHAR_REWARD /
+    // CONTENT_ENTROPY_BITS_PER_CHAR` points per bit): excess fragmentation
+    // bits above a single contiguous block (`L_tape(k) - L_tape(1)`) for
+    // 3-island edits (preserving valid reflowed edits like `.clamp(...)`), and
+    // full `L_tape(k)` for `>= 4`-island alignments (preventing weak confetti
+    // fallback pairs from jumping multi-row gaps).
+    let mdl_penalty: i64 = if mdl.islands < 3
+        || affix
+        || block_head_stem.is_some()
+        || is_chain_head
+        || pure_content_containment
+        || uniform_repeat
+    {
+        0
+    } else {
+        let bits = if mdl.islands >= 4 {
+            mdl.model_bits
+        } else {
+            let base_bits = tape_model_bits(mdl.ctx_nws, mdl.del_nws, mdl.add_nws, 1);
+            (mdl.model_bits - base_bits).max(0.0)
+        };
+        let pts_per_bit = MATCHED_CHAR_REWARD as f64 / CONTENT_ENTROPY_BITS_PER_CHAR;
+        (bits * pts_per_bit).round() as i64
+    };
+
+    let raw_content = if affix {
+        smaller as i64 * MATCHED_CHAR_REWARD - (larger - smaller) as i64 * UNMATCHED_CHAR_PENALTY
+    } else {
+        matched as i64 * MATCHED_CHAR_REWARD
+            - larger.saturating_sub(matched) as i64 * UNMATCHED_CHAR_PENALTY
+            - mdl_penalty
+    };
+
     // Post-tape salient coverage & multi-island fragmentation gate:
     // 1. Re-enforce the salient floor on surviving `Ctx` runs (catching cases
     //    where the pre-tape bag matched subwords that the alignment tape
-    //    refused to align across unrelated compound identifiers).
+    //    refused to align across unrelated compound identifiers, or where Level
+    //    2 MDL coarsening pruned overfitting interior bridges down to an
+    //    insufficient boundary prefix/suffix).
     // 2. Reject multi-island (`>= 2` edit spans) replacements without an
     //    agreeing field/assignment key when surviving anchors are overwhelmed
-    //    by edits (preferring clean `Del` + `Add` over fragmented confetti).
+    //    by edits or fail Two-Part MDL compression on the rendered tape.
     if u.has_salient
         && v.has_salient
         && min_salient > 0
@@ -377,12 +415,20 @@ pub(crate) fn pair_evidence_prepared(
         if !key_agrees && ctx_sal == 0 && raw_content <= 0 {
             return None;
         }
-        if !key_agrees && count_edit_islands(&runs) >= 2 {
+        if !key_agrees && mdl.islands >= 2 {
             let nws_ctx = matched_non_ws_chars(&runs);
             let low_coverage = (nws_ctx as f64 / larger.max(1) as f64)
                 < MIN_MULTI_ISLAND_LARGER_RATIO
                 && (nws_ctx as f64 / smaller.max(1) as f64) < MIN_MULTI_ISLAND_SMALLER_RATIO;
-            if ctx_sal < min_sal_floor || low_coverage {
+            // Level 1: because Level 2 already applied any coarsening that
+            // recovers `net_bits > 0`, a heavily fragmented rendered tape
+            // (`>= 3` edit islands) with `net_bits <= 0` proves that no
+            // coarsening compresses over independent `Del + Add`.
+            let fails_mdl = mdl.islands >= 3
+                && !pure_content_containment
+                && !uniform_repeat
+                && mdl.net_bits <= 0.0;
+            if ctx_sal < min_sal_floor || low_coverage || fails_mdl {
                 return None;
             }
             // A multi-island pair without a shared statement head or key whose
@@ -641,24 +687,6 @@ fn matched_non_ws_chars(runs: &[Run<'_>]) -> usize {
         .filter(|run| run.kind == RunKind::Ctx)
         .map(|run| run.text.chars().filter(|c| !c.is_whitespace()).count())
         .sum()
-}
-
-/// Counts maximal contiguous non-`Ctx` edit regions separated by non-whitespace
-/// `Ctx` anchors.
-fn count_edit_islands(runs: &[Run<'_>]) -> usize {
-    let mut islands = 0usize;
-    let mut in_edit = false;
-    for run in runs {
-        if run.kind == RunKind::Ctx {
-            if !run.text.trim().is_empty() {
-                in_edit = false;
-            }
-        } else if !in_edit {
-            islands += 1;
-            in_edit = true;
-        }
-    }
-    islands
 }
 
 #[inline]
@@ -1091,10 +1119,48 @@ mod tests {
                 "        if scrollbar_seek {",
                 "        if is_on_scrollbar {",
             ),
+            // Uniform repeated substitution (`s/line/content/g`), pure
+            // one-sided content additions, and reflowed 3-island edits with
+            // a leading boundary anchor stay paired.
+            (
+                "        line_hash: n.line_hash,",
+                "        content_hash: n.content_hash,",
+            ),
+            (
+                "    let x = foo(a, b, c);",
+                "    let x = foo(prefix_a, prefix_b, prefix_c);",
+            ),
+            (
+                "                .clamp(2.0, max_thumb as f64) as usize,",
+                "        Some(prop_thumb.clamp(min_thumb, max_thumb))",
+            ),
         ] {
             assert!(
                 pair_evidence(old, new, None, None, rs).is_some(),
                 "expected pair for ({old:?}, {new:?})"
+            );
+        }
+
+        // Two-Part MDL rejects fragmented prose/path confetti and prevents
+        // weak 4-island fallback pairs from pairing.
+        for (old, new) in [
+            (
+                "5. **Install the extension** — `extension/pi/scripts/install.sh`",
+                "5. **Install (dev by default)** — `./scripts/check.sh` already installs",
+            ),
+            (
+                "- `extension/pi/scripts/build-bin.sh` builds the diffuse binary;",
+                "- Install: `./scripts/check.sh` installs the dev CLI binary and syncs the",
+            ),
+            (
+                "5. **Install the extension** — `extension/pi/scripts/install.sh`",
+                "   extension automatically; use `./scripts/install.sh` (release build)",
+            ),
+        ] {
+            assert_eq!(
+                pair_evidence(old, new, None, None, None),
+                None,
+                "expected MDL split for ({old:?}, {new:?})"
             );
         }
     }

@@ -328,28 +328,35 @@ runner = "scripts/android-test-runner"
             .any(|r| r.kind == RowKind::Del && r.old_line == Some(23))
     );
 
-    // 5. The aarch64-linux-android target appears again further down, so its
-    //    rows are not the only candidates: the old entries pair with the
-    //    trailing copies (old 28 -> new 38, old 29 -> new 39) and the earlier
-    //    new rows are additions.
+    // 5. The aarch64-linux-android runner is replaced wholesale (just like
+    //    aarch64-musl above): once MDL coarsening prunes stray quote/hyphen
+    //    punctuation bridges inside the old shell command, the old scripted
+    //    runner is deleted and both new short string runners are additions.
     let android_runner = rows.iter().find(|r| r.new_line == Some(33));
     assert!(android_runner.is_some());
     assert_eq!(android_runner.unwrap().kind, RowKind::Add);
     assert_eq!(android_runner.unwrap().old_line, None);
     let android_runner_tail = rows.iter().find(|r| r.new_line == Some(39));
     assert!(android_runner_tail.is_some());
-    assert_eq!(android_runner_tail.unwrap().kind, RowKind::Mod);
-    assert_eq!(android_runner_tail.unwrap().old_line, Some(29));
+    assert_eq!(android_runner_tail.unwrap().kind, RowKind::Add);
+    assert_eq!(android_runner_tail.unwrap().old_line, None);
+    assert!(
+        rows.iter()
+            .any(|r| r.kind == RowKind::Del && r.old_line == Some(29))
+    );
 
-    // 6. The corresponding rustflags entry behaves the same way.
+    // 6. With the scripted runner dissolved wholesale, `old 28` (`rustflags`)
+    //    stays in its own `[target.aarch64-linux-android]` section (`new 32`),
+    //    and the newly added `[target.x86_64-linux-android]` block (`new 38`)
+    //    stays an addition.
     let android_rustflags = rows.iter().find(|r| r.new_line == Some(32));
     assert!(android_rustflags.is_some());
-    assert_eq!(android_rustflags.unwrap().kind, RowKind::Add);
-    assert_eq!(android_rustflags.unwrap().old_line, None);
+    assert_eq!(android_rustflags.unwrap().kind, RowKind::Mod);
+    assert_eq!(android_rustflags.unwrap().old_line, Some(28));
     let android_rustflags_tail = rows.iter().find(|r| r.new_line == Some(38));
     assert!(android_rustflags_tail.is_some());
-    assert_eq!(android_rustflags_tail.unwrap().kind, RowKind::Mod);
-    assert_eq!(android_rustflags_tail.unwrap().old_line, Some(28));
+    assert_eq!(android_rustflags_tail.unwrap().kind, RowKind::Add);
+    assert_eq!(android_rustflags_tail.unwrap().old_line, None);
 }
 
 #[test]

@@ -728,15 +728,15 @@ mod tests {
             ..Default::default()
         };
         let res = peer_reflow_pipeline(&hunk, None, None, None);
-        assert_eq!(res.len(), 34);
+        assert_eq!(res.len(), 35);
         assert!(matches!(res[0], Row::Ctx { .. }));
-        for r in &res[1..33] {
+        for r in &res[1..34] {
             assert!(matches!(
                 r,
                 Row::Del { .. } | Row::Mod { .. } | Row::Add { .. }
             ));
         }
-        assert!(matches!(res[33], Row::Ctx { .. }));
+        assert!(matches!(res[34], Row::Ctx { .. }));
     }
 
     #[test]

@@ -172,22 +172,21 @@ fn test_alignment_tape_backtick_path_not_fragmented() {
     let runs = tape.to_merged_runs();
     let tuples: Vec<(RunKind, &str)> = runs.iter().map(|r| (r.kind, r.text)).collect();
 
-    // Generic alignment aligns identical subwords and punctuation (`scripts/`
-    // and `.sh`) without path-specific fragmentation bans:
+    // Two-Part MDL interior-anchor coarsening prunes the overfitting interior
+    // bridges (`** — \``, `scripts/`, `.sh\``) whose combinatorial cut cost
+    // exceeds their self-information, leaving only the exact shared prefix:
     assert_eq!(
         tuples,
         vec![
             (RunKind::Ctx, "5. **Install "),
-            (RunKind::Del, "the extension"),
-            (RunKind::Add, "(dev by default)"),
-            (RunKind::Ctx, "** — `"),
-            (RunKind::Del, "extension/pi/"),
-            (RunKind::Add, "./"),
-            (RunKind::Ctx, "scripts/"),
-            (RunKind::Del, "install"),
-            (RunKind::Add, "check"),
-            (RunKind::Ctx, ".sh`"),
-            (RunKind::Add, " already installs"),
+            (
+                RunKind::Del,
+                "the extension** — `extension/pi/scripts/install.sh`"
+            ),
+            (
+                RunKind::Add,
+                "(dev by default)** — `./scripts/check.sh` already installs"
+            ),
         ]
     );
 }
@@ -429,16 +428,11 @@ fn test_line_200_target_vis_no_chimera() {
         vec![
             (RunKind::Del, "    "),
             (RunKind::Ctx, "                    let target_vis = "),
-            (RunKind::Del, "((row_in_vh as f64 / "),
-            (RunKind::Add, "Self::scrollbar_scroll_for_row"),
-            (RunKind::Ctx, "(vh"),
-            (RunKind::Del, " - 1) as f64) *"),
-            (RunKind::Add, ","),
+            (RunKind::Del, "((row_in_vh as f64 / (vh - 1) as f64) *"),
+            (RunKind::Add, "Self::scrollbar_scroll_for_row(vh,"),
             (RunKind::Ctx, " max_scroll"),
-            (RunKind::Del, " as f64"),
-            (RunKind::Add, ", row_relative"),
-            (RunKind::Ctx, ")"),
-            (RunKind::Add, ";"),
+            (RunKind::Del, " as f64)"),
+            (RunKind::Add, ", row_relative);"),
         ]
     );
 }

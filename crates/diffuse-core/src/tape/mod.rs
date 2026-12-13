@@ -13,6 +13,7 @@
 pub mod builder;
 pub mod chunk;
 pub mod core;
+pub mod mdl;
 pub mod spans;
 
 #[cfg(test)]

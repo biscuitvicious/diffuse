@@ -457,6 +457,12 @@ impl<'a> AlignmentTape<'a> {
             }
         }
 
+        // Level 2 MDL coarsening: prune overfitting interior matched bridges
+        // when the raw alignment fails Two-Part MDL compression over H0 and a
+        // simpler coarsening recovers a compressing backbone (`net_bits > 0`).
+        let mdl_coarsened =
+            crate::tape::mdl::prune_interior_pairs_mdl(&ot, &nt, prefix, suffix, &mut sorted_pairs);
+
         let token_weight = |tokens: &[&str], idx: usize| -> f64 {
             let t = tokens[idx];
             if !token_is_ws(t) {
@@ -517,7 +523,8 @@ impl<'a> AlignmentTape<'a> {
             let has_old = old_to > old_from;
             let has_new = new_to > new_from;
 
-            if has_old
+            if !mdl_coarsened
+                && has_old
                 && has_new
                 && (new_to == nt.len() || nt[new_to..].iter().all(|t| token_is_ws(t)))
             {

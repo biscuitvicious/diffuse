@@ -2576,12 +2576,13 @@ fn test_prose_relocation_hygiene_and_comment_code_parity_across_goldens() {
         &rust_lt,
         "crates/diffuse-core/src/cluster/render.rs",
         Some(442),
-        Some(412),
+        None,
     )
-    .expect("rust-lifetime-char render.rs 442/412");
+    .expect("rust-lifetime-char render.rs old 442");
+    assert_eq!(r442.kind, RowKind::Del);
     assert!(
         r442.group.is_none(),
-        "bare `).` must not form a peer group in render.rs:442/412: {r442:?}"
+        "bare `).` must not form a peer group in render.rs:442: {r442:?}"
     );
 
     let theme_toggle = run_corpus("theme-light-toggle");
@@ -2615,21 +2616,24 @@ fn test_prose_relocation_hygiene_and_comment_code_parity_across_goldens() {
         "deleted comment line 291 must not donate lone mid-sentence `thumb`: {r291:?}"
     );
 
-    // 4. Positive guards: fenced Rust code block in Markdown
-    //    (`diffuse-history-mid` 52/68) and genuine single-word boundary wrap
-    //    (`diffcoord-anchoring` 1405/1629 `them!)`) must both remain intact.
+    // 4. Fragmented Markdown rewrites (`diffuse-history-mid` CODE_STYLE.md:52
+    //    and extension/pi/AGENTS.md:10) dissolve cleanly without peer groups,
+    //    while genuine single-word boundary wrap (`diffcoord-anchoring`
+    //    1405/1629 `them!)`) remains intact.
     let hist = run_corpus("diffuse-history-mid");
-    let r52 = find_row(&hist, "CODE_STYLE.md", Some(52), Some(68))
-        .expect("diffuse-history-mid CODE_STYLE.md 52/68");
+    let r52 = find_row(&hist, "CODE_STYLE.md", Some(52), None)
+        .expect("diffuse-history-mid CODE_STYLE.md old 52");
+    assert_eq!(r52.kind, RowKind::Del);
     assert!(
-        r52.group.is_some(),
-        "fenced Rust code block in Markdown CODE_STYLE.md:52/68 must retain its group: {r52:?}"
+        r52.group.is_none(),
+        "dissolved CODE_STYLE.md:52 must not form a peer group: {r52:?}"
     );
-    let r10 = find_row(&hist, "extension/pi/AGENTS.md", Some(10), Some(9))
-        .expect("diffuse-history-mid extension/pi/AGENTS.md 10/9");
+    let r10 = find_row(&hist, "extension/pi/AGENTS.md", Some(10), None)
+        .expect("diffuse-history-mid extension/pi/AGENTS.md old 10");
+    assert_eq!(r10.kind, RowKind::Del);
     assert!(
         r10.group.is_none(),
-        "stopword-only `and` must not form a peer group in extension/pi/AGENTS.md:10/9: {r10:?}"
+        "stopword-only `and` must not form a peer group in extension/pi/AGENTS.md:10: {r10:?}"
     );
 
     let diffcoord = run_corpus("diffcoord-anchoring");
@@ -3553,22 +3557,22 @@ fn test_non_leading_whitespace_affix_peel_golden() {
 
     let (_, out) = cached_pipeline_output("diffuse-2026-08");
 
-    // ASCII diagram row 30: shared leading space after `TUI` and shared 4
+    // ASCII diagram row 31: shared leading space after `theme` and shared 7
     // trailing padding spaces before `│` stay `Ctx` instead of being
     // struck/added.
-    let row30 = out
+    let row31 = out
         .files
         .iter()
         .flat_map(|f| f.hunks.iter().flat_map(|h| &h.rows))
         .find(|r| {
-            r.old_line == Some(30)
-                && r.new_line == Some(30)
-                && r.new_text().contains("TUI today, a")
+            r.old_line == Some(31)
+                && r.new_line == Some(31)
+                && r.new_text().contains("later) — row assembly, theme")
         })
-        .expect("diffuse-2026-08 row 30");
-    let rendered = row30.to_string();
+        .expect("diffuse-2026-08 row 31");
+    let rendered = row31.to_string();
     assert!(
-        rendered.contains("TUI [-  ][+today, a]    │"),
+        rendered.contains("theme [-application,][+   ]       │"),
         "shared leading & trailing whitespace must peel to Ctx: {rendered}"
     );
 }
@@ -3687,5 +3691,66 @@ fn test_side_by_side_pager_paints_ctx_bg_on_blank_panes_and_divider_golden() {
             after_div.trim_start_matches("\x1b[39m").trim().is_empty(),
             "[{name}] blank opposing pane must remain on ctx canvas bg without resets: {after_div:?}"
         );
+    }
+}
+
+#[test]
+fn test_mdl_dissolves_fragmented_agents_md_and_prevents_fallback_pair() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let (_, out) = cached_pipeline_output("theme-scrollbar-palette");
+    let file = out
+        .files
+        .iter()
+        .find(|f| f.path == "AGENTS.md")
+        .expect("AGENTS.md in theme-scrollbar-palette");
+    let hunk2 = &file.hunks[2];
+
+    // Rewritten step 5 (`old 113..=115` -> `new 117..=120`) must stay cleanly
+    // unpaired as 3 Dels + 4 Adds (neither 113/117 nor fallback 113/119).
+    for ol in [113u32, 114, 115] {
+        let r = hunk2
+            .rows
+            .iter()
+            .find(|r| r.old_line == Some(ol))
+            .unwrap_or_else(|| panic!("old line {ol} present"));
+        assert_eq!(r.kind, RowKind::Del, "old line {ol} must be plain Del");
+        assert_eq!(r.new_line, None);
+    }
+    for nl in [117u32, 118, 119, 120] {
+        let r = hunk2
+            .rows
+            .iter()
+            .find(|r| r.new_line == Some(nl))
+            .unwrap_or_else(|| panic!("new line {nl} present"));
+        assert_eq!(r.kind, RowKind::Add, "new line {nl} must be plain Add");
+        assert_eq!(r.old_line, None);
+    }
+
+    // Fragmented conventions bullet (`old 133` vs `new 138`) must also
+    // dissolve, while genuine coherent edits (`118/123`, `124/129`, `134/140`)
+    // stay Mod.
+    let del133 = hunk2
+        .rows
+        .iter()
+        .find(|r| r.old_line == Some(133))
+        .expect("old line 133");
+    assert_eq!(del133.kind, RowKind::Del);
+    let add138 = hunk2
+        .rows
+        .iter()
+        .find(|r| r.new_line == Some(138))
+        .expect("new line 138");
+    assert_eq!(add138.kind, RowKind::Add);
+
+    for (ol, nl) in [(118u32, 123u32), (124, 129), (134, 140)] {
+        let m = hunk2
+            .rows
+            .iter()
+            .find(|r| r.old_line == Some(ol) && r.new_line == Some(nl))
+            .unwrap_or_else(|| panic!("coherent pair ({ol}, {nl}) must stay Mod"));
+        assert_eq!(m.kind, RowKind::Mod);
     }
 }
