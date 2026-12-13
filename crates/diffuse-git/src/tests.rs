@@ -2298,3 +2298,195 @@ fn test_non_utf8_untracked_file_reads_and_completes_losslessly() {
         Some(OsStr::from_bytes(b"dir_\xff/sub/"))
     );
 }
+
+#[test]
+fn test_stage_and_unstage_hunk_do_not_poison_index_stat_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_code = "\
+fn one() {
+    println!(\"1\");
+}
+// pad 1
+// pad 2
+// pad 3
+// pad 4
+// pad 5
+// pad 6
+// pad 7
+// pad 8
+fn two() {
+    println!(\"2\");
+}
+";
+    let mod_code = "\
+fn one() {
+    println!(\"one\");
+}
+// pad 1
+// pad 2
+// pad 3
+// pad 4
+// pad 5
+// pad 6
+// pad 7
+// pad 8
+fn two() {
+    println!(\"two\");
+}
+";
+    let init = crate::testing::init_repo(dir.path()).unwrap();
+    crate::testing::commit_files(&init, "init", &[("code.rs", base_code)]).unwrap();
+    std::fs::write(dir.path().join("code.rs"), mod_code).unwrap();
+
+    let repo = Repository::open(dir.path()).unwrap();
+    let initial = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[],
+        0,
+        crate::diff::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(initial.files.len(), 1);
+    let hunks = &initial.files[0].hunks;
+    assert_eq!(hunks.len(), 2);
+
+    let assert_stat_cleared = |repo: &Repository, path: &str| {
+        let index = repo.raw().open_index().unwrap();
+        let entry = index
+            .entry_by_path(gix::bstr::BStr::new(path.as_bytes()))
+            .unwrap_or_else(|| panic!("expected index entry for {path}"));
+        assert_eq!(
+            entry.stat,
+            gix::index::entry::Stat::default(),
+            "index stat cache for '{path}' must be cleared after partial index mutation"
+        );
+    };
+
+    // 1. Stage only hunk 0: worktree diff MUST still show hunk 1 and index stat
+    //    must be cleared so non-racy stat checks cannot hide remaining hunks.
+    crate::mutation::stage_hunk(&repo, "code.rs", &hunks[0]).unwrap();
+    assert_stat_cleared(&repo, "code.rs");
+    let wt_after_stage = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[],
+        0,
+        crate::diff::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(
+        wt_after_stage.files.len(),
+        1,
+        "staging hunk 0 must leave hunk 1 visible in worktree diff"
+    );
+    assert_eq!(wt_after_stage.files[0].hunks.len(), 1);
+
+    let staged_after_stage = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Staged,
+        &[],
+        0,
+        crate::diff::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(staged_after_stage.files.len(), 1);
+    assert_eq!(staged_after_stage.files[0].hunks.len(), 1);
+
+    // 2. Unstage hunk 0 back to HEAD: index stat must be cleared and worktree
+    //    diff MUST show both hunks again.
+    crate::mutation::unstage_hunk(&repo, "code.rs", &staged_after_stage.files[0].hunks[0]).unwrap();
+    assert_stat_cleared(&repo, "code.rs");
+    let wt_after_unstage = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[],
+        0,
+        crate::diff::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(
+        wt_after_unstage.files.len(),
+        1,
+        "unstaging hunk 0 must keep worktree changes visible"
+    );
+    assert_eq!(wt_after_unstage.files[0].hunks.len(), 2);
+
+    // 3. Stage the whole file (legitimately populates index stat from disk),
+    //    then unstage hunk 0 (partial revert where index != HEAD): index stat
+    //    must be cleared and worktree diff MUST show hunk 0.
+    crate::mutation::stage_file(&repo, "code.rs").unwrap();
+    let staged_all = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Staged,
+        &[],
+        0,
+        crate::diff::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(staged_all.files[0].hunks.len(), 2);
+    crate::mutation::unstage_hunk(&repo, "code.rs", &staged_all.files[0].hunks[0]).unwrap();
+    assert_stat_cleared(&repo, "code.rs");
+    let wt_after_partial_unstage = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[],
+        0,
+        crate::diff::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(
+        wt_after_partial_unstage.files.len(),
+        1,
+        "partial unstage after stage_file must reveal unstaged hunk in worktree diff"
+    );
+    assert_eq!(wt_after_partial_unstage.files[0].hunks.len(), 1);
+
+    // 4. Untracked file (no HEAD blob): stage a single hunk via `stage_hunk`
+    //    (new index entry), then stage whole file and unstage just line2
+    //    (non-HEAD non-empty revert).
+    let new_file = dir.path().join("new.rs");
+    std::fs::write(&new_file, "line1\nline2\n").unwrap();
+    let parsed_add = diffuse_parse::parse_diff(
+        "diff --git a/new.rs b/new.rs\n--- /dev/null\n+++ b/new.rs\n@@ -0,0 +1,1 @@\n+line1\n",
+    )
+    .unwrap();
+    crate::mutation::stage_hunk(&repo, "new.rs", &parsed_add[0].hunks[0]).unwrap();
+    assert_stat_cleared(&repo, "new.rs");
+    let wt_new = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &["new.rs".to_string()],
+        0,
+        crate::diff::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(
+        wt_new.files.len(),
+        1,
+        "partially staged new file must still show unstaged line2 in worktree diff"
+    );
+
+    // Stage whole new file, then unstage just line2 (non-HEAD non-empty
+    // revert).
+    crate::mutation::stage_file(&repo, "new.rs").unwrap();
+    let parsed_line2 = diffuse_parse::parse_diff(
+        "diff --git a/new.rs b/new.rs\n--- a/new.rs\n+++ b/new.rs\n@@ -1,1 +1,2 @@\n line1\n+line2\n",
+    )
+    .unwrap();
+    crate::mutation::unstage_hunk(&repo, "new.rs", &parsed_line2[0].hunks[0]).unwrap();
+    assert_stat_cleared(&repo, "new.rs");
+    let wt_new_after_unstage = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &["new.rs".to_string()],
+        0,
+        crate::diff::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(
+        wt_new_after_unstage.files.len(),
+        1,
+        "unstaging hunk from non-HEAD file must reveal unstaged line2 in worktree diff"
+    );
+}

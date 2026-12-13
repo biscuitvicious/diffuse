@@ -144,12 +144,15 @@ pub fn stage_hunk(repo: &Repository, file_path: &str, hunk: &Hunk) -> Result<(),
     let metadata = full_path
         .as_ref()
         .and_then(|p| fs::symlink_metadata(p).ok());
-    let stat = full_path.as_deref().map(file_stat).unwrap_or_default();
 
+    // Clear the cached working-tree stat whenever the index blob is patched
+    // independently of the full file on disk; copying the working-tree stat
+    // would cause git to treat the file as clean and hide remaining unstaged
+    // hunks.
     if let Ok(entry_idx) = index.entry_index_by_path(bpath) {
         let entry = &mut index.entries_mut()[entry_idx];
         entry.id = blob_id.detach();
-        entry.stat = stat;
+        entry.stat = gix::index::entry::Stat::default();
     } else {
         #[cfg(unix)]
         let mode = if let Some(ref m) = metadata {
@@ -166,7 +169,7 @@ pub fn stage_hunk(repo: &Repository, file_path: &str, hunk: &Hunk) -> Result<(),
         let mode = gix::index::entry::Mode::FILE;
 
         index.dangerously_push_entry(
-            stat,
+            gix::index::entry::Stat::default(),
             blob_id.detach(),
             gix::index::entry::Flags::empty(),
             mode,
@@ -213,27 +216,35 @@ pub fn unstage_hunk(repo: &Repository, file_path: &str, hunk: &Hunk) -> Result<(
         .entry_index_by_path(bpath)
         .map_err(|_| format!("entry '{file_path}' not found in index"))?;
 
-    if let Some((head_id, ref head_data)) = head_blob {
+    let new_id = if let Some((head_id, ref head_data)) = head_blob {
         if head_data == &reverted_bytes {
-            let entry = &mut index.entries_mut()[entry_idx];
-            entry.id = head_id;
+            Some(head_id)
         } else {
-            let blob_id = repo
-                .raw()
-                .write_blob(&reverted_bytes)
-                .map_err(|e| format!("failed to write blob: {e}"))?;
-            let entry = &mut index.entries_mut()[entry_idx];
-            entry.id = blob_id.detach();
+            Some(
+                repo.raw()
+                    .write_blob(&reverted_bytes)
+                    .map_err(|e| format!("failed to write blob: {e}"))?
+                    .detach(),
+            )
         }
     } else if reverted_bytes.is_empty() {
         index.remove_entry_at_index(entry_idx);
+        None
     } else {
-        let blob_id = repo
-            .raw()
-            .write_blob(&reverted_bytes)
-            .map_err(|e| format!("failed to write blob: {e}"))?;
+        Some(
+            repo.raw()
+                .write_blob(&reverted_bytes)
+                .map_err(|e| format!("failed to write blob: {e}"))?
+                .detach(),
+        )
+    };
+
+    if let Some(id) = new_id {
         let entry = &mut index.entries_mut()[entry_idx];
-        entry.id = blob_id.detach();
+        entry.id = id;
+        // Clear cached stat so git/diffuse re-hash the working-tree file
+        // instead of treating stale pre-unstage stat as clean.
+        entry.stat = gix::index::entry::Stat::default();
     }
 
     index.remove_tree();
