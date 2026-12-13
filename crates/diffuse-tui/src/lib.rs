@@ -10,6 +10,7 @@ pub mod app;
 pub mod command;
 pub mod editor;
 pub mod event;
+pub mod file_browser;
 pub mod finder;
 pub mod terminal;
 pub mod types;

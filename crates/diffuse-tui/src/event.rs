@@ -22,13 +22,33 @@ impl CoalescedCommand {
     }
 }
 
-/// Returns `true` when `(row, col)` targets the scrollbar track scroll zone
-/// rather than the diff viewport.
-fn is_scrollbar_scroll_zone(state: &AppState, row: usize, col: usize) -> bool {
+/// Scroll zone targeted by a mouse wheel event so consecutive wheel events
+/// only coalesce when they remain inside the same pane/scrollbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScrollZone {
+    DiffViewport,
+    DiffScrollbar,
+    FileBrowserContent,
+    FileBrowserScrollbar,
+}
+
+fn scroll_zone_at(state: &AppState, row: usize, col: usize) -> ScrollZone {
+    let diff_x = state.last_diff_x;
+    let header_offset = state.last_viewport_start;
+    let vh = state.viewport_height;
+    if diff_x > 0 && col < diff_x && row >= header_offset && row < header_offset + vh {
+        if state.last_file_browser_has_scrollbar && col == state.last_file_browser_width {
+            return ScrollZone::FileBrowserScrollbar;
+        }
+        return ScrollZone::FileBrowserContent;
+    }
     let cw = state.last_content_width;
     let track_h = state.screen_height;
-    let vh = state.viewport_height;
-    !state.raw_diff && vh > 2 && col >= cw.saturating_sub(1) && row < track_h
+    if !state.raw_diff && vh > 2 && col >= diff_x + cw.saturating_sub(1) && row < track_h {
+        ScrollZone::DiffScrollbar
+    } else {
+        ScrollZone::DiffViewport
+    }
 }
 
 /// Effective coalescing policy for `cmd` given the current cursor context.
@@ -159,10 +179,7 @@ fn try_merge_coalesced(
                     row: r2,
                     col: c2,
                 },
-            ) if *n1 == n2
-                && is_scrollbar_scroll_zone(state, *r1, *c1)
-                    == is_scrollbar_scroll_zone(state, r2, c2) =>
-            {
+            ) if *n1 == n2 && scroll_zone_at(state, *r1, *c1) == scroll_zone_at(state, r2, c2) => {
                 *r1 = r2;
                 *c1 = c2;
                 cur.repeat = cur.repeat.saturating_add(1);
@@ -179,10 +196,7 @@ fn try_merge_coalesced(
                     row: r2,
                     col: c2,
                 },
-            ) if *n1 == n2
-                && is_scrollbar_scroll_zone(state, *r1, *c1)
-                    == is_scrollbar_scroll_zone(state, r2, c2) =>
-            {
+            ) if *n1 == n2 && scroll_zone_at(state, *r1, *c1) == scroll_zone_at(state, r2, c2) => {
                 *r1 = r2;
                 *c1 = c2;
                 cur.repeat = cur.repeat.saturating_add(1);
@@ -613,6 +627,9 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
             Some(TuiCommand::ToggleRawDiff)
         }
         (_, KeyCode::Char('#')) => Some(TuiCommand::ToggleOldLineGutter),
+        (KeyModifiers::NONE, KeyCode::Char('f')) | (_, KeyCode::F(4)) => {
+            Some(TuiCommand::ToggleFileBrowser)
+        }
         (_, KeyCode::Char('\\'))
         | (_, KeyCode::Char('|'))
         | (KeyModifiers::NONE, KeyCode::Char('b'))

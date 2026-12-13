@@ -10,6 +10,7 @@ use crate::{
     app::AppState,
     view::{
         bottom_ribbon_line_for_mode,
+        file_browser::{file_browser_divider_lines, file_browser_lines, scrollbar_column_lines},
         header::status_bar_line,
         modals::{render_finder_modal_widget, render_help_modal_widget, render_note_modal_widget},
         span::{render_line_to_buffer, render_lines_to_buffer},
@@ -25,12 +26,25 @@ impl AppState {
         let width = area.width as usize;
         let cur_fi = self.current_file_idx();
 
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(1), // Header bar
+                Constraint::Length(1), // Secondary status bar (reserved)
+                Constraint::Min(1),    // Main diff area
+                Constraint::Length(1), // Bottom ribbon
+            ])
+            .split(area);
+        let diff_vh = chunks[2].height as usize;
+
         // Scrollbar pre-pass inputs that need no borrows held.
-        let est_cw = if self.raw_diff {
+        let est_avail = if self.raw_diff {
             width
         } else {
             width.saturating_sub(1)
         };
+        let pre_fb = self.file_browser_layout_for(est_avail, diff_vh, width);
+        let est_cw = est_avail.saturating_sub(pre_fb.total_w);
         let pre_geo = self.cached_geometry(est_cw);
         let est_total = pre_geo.total_vis_lines;
 
@@ -61,21 +75,10 @@ impl AppState {
             || self.output.files.is_empty()
             || common_prefix.is_some_and(|p| !p.is_empty());
 
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Length(1), // Header bar
-                Constraint::Length(1), // Secondary status bar (reserved)
-                Constraint::Min(1),    // Main diff area
-                Constraint::Length(1), // Bottom ribbon
-            ])
-            .split(area);
-
         // Scrollbar pre-pass: the horizontal split needs to know up front
         // whether the bar column exists. Heights come from the vertical
         // chunks above, so this estimates with the scrollbar-width content.
         // Layout is Header/Status/Diff/Ribbon, so the diff is chunk 2.
-        let diff_vh = chunks[2].height as usize;
         let show_bar = file.is_some()
             && !self.raw_diff
             && width > 1
@@ -217,6 +220,9 @@ impl AppState {
             self.last_viewport_start = diff_area.y as usize;
             self.viewport_height = diff_area.height as usize;
             self.last_content_width = main_width;
+            self.last_diff_x = 0;
+            self.last_file_browser_width = 0;
+            self.last_file_browser_has_scrollbar = false;
             self.screen_height = track_h;
 
             if self.show_help {
@@ -235,12 +241,27 @@ impl AppState {
             .map(|fl| fl.path.clone())
             .unwrap_or_default();
 
+        // 3b. Optional left-hand file browser pane inside `diff_area`.
+        let fb_layout = self.file_browser_layout_for(main_width, diff_vh, width);
+        let grid_area = if fb_layout.visible {
+            let fb_total = fb_layout.total_w as u16;
+            Rect {
+                x: diff_area.x + fb_total,
+                width: diff_area.width.saturating_sub(fb_total),
+                ..diff_area
+            }
+        } else {
+            diff_area
+        };
+
         // 4. Diff Grid Viewport (no scrollbar chars here anymore; the bar
-        // owns its own full-height column). Pass the full width: the
-        // viewport fn deducts the bar column itself, so passing main_width
-        // would subtract it twice and desync hit column from drawn column.
+        // owns its own full-height column). Pass `grid_area.width` plus the
+        // reserved diff-scrollbar column when `show_bar` is active so
+        // `render_diff_viewport_lines` deducts it once and lands on exact
+        // `grid_area.width`.
+        let grid_pass_width = grid_area.width as usize + usize::from(show_bar);
         let (grid_lines, has_scrollbar, thumb_offset, thumb_size, content_width) =
-            self.render_diff_viewport_lines(width, diff_area.height as usize, track_h);
+            self.render_diff_viewport_lines(grid_pass_width, diff_area.height as usize, track_h);
 
         if cfg!(debug_assertions) {
             for gline in grid_lines.iter() {
@@ -256,17 +277,86 @@ impl AppState {
         let diff_fg = to_color(self.theme.palette.ui.text);
         render_lines_to_buffer(
             &grid_lines,
-            diff_area,
+            grid_area,
             Style::default().fg(diff_fg).bg(diff_bg),
             f.buffer_mut(),
         );
+
+        // 4b. Render file browser tree, independent scrollbar, and divider.
+        if fb_layout.visible {
+            self.sync_file_browser_scroll(diff_vh);
+            let tree = self.file_browser_tree();
+            let fb_lines = file_browser_lines(
+                &tree,
+                &self.output.files,
+                self.file_browser_scroll,
+                diff_vh,
+                fb_layout.content_w,
+                cur_fi,
+                self.file_browser_hover,
+                &self.theme,
+            );
+            let fb_content_area = Rect {
+                x: diff_area.x,
+                width: fb_layout.content_w as u16,
+                ..diff_area
+            };
+            render_lines_to_buffer(
+                &fb_lines,
+                fb_content_area,
+                Style::default().fg(diff_fg).bg(diff_bg),
+                f.buffer_mut(),
+            );
+
+            if fb_layout.has_scrollbar {
+                let fb_subcell = Self::scrollbar_subcell_for_exact(
+                    diff_vh,
+                    diff_vh,
+                    tree.len(),
+                    self.effective_file_browser_scroll(),
+                );
+                let (fb_off, fb_sz) = Self::scrollbar_thumb_for(
+                    diff_vh,
+                    diff_vh,
+                    tree.len(),
+                    self.file_browser_scroll,
+                    1,
+                )
+                .unwrap_or((0, 0));
+                let fb_bar_lines =
+                    scrollbar_column_lines(diff_vh, fb_subcell, fb_off, fb_sz, &self.theme);
+                let fb_bar_area = Rect {
+                    x: diff_area.x + fb_layout.content_w as u16,
+                    width: 1,
+                    ..diff_area
+                };
+                let track_bg = to_color(self.theme.palette.ui.scrollbar_track);
+                render_lines_to_buffer(
+                    &fb_bar_lines,
+                    fb_bar_area,
+                    Style::default().bg(track_bg),
+                    f.buffer_mut(),
+                );
+            }
+
+            let div_lines = file_browser_divider_lines(diff_vh, &self.theme);
+            let fb_div_area = Rect {
+                x: diff_area.x + (fb_layout.total_w - 1) as u16,
+                width: 1,
+                ..diff_area
+            };
+            render_lines_to_buffer(
+                &div_lines,
+                fb_div_area,
+                Style::default().bg(diff_bg),
+                f.buffer_mut(),
+            );
+        }
 
         // 5. Full-height scrollbar column.
         if let Some(bar) = bar_area
             && has_scrollbar
         {
-            let thumb_color = to_color(self.theme.palette.ui.scrollbar_thumb);
-            let track_color = to_color(self.theme.palette.ui.scrollbar_track);
             let bar_geo = self.cached_geometry(content_width);
             let subcell = Self::scrollbar_subcell_for_exact(
                 track_h,
@@ -274,23 +364,8 @@ impl AppState {
                 bar_geo.total_vis_lines,
                 self.effective_scrollbar_scroll(),
             );
-            let bar_lines: Vec<ratatui::text::Line> = (0..track_h)
-                .map(|r| {
-                    if let Some(sub) = subcell {
-                        sub.cell_at(r).to_ratatui_line(thumb_color, track_color)
-                    } else if r >= thumb_offset && r < thumb_offset + thumb_size {
-                        ratatui::text::Line::from(ratatui::text::Span::styled(
-                            "█",
-                            Style::default().fg(thumb_color).bg(thumb_color),
-                        ))
-                    } else {
-                        ratatui::text::Line::from(ratatui::text::Span::styled(
-                            "│",
-                            Style::default().fg(track_color).bg(track_color),
-                        ))
-                    }
-                })
-                .collect();
+            let bar_lines =
+                scrollbar_column_lines(track_h, subcell, thumb_offset, thumb_size, &self.theme);
             let track_bg = to_color(self.theme.palette.ui.scrollbar_track);
             render_lines_to_buffer(
                 &bar_lines,
@@ -352,10 +427,17 @@ impl AppState {
             f.buffer_mut(),
         );
 
-        // Update viewport metrics for diff area
+        // Update viewport metrics for diff area & file browser
         self.last_viewport_start = diff_area.y as usize;
         self.viewport_height = diff_area.height as usize;
         self.last_content_width = content_width;
+        self.last_diff_x = (grid_area.x.saturating_sub(area.x)) as usize;
+        self.last_file_browser_width = if fb_layout.visible {
+            fb_layout.content_w
+        } else {
+            0
+        };
+        self.last_file_browser_has_scrollbar = fb_layout.visible && fb_layout.has_scrollbar;
         self.screen_height = track_h;
 
         // 6. Help Modal Overlay

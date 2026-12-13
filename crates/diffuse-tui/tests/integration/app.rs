@@ -1545,10 +1545,11 @@ fn test_tui_expanded_mods_merge_dels_up_and_adds_down_in_scrollbar_geometry() {
     // Reflowed expanded mods inside peer group merge all 5 deletions above both
     // additions, framed cleanly by heavy ┌ / │ / └ on the left of line numbers
     let buf = state.render_to_buffer(140, 40);
+    let dx = state.last_diff_x as u16;
     let mut lines = Vec::new();
     for y in 0..40 {
         let mut s = String::new();
-        for x in 0..140 {
+        for x in dx..140 {
             s.push_str(buf[(x, y)].symbol());
         }
         lines.push(s);
@@ -1719,6 +1720,7 @@ fn test_scrollbar_grab_drag_peer_del_row_moved_src_struck() {
 
     let (w, h) = (200, 40);
     let buf = state.render_to_buffer(w, h);
+    let dx = state.last_diff_x as u16;
 
     // Locate the deleted line containing the moved-out `.round()` token.
     let mut found_line = false;
@@ -1726,16 +1728,17 @@ fn test_scrollbar_grab_drag_peer_del_row_moved_src_struck() {
     let mut found_non_struck_head = false;
     for y in 0..h {
         let mut line_str = String::new();
-        for x in 0..w {
+        for x in dx..w {
             line_str.push_str(buf[(x, y)].symbol());
         }
         if line_str.contains("                .round()") {
             found_line = true;
-            let moved_pos = line_str.find(".round()").unwrap();
-            let head_pos = moved_pos - 4;
+            let moved_byte = line_str.find(".round()").unwrap();
+            let moved_col = dx + line_str[..moved_byte].chars().count() as u16;
+            let head_col = moved_col - 4;
 
             // Plain Del indentation before `.round()` must not have CROSSED_OUT
-            let head_cell = &buf[(head_pos as u16, y)];
+            let head_cell = &buf[(head_col, y)];
             if !head_cell
                 .modifier
                 .contains(ratatui::style::Modifier::CROSSED_OUT)
@@ -1744,7 +1747,7 @@ fn test_scrollbar_grab_drag_peer_del_row_moved_src_struck() {
             }
 
             // Moved-out token (`.round()`) must have CROSSED_OUT
-            let moved_cell = &buf[(moved_pos as u16, y)];
+            let moved_cell = &buf[(moved_col, y)];
             if moved_cell
                 .modifier
                 .contains(ratatui::style::Modifier::CROSSED_OUT)
@@ -4293,12 +4296,15 @@ fn test_split_mode_duplicates_file_and_hunk_headers_when_both_panes_fit_golden()
 
     let (w, h) = (200u16, 40u16);
     let buf = state.render_to_buffer(w, h);
+    let dx = state.last_diff_x;
     let cw = state.last_content_width;
     let (left_w, right_w) = diffuse_render::split_pane_widths(cw);
     let right_start = left_w + 1;
 
     let row_str = |b: &ratatui::buffer::Buffer, y: u16| -> String {
-        (0..cw as u16).map(|x| b[(x, y)].symbol()).collect()
+        (dx as u16..(dx + cw) as u16)
+            .map(|x| b[(x, y)].symbol())
+            .collect()
     };
 
     // Find the first file header row and first hunk header row.
@@ -4313,21 +4319,23 @@ fn test_split_mode_duplicates_file_and_hunk_headers_when_both_panes_fit_golden()
     let hunk_line = row_str(&buf, hunk_y);
 
     // Both panes must show identical aligned headers separated by `│` at
-    // left_w.
+    // dx + left_w.
     assert_eq!(
-        buf[(left_w as u16, file_y)].symbol(),
+        buf[((dx + left_w) as u16, file_y)].symbol(),
         "│",
-        "duplicated file header must keep middle divider at col {left_w}: {file_line:?}"
+        "duplicated file header must keep middle divider at col {}: {file_line:?}",
+        dx + left_w
     );
     assert_eq!(
-        buf[(left_w as u16, hunk_y)].symbol(),
+        buf[((dx + left_w) as u16, hunk_y)].symbol(),
         "│",
-        "duplicated hunk header must keep middle divider at col {left_w}: {hunk_line:?}"
+        "duplicated hunk header must keep middle divider at col {}: {hunk_line:?}",
+        dx + left_w
     );
-    let file_left: String = (0..left_w as u16)
+    let file_left: String = (dx as u16..(dx + left_w) as u16)
         .map(|x| buf[(x, file_y)].symbol())
         .collect();
-    let file_right: String = (right_start as u16..(right_start + right_w) as u16)
+    let file_right: String = ((dx + right_start) as u16..(dx + right_start + right_w) as u16)
         .map(|x| buf[(x, file_y)].symbol())
         .collect();
     assert_eq!(
@@ -4336,10 +4344,10 @@ fn test_split_mode_duplicates_file_and_hunk_headers_when_both_panes_fit_golden()
         "right pane file header must duplicate left pane with identical alignment"
     );
 
-    let hunk_left: String = (0..left_w as u16)
+    let hunk_left: String = (dx as u16..(dx + left_w) as u16)
         .map(|x| buf[(x, hunk_y)].symbol())
         .collect();
-    let hunk_right: String = (right_start as u16..(right_start + right_w) as u16)
+    let hunk_right: String = ((dx + right_start) as u16..(dx + right_start + right_w) as u16)
         .map(|x| buf[(x, hunk_y)].symbol())
         .collect();
     assert_eq!(
@@ -4358,14 +4366,21 @@ fn test_split_mode_duplicates_file_and_hunk_headers_when_both_panes_fit_golden()
     let sticky_hunk_y = (0..h)
         .find(|&y| row_str(&buf_sticky, y).starts_with("──── 1/"))
         .expect("sticky hunk header");
-    assert_eq!(buf_sticky[(left_w as u16, sticky_file_y)].symbol(), "│");
-    assert_eq!(buf_sticky[(left_w as u16, sticky_hunk_y)].symbol(), "│");
+    assert_eq!(
+        buf_sticky[((dx + left_w) as u16, sticky_file_y)].symbol(),
+        "│"
+    );
+    assert_eq!(
+        buf_sticky[((dx + left_w) as u16, sticky_hunk_y)].symbol(),
+        "│"
+    );
 
     // Clicking the duplicated collapse caret in the right pane toggles
-    // collapse.
+    // collapse (even when the file browser shifts the diff viewport right).
     state.scroll = 0;
     let _ = state.render_to_buffer(w, h);
-    let caret_col = (right_start + diffuse_tui::view::diff_grid::FILE_HEADER_INDICATOR_COL) as u16;
+    let caret_col =
+        (dx + right_start + diffuse_tui::view::diff_grid::FILE_HEADER_INDICATOR_COL) as u16;
     assert!(!state.collapsed_files.contains(&0));
     handle_event(
         &mut state,
@@ -4473,20 +4488,21 @@ fn test_gutter_box_left_of_numbers_and_mov_sign_icons() {
             .is_some_and(diffuse_tui::core::parse::PeerGroup::is_multiline)
     });
 
-    // 1. Unified mode: verify peer-group box glyph sits at col 1 (immediately
-    // after expand col 0 and flush left of line numbers).
+    // 1. Unified mode: verify peer-group box glyph sits at diff col 1
+    // (immediately after expand col 0 and flush left of line numbers).
     state.side_by_side = false;
     state.row_idx = grouped_idx;
     state.vis_line = 0;
     let (w, h) = (140u16, 30u16);
     let buf = state.render_to_buffer(w, h);
+    let dx = state.last_diff_x as u16;
     let mut saw_left_box = false;
     for y in 0..h {
-        let sym = buf[(1, y)].symbol();
-        if matches!(sym, "┌" | "│" | "└") && buf[(1, y)].fg == mod_icon_fg {
+        let sym = buf[(dx + 1, y)].symbol();
+        if matches!(sym, "┌" | "│" | "└") && buf[(dx + 1, y)].fg == mod_icon_fg {
             // Confirm digits follow to the right of col 1, and box glyph does
             // NOT appear to the right of digits.
-            let line: String = (0..16u16).map(|x| buf[(x, y)].symbol()).collect();
+            let line: String = (dx..(dx + 16)).map(|x| buf[(x, y)].symbol()).collect();
             if line.chars().skip(2).any(|c| c.is_ascii_digit()) {
                 saw_left_box = true;
                 break;
@@ -4495,16 +4511,17 @@ fn test_gutter_box_left_of_numbers_and_mov_sign_icons() {
     }
     assert!(
         saw_left_box,
-        "peer-group box glyph must render at col 1 (between expand col 0 and line numbers)"
+        "peer-group box glyph must render at diff col 1 (between expand col 0 and line numbers)"
     );
 
     // 2. Unified mode: verify MovSrc renders `≈-` with MovSrc/Del icon colors.
     state.row_idx = mov_src_idx;
     state.vis_line = 0;
     let buf_src = state.render_to_buffer(w, h);
+    let dx_src = state.last_diff_x as u16;
     let mut saw_mov_src = false;
     for y in 0..h {
-        for x in 2..14u16 {
+        for x in (dx_src + 2)..(dx_src + 14) {
             if buf_src[(x, y)].symbol() == "≈" && buf_src[(x + 1, y)].symbol() == "-" {
                 assert_eq!(buf_src[(x, y)].fg, movsrc_icon_fg, "MovSrc ≈ color");
                 assert_eq!(buf_src[(x + 1, y)].fg, del_icon_fg, "MovSrc - color");
@@ -4526,9 +4543,10 @@ fn test_gutter_box_left_of_numbers_and_mov_sign_icons() {
     state.row_idx = mov_tgt_idx;
     state.vis_line = 0;
     let buf_tgt = state.render_to_buffer(w, h);
+    let dx_tgt = state.last_diff_x as u16;
     let mut saw_mov_tgt = false;
     for y in 0..h {
-        for x in 2..14u16 {
+        for x in (dx_tgt + 2)..(dx_tgt + 14) {
             if buf_tgt[(x, y)].symbol() == "≈" && buf_tgt[(x + 1, y)].symbol() == "+" {
                 assert_eq!(
                     buf_tgt[(x - 1, y)].fg,
@@ -4601,5 +4619,239 @@ fn test_gutter_box_left_of_numbers_and_mov_sign_icons() {
     assert!(
         saw_split_tgt,
         "split MovTgt row must render `≈+` in right pane with MovTgt and Add icon colors"
+    );
+}
+
+#[test]
+fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
+    use crossterm::event::{
+        Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
+    use diffuse_tui::handle_event;
+
+    let Some(out) = load_golden_corpus("row-groups-contrast") else {
+        return;
+    };
+    assert!(
+        out.files.len() >= 10,
+        "row-groups-contrast must have enough files to exercise tree + independent scrolling"
+    );
+    let theme = diffuse_render::DiffuseTheme::dark();
+    let mut state = AppState::new(out, "test".into(), temp_notes_path(), theme);
+
+    // 1. Unified mode at narrow width (100 cols): remaining diff width after a
+    //    >= 21-col file browser is < 100, so the pane stays auto-hidden.
+    state.side_by_side = false;
+    let buf_narrow = state.render_to_buffer(100, 30);
+    let row2_narrow: String = (0..100u16).map(|x| buf_narrow[(x, 2)].symbol()).collect();
+    assert!(
+        row2_narrow.starts_with("━━━━ ▼ 1/"),
+        "narrow unified viewport must auto-hide file browser so file header starts at col 0: {row2_narrow:?}"
+    );
+
+    // 2. Unified mode at wide width (150 cols): remaining diff width >= 100, so
+    //    the file browser auto-appears on the left with a vertical `│` divider
+    //    separating it from the diff grid.
+    let buf_wide = state.render_to_buffer(150, 30);
+    let row2_wide: String = (0..150u16).map(|x| buf_wide[(x, 2)].symbol()).collect();
+    let header_col = row2_wide
+        .find("━━━━ ▼ 1/")
+        .map(|byte_idx| row2_wide[..byte_idx].chars().count())
+        .expect("diff file header must render to the right of the file browser");
+    assert!(
+        (21..=38).contains(&header_col),
+        "file browser total width must fit clamped 20..=36 + chrome, got header_col={header_col}: {row2_wide:?}"
+    );
+    assert_eq!(
+        buf_wide[((header_col - 1) as u16, 2)].symbol(),
+        "│",
+        "vertical divider `│` must separate file browser from diff grid"
+    );
+
+    // Confirm flattened directories and leaf basenames render in the left pane.
+    let pane_text: String = (2..29u16)
+        .map(|y| {
+            (0..(header_col - 1) as u16)
+                .map(|x| buf_wide[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        pane_text.contains('/') && pane_text.contains(".rs"),
+        "file browser must show directories and leaf filenames:\n{pane_text}"
+    );
+
+    // 3. Split mode threshold: at 180 cols, remaining width after pane is < 161
+    //    (< 80 per split pane), so file browser auto-hides; at 210 cols each
+    //    split pane gets >= 80 cols so file browser auto-shows.
+    state.side_by_side = true;
+    let buf_split_180 = state.render_to_buffer(180, 30);
+    let r2_s180: String = (0..180u16)
+        .map(|x| buf_split_180[(x, 2)].symbol())
+        .collect();
+    assert!(
+        r2_s180.starts_with("━━━━ ▼ 1/"),
+        "split 180 cols must auto-hide file browser when split panes would drop below 80 cols: {r2_s180:?}"
+    );
+    let buf_split_210 = state.render_to_buffer(210, 30);
+    let r2_s210: String = (0..210u16)
+        .map(|x| buf_split_210[(x, 2)].symbol())
+        .collect();
+    let split_header_col = r2_s210
+        .find("━━━━ ▼ 1/")
+        .map(|byte_idx| r2_s210[..byte_idx].chars().count())
+        .expect("split 210 cols must render diff file header to the right of file browser");
+    assert!(
+        split_header_col >= 21,
+        "split 210 cols must auto-show file browser: {r2_s210:?}"
+    );
+
+    // 4. Click a different file row in the file browser -> jumps to that file
+    //    and highlights it.
+    state.side_by_side = false;
+    let buf_click = state.render_to_buffer(150, 30);
+    let tree = diffuse_tui::file_browser::build_file_tree(&state.output.files);
+    let (target_tree_idx, target_fi) = tree
+        .iter()
+        .enumerate()
+        .find_map(|(i, row)| match row.kind {
+            diffuse_tui::file_browser::FileTreeRowKind::File { file_idx, .. }
+                if file_idx != state.current_file_idx() && i < 20 =>
+            {
+                Some((i, file_idx))
+            }
+            _ => None,
+        })
+        .expect("must have another visible file row to click");
+    let _ = buf_click;
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 4,
+            row: (2 + target_tree_idx) as u16,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert_eq!(
+        state.current_file_idx(),
+        target_fi,
+        "clicking a file row in the browser must jump to that file"
+    );
+
+    // 5. Independent scrolling: at short height (12 rows -> 9 viewport rows)
+    //    the tree overflows and gets its own scrollbar. Mouse wheel AND
+    //    scrollbar click/drag over the file browser scroll the browser without
+    //    changing diff `state.scroll`.
+    let _ = state.render_to_buffer(150, 12);
+    assert!(
+        state.last_file_browser_has_scrollbar,
+        "overflowing file tree must display its own scrollbar"
+    );
+    let diff_scroll_before = state.scroll;
+    let fb_scroll_before = state.file_browser_scroll;
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 4,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert_eq!(
+        state.scroll, diff_scroll_before,
+        "scrolling inside the file browser must not scroll the diff viewport"
+    );
+    assert!(
+        state.file_browser_scroll > fb_scroll_before,
+        "mouse wheel down over file browser must advance file_browser_scroll"
+    );
+
+    // Click and drag the file browser scrollbar to the bottom.
+    let fb_bar_col = state.last_file_browser_width as u16;
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: fb_bar_col,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: fb_bar_col,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: fb_bar_col,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert_eq!(
+        state.scroll, diff_scroll_before,
+        "dragging file browser scrollbar must not move diff scroll"
+    );
+    assert!(
+        state.file_browser_scroll > fb_scroll_before,
+        "dragging file browser scrollbar to bottom must scroll the tree"
+    );
+
+    // 5b. Hovering a file row in the browser sets file_browser_hover without
+    //     affecting diff hover or selected file, and note badge 💬 renders on
+    //     noted files.
+    state.output.files[target_fi].counts.notes = 1;
+    state.file_browser_scroll = 0;
+    let buf_noted = state.render_to_buffer(150, 30);
+    let noted_row: String = (0..state.last_file_browser_width as u16)
+        .map(|x| buf_noted[(x, (2 + target_tree_idx) as u16)].symbol())
+        .collect();
+    assert!(
+        noted_row.contains('💬'),
+        "file with review notes must show 💬 indicator in file browser: {noted_row:?}"
+    );
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 4,
+            row: (2 + target_tree_idx) as u16,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert_eq!(state.file_browser_hover, Some(target_tree_idx));
+    assert_eq!(state.hover, None);
+
+    // 6. Keyboard shortcut `f` hides the auto-shown pane; `F4` brings it back.
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)),
+    );
+    let buf_hidden = state.render_to_buffer(150, 30);
+    let r2_hidden: String = (0..150u16).map(|x| buf_hidden[(x, 2)].symbol()).collect();
+    assert!(
+        !r2_hidden.chars().take(38).any(|c| c == '│'),
+        "`f` toggle must hide the file browser even on wide terminals: {r2_hidden:?}"
+    );
+
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE)),
+    );
+    let buf_forced = state.render_to_buffer(100, 30);
+    let r2_forced: String = (0..100u16).map(|x| buf_forced[(x, 2)].symbol()).collect();
+    assert!(
+        r2_forced.chars().take(30).any(|c| c == '│'),
+        "`F4` toggle must force the file browser visible even on narrow 100-col terminals: {r2_forced:?}"
     );
 }

@@ -49,6 +49,7 @@ pub enum TuiCommand {
     ToggleWordDiff,
     ToggleRawDiff,
     ToggleOldLineGutter,
+    ToggleFileBrowser,
     ToggleSideBySide,
     ToggleHelp,
     ToggleTheme,
@@ -146,6 +147,7 @@ impl TuiCommand {
             | Self::ToggleWordDiff
             | Self::ToggleRawDiff
             | Self::ToggleOldLineGutter
+            | Self::ToggleFileBrowser
             | Self::ToggleSideBySide
             | Self::ToggleTheme
             | Self::ToggleHunkEdit

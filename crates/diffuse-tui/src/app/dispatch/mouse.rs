@@ -41,9 +41,15 @@ impl AppState {
         if repeat == 0 {
             return;
         }
+        let diff_x = self.last_diff_x;
+        let header_offset = self.last_viewport_start;
+        let vh = self.viewport_height;
+        if diff_x > 0 && col < diff_x && row >= header_offset && row < header_offset + vh {
+            self.on_file_browser_scroll_n(up, n, repeat, row, col);
+            return;
+        }
         let cw = self.last_content_width;
         let track_h = self.screen_height;
-        let vh = self.viewport_height;
         tracing::debug!(
             up,
             row,
@@ -55,7 +61,7 @@ impl AppState {
         );
         let total_vis = self.cached_geometry(cw).total_vis_lines;
         let has_scrollbar = !self.raw_diff && total_vis > vh && vh > 2;
-        if has_scrollbar && col >= cw.saturating_sub(1) && row < track_h {
+        if has_scrollbar && col >= diff_x + cw.saturating_sub(1) && row < track_h {
             let max_scroll = total_vis.saturating_sub(vh) as f64;
             let exact_step =
                 Self::scrollbar_step_exact(track_h, vh, total_vis, Self::MIN_MOUSE_WHEEL_LINES)
@@ -89,12 +95,14 @@ impl AppState {
     pub fn hover_target_at(&mut self, row: usize, col: usize) -> Option<HoverTarget> {
         let header_offset = self.last_viewport_start;
         let vh = self.viewport_height;
+        let diff_x = self.last_diff_x;
         let cw = self.last_content_width;
         if self.flat.is_empty()
             || cw == 0
             || row < header_offset
             || row >= header_offset + vh
-            || col >= cw
+            || col < diff_x
+            || col >= diff_x + cw
         {
             return None;
         }
@@ -124,22 +132,49 @@ impl AppState {
     /// event loop can skip redundant repaints when sweeping horizontally
     /// across the same row).
     pub fn on_mouse_move(&mut self, row: usize, col: usize) -> bool {
-        if self.is_in_modal() || self.is_dragging_scrollbar || self.anchor.is_some() {
+        if self.is_in_modal()
+            || self.is_dragging_scrollbar
+            || self.is_dragging_file_browser_scrollbar
+            || self.anchor.is_some()
+        {
             return self.clear_hover();
         }
-        let next = self.hover_target_at(row, col);
-        if self.hover != next {
-            self.hover = next;
-            true
+        let header_offset = self.last_viewport_start;
+        let vh = self.viewport_height;
+        let next_fb = if self.last_file_browser_width > 0
+            && col < self.last_file_browser_width
+            && row >= header_offset
+            && row < header_offset + vh
+        {
+            let tree_idx = self.file_browser_scroll + (row - header_offset);
+            let tree = self.file_browser_tree();
+            tree.get(tree_idx)
+                .is_some_and(|r| {
+                    matches!(r.kind, crate::file_browser::FileTreeRowKind::File { .. })
+                })
+                .then_some(tree_idx)
         } else {
-            false
+            None
+        };
+        let next_diff = if next_fb.is_some() {
+            None
+        } else {
+            self.hover_target_at(row, col)
+        };
+        let changed = self.hover != next_diff || self.file_browser_hover != next_fb;
+        if changed {
+            self.hover = next_diff;
+            self.file_browser_hover = next_fb;
         }
+        changed
     }
 
     /// Clear any active mouse hover highlight. Returns `true` if one was
     /// previously active.
     pub fn clear_hover(&mut self) -> bool {
-        self.hover.take().is_some()
+        let a = self.hover.take().is_some();
+        let b = self.file_browser_hover.take().is_some();
+        a || b
     }
 
     pub(crate) fn on_scrollbar_click(&mut self, row: usize, col: usize) {
@@ -225,6 +260,8 @@ impl AppState {
         );
         self.is_dragging_scrollbar = false;
         self.scrollbar_drag_grab = None;
+        self.is_dragging_file_browser_scrollbar = false;
+        self.file_browser_scrollbar_drag_grab = None;
         if let Some(anchor) = self.anchor {
             if anchor != self.row_idx {
                 self.confirmed_sel = self.compute_selection();

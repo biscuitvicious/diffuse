@@ -19,9 +19,10 @@ mod anchor;
 mod collapse;
 mod context;
 mod dispatch;
+mod file_browser;
 mod finder;
 mod flat;
-mod geometry;
+pub(crate) mod geometry;
 mod init;
 mod load;
 mod navigation;
@@ -91,6 +92,36 @@ pub struct AppState {
     /// `None` = auto-activate if diff content cols >= 100,
     /// `Some(true)` = forced visible, `Some(false)` = forced hidden.
     pub show_old_line_gutter: Option<bool>,
+    /// User toggle for whether the left-hand file browser pane is displayed:
+    /// `None` = auto-show when >1 file and remaining diff width >= 100
+    /// (unified) or >= 80 per pane (split); `Some(true)` = forced visible;
+    /// `Some(false)` = forced hidden.
+    pub show_file_browser: Option<bool>,
+    /// Independent vertical scroll offset of the file browser tree.
+    pub file_browser_scroll: usize,
+    /// Exact fractional scroll offset for the file browser scrollbar.
+    pub file_browser_scroll_exact: Option<f64>,
+    /// Whether the user is currently dragging the file browser scrollbar thumb.
+    pub is_dragging_file_browser_scrollbar: bool,
+    /// Signed sub-cell grab offset recorded when dragging the file browser
+    /// scrollbar thumb.
+    pub file_browser_scrollbar_drag_grab: Option<isize>,
+    /// Transient hovered row index in the flattened file browser tree.
+    pub file_browser_hover: Option<usize>,
+    /// Horizontal X offset where the diff viewport begins (`0` when the file
+    /// browser is hidden, `file_browser.total_w` when visible).
+    pub last_diff_x: usize,
+    /// Content width of the file browser pane on the last rendered frame (`0`
+    /// when hidden).
+    pub last_file_browser_width: usize,
+    /// Whether the file browser pane rendered its own scrollbar on the last
+    /// frame.
+    pub last_file_browser_has_scrollbar: bool,
+    /// Cached flattened file browser tree; invalidated in `bump_content`.
+    pub(crate) file_browser_tree: Option<Arc<Vec<crate::file_browser::FileTreeRow>>>,
+    /// Last active diff `file_idx` that auto-scrolled into view in the file
+    /// browser, preventing redundant re-scrolls during independent browsing.
+    pub(crate) file_browser_last_synced_file: Option<usize>,
     /// Explicit line number width override (Some(0..=16)), or None for
     /// adaptive dynamic width.
     pub explicit_line_num_width: Option<usize>,

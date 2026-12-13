@@ -126,6 +126,7 @@ impl AppState {
                 self.show_old_line_gutter = Some(!active);
                 self.bump_content();
             }
+            TuiCommand::ToggleFileBrowser => self.toggle_file_browser(),
             TuiCommand::ToggleSideBySide => self.toggle_side_by_side(),
             TuiCommand::ToggleHelp => self.show_help = !self.show_help,
             TuiCommand::ToggleTheme => {
@@ -262,32 +263,55 @@ impl AppState {
             TuiCommand::MouseClick { row, col, shift } => {
                 let header_offset = self.last_viewport_start;
                 let vh = self.viewport_height;
+                let diff_x = self.last_diff_x;
                 let cw = self.last_content_width;
-                // The scrollbar owns a full-height column: any click at or
-                // past the content width seeks (or grabs the thumb),
-                // including alongside the header and ribbon rows.
+                let diff_bar_x = diff_x + cw;
+                // The diff scrollbar owns a full-height column at the right
+                // edge: any click at or past `diff_x + cw` seeks (or grabs the
+                // thumb), including alongside the header and ribbon rows.
                 let track_h = self.screen_height;
-                let is_on_scrollbar = col >= cw && row < track_h;
+                let is_on_scrollbar = col >= diff_bar_x && row < track_h;
                 let in_viewport = row >= header_offset && row < header_offset + vh;
+                let in_file_browser = diff_x > 0 && col < diff_x && in_viewport;
                 tracing::debug!(
                     row,
                     col,
                     shift,
+                    diff_x,
                     cw,
                     track_h,
                     is_on_scrollbar,
+                    in_file_browser,
                     in_viewport,
                     "MouseClick"
                 );
                 // Divider arrows stay clickable across the row's content
                 // columns via the divider hit-test below.
                 if is_on_scrollbar {
+                    self.is_dragging_file_browser_scrollbar = false;
+                    self.file_browser_scrollbar_drag_grab = None;
                     self.clear_hover();
                     self.on_scrollbar_click(row, col);
+                } else if in_file_browser {
+                    self.is_dragging_scrollbar = false;
+                    self.scrollbar_drag_grab = None;
+                    let rel_row = row - header_offset;
+                    if self.last_file_browser_has_scrollbar && col == self.last_file_browser_width {
+                        self.clear_hover();
+                        self.on_file_browser_scrollbar_click(rel_row);
+                    } else if col < self.last_file_browser_width {
+                        self.is_dragging_file_browser_scrollbar = false;
+                        self.file_browser_scrollbar_drag_grab = None;
+                        self.on_file_browser_click(rel_row);
+                        self.on_mouse_move(row, col);
+                    }
                 } else {
                     self.is_dragging_scrollbar = false;
                     self.scrollbar_drag_grab = None;
-                    if in_viewport {
+                    self.is_dragging_file_browser_scrollbar = false;
+                    self.file_browser_scrollbar_drag_grab = None;
+                    if in_viewport && col >= diff_x {
+                        let local_col = col - diff_x;
                         let row_in_viewport = row - header_offset;
                         let target_vis = self.viewport_row_to_visual(row_in_viewport);
                         let geo = self.cached_geometry(self.last_content_width);
@@ -322,7 +346,7 @@ impl AppState {
                                         && let Some(h) = f.hunks.get(hi)
                                     {
                                         let seg_off = target_vis - s;
-                                        let eff_col = seg_off * cw + col;
+                                        let eff_col = seg_off * cw + local_col;
                                         let badge = crate::render::Badge {
                                             idx: hi,
                                             total: Some(f.hunks.len()),
@@ -340,7 +364,7 @@ impl AppState {
                                                     cw, content_w,
                                                 )
                                                 .and_then(|(left_w, _)| {
-                                                    col.checked_sub(left_w + 1)
+                                                    local_col.checked_sub(left_w + 1)
                                                 })
                                             })
                                             .flatten();
@@ -377,7 +401,7 @@ impl AppState {
                                     let gap = self.hunk_trailing_gap(fi);
                                     if gap > 0 {
                                         let seg_off = target_vis - s;
-                                        let eff_col = seg_off * cw + col;
+                                        let eff_col = seg_off * cw + local_col;
                                         let cols =
                                             crate::view::diff_grid::bottom_gap_divider_arrow_cols(
                                                 gap,
@@ -392,7 +416,7 @@ impl AppState {
                                                     cw, content_w,
                                                 )
                                                 .and_then(|(left_w, _)| {
-                                                    col.checked_sub(left_w + 1)
+                                                    local_col.checked_sub(left_w + 1)
                                                 })
                                             })
                                             .flatten();
@@ -423,14 +447,14 @@ impl AppState {
                                         .and_then(|item| {
                                             item.hunk_idx().map(|hi| (item.file_idx, hi))
                                         });
-                                    let hit_expand_gutter = col <= 1
+                                    let hit_expand_gutter = local_col <= 1
                                         || (self.is_side_by_side() && {
                                             let (left_w, right_w) =
                                                 diffuse_render::split_pane_widths(cw);
                                             let right_start = left_w + 1;
                                             right_w > 0
-                                                && col >= right_start
-                                                && col <= right_start + 1
+                                                && local_col >= right_start
+                                                && local_col <= right_start + 1
                                         });
                                     if let Some((fi, hi)) = item_info
                                         && r_vis < seg_counts[i]
@@ -464,7 +488,7 @@ impl AppState {
                                         .is_some_and(|f| f.is_binary);
                                     if !is_binary {
                                         let seg_off = target_vis - s;
-                                        let eff_col = seg_off * cw + col;
+                                        let eff_col = seg_off * cw + local_col;
                                         let c = crate::view::diff_grid::FILE_HEADER_INDICATOR_COL;
                                         let in_caret =
                                             |x: usize| x >= c.saturating_sub(1) && x <= c + 1;
@@ -487,7 +511,7 @@ impl AppState {
                                                     diffuse_render::split_header_pane_widths(
                                                         cw, header_w,
                                                     )?;
-                                                col.checked_sub(left_w + 1)
+                                                local_col.checked_sub(left_w + 1)
                                             })
                                             .flatten();
                                         let hit_indicator =
@@ -524,19 +548,28 @@ impl AppState {
                     }
                 }
             }
-            TuiCommand::MouseDrag { row, col: _, shift } => {
+            TuiCommand::MouseDrag { row, col, shift } => {
                 self.clear_hover();
                 let header_offset = self.last_viewport_start;
                 let vh = self.viewport_height;
+                let diff_x = self.last_diff_x;
                 tracing::debug!(
                     row,
+                    col,
                     shift,
                     is_dragging_scrollbar = self.is_dragging_scrollbar,
+                    is_dragging_file_browser_scrollbar = self.is_dragging_file_browser_scrollbar,
                     "MouseDrag"
                 );
-                if self.is_dragging_scrollbar {
+                if self.is_dragging_file_browser_scrollbar {
+                    self.on_file_browser_scrollbar_drag(row.saturating_sub(header_offset));
+                } else if self.is_dragging_scrollbar {
                     self.on_scrollbar_drag(row);
-                } else if row >= header_offset && row < header_offset + vh {
+                } else if row >= header_offset
+                    && row < header_offset + vh
+                    && col >= diff_x
+                    && col < diff_x + self.last_content_width
+                {
                     let prev_row = self.row_idx;
                     if self.anchor.is_none() {
                         let pivot = if shift {

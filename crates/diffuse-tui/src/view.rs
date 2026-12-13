@@ -2,6 +2,7 @@
 //! overlays.
 
 pub mod diff_grid;
+pub mod file_browser;
 pub mod header;
 pub mod modals;
 pub mod span;

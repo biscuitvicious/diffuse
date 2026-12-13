@@ -1,0 +1,481 @@
+//! File browser tree model, single-child directory flattening, and pane layout.
+
+use std::collections::BTreeMap;
+
+use crate::{
+    core::{parse::FileStatus, wire::OutputFile},
+    render::width::display_width,
+};
+
+/// Minimum content width of the file browser pane (excluding scrollbar and
+/// vertical divider).
+pub const FILE_BROWSER_MIN_WIDTH: usize = 20;
+
+/// Maximum content width of the file browser pane (excluding scrollbar and
+/// vertical divider).
+pub const FILE_BROWSER_MAX_WIDTH: usize = 36;
+
+/// Minimum remaining diff grid width (in columns) required to auto-show the
+/// file browser pane in unified mode.
+pub const FILE_BROWSER_UNIFIED_MIN_DIFF_COLS: usize = 100;
+
+/// Minimum remaining width per individual split pane (in columns) required to
+/// auto-show the file browser pane in side-by-side mode.
+pub const FILE_BROWSER_SPLIT_MIN_PANE_COLS: usize = 80;
+
+/// Width of the vertical divider column (`│`) separating the file browser from
+/// the diff viewport.
+pub const FILE_BROWSER_DIVIDER_WIDTH: usize = 1;
+
+/// One flattened visual row in the file browser tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileTreeRow {
+    /// Nesting depth in the flattened tree (`0` for top-level entries).
+    pub depth: usize,
+    /// Directory or file payload.
+    pub kind: FileTreeRowKind,
+}
+
+/// Kind of entry represented by a [`FileTreeRow`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileTreeRowKind {
+    /// Directory row (possibly compacted across single-subdirectory chains,
+    /// e.g. `"crates/diffuse-tui/src"`).
+    Dir { name: String },
+    /// Leaf file row referencing `output.files[file_idx]`.
+    File { file_idx: usize, name: String },
+}
+
+/// Resolved column geometry for the left-hand file browser pane on a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FileBrowserLayout {
+    /// Whether the pane is rendered on this frame.
+    pub visible: bool,
+    /// Content width of the tree area (excluding scrollbar and divider).
+    pub content_w: usize,
+    /// Whether the tree overflows vertically and needs its own 1-col scrollbar.
+    pub has_scrollbar: bool,
+    /// Total columns consumed from the left of the diff area
+    /// (`content_w + has_scrollbar + 1` when visible, `0` when hidden).
+    pub total_w: usize,
+}
+
+#[derive(Default)]
+struct DirNode {
+    dirs: BTreeMap<String, DirNode>,
+    files: Vec<(String, usize)>,
+}
+
+/// Build the display-ordered file tree from `files`, separating directories
+/// from leaf filenames and flattening any directory chain whose intermediate
+/// directories contain only one subdirectory and no direct files.
+#[must_use]
+pub fn build_file_tree(files: &[OutputFile]) -> Vec<FileTreeRow> {
+    let mut root = DirNode::default();
+    for (file_idx, file) in files.iter().enumerate() {
+        let mut parts: Vec<&str> = file.path.split('/').filter(|s| !s.is_empty()).collect();
+        let filename = match parts.pop() {
+            Some(name) => name.to_string(),
+            None => file.path.clone(),
+        };
+        let mut node = &mut root;
+        for dir in parts {
+            node = node.dirs.entry(dir.to_string()).or_default();
+        }
+        node.files.push((filename, file_idx));
+    }
+
+    let mut rows = Vec::with_capacity(files.len() * 2);
+    emit_node(&mut root, 0, &mut rows);
+    rows
+}
+
+fn emit_node(node: &mut DirNode, depth: usize, out: &mut Vec<FileTreeRow>) {
+    let dirs = std::mem::take(&mut node.dirs);
+    for (dir_name, mut child) in dirs {
+        let mut label = dir_name;
+        while child.files.is_empty() && child.dirs.len() == 1 {
+            let (next_name, next_node) = child.dirs.pop_first().expect("checked len == 1");
+            label.push('/');
+            label.push_str(&next_name);
+            child = next_node;
+        }
+        out.push(FileTreeRow {
+            depth,
+            kind: FileTreeRowKind::Dir { name: label },
+        });
+        emit_node(&mut child, depth + 1, out);
+    }
+
+    node.files
+        .sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (name, file_idx) in std::mem::take(&mut node.files) {
+        out.push(FileTreeRow {
+            depth,
+            kind: FileTreeRowKind::File { file_idx, name },
+        });
+    }
+}
+
+/// Single-character status indicator for a file row in the tree.
+#[must_use]
+pub const fn file_status_marker(status: FileStatus) -> &'static str {
+    match status {
+        FileStatus::Added => "A",
+        FileStatus::Deleted => "D",
+        FileStatus::Modified => "M",
+        FileStatus::Renamed => "R",
+        FileStatus::Untracked => "?",
+        FileStatus::ModeChanged => "m",
+        FileStatus::Unmodified => " ",
+    }
+}
+
+/// Compact plain-text change counts (`−dels +adds ~mods`) for sizing and
+/// right-aligned display on file rows.
+#[must_use]
+pub fn compact_change_counts_plain(file: &OutputFile) -> String {
+    let mut parts = Vec::with_capacity(3);
+    if file.counts.dels > 0 {
+        parts.push(format!("−{}", file.counts.dels));
+    }
+    if file.counts.adds > 0 {
+        parts.push(format!("+{}", file.counts.adds));
+    }
+    if file.counts.mods > 0 {
+        parts.push(format!("~{}", file.counts.mods));
+    }
+    parts.join(" ")
+}
+
+/// Note indicator suffix (`💬` or `💬N`) when a file carries open notes.
+#[must_use]
+pub fn file_note_badge(file: &OutputFile) -> Option<String> {
+    match file.counts.notes {
+        0 => None,
+        1 => Some("💬".to_string()),
+        n => Some(format!("💬{n}")),
+    }
+}
+
+/// Ideal content width needed to fit the longest visible entry in `rows`,
+/// clamped to [`FILE_BROWSER_MIN_WIDTH`]..=[`FILE_BROWSER_MAX_WIDTH`] and
+/// capped at `term_width / 4`.
+#[must_use]
+pub fn ideal_content_width(rows: &[FileTreeRow], files: &[OutputFile], term_width: usize) -> usize {
+    let mut max_w = 0usize;
+    for row in rows {
+        let indent = 1 + row.depth * 2;
+        let row_w = match &row.kind {
+            FileTreeRowKind::Dir { name } => indent + display_width(name) + 1 + 1,
+            FileTreeRowKind::File { file_idx, name } => {
+                let mut w = indent + 2 + display_width(name);
+                if let Some(file) = files.get(*file_idx) {
+                    if let Some(badge) = file_note_badge(file) {
+                        w += 1 + display_width(&badge);
+                    }
+                    let counts = compact_change_counts_plain(file);
+                    if !counts.is_empty() {
+                        w += 1 + display_width(&counts);
+                    }
+                }
+                w + 1
+            }
+        };
+        max_w = max_w.max(row_w);
+    }
+    let cap = (term_width / 4).max(1);
+    let max_allowed = FILE_BROWSER_MAX_WIDTH.min(cap);
+    let min_allowed = FILE_BROWSER_MIN_WIDTH.min(max_allowed);
+    max_w.clamp(min_allowed, max_allowed)
+}
+
+/// Resolve file browser visibility and column geometry for the current frame.
+///
+/// - `explicit = Some(false)` always hides the pane.
+/// - `explicit = Some(true)` shows the pane whenever `avail_width` can still
+///   accommodate `min_diff_width` columns for the diff grid.
+/// - `explicit = None` (auto):
+///   - Hidden when `file_count <= 1`.
+///   - In unified mode, shown iff remaining diff width `>= 100`.
+///   - In split mode, shown iff each split pane individually receives `>= 80`
+///     columns from the remaining diff width.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn compute_file_browser_layout(
+    rows: &[FileTreeRow],
+    files: &[OutputFile],
+    explicit: Option<bool>,
+    side_by_side: bool,
+    avail_width: usize,
+    term_width: usize,
+    viewport_height: usize,
+    min_diff_width: usize,
+) -> FileBrowserLayout {
+    if explicit == Some(false) || files.is_empty() {
+        return FileBrowserLayout::default();
+    }
+    if explicit.is_none() && files.len() <= 1 {
+        return FileBrowserLayout::default();
+    }
+
+    let has_scrollbar = rows.len() > viewport_height && viewport_height > 2;
+    let chrome_w = usize::from(has_scrollbar) + FILE_BROWSER_DIVIDER_WIDTH;
+    let max_total_allowed = avail_width.saturating_sub(min_diff_width);
+    if max_total_allowed <= chrome_w {
+        return FileBrowserLayout::default();
+    }
+
+    let ideal_w = ideal_content_width(rows, files, term_width);
+    let content_w = ideal_w.min(max_total_allowed - chrome_w);
+    let total_w = content_w + chrome_w;
+    let remaining_diff_w = avail_width.saturating_sub(total_w);
+
+    let visible = match explicit {
+        Some(true) => true,
+        Some(false) => false,
+        None => {
+            if side_by_side {
+                let (lw, rw) = diffuse_render::split_pane_widths(remaining_diff_w);
+                lw >= FILE_BROWSER_SPLIT_MIN_PANE_COLS && rw >= FILE_BROWSER_SPLIT_MIN_PANE_COLS
+            } else {
+                remaining_diff_w >= FILE_BROWSER_UNIFIED_MIN_DIFF_COLS
+            }
+        }
+    };
+
+    if visible {
+        FileBrowserLayout {
+            visible: true,
+            content_w,
+            has_scrollbar,
+            total_w,
+        }
+    } else {
+        FileBrowserLayout::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::counts::FileCounts;
+
+    fn dummy_file(path: &str) -> OutputFile {
+        OutputFile {
+            path: path.to_string(),
+            status: FileStatus::Modified,
+            ..OutputFile::default()
+        }
+    }
+
+    #[test]
+    fn test_build_file_tree_flattens_single_child_dirs_and_separates_files() {
+        let files = vec![
+            dummy_file("crates/diffuse-tui/src/app/render.rs"),
+            dummy_file("crates/diffuse-tui/src/app/mod.rs"),
+            dummy_file("crates/diffuse-tui/src/lib.rs"),
+            dummy_file("README.md"),
+        ];
+        let tree = build_file_tree(&files);
+        assert_eq!(
+            tree,
+            vec![
+                // crates -> diffuse-tui -> src flattens because crates and
+                // diffuse-tui each have only one subdir and zero direct files;
+                // src stops flattening because it holds both `app/` and
+                // `lib.rs`.
+                FileTreeRow {
+                    depth: 0,
+                    kind: FileTreeRowKind::Dir {
+                        name: "crates/diffuse-tui/src".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 1,
+                    kind: FileTreeRowKind::Dir {
+                        name: "app".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 2,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 1,
+                        name: "mod.rs".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 2,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 0,
+                        name: "render.rs".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 1,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 2,
+                        name: "lib.rs".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 0,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 3,
+                        name: "README.md".to_string(),
+                    },
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_build_file_tree_flattens_nested_chain_inside_branch() {
+        let files = vec![dummy_file("a/b/c/d.rs"), dummy_file("a/e/f/g/h.rs")];
+        let tree = build_file_tree(&files);
+        assert_eq!(
+            tree,
+            vec![
+                FileTreeRow {
+                    depth: 0,
+                    kind: FileTreeRowKind::Dir {
+                        name: "a".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 1,
+                    kind: FileTreeRowKind::Dir {
+                        name: "b/c".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 2,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 0,
+                        name: "d.rs".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 1,
+                    kind: FileTreeRowKind::Dir {
+                        name: "e/f/g".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 2,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 1,
+                        name: "h.rs".to_string(),
+                    },
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_compute_file_browser_layout_thresholds_and_overrides() {
+        let mut f0 = dummy_file("a.rs");
+        f0.counts = FileCounts {
+            adds: 3,
+            dels: 1,
+            ..FileCounts::default()
+        };
+        let mut f1 = dummy_file("b.rs");
+        f1.counts = FileCounts {
+            notes: 2,
+            ..FileCounts::default()
+        };
+        let files = vec![f0, f1];
+        let tree = build_file_tree(&files);
+
+        // Single-file diff stays auto-hidden even at wide width, but can be
+        // forced on.
+        let single_files = vec![dummy_file("only.rs")];
+        let single_tree = build_file_tree(&single_files);
+        assert!(
+            !compute_file_browser_layout(
+                &single_tree,
+                &single_files,
+                None,
+                false,
+                200,
+                200,
+                40,
+                10
+            )
+            .visible
+        );
+        assert!(
+            compute_file_browser_layout(
+                &single_tree,
+                &single_files,
+                Some(true),
+                false,
+                200,
+                200,
+                40,
+                10
+            )
+            .visible
+        );
+
+        // Short entries clamp to min width 20 (+1 divider = 21 total).
+        // Unified mode auto-shows iff remaining_diff_w >= 100 -> avail_width >=
+        // 121.
+        let l120 = compute_file_browser_layout(&tree, &files, None, false, 120, 121, 40, 10);
+        assert!(!l120.visible);
+        let l121 = compute_file_browser_layout(&tree, &files, None, false, 121, 122, 40, 10);
+        assert!(l121.visible);
+        assert_eq!(l121.content_w, 20);
+        assert_eq!(l121.total_w, 21);
+
+        // Split mode auto-shows iff each pane >= 80 -> remaining_diff_w >= 161
+        // -> avail_width >= 182.
+        let s181 = compute_file_browser_layout(&tree, &files, None, true, 181, 182, 40, 10);
+        assert!(!s181.visible);
+        let s182 = compute_file_browser_layout(&tree, &files, None, true, 182, 183, 40, 10);
+        assert!(s182.visible);
+        assert_eq!(s182.total_w, 21);
+
+        // Forced off overrides wide auto; forced on overrides narrow auto.
+        assert!(
+            !compute_file_browser_layout(&tree, &files, Some(false), false, 200, 200, 40, 10)
+                .visible
+        );
+        let forced_narrow =
+            compute_file_browser_layout(&tree, &files, Some(true), false, 60, 60, 40, 10);
+        assert!(forced_narrow.visible);
+        assert_eq!(forced_narrow.content_w, 15); // 25% cap of 60
+
+        // Too narrow to preserve min_diff_width hides gracefully even when
+        // forced on.
+        assert!(
+            !compute_file_browser_layout(&tree, &files, Some(true), false, 10, 10, 40, 10).visible
+        );
+    }
+
+    #[test]
+    fn test_status_markers_counts_and_note_badges() {
+        assert_eq!(file_status_marker(FileStatus::Added), "A");
+        assert_eq!(file_status_marker(FileStatus::Deleted), "D");
+        assert_eq!(file_status_marker(FileStatus::Modified), "M");
+        assert_eq!(file_status_marker(FileStatus::Renamed), "R");
+        assert_eq!(file_status_marker(FileStatus::Untracked), "?");
+        assert_eq!(file_status_marker(FileStatus::ModeChanged), "m");
+        assert_eq!(file_status_marker(FileStatus::Unmodified), " ");
+
+        let mut f = dummy_file("x.rs");
+        assert_eq!(file_note_badge(&f), None);
+        assert_eq!(compact_change_counts_plain(&f), "");
+
+        f.counts.notes = 1;
+        f.counts.adds = 4;
+        f.counts.dels = 2;
+        f.counts.mods = 3;
+        assert_eq!(file_note_badge(&f).as_deref(), Some("💬"));
+        assert_eq!(compact_change_counts_plain(&f), "−2 +4 ~3");
+
+        f.counts.notes = 5;
+        assert_eq!(file_note_badge(&f).as_deref(), Some("💬5"));
+    }
+}

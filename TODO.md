@@ -25,7 +25,7 @@ Outstanding work items, grouped by subsystem. Checked items are complete.
 
 ## 3. UI, navigation and display features
 
-- [ ] **Collapsible file picker pane**: Add a collapsible file picker and list pane to the left of the diff display for fast file browsing and jump navigation.
+- [x] **Collapsible file picker pane**: Add a collapsible file picker and list pane to the left of the diff display for fast file browsing and jump navigation.
 - [x] **Collapsible old-line number gutter**: Add a collapsible old-line number gutter to the left of the new-line number gutter, toggleable to maximize horizontal code viewing space.
 - [x] **Collapsible side-by-side diff**: Add a split side-by-side dual-pane diff layout that can be toggled on and off.
 - [x] **Auto-width-adjusting number gutters**: Dynamic line number gutters start at 3 columns and expand adaptively (4+ columns) as line numbers greater than 999 or 9999 are encountered during streaming.
