@@ -2725,24 +2725,30 @@ diff --git a/a/expect/wire.jsonl b/a/expect/wire.jsonl
     assert_eq!(patch_miss.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&patch_miss.stderr).contains("**/*.md"));
 
-    // 5. Real golden submodule check (when initialized): `diffuse -C
-    //    tests/golden HEAD~1..HEAD -- '**/expect/*'`
-    let golden_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
-    if golden_dir.join(".git").exists() {
+    // 5. Real fixed golden corpus check (when initialized): glob include +
+    //    exclude over `viewport-scroll-boundaries` fixture snapshots and patch
+    //    (deterministic and fast regardless of submodule HEAD history).
+    let golden_fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/viewport-scroll-boundaries/fixture");
+    if golden_fixture.join("diff.patch").exists() {
         let g_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
-            .args(["-C"])
-            .arg(&golden_dir)
-            .args(["--json", "HEAD~1..HEAD", "--", "**/expect/*"])
+            .arg("--json")
+            .arg(golden_fixture.join("old"))
+            .arg(golden_fixture.join("new"))
+            .args(["--", "**/tests.rs", ":!**/event/**"])
             .output()
             .unwrap();
         assert_eq!(g_out.status.code(), Some(0));
         let g_parsed: diffuse::core::wire::PipelineOutput =
             serde_json::from_slice(&g_out.stdout).unwrap();
-        assert!(
-            !g_parsed.files.is_empty()
-                && g_parsed.files.iter().all(|f| f.path.contains("/expect/")),
-            "every file must match **/expect/*: {:?}",
-            g_parsed.files.iter().map(|f| &f.path).collect::<Vec<_>>()
+        let mut g_paths: Vec<&str> = g_parsed.files.iter().map(|f| f.path.as_str()).collect();
+        g_paths.sort_unstable();
+        assert_eq!(
+            g_paths,
+            vec![
+                "crates/diffuse-tui/src/app/geometry/tests.rs",
+                "crates/diffuse-tui/src/app/navigation/tests.rs",
+            ]
         );
     }
 }
