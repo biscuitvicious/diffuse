@@ -1203,3 +1203,136 @@ fn test_raw_file_header_segment_line_formatting_and_colors() {
     let seg_ren0 = raw_file_header_segment_line(&f_renamed, 0, 80, &theme, false, false, false);
     assert_eq!(seg_ren0.to_string().trim_end(), "--- a/src/old.rs");
 }
+
+#[test]
+fn test_split_headers_exact_flush_and_overflow_boundaries() {
+    use crate::render::{Cursor, FocusCategory, width::display_width};
+
+    let theme = DiffuseTheme::dark();
+    let f = dummy_file();
+    let badge = Badge {
+        idx: 0,
+        total: Some(1),
+    };
+    let h = dummy_hunk();
+    let h = &h;
+
+    // 1. File header: exact flush (2 * fw + 1), padded, and overflow by 1 (2 *
+    //    fw).
+    let f_txt = file_header_text(&f, badge, false);
+    let fw = display_width(&f_txt);
+    assert!(f_txt.ends_with(' '));
+
+    let f_flush = file_header_segment_line_for_focus(
+        &f,
+        badge,
+        false,
+        FocusCategory::Cursor,
+        Cursor::Rest,
+        0,
+        fw * 2 + 1,
+        true,
+        &theme,
+        None,
+    );
+    assert_eq!(f_flush.to_string(), format!("{f_txt}│{f_txt}"));
+
+    let f_even = file_header_segment_line_for_focus(
+        &f,
+        badge,
+        false,
+        FocusCategory::Cursor,
+        Cursor::Rest,
+        0,
+        fw * 2 + 2,
+        true,
+        &theme,
+        None,
+    );
+    assert_eq!(f_even.to_string(), format!("{f_txt}│{f_txt}━"));
+
+    let f_over = file_header_segment_line_for_focus(
+        &f,
+        badge,
+        false,
+        FocusCategory::Cursor,
+        Cursor::Rest,
+        0,
+        fw * 2,
+        true,
+        &theme,
+        None,
+    );
+    assert!(!f_over.to_string().contains('│'));
+
+    // 2. Hunk divider: exact flush, padded, and overflow by 1.
+    let hw = hunk_divider_content_width(badge, h, 12);
+    let h_content = hunk_divider_text(badge, h, 12)
+        .trim_end_matches('─')
+        .to_string();
+    assert_eq!(display_width(&h_content), hw);
+
+    let h_flush = hunk_divider_segment_line_for_focus(
+        badge,
+        h,
+        12,
+        FocusCategory::Cursor,
+        Cursor::Rest,
+        0,
+        hw * 2 + 1,
+        true,
+        &theme,
+    );
+    assert_eq!(h_flush.to_string(), format!("{h_content}│{h_content}"));
+
+    let h_over = hunk_divider_segment_line_for_focus(
+        badge,
+        h,
+        12,
+        FocusCategory::Cursor,
+        Cursor::Rest,
+        0,
+        hw * 2,
+        true,
+        &theme,
+    );
+    assert!(!h_over.to_string().contains('│'));
+
+    // 3. Bottom-gap divider: exact flush, padded, and overflow by 1.
+    let gw = bottom_gap_divider_content_width(42);
+    let g_content = "──── ▼ 42 ";
+    assert_eq!(display_width(g_content), gw);
+
+    let g_flush = bottom_gap_divider_segment_line_for_focus(
+        42,
+        FocusCategory::Cursor,
+        Cursor::Rest,
+        0,
+        gw * 2 + 1,
+        true,
+        &theme,
+    );
+    assert_eq!(g_flush.to_string(), format!("{g_content}│{g_content}"));
+
+    let g_padded = bottom_gap_divider_segment_line_for_focus(
+        42,
+        FocusCategory::Cursor,
+        Cursor::Rest,
+        0,
+        gw * 2 + 5,
+        true,
+        &theme,
+    );
+    assert_eq!(g_padded.to_string(), format!("{g_content}──│{g_content}──"));
+
+    let g_over = bottom_gap_divider_segment_line_for_focus(
+        42,
+        FocusCategory::Cursor,
+        Cursor::Rest,
+        0,
+        gw * 2,
+        true,
+        &theme,
+    );
+    assert!(!g_over.to_string().contains('│'));
+}

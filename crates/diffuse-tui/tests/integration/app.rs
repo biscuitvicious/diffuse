@@ -4280,3 +4280,141 @@ fn test_hunk_edit_mode_gates_mutations_and_shows_orange_badge_golden() {
     );
     assert!(!line_text(&state.render_to_buffer(w, h), 1).contains("hunk edit"));
 }
+
+#[test]
+fn test_split_mode_duplicates_file_and_hunk_headers_when_both_panes_fit_golden() {
+    use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use diffuse_tui::event::handle_event;
+
+    let Some(out) = load_golden_corpus("ansi-optimizer") else {
+        return;
+    };
+    let mut state = AppState::new(
+        out,
+        "ansi-optimizer".into(),
+        temp_notes_path(),
+        diffuse_render::DiffuseTheme::dark(),
+    );
+    state.side_by_side = true;
+
+    let (w, h) = (200u16, 40u16);
+    let buf = state.render_to_buffer(w, h);
+    let cw = state.last_content_width;
+    let (left_w, right_w) = diffuse_render::split_pane_widths(cw);
+    let right_start = left_w + 1;
+
+    let row_str = |b: &ratatui::buffer::Buffer, y: u16| -> String {
+        (0..cw as u16).map(|x| b[(x, y)].symbol()).collect()
+    };
+
+    // Find the first file header row and first hunk header row.
+    let file_y = (0..h)
+        .find(|&y| row_str(&buf, y).starts_with("━━━━ ▼ 1/"))
+        .expect("file header row");
+    let hunk_y = (0..h)
+        .find(|&y| row_str(&buf, y).starts_with("──── 1/"))
+        .expect("hunk header row");
+
+    let file_line = row_str(&buf, file_y);
+    let hunk_line = row_str(&buf, hunk_y);
+
+    // Both panes must show identical aligned headers separated by `│` at
+    // left_w.
+    assert_eq!(
+        buf[(left_w as u16, file_y)].symbol(),
+        "│",
+        "duplicated file header must keep middle divider at col {left_w}: {file_line:?}"
+    );
+    assert_eq!(
+        buf[(left_w as u16, hunk_y)].symbol(),
+        "│",
+        "duplicated hunk header must keep middle divider at col {left_w}: {hunk_line:?}"
+    );
+    let file_left: String = (0..left_w as u16)
+        .map(|x| buf[(x, file_y)].symbol())
+        .collect();
+    let file_right: String = (right_start as u16..(right_start + right_w) as u16)
+        .map(|x| buf[(x, file_y)].symbol())
+        .collect();
+    assert_eq!(
+        file_left.trim_end_matches('━'),
+        file_right.trim_end_matches('━'),
+        "right pane file header must duplicate left pane with identical alignment"
+    );
+
+    let hunk_left: String = (0..left_w as u16)
+        .map(|x| buf[(x, hunk_y)].symbol())
+        .collect();
+    let hunk_right: String = (right_start as u16..(right_start + right_w) as u16)
+        .map(|x| buf[(x, hunk_y)].symbol())
+        .collect();
+    assert_eq!(
+        hunk_left.trim_end_matches('─'),
+        hunk_right.trim_end_matches('─'),
+        "right pane hunk header must duplicate left pane with identical alignment"
+    );
+
+    // Scroll down into the file so sticky file + sticky hunk headers appear and
+    // verify they also duplicate in split mode.
+    state.scroll = 15;
+    let buf_sticky = state.render_to_buffer(w, h);
+    let sticky_file_y = (0..h)
+        .find(|&y| row_str(&buf_sticky, y).starts_with("━━━━ ▼ 1/"))
+        .expect("sticky file header");
+    let sticky_hunk_y = (0..h)
+        .find(|&y| row_str(&buf_sticky, y).starts_with("──── 1/"))
+        .expect("sticky hunk header");
+    assert_eq!(buf_sticky[(left_w as u16, sticky_file_y)].symbol(), "│");
+    assert_eq!(buf_sticky[(left_w as u16, sticky_hunk_y)].symbol(), "│");
+
+    // Clicking the duplicated collapse caret in the right pane toggles
+    // collapse.
+    state.scroll = 0;
+    let _ = state.render_to_buffer(w, h);
+    let caret_col = (right_start + diffuse_tui::view::diff_grid::FILE_HEADER_INDICATOR_COL) as u16;
+    assert!(!state.collapsed_files.contains(&0));
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: caret_col,
+            row: file_y,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert!(
+        state.collapsed_files.contains(&0),
+        "clicking duplicated right-pane collapse caret must collapse the file"
+    );
+    // Uncollapse for narrow-width overflow test.
+    state.collapsed_files.remove(&0);
+
+    // At narrow split width (e.g. 90 cols -> left_w = 44), the long file header
+    // does not fit in left_w so it must fall back to a single full-width bar,
+    // while the shorter hunk header still fits in both panes and duplicates.
+    let (nw, nh) = (90u16, 30u16);
+    let buf_narrow = state.render_to_buffer(nw, nh);
+    let ncw = state.last_content_width;
+    let (nleft_w, _) = diffuse_render::split_pane_widths(ncw);
+    let nrow_str = |y: u16| -> String {
+        (0..ncw as u16)
+            .map(|x| buf_narrow[(x, y)].symbol())
+            .collect()
+    };
+    let nfile_y = (0..nh)
+        .find(|&y| nrow_str(y).starts_with("━━━━ ▼ 1/"))
+        .expect("narrow file header");
+    let nhunk_y = (0..nh)
+        .find(|&y| nrow_str(y).starts_with("──── 1/"))
+        .expect("narrow hunk header");
+    assert_ne!(
+        buf_narrow[(nleft_w as u16, nfile_y)].symbol(),
+        "│",
+        "overflowing file header must not duplicate across split panes"
+    );
+    assert_eq!(
+        buf_narrow[(nleft_w as u16, nhunk_y)].symbol(),
+        "│",
+        "fitting hunk header must still duplicate at narrow split width"
+    );
+}

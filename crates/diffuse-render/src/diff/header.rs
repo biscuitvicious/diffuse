@@ -216,6 +216,19 @@ pub fn write_file_header_bar_with_width<W: Write>(
     theme: &DiffuseTheme,
     width: Option<usize>,
 ) -> fmt::Result {
+    write_file_header_bar_with_split(out, file, badge, theme, width, false)
+}
+
+/// Format a file's header bar into an output buffer, duplicating the header in
+/// both panes when `side_by_side` is true and the banner fits in both panes.
+pub fn write_file_header_bar_with_split<W: Write>(
+    out: &mut W,
+    file: &OutputFile,
+    badge: Option<Badge>,
+    theme: &DiffuseTheme,
+    width: Option<usize>,
+    side_by_side: bool,
+) -> fmt::Result {
     let spec = FileHeaderSpec {
         badge,
         is_collapsed: false,
@@ -231,32 +244,57 @@ pub fn write_file_header_bar_with_width<W: Write>(
     // redundant bold set before their color).
     let styled = banner_spans(&banner, None);
 
-    let mut bar = String::with_capacity(banner.text.len() + 96);
-    write!(bar, "{bg_code}\x1b[1m{base_fg}")?;
-    for (span, styled_span) in banner.spans.iter().zip(&styled) {
-        let fg_code = styled_span
-            .fg
-            .map(|color| color.fg_code())
-            .unwrap_or_default();
-        match span.role {
-            HeaderRole::Base => bar.push_str(&styled_span.text),
-            HeaderRole::Path => write!(
-                bar,
-                "\x1b[22m{fg_code}{}\x1b[39m\x1b[1m{base_fg}",
-                styled_span.text
-            )?,
-            HeaderRole::Count(_) => {
-                write!(bar, "\x1b[1m{fg_code}{}\x1b[39m{base_fg}", styled_span.text)?;
+    let write_banner_runs = |bar: &mut String| -> fmt::Result {
+        for (span, styled_span) in banner.spans.iter().zip(&styled) {
+            let fg_code = styled_span
+                .fg
+                .map(|color| color.fg_code())
+                .unwrap_or_default();
+            match span.role {
+                HeaderRole::Base => bar.push_str(&styled_span.text),
+                HeaderRole::Path => write!(
+                    bar,
+                    "\x1b[22m{fg_code}{}\x1b[39m\x1b[1m{base_fg}",
+                    styled_span.text
+                )?,
+                HeaderRole::Count(_) => {
+                    write!(bar, "\x1b[1m{fg_code}{}\x1b[39m{base_fg}", styled_span.text)?;
+                }
             }
         }
-    }
+        Ok(())
+    };
 
-    if let Some(width) = width
-        && width > 0
+    let mut bar = String::with_capacity(banner.text.len() * 2 + 128);
+    write!(bar, "{bg_code}\x1b[1m{base_fg}")?;
+
+    let header_w = display_width(&banner.text);
+    if side_by_side
+        && let Some(width) = width
+        && let Some((left_w, right_w)) = crate::row::split_header_pane_widths(width, header_w)
     {
-        let visible = display_width(strip_ansi(&bar));
-        if visible < width {
-            bar.push_str(&"━".repeat(width - visible));
+        write_banner_runs(&mut bar)?;
+        if left_w > header_w {
+            bar.push_str(&"━".repeat(left_w - header_w));
+        }
+        let divider_fg = crate::row::split_divider_span(theme, None)
+            .fg
+            .map(|c| c.fg_code())
+            .unwrap_or_default();
+        write!(bar, "\x1b[22m{divider_fg}│\x1b[1m{base_fg}")?;
+        write_banner_runs(&mut bar)?;
+        if right_w > header_w {
+            bar.push_str(&"━".repeat(right_w - header_w));
+        }
+    } else {
+        write_banner_runs(&mut bar)?;
+        if let Some(width) = width
+            && width > 0
+        {
+            let visible = display_width(strip_ansi(&bar));
+            if visible < width {
+                bar.push_str(&"━".repeat(width - visible));
+            }
         }
     }
 

@@ -323,25 +323,41 @@ impl AppState {
                                     {
                                         let seg_off = target_vis - s;
                                         let eff_col = seg_off * cw + col;
+                                        let badge = crate::render::Badge {
+                                            idx: hi,
+                                            total: Some(f.hunks.len()),
+                                        };
                                         let cols = crate::view::diff_grid::hunk_divider_arrow_cols(
-                                            crate::render::Badge {
-                                                idx: hi,
-                                                total: Some(f.hunks.len()),
-                                            },
-                                            h,
-                                            hidden_gap,
+                                            badge, h, hidden_gap,
                                         );
-                                        if hi > 0
-                                            && crate::view::diff_grid::DividerArrowCols::hit(
-                                                cols.down, eff_col,
-                                            )
-                                        {
+                                        let right_col = (self.is_side_by_side() && seg_off == 0)
+                                            .then(|| {
+                                                let content_w =
+                                                    crate::view::diff_grid::hunk_divider_content_width(
+                                                        badge, h, hidden_gap,
+                                                    );
+                                                diffuse_render::split_header_pane_widths(
+                                                    cw, content_w,
+                                                )
+                                                .and_then(|(left_w, _)| {
+                                                    col.checked_sub(left_w + 1)
+                                                })
+                                            })
+                                            .flatten();
+                                        let hit_arrow = |target: Option<usize>| {
+                                            crate::view::diff_grid::DividerArrowCols::hit(
+                                                target, eff_col,
+                                            ) || right_col.is_some_and(|rc| {
+                                                crate::view::diff_grid::DividerArrowCols::hit(
+                                                    target, rc,
+                                                )
+                                            })
+                                        };
+                                        if hi > 0 && hit_arrow(cols.down) {
                                             self.expand_hunk_below(fi, hi - 1);
                                             break;
                                         }
-                                        if crate::view::diff_grid::DividerArrowCols::hit(
-                                            cols.up, eff_col,
-                                        ) {
+                                        if hit_arrow(cols.up) {
                                             self.expand_hunk_above(fi, hi);
                                             break;
                                         }
@@ -366,9 +382,27 @@ impl AppState {
                                             crate::view::diff_grid::bottom_gap_divider_arrow_cols(
                                                 gap,
                                             );
+                                        let right_col = (self.is_side_by_side() && seg_off == 0)
+                                            .then(|| {
+                                                let content_w =
+                                                    crate::view::diff_grid::bottom_gap_divider_content_width(
+                                                        gap,
+                                                    );
+                                                diffuse_render::split_header_pane_widths(
+                                                    cw, content_w,
+                                                )
+                                                .and_then(|(left_w, _)| {
+                                                    col.checked_sub(left_w + 1)
+                                                })
+                                            })
+                                            .flatten();
                                         if crate::view::diff_grid::DividerArrowCols::hit(
                                             cols.down, eff_col,
-                                        ) {
+                                        ) || right_col.is_some_and(|rc| {
+                                            crate::view::diff_grid::DividerArrowCols::hit(
+                                                cols.down, rc,
+                                            )
+                                        }) {
                                             self.expand_hunk_below(fi, hunk_idx);
                                             break;
                                         }
@@ -432,8 +466,32 @@ impl AppState {
                                         let seg_off = target_vis - s;
                                         let eff_col = seg_off * cw + col;
                                         let c = crate::view::diff_grid::FILE_HEADER_INDICATOR_COL;
+                                        let in_caret =
+                                            |x: usize| x >= c.saturating_sub(1) && x <= c + 1;
+                                        let right_col = (self.is_side_by_side() && seg_off == 0)
+                                            .then(|| {
+                                                let f = self.output.files.get(item.file_idx)?;
+                                                let is_collapsed = self
+                                                    .collapsed_files
+                                                    .contains(&item.file_idx);
+                                                let txt =
+                                                    crate::view::diff_grid::file_header_text_with_prefix(
+                                                        f,
+                                                        self.file_badge(item.file_idx),
+                                                        is_collapsed,
+                                                        geo.common_prefix.as_deref(),
+                                                    );
+                                                let header_w =
+                                                    diffuse_render::width::display_width(&txt);
+                                                let (left_w, _) =
+                                                    diffuse_render::split_header_pane_widths(
+                                                        cw, header_w,
+                                                    )?;
+                                                col.checked_sub(left_w + 1)
+                                            })
+                                            .flatten();
                                         let hit_indicator =
-                                            eff_col >= c.saturating_sub(1) && eff_col <= c + 1;
+                                            in_caret(eff_col) || right_col.is_some_and(in_caret);
                                         if hit_indicator {
                                             let fi = item.file_idx;
                                             self.execute(TuiCommand::ToggleCollapseFile(Some(fi)));

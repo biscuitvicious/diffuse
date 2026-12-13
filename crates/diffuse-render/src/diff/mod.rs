@@ -14,11 +14,11 @@ mod tests;
 pub use header::{
     FileHeaderBanner, FileHeaderSpec, HeaderRole, HeaderSpan, banner_spans, file_header_banner,
     file_header_banner_for_focus, file_header_text, raw_file_header_lines, write_file_header_bar,
-    write_file_header_bar_with_width, write_raw_file_header,
+    write_file_header_bar_with_split, write_file_header_bar_with_width, write_raw_file_header,
 };
 pub use hunk::{
-    DividerArrowCols, hunk_divider_arrow_cols, hunk_divider_spans, hunk_divider_text,
-    hunk_leading_gap, render_hunk_divider,
+    DividerArrowCols, hunk_divider_arrow_cols, hunk_divider_content_spans, hunk_divider_spans,
+    hunk_divider_text, hunk_leading_gap, render_hunk_divider, render_hunk_divider_with_split,
 };
 pub use render::{
     render_file_diff, render_file_diff_with_all_options, render_file_diff_with_options,

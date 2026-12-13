@@ -127,18 +127,14 @@ pub fn hunk_divider_arrow_cols(
     DividerArrowCols::from_divider_text(&txt)
 }
 
-/// Build the structured spans of a hunk header divider. Base spans (rule
-/// prefix, separators, gap text, rule postfix) use `divider.fg`.
-/// Count spans use their bucket colors from `ui`. All spans use `bg` and are
-/// bold.
-#[must_use]
-pub fn hunk_divider_spans(
+fn build_hunk_divider_spans(
     badge: Badge,
     hunk: &OutputHunk,
     hidden_gap: usize,
     divider: &SurfaceColors,
     ui: &UiPalette,
     bg: Option<Color>,
+    trailing_suffix: &str,
 ) -> Vec<StyledSpan> {
     let mut spans = Vec::new();
 
@@ -163,10 +159,40 @@ pub fn hunk_divider_spans(
         spans.push(StyledSpan::styled(gap_str, Some(divider.fg), bg).with_bold(true));
     }
 
-    // 4. Suffix: ` ────`
-    spans.push(StyledSpan::styled(" ────", Some(divider.fg), bg).with_bold(true));
+    // 4. Trailing space (and optional rule postfix)
+    spans.push(StyledSpan::styled(trailing_suffix, Some(divider.fg), bg).with_bold(true));
 
     spans
+}
+
+/// Build the structured spans of a hunk header divider up to and including its
+/// final space (omitting trailing `─` bar padding).
+#[must_use]
+pub fn hunk_divider_content_spans(
+    badge: Badge,
+    hunk: &OutputHunk,
+    hidden_gap: usize,
+    divider: &SurfaceColors,
+    ui: &UiPalette,
+    bg: Option<Color>,
+) -> Vec<StyledSpan> {
+    build_hunk_divider_spans(badge, hunk, hidden_gap, divider, ui, bg, " ")
+}
+
+/// Build the structured spans of a hunk header divider. Base spans (rule
+/// prefix, separators, gap text, rule postfix) use `divider.fg`.
+/// Count spans use their bucket colors from `ui`. All spans use `bg` and are
+/// bold.
+#[must_use]
+pub fn hunk_divider_spans(
+    badge: Badge,
+    hunk: &OutputHunk,
+    hidden_gap: usize,
+    divider: &SurfaceColors,
+    ui: &UiPalette,
+    bg: Option<Color>,
+) -> Vec<StyledSpan> {
+    build_hunk_divider_spans(badge, hunk, hidden_gap, divider, ui, bg, " ────")
 }
 
 /// Render a hunk header divider filling the specified width with horizontal bar
@@ -181,12 +207,28 @@ pub fn render_hunk_divider(
     width: usize,
     theme: &DiffuseTheme,
 ) -> String {
+    render_hunk_divider_with_split(badge, hunk, hidden_gap, width, false, theme)
+}
+
+/// Render a hunk header divider across `width`, duplicating the header into
+/// both split panes when `side_by_side` is true and the content fits in both
+/// panes.
+#[must_use]
+pub fn render_hunk_divider_with_split(
+    badge: Badge,
+    hunk: &OutputHunk,
+    hidden_gap: usize,
+    width: usize,
+    side_by_side: bool,
+    theme: &DiffuseTheme,
+) -> String {
     let divider = &theme.palette[crate::theme::Cursor::Rest].hunk_divider;
     let bg = match divider.bg {
         Color::Primary => theme.palette.ui.bg_base,
         color => color,
     };
-    let mut spans = hunk_divider_spans(
+
+    let content_spans = hunk_divider_content_spans(
         badge,
         hunk,
         hidden_gap,
@@ -194,21 +236,60 @@ pub fn render_hunk_divider(
         &theme.palette.ui,
         Some(bg),
     );
-    let total_w = spans_width(&spans);
-    if total_w < width {
-        let ruler_len = width - total_w;
-        spans.push(
-            StyledSpan::styled("─".repeat(ruler_len), Some(divider.fg), Some(bg)).with_bold(true),
+    let content_w = spans_width(&content_spans);
+
+    let spans = if side_by_side
+        && let Some((left_w, right_w)) = crate::row::split_header_pane_widths(width, content_w)
+    {
+        let mut out_spans = Vec::with_capacity(content_spans.len() * 2 + 3);
+        out_spans.extend(content_spans.iter().cloned());
+        if left_w > content_w {
+            out_spans.push(
+                StyledSpan::styled("─".repeat(left_w - content_w), Some(divider.fg), Some(bg))
+                    .with_bold(true),
+            );
+        }
+        out_spans.push(crate::row::split_divider_span(theme, Some(bg)));
+        out_spans.extend(content_spans);
+        if right_w > content_w {
+            out_spans.push(
+                StyledSpan::styled("─".repeat(right_w - content_w), Some(divider.fg), Some(bg))
+                    .with_bold(true),
+            );
+        }
+        out_spans
+    } else {
+        let mut s = hunk_divider_spans(
+            badge,
+            hunk,
+            hidden_gap,
+            divider,
+            &theme.palette.ui,
+            Some(bg),
         );
-    } else if total_w > width {
-        spans = slice_spans(&spans, 0, width);
-    }
+        let total_w = spans_width(&s);
+        if total_w < width {
+            let ruler_len = width - total_w;
+            s.push(
+                StyledSpan::styled("─".repeat(ruler_len), Some(divider.fg), Some(bg))
+                    .with_bold(true),
+            );
+        } else if total_w > width {
+            s = slice_spans(&s, 0, width);
+        }
+        s
+    };
 
     let mut out = String::with_capacity(width + 64);
     out.push_str(&bg.bg_code());
     out.push_str("\x1b[1m");
+    let mut current_bold = true;
     let mut current_fg: Option<Color> = None;
     for span in &spans {
+        if span.bold != current_bold {
+            out.push_str(if span.bold { "\x1b[1m" } else { "\x1b[22m" });
+            current_bold = span.bold;
+        }
         if span.fg != current_fg {
             if let Some(color) = span.fg {
                 out.push_str(&color.fg_code());

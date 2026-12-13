@@ -6,6 +6,7 @@ use crate::{
         Badge, Cursor, DiffuseTheme, FileHeaderBanner, FileHeaderSpec, FocusCategory, HeaderRole,
         banner_spans, file_header_banner_for_focus, file_header_text as canonical_file_header_text,
         span::{StyledSpan, slice_spans, spans_width},
+        split_divider_span, split_header_pane_widths,
         width::display_width,
     },
     view::span::{fit_line, line_from_spans},
@@ -118,6 +119,7 @@ pub fn file_header_segment_line(
         tier,
         seg_start,
         content_width,
+        false,
         theme,
         common_prefix,
     )
@@ -125,7 +127,9 @@ pub fn file_header_segment_line(
 
 /// Same as [`file_header_segment_line`], styling the banner surface from an
 /// explicit `(FocusCategory, Cursor)` tier (supporting cursor and hover
-/// highlights independently).
+/// highlights independently). When `side_by_side` is true and the banner
+/// (through its trailing space) fits in both split panes, duplicates the
+/// aligned header into the right pane separated by the center divider `│`.
 #[allow(clippy::too_many_arguments)]
 pub fn file_header_segment_line_for_focus(
     file: &OutputFile,
@@ -135,6 +139,7 @@ pub fn file_header_segment_line_for_focus(
     tier: Cursor,
     seg_start: usize,
     content_width: usize,
+    side_by_side: bool,
     theme: &DiffuseTheme,
     common_prefix: Option<&str>,
 ) -> Line<'static> {
@@ -149,9 +154,9 @@ pub fn file_header_segment_line_for_focus(
         category,
         tier,
     );
-    let ruler = || {
+    let make_ruler = |len: usize| {
         StyledSpan::styled(
-            "━".repeat(content_width),
+            "━".repeat(len),
             Some(banner.surface.fg),
             Some(banner.surface.bg),
         )
@@ -159,10 +164,29 @@ pub fn file_header_segment_line_for_focus(
     };
     let total_w = display_width(&banner.text);
     if seg_start >= total_w {
-        return line_from_spans(vec![ruler()]);
+        return line_from_spans(vec![make_ruler(content_width)]);
     }
     let rename = rename_prefix_visual_span(file, &banner, common_prefix);
-    let mut sliced = slice_spans(&banner_spans(&banner, rename), seg_start, content_width);
+    let spans = banner_spans(&banner, rename);
+
+    if side_by_side
+        && seg_start == 0
+        && let Some((left_w, right_w)) = split_header_pane_widths(content_width, total_w)
+    {
+        let mut out = Vec::with_capacity(spans.len() * 2 + 3);
+        out.extend(spans.iter().cloned());
+        if left_w > total_w {
+            out.push(make_ruler(left_w - total_w));
+        }
+        out.push(split_divider_span(theme, Some(banner.surface.bg)));
+        out.extend(spans);
+        if right_w > total_w {
+            out.push(make_ruler(right_w - total_w));
+        }
+        return line_from_spans(out);
+    }
+
+    let mut sliced = slice_spans(&spans, seg_start, content_width);
     let piece_w = spans_width(&sliced);
     if piece_w < content_width {
         let ruler_len = content_width - piece_w;

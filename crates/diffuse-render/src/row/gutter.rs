@@ -165,6 +165,36 @@ pub const fn split_pane_widths(content_width: usize) -> (usize, usize) {
     (left, right)
 }
 
+/// Returns `Some((left_w, right_w))` when a header of visual width
+/// `header_width` (measured through its trailing space) fits in both split
+/// panes of `content_width`: its final space sits at most flush against the
+/// middle divider on the left pane and at most flush against the right edge of
+/// the content view on the right pane.
+#[inline]
+#[must_use]
+pub const fn split_header_pane_widths(
+    content_width: usize,
+    header_width: usize,
+) -> Option<(usize, usize)> {
+    let (left_w, right_w) = split_pane_widths(content_width);
+    if left_w > 0 && right_w > 0 && header_width <= left_w && header_width <= right_w {
+        Some((left_w, right_w))
+    } else {
+        None
+    }
+}
+
+/// Canonical center vertical divider cell (`│`) between split panes, riding on
+/// `bg`.
+#[inline]
+#[must_use]
+pub fn split_divider_span(theme: &DiffuseTheme, bg: Option<Color>) -> StyledSpan {
+    let divider_color = theme.palette[Cursor::Rest][DiffKind::Ctx]
+        .syntax
+        .table_border;
+    StyledSpan::styled("│", Some(divider_color), bg)
+}
+
 /// Returns true if `content_width` is wide enough that both the left and right
 /// panes individually receive at least [`MIN_SIDE_BY_SIDE_PANE_CHARS`] columns.
 #[inline]

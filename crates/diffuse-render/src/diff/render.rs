@@ -17,8 +17,8 @@ use crate::{
 };
 
 use super::{
-    header::{write_file_header_bar_with_width, write_raw_file_header},
-    hunk::render_hunk_divider,
+    header::{write_file_header_bar_with_split, write_raw_file_header},
+    hunk::render_hunk_divider_with_split,
     row::{render_row_line, render_side_by_side_row_line},
 };
 
@@ -266,7 +266,14 @@ pub fn render_file_diff_with_all_options(
         (Vec::new(), HashMap::new())
     };
 
-    let _ = write_file_header_bar_with_width(&mut line_buf, file, badge, theme, Some(width));
+    let _ = write_file_header_bar_with_split(
+        &mut line_buf,
+        file,
+        badge,
+        theme,
+        Some(width),
+        side_by_side,
+    );
     flush_optimized_lines(&mut line_buf, &mut out);
 
     let emit_note = |note: &OutputNote, line_buf: &mut String, out: &mut String| {
@@ -284,7 +291,7 @@ pub fn render_file_diff_with_all_options(
                 idx: hi,
                 total: Some(file.hunks.len()),
             };
-            let div = render_hunk_divider(h_badge, hunk, 0, width, theme);
+            let div = render_hunk_divider_with_split(h_badge, hunk, 0, width, side_by_side, theme);
             line_buf.push_str(&div);
             line_buf.push('\n');
             flush_optimized_lines(line_buf, out);

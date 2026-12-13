@@ -318,6 +318,7 @@ impl AppState {
                     tier,
                     seg_start,
                     text_cols,
+                    self.is_side_by_side(),
                     &self.theme,
                     common_prefix,
                 ));
@@ -349,6 +350,7 @@ impl AppState {
                         tier,
                         seg_start,
                         content_width,
+                        self.is_side_by_side(),
                         &self.theme,
                     ));
                 }
@@ -473,6 +475,7 @@ impl AppState {
                             tier,
                             seg_start,
                             content_width,
+                            self.is_side_by_side(),
                             &self.theme,
                         ));
                     }
@@ -526,6 +529,7 @@ impl AppState {
                                     tier,
                                     seg_start,
                                     text_cols,
+                                    self.is_side_by_side(),
                                     &self.theme,
                                     common_prefix,
                                 ));
@@ -603,6 +607,7 @@ impl AppState {
                                 tier,
                                 seg_start,
                                 content_width,
+                                self.is_side_by_side(),
                                 &self.theme,
                             ));
                         }

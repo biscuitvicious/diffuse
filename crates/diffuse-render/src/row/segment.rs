@@ -1252,10 +1252,7 @@ pub fn side_by_side_row_segment_spans_for_focus(
     spans.extend(left_spans);
 
     if left_width > 0 && right_width > 0 {
-        let divider_color = theme.palette[Cursor::Rest][DiffKind::Ctx]
-            .syntax
-            .table_border;
-        spans.push(StyledSpan::styled("│", Some(divider_color), blank_bg));
+        spans.push(super::gutter::split_divider_span(theme, blank_bg));
     }
 
     spans.extend(right_spans);
