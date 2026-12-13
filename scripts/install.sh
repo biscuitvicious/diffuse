@@ -96,6 +96,3 @@ for b in "${BIN_NAMES[@]}"; do
 done
 
 echo "diffuse binary installed to $BIN_DIR/diffuse${BIN_EXT} ($PROFILE, ${TARGET:-$HOST_TARGET (cargo default)})"
-
-# Install the Pi extension (only if Pi is installed)
-SKIP_BUILD="${SKIP_BUILD:-0}" PROFILE="$PROFILE" TARGET="$TARGET" "$WORKSPACE_ROOT/extension/pi/scripts/install.sh"

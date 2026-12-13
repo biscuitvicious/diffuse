@@ -1,9 +1,8 @@
-//! diffuse (bin): read a git diff + the per-file contents (the fixture
-//! shape), run the engine pipeline, emit the token-stream JSON.
+//! `diffuse` CLI binary entry point.
 //!
-//! The bin is BOTH the CLI and the TS integration contract: the pi
-//! extension spawns it with the review input and renders the returned
-//! rows. The output schema is frozen in PLAN.md §2 (the wire contract).
+//! Launches the interactive terminal diff reviewer (`diffuse-tui`), renders
+//! one-shot pager or Markdown output, or emits structured JSON / JSONL streams
+//! conforming to the wire contract in `diffuse_core::wire`.
 
 use std::{env, io, process};
 

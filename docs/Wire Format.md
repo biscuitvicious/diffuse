@@ -1,6 +1,6 @@
 # diffuse — Wire Format Specification
 
-This document specifies the frozen JSON and JSON Lines (JSONL) wire format contracts implemented by the `diffuse` diff analysis engine. The wire format serves as the public serialized interface between the native Rust engine and consuming frontends, including the interactive terminal UI (`diffuse-tui`), the CLI `--json` and streaming output modes, and external editor extensions.
+This document specifies the frozen JSON and JSON Lines (JSONL) wire format contracts implemented by the `diffuse` diff analysis engine. The wire format serves as the public serialized interface between the native Rust engine and consuming frontends, including the interactive terminal UI (`diffuse-tui`), the CLI `--json` and streaming output modes, and external tooling.
 
 ---
 

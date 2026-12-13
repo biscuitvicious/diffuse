@@ -166,7 +166,7 @@ If a condition represents two legitimate main flows, keep it as nested blocks. A
 
 ### All-in-one check script
 
-Run [`scripts/check.sh`](scripts/check.sh) to format, auto-fix clippy lints, run tests, and verify extension equivalence:
+Run [`scripts/check.sh`](scripts/check.sh) to format, auto-fix clippy lints, and run tests:
 
 ```bash
 scripts/check.sh
@@ -190,4 +190,3 @@ cargo clippy --fix --allow-dirty --no-deps --all-targets --workspace -- -D warni
 
 - **Unit tests**: Co-located in `tests` submodules within each module (`mod tests { use super::*; ... }`).
 - **Acceptance / invariant tests**: Run full golden walks and wire serialization verification in [`crates/diffuse/tests/golden.rs`](crates/diffuse/tests/golden.rs).
-- **Equivalence gate**: Ensure `npm test` passes in `extension/pi/` whenever engine or wire contract behaviors are touched.

@@ -4,7 +4,7 @@ Outstanding work items, grouped by subsystem. Checked items are complete.
 
 ## 1. Rust binary and standalone TUI
 
-- [x] **Standalone Rust TUI**: Full terminal user interface in the `diffuse` binary, equivalent to the Pi extension's interactive review UI.
+- [x] **Standalone Rust TUI**: Full terminal user interface in the `diffuse` binary.
 - [x] **Pager mode**: Non-interactive pretty-printed pager mode in the Rust binary (`diffuse` as a drop-in `git diff` pager).
 - [x] ~~**Migrate TUI layout rendering to ratatui**~~: Migrate custom TUI layout, buffer rendering, and terminal primitives to `ratatui`. (See [Ratatui TUI Layout & Rendering Migration](plan/Ratatui%20Migration.md))
 - [ ] **Configurable keyboard shortcuts & international layout mapping**: Configurable keybindings and theme overrides loaded from `~/.config/diffuse/config.toml` (and project-level `.diffuse.toml`), addressing terminal keyboard protocol limitations on non-US keyboard layouts.
@@ -15,7 +15,7 @@ Outstanding work items, grouped by subsystem. Checked items are complete.
 - [x] **Enforce pure-Rust `gix` independence across all git operations**: Apply the guideline to use `gix` for all access that would require `git` to be available. Extract a dedicated `diffuse-git` workspace crate with zero internal dependencies on diffuse engine crates. Give `gix` the full package with pure-Rust implementations across all operations, profile thoroughly against git subprocess under heavy stress tests, and avoid admitting any subprocess code unless profiling proves a specific operation is radically faster. (See [Native Gix Migration & Diffuse-Git Extraction](plan/done/Native%20Gix%20Migration%20&%20Diffuse-Git%20Extraction.md))
 - [x] ~~**Direct git access via git crate**~~: Migrate all git tool callouts into direct git access using a native git crate (for example, `gix` or `git2`). (See [Native Git Engine & Asynchronous Repository Loader](plan/done/Native%20Git%20Engine%20&%20Async%20Loader.md))
 
-## 2. Streaming pipeline and incremental loading (Pi extension and engine)
+## 2. Streaming pipeline and incremental loading
 
 - [x] ~~**Incremental file streaming**~~: Append and render each file as it arrives from the backend, rather than waiting for the entire multi-file diff to finish processing. (See [Incremental Streaming Pipeline & Worker Pool](plan/done/Incremental%20Streaming%20Pipeline%20&%20Worker%20Pool.md))
 - [x] ~~**Incremental diff line streaming (JSONL)**~~: Stream and render individual tokenized rows and lines progressively over a JSON Lines protocol. (See [Incremental Streaming Pipeline & Worker Pool](plan/done/Incremental%20Streaming%20Pipeline%20&%20Worker%20Pool.md))

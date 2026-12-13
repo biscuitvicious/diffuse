@@ -335,7 +335,7 @@ monitors the repository for changes and refreshes the display automatically."
     pub no_watch: bool,
 
     // Output Formats
-    /// Emit raw token-stream JSON (for machine/extension integration).
+    /// Emit raw token-stream JSON (for machine integration).
     #[arg(
         long,
         global = true,

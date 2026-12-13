@@ -1,6 +1,4 @@
 //! Git plumbing, ref resolution, and repo status loader for diffuse.
-//!
-//! Port of TypeScript's `resolveRefs`, `loadReview`, and `rustBackendLoad`.
 
 pub mod blob;
 pub mod load;

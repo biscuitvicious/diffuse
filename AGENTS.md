@@ -15,7 +15,7 @@
 - Relocation detection: moved blocks distinguished from additions and deletions.
 - Sub-line token alignment: common, struck, and filled characters with syntactic token classifications.
 
-The engine is renderer-agnostic and performs no direct terminal I/O. Renderers (the interactive TUI reviewer, CLI pretty-printers, Markdown generators, or external extensions such as `extension/pi/`) consume a structured token stream over a frozen JSON wire contract specified in [`crates/diffuse-core/src/wire.rs`](crates/diffuse-core/src/wire.rs).
+The engine is renderer-agnostic and performs no direct terminal I/O. Renderers (the interactive TUI reviewer, CLI pretty-printers, Markdown generators, or external tooling) consume a structured token stream over a frozen JSON wire contract specified in [`crates/diffuse-core/src/wire.rs`](crates/diffuse-core/src/wire.rs).
 
 ## Workspace architecture and crate layout
 
@@ -32,7 +32,6 @@ $$\text{diffuse-algo} + \text{diffuse-syntax} \longrightarrow \text{diffuse-core
 | **`diffuse-render`** | [`crates/diffuse-render/`](crates/diffuse-render/) | Terminal styling, color palettes, yansi rendering, Markdown diff emitters. |
 | **`diffuse-tui`** | [`crates/diffuse-tui/`](crates/diffuse-tui/) | Interactive terminal reviewer (`Ratatui`, `crossterm`). |
 | **`tests/golden`** | [`tests/golden/`](tests/golden/) | 23 frozen golden acceptance corpora guarding regression baselines. |
-| **`extension/pi`** | [`extension/pi/`](extension/pi/) | TypeScript / Pi IDE review extension. |
 
 ## Canonical reference and specification
 
@@ -83,7 +82,7 @@ Every modification, bug fix, or feature must expand the automated test suite und
 2. **Implementation**: Make the minimal changes required; verify all existing and new tests pass.
 3. **Verification gate**: Execute `scripts/check.sh` after every change (applies nightly `rustfmt`, runs `clippy --fix`, and executes all cargo tests). All checks must pass with zero warnings. Do not run `cargo fmt` or `cargo clippy` separately — `scripts/check.sh` already applies both to the maximum extent.
 4. **Golden review**: If golden outputs change, review diffs per [`tests/AGENTS.md`](tests/AGENTS.md) to confirm that changes are strictly improvements or equivalent.
-5. **Installation**: `scripts/check.sh` installs the development binary (`~/.cargo/bin/diffuse`) and synchronizes the dev extension automatically. Release builds are compiled via `scripts/install.sh`.
+5. **Installation**: `scripts/check.sh` installs the development binary (`~/.cargo/bin/diffuse`) automatically. Release builds are compiled via `scripts/install.sh`.
 6. **Pre-commit review, cleanup & sign-off**: At the end of each task, perform a code review and cleanup pass of the changes, and perform any refactorings motivated by the changes so code quality does not deteriorate. Present the result together with the change summary, always pausing before committing to allow for user testing. Do not commit changes without explicit instruction.
 
 ## Conventions and standards

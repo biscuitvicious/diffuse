@@ -1,8 +1,7 @@
 //! Diffuse Wire Contract Data Models & Serialization Schema.
 //!
-//! Defines the structured JSON wire contract output emitted by the engine
-//! and consumed by external tooling, the CLI (`--json`), and the pi review
-//! extension. The schema is frozen per PLAN.md §2.
+//! Defines the structured JSON wire contract emitted by the engine and
+//! consumed by the TUI, CLI (`--json` / `--jsonl`), and external tooling.
 
 pub mod file;
 pub mod hunk;

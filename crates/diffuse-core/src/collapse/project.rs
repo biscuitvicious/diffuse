@@ -726,9 +726,9 @@ fn extend_cross_slot_phrases(
 
 /// Bridges identical non-leading intervening token spans strictly enclosed
 /// between two cross-slot moved tokens on the same `(ol, nl)` line pair so
-/// relocated phrases like `tag = "kind",` or `the pi review extension` stay
-/// one clean moved run. Runs after boundary extension so newly extended tokens
-/// bridge cleanly with adjacent matches.
+/// relocated phrases like `tag = "kind",` stay one clean moved run. Runs after
+/// boundary extension so newly extended tokens bridge cleanly with adjacent
+/// matches.
 fn bridge_enclosed_cross_slot_spans(
     aln: &MultiLineAlignment<'_>,
     window: &WindowLines<'_>,

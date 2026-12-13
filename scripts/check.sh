@@ -168,10 +168,10 @@ if [ "$no_test" != true ]; then
     fi
 fi
 
-# 5. Automatic Dev Install & Extension Sync
+# 5. Automatic Dev Install
 if [ "$no_install" != true ]; then
     echo
-    echo "-----{ INSTALL: DEV BINARY & PI EXTENSION }-----"
+    echo "-----{ INSTALL: DEV BINARY }-----"
     t_start=$(date +%s%N)
     # When Step 3 ran `cargo test --no-run --workspace --all-targets`, the dev
     # `diffuse` binary in target/debug/ is already freshly built; skip the

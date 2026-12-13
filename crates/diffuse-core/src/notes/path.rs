@@ -8,13 +8,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Extension-agnostic state directory for diffuse: `$XDG_STATE_HOME/diffuse`,
-/// else `~/.local/state/diffuse`, else `.diffuse` relative to the cwd.
+/// Default state directory for diffuse: `$XDG_STATE_HOME/diffuse`, else
+/// `~/.local/state/diffuse`, else `.diffuse` relative to the cwd.
 ///
-/// The engine is consumer-agnostic (see the root AGENTS.md) — its default
-/// state never lives under an external consumer's private directory. A
-/// consumer may point diffuse anywhere it likes via `--notes-file`; the
-/// binary's own default stays its own.
+/// Callers may override the notes location via `--notes-file`.
 pub fn default_state_dir() -> PathBuf {
     state_dir_from(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
 }
