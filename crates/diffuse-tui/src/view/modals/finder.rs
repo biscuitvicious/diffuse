@@ -12,7 +12,10 @@ use super::{geometry::standard_modal_area, path::format_path_matches_spans};
 use crate::{
     core::wire::{OutputHunk, PipelineOutput},
     finder::FileFinderState,
-    render::{Badge, DiffuseTheme, row_segment_spans, styled_prefix_spans, width::display_width},
+    render::{
+        Badge, DEFAULT_PAGER_LINE_NUM_WIDTH, DiffuseTheme, gutter_width, row_segment_spans,
+        styled_prefix_spans, width::display_width,
+    },
     view::{diff_grid::hunk_divider_line, header::format_counts_plain, span::fit_line},
 };
 
@@ -200,7 +203,9 @@ pub fn render_finder_modal_widget(
         let file = &output.files[m.file_idx];
         let max_preview_rows = preview_area.height.saturating_sub(2) as usize;
         let inner_w = preview_area.width.saturating_sub(2) as usize;
-        let text_cols = inner_w.saturating_sub(6).max(1);
+        let text_cols = inner_w
+            .saturating_sub(gutter_width(DEFAULT_PAGER_LINE_NUM_WIDTH))
+            .max(1);
 
         let synthetic_hunk;
         let has_hunk_rows = file.hunks.iter().any(|h| !h.rows.is_empty())

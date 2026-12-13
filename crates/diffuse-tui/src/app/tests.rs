@@ -2979,8 +2979,8 @@ fn test_mov_target_and_source_render_in_tui() {
     state.jump_to_row(tgt_pos.unwrap(), false);
     let frame = state.render_frame(120, 40);
     let raw_frame = crate::render::strip_ansi(&frame);
-    // A move row renders `≈` with no `+`/`-` sign: the row coloring already
-    // identifies the move side.
+    // A move row renders `≈+` (target) or `≈-` (source) immediately after the
+    // line numbers.
     let mov_line = |frame: &str, num: &str| -> String {
         frame
             .lines()
@@ -2988,7 +2988,7 @@ fn test_mov_target_and_source_render_in_tui() {
             .map(str::to_owned)
             .unwrap_or_else(|| panic!("no move row {num} in frame:\n{frame}"))
     };
-    assert!(!mov_line(&raw_frame, "96").contains("≈+"));
+    assert!(mov_line(&raw_frame, "96").contains("≈+"));
 
     let src_pos = state.flat.iter().position(|fr| {
         state.row_of(fr).is_some_and(|r| {
@@ -3002,7 +3002,7 @@ fn test_mov_target_and_source_render_in_tui() {
     state.jump_to_row(src_pos.unwrap(), false);
     let frame_src = state.render_frame(120, 40);
     let raw_frame_src = crate::render::strip_ansi(&frame_src);
-    assert!(!mov_line(&raw_frame_src, "127").contains("≈-"));
+    assert!(mov_line(&raw_frame_src, "127").contains("≈-"));
     assert!(
         raw_frame_src
             .lines()
@@ -3013,7 +3013,7 @@ fn test_mov_target_and_source_render_in_tui() {
     // Also verify collapsed gutter at narrow width (< 100 diff content cols)
     let frame_narrow = state.render_frame(80, 40);
     let raw_frame_narrow = crate::render::strip_ansi(&frame_narrow);
-    assert!(!mov_line(&raw_frame_narrow, "127").contains("≈-"));
+    assert!(mov_line(&raw_frame_narrow, "127").contains("≈-"));
     assert!(
         raw_frame_narrow
             .lines()
@@ -5551,7 +5551,7 @@ fn test_adaptive_width_on_file_expand_reload_and_append() {
 
 #[test]
 #[should_panic(
-    expected = "terminal content width (4) is too narrow: line number gutter requires 7 columns"
+    expected = "terminal content width (4) is too narrow: line number gutter requires 8 columns"
 )]
 fn test_content_width_less_than_or_equal_to_gutter_width_fails_with_informative_error() {
     let diff = r#"diff --git a/test.rs b/test.rs
@@ -5574,10 +5574,10 @@ fn test_content_width_less_than_or_equal_to_gutter_width_fails_with_informative_
         crate::render::DiffuseTheme::dark(),
     );
 
-    // Max line number 1000 -> line_num_width = 4 -> gutter_width = 7.
-    assert_eq!(state.gutter_width(), 7);
+    // Max line number 1000 -> line_num_width = 4 -> gutter_width = 8.
+    assert_eq!(state.gutter_width(), 8);
 
-    // Call render_diff_viewport_lines with width 5 (which is <= gutter_width 7)
+    // Call render_diff_viewport_lines with width 5 (which is <= gutter_width 8)
     let _ = state.render_diff_viewport_lines(5, 10, 10);
 }
 
@@ -5605,14 +5605,14 @@ fn test_explicit_line_num_width_override() {
         crate::render::DiffuseTheme::dark(),
     );
 
-    // Default adaptive: max line is 1001, width is 4, gutter is 7
+    // Default adaptive: max line is 1001, width is 4, gutter is 8
     assert_eq!(state.new_line_num.width, 4);
-    assert_eq!(state.gutter_width(), 7);
+    assert_eq!(state.gutter_width(), 8);
 
     // Override with 0 (hide line numbers entirely)
     state = state.with_line_num_width(Some(0));
     assert_eq!(state.new_line_num.width, 0);
-    assert_eq!(state.gutter_width(), 3);
+    assert_eq!(state.gutter_width(), 4);
 
     let (lines, _, _, _, _) = state.render_diff_viewport_lines(80, 10, 0);
     // Find a rendered row (e.g. line with "old 1")
@@ -5620,38 +5620,38 @@ fn test_explicit_line_num_width_override() {
         .iter()
         .find(|l| l.spans.iter().any(|s| s.content.contains("old 1")))
         .expect("must find del row");
-    // With line_num_width 0, gutter has 3 columns: expand icon column (" "),
-    // space span, and '-' span
+    // With line_num_width 0, gutter has 4 columns: expand icon (" "), box+mov
+    // space span ("  "), and '-' span
     assert_eq!(del_line.spans[0].content, " ");
-    assert_eq!(del_line.spans[1].content, " ");
+    assert_eq!(del_line.spans[1].content, "  ");
     assert_eq!(del_line.spans[2].content, "-");
 
     // Override with 2 (numbers >= 100 truncate with ellipsis)
     state = state.with_line_num_width(Some(2));
     assert_eq!(state.new_line_num.width, 2);
-    assert_eq!(state.gutter_width(), 5);
+    assert_eq!(state.gutter_width(), 6);
 
     let (lines_w2, _, _, _, _) = state.render_diff_viewport_lines(80, 10, 0);
     let del_line_w2 = lines_w2
         .iter()
         .find(|l| l.spans.iter().any(|s| s.content.contains("old 1")))
         .expect("must find del row");
-    // Expand column " ", then 1000 truncated to width 2 becomes "1…" followed
-    // by " " and "-"
+    // Expand column " ", then leading box space + 1000 truncated to width 2
+    // becomes " 1…" followed by " " and "-"
     assert_eq!(del_line_w2.spans[0].content, " ");
-    assert_eq!(del_line_w2.spans[1].content, "1…");
+    assert_eq!(del_line_w2.spans[1].content, " 1…");
     assert_eq!(del_line_w2.spans[2].content, " ");
     assert_eq!(del_line_w2.spans[3].content, "-");
 
     // Override with 16
     state = state.with_line_num_width(Some(16));
     assert_eq!(state.new_line_num.width, 16);
-    assert_eq!(state.gutter_width(), 19);
+    assert_eq!(state.gutter_width(), 20);
 
     // Reset override to None -> restores adaptive dynamic calculation
     state = state.with_line_num_width(None);
     assert_eq!(state.new_line_num.width, 4);
-    assert_eq!(state.gutter_width(), 7);
+    assert_eq!(state.gutter_width(), 8);
 }
 
 #[test]

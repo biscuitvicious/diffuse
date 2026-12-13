@@ -31,22 +31,24 @@ pub const ELLIPSIS: &str = "…";
 
 /// Visual width of the gutter prefix for old and new line number widths.
 ///
-/// When `old_line_width == 0`, old line numbers are collapsed and only the
-/// `new_line_width + 2` columns are occupied.
-/// When `old_line_width > 0`, the gutter allocates `old_line_width + 1 +
-/// new_line_width + 2` columns (including the 1-column space separator between
-/// old and new line numbers).
+/// Layout:
+/// - Single width (`old_line_width == 0`):
+///   `[box:1][num:new_line_width][mov:1][sign:1]` (`new_line_width + 3`
+///   columns).
+/// - Dual width (`old_line_width > 0`):
+///   `[box:1][old:old_line_width][space:1][new:new_line_width][mov:1][sign:1]`
+///   (`old_line_width + new_line_width + 4` columns).
 #[inline]
 pub const fn dual_gutter_width(old_line_width: usize, new_line_width: usize) -> usize {
     if old_line_width > 0 {
-        old_line_width + 1 + new_line_width + 2
+        old_line_width + new_line_width + 4
     } else {
-        new_line_width + 2
+        new_line_width + 3
     }
 }
 
 /// Visual width of the gutter prefix for a single line number width
-/// (`line_num_width + 2`).
+/// (`line_num_width + 3`).
 #[inline]
 pub const fn gutter_width(line_num_width: usize) -> usize {
     dual_gutter_width(0, line_num_width)
@@ -102,53 +104,57 @@ const fn multiline_box_str(
     }
 }
 
-/// The two gutter glyph columns of a moved row: the group box-drawing frame
-/// (or a blank when ungrouped), followed by the move glyph (`≈`).
+/// Resolve the optional 1-column left box-drawing glyph (`┌`/`│`/`└`) for a
+/// row given its kind, expanded mod side, peer group, and explicit group glyph.
 #[inline]
-pub const fn mov_glyph(group: Option<PeerGroup>) -> &'static str {
-    mov_glyph_with_group(group, None)
-}
-
-/// Box-aware variant of [`mov_glyph`].
-#[inline]
-pub const fn mov_glyph_with_group(
+const fn row_box_str(
+    kind: RowKind,
+    mod_side: Option<ModSide>,
     group: Option<PeerGroup>,
     group_glyph: Option<GroupGlyph>,
-) -> &'static str {
-    match group_group_glyph(group, group_glyph) {
-        Some(GroupGlyph::Top) => "┌≈",
-        Some(GroupGlyph::Mid) => "│≈",
-        Some(GroupGlyph::Bottom) => "└≈",
-        None => " ≈",
+) -> Option<&'static str> {
+    if mod_side.is_some() {
+        return match group_glyph {
+            Some(glyph) => Some(glyph.as_str()),
+            None => None,
+        };
+    }
+    match kind {
+        RowKind::Ctx | RowKind::Mov => group_box_str(group, group_glyph),
+        RowKind::Add | RowKind::Del | RowKind::Mod => multiline_box_str(group, group_glyph),
+        _ => None,
     }
 }
 
-/// Span twin of [`mov_glyph_with_group`]: the peer-group box frame span (a
-/// blank when the row is ungrouped) followed by the move glyph span.
+/// The two right-side gutter glyph columns of a moved row: the move indicator
+/// (`≈`) followed by the direction sign (`-` for source, `+` for target).
+#[inline]
+pub const fn mov_glyph(mov_side: Option<MovSide>) -> &'static str {
+    match mov_side {
+        Some(MovSide::Tgt) => "≈+",
+        Some(MovSide::Src) | None => "≈-",
+    }
+}
+
+/// Span twin of [`mov_glyph`]: `≈` colored with the row's `MovSrc`/`MovTgt`
+/// gutter icon color, followed by `-` (`Del` gutter icon color) or `+` (`Add`
+/// gutter icon color).
 fn mov_glyph_spans(
-    group: Option<PeerGroup>,
-    group_glyph: Option<GroupGlyph>,
     mov_side: Option<MovSide>,
     theme: &DiffuseTheme,
     bg: Option<Color>,
-) -> Vec<StyledSpan> {
-    let marker = if let Some(frame) = group_box_str(group, group_glyph) {
-        theme.palette[Cursor::Rest][DiffKind::Mod]
-            .gutter
-            .icon
-            .span(frame, bg)
-    } else {
-        StyledSpan::styled(" ", None, bg)
-    };
-    let diff_kind = match mov_side {
-        Some(MovSide::Tgt) => DiffKind::MovTgt,
-        Some(MovSide::Src) | None => DiffKind::MovSrc,
-    };
-    let glyph = theme.palette[Cursor::Rest][diff_kind]
-        .gutter
-        .icon
-        .span("≈", bg);
-    vec![marker, glyph]
+) -> [StyledSpan; 2] {
+    let rest = &theme.palette[Cursor::Rest];
+    match mov_side {
+        Some(MovSide::Tgt) => [
+            rest[DiffKind::MovTgt].gutter.icon.span("≈", bg),
+            rest[DiffKind::Add].gutter.icon.span("+", bg),
+        ],
+        Some(MovSide::Src) | None => [
+            rest[DiffKind::MovSrc].gutter.icon.span("≈", bg),
+            rest[DiffKind::Del].gutter.icon.span("-", bg),
+        ],
+    }
 }
 
 /// Minimum character width required for each pane individually to enable
@@ -279,94 +285,24 @@ pub const fn is_right_active(kind: RowKind, mov_side: Option<MovSide>) -> bool {
     }
 }
 
-/// Returns the 2-character gutter glyph string for the left (pre-image) pane of
-/// a split row.
+/// Returns the 2-character right-side gutter indicator for the left
+/// (pre-image) pane of a split row (`" -"`, `"≈-"`, or `"  "`).
 #[inline]
-pub const fn split_left_glyph(
-    kind: RowKind,
-    mov_side: Option<MovSide>,
-    group: Option<PeerGroup>,
-) -> &'static str {
-    split_left_glyph_with_group(kind, mov_side, group, None)
-}
-
-/// Box-aware variant of [`split_left_glyph`].
-#[inline]
-pub const fn split_left_glyph_with_group(
-    kind: RowKind,
-    mov_side: Option<MovSide>,
-    group: Option<PeerGroup>,
-    group_glyph: Option<GroupGlyph>,
-) -> &'static str {
-    let grouped = match (group_glyph, group) {
-        (Some(_), _) => true,
-        (None, Some(g)) => g.is_multiline() || matches!(kind, RowKind::Ctx | RowKind::Mov),
-        (None, None) => false,
-    };
-    if grouped {
-        let frame = group_group_glyph(group, group_glyph);
-        return match (frame, kind) {
-            (Some(GroupGlyph::Top), RowKind::Mod | RowKind::Del) => "┌-",
-            (Some(GroupGlyph::Mid), RowKind::Mod | RowKind::Del) => "│-",
-            (Some(GroupGlyph::Bottom), RowKind::Mod | RowKind::Del) => "└-",
-            (_, RowKind::Mov) if matches!(mov_side, Some(MovSide::Src)) => {
-                mov_glyph_with_group(group, group_glyph)
-            }
-            (Some(GroupGlyph::Top), _) => "┌ ",
-            (Some(GroupGlyph::Mid), _) => "│ ",
-            (Some(GroupGlyph::Bottom), _) => "└ ",
-            (None, _) => "  ",
-        };
-    }
+pub const fn split_left_glyph(kind: RowKind, mov_side: Option<MovSide>) -> &'static str {
     match kind {
         RowKind::Mod | RowKind::Del => " -",
-        RowKind::Mov if matches!(mov_side, Some(MovSide::Src)) => " ≈",
+        RowKind::Mov if matches!(mov_side, Some(MovSide::Src)) => "≈-",
         _ => "  ",
     }
 }
 
-/// Returns the 2-character gutter glyph string for the right (post-image) pane
-/// of a split row.
+/// Returns the 2-character right-side gutter indicator for the right
+/// (post-image) pane of a split row (`" +"`, `"≈+"`, or `"  "`).
 #[inline]
-pub const fn split_right_glyph(
-    kind: RowKind,
-    mov_side: Option<MovSide>,
-    group: Option<PeerGroup>,
-) -> &'static str {
-    split_right_glyph_with_group(kind, mov_side, group, None)
-}
-
-/// Box-aware variant of [`split_right_glyph`].
-#[inline]
-pub const fn split_right_glyph_with_group(
-    kind: RowKind,
-    mov_side: Option<MovSide>,
-    group: Option<PeerGroup>,
-    group_glyph: Option<GroupGlyph>,
-) -> &'static str {
-    let grouped = match (group_glyph, group) {
-        (Some(_), _) => true,
-        (None, Some(g)) => g.is_multiline() || matches!(kind, RowKind::Ctx | RowKind::Mov),
-        (None, None) => false,
-    };
-    if grouped {
-        let frame = group_group_glyph(group, group_glyph);
-        return match (frame, kind) {
-            (Some(GroupGlyph::Top), RowKind::Mod | RowKind::Add) => "┌+",
-            (Some(GroupGlyph::Mid), RowKind::Mod | RowKind::Add) => "│+",
-            (Some(GroupGlyph::Bottom), RowKind::Mod | RowKind::Add) => "└+",
-            (_, RowKind::Mov) if matches!(mov_side, Some(MovSide::Tgt)) => {
-                mov_glyph_with_group(group, group_glyph)
-            }
-            (Some(GroupGlyph::Top), _) => "┌ ",
-            (Some(GroupGlyph::Mid), _) => "│ ",
-            (Some(GroupGlyph::Bottom), _) => "└ ",
-            (None, _) => "  ",
-        };
-    }
+pub const fn split_right_glyph(kind: RowKind, mov_side: Option<MovSide>) -> &'static str {
     match kind {
         RowKind::Mod | RowKind::Add => " +",
-        RowKind::Mov if matches!(mov_side, Some(MovSide::Tgt)) => " ≈",
+        RowKind::Mov if matches!(mov_side, Some(MovSide::Tgt)) => "≈+",
         _ => "  ",
     }
 }
@@ -393,10 +329,9 @@ pub const LINE_NUM_SPACES: [&str; MAX_LINE_NUM_WIDTH + 1] = [
     "                ",
 ];
 
-/// Static space padding matching full gutter widths (`line_num_width + 2`, 2 to
-/// 18 spaces).
+/// Static space padding matching full gutter widths (`line_num_width + 3`, 3 to
+/// 19 spaces).
 pub const GUTTER_SPACES: [&str; MAX_LINE_NUM_WIDTH + 1] = [
-    "  ",
     "   ",
     "    ",
     "     ",
@@ -413,6 +348,7 @@ pub const GUTTER_SPACES: [&str; MAX_LINE_NUM_WIDTH + 1] = [
     "                ",
     "                 ",
     "                  ",
+    "                   ",
 ];
 
 /// Static space string covering up to 40 columns for zero-allocation gutter
@@ -432,48 +368,48 @@ fn blank_spaces(width: usize) -> &'static str {
     static_spaces(width)
 }
 
-/// Static continuation box prefixes matching `line_num_width` spaces followed
-/// by `"│ "`.
+/// Static continuation box prefixes: `"│"` in the leftmost box column followed
+/// by `line_num_width + 2` spaces.
 pub const GROUP_BOX_PREFIXES: [&str; MAX_LINE_NUM_WIDTH + 1] = [
-    "│ ",
-    " │ ",
-    "  │ ",
-    "   │ ",
-    "    │ ",
-    "     │ ",
-    "      │ ",
-    "       │ ",
-    "        │ ",
-    "         │ ",
-    "          │ ",
-    "           │ ",
-    "            │ ",
-    "             │ ",
-    "              │ ",
-    "               │ ",
-    "                │ ",
+    "│  ",
+    "│   ",
+    "│    ",
+    "│     ",
+    "│      ",
+    "│       ",
+    "│        ",
+    "│         ",
+    "│          ",
+    "│           ",
+    "│            ",
+    "│             ",
+    "│              ",
+    "│               ",
+    "│                ",
+    "│                 ",
+    "│                  ",
 ];
 
-/// Static continuation box bottom prefixes matching `line_num_width` spaces
-/// followed by `"└ "`.
+/// Static continuation box bottom prefixes: `"└"` in the leftmost box column
+/// followed by `line_num_width + 2` spaces.
 pub const GROUP_BOX_BOTTOM_PREFIXES: [&str; MAX_LINE_NUM_WIDTH + 1] = [
-    "└ ",
-    " └ ",
-    "  └ ",
-    "   └ ",
-    "    └ ",
-    "     └ ",
-    "      └ ",
-    "       └ ",
-    "        └ ",
-    "         └ ",
-    "          └ ",
-    "           └ ",
-    "            └ ",
-    "             └ ",
-    "              └ ",
-    "               └ ",
-    "                └ ",
+    "└  ",
+    "└   ",
+    "└    ",
+    "└     ",
+    "└      ",
+    "└       ",
+    "└        ",
+    "└         ",
+    "└          ",
+    "└           ",
+    "└            ",
+    "└             ",
+    "└              ",
+    "└               ",
+    "└                ",
+    "└                 ",
+    "└                  ",
 ];
 
 /// Format variable-width line numbers into a stack buffer without heap
@@ -620,103 +556,40 @@ pub fn prefix_of_with_mod_side_and_widths(
 ) -> String {
     if old_line_width == 0 {
         let mut buf = [b' '; MAX_LINE_NUM_BUF_LEN];
-        if new_line_width == 0 {
-            if is_common_only_row(kind, runs) {
-                return "  ".to_string();
-            }
-            if let Some(side) = mod_side {
-                let glyph_str = group_glyph.map_or(" ", GroupGlyph::as_str);
-                return match side {
-                    ModSide::Del => format!("{glyph_str}-"),
-                    ModSide::Add => format!("{glyph_str}+"),
-                };
-            }
-            if kind == RowKind::Mov {
-                return mov_glyph_with_group(group, group_glyph).to_string();
-            }
-            if kind == RowKind::Ctx
-                && let Some(frame) = group_box_str(group, group_glyph)
-            {
-                return format!("{frame} ");
-            }
-            if let Some(frame) = multiline_box_str(group, group_glyph) {
-                return match kind {
-                    RowKind::Add => format!("{frame}+"),
-                    RowKind::Del => format!("{frame}-"),
-                    RowKind::Mod => format!("{frame}~"),
-                    _ => "  ".to_string(),
-                };
-            }
-            return match kind {
-                RowKind::Add => " +".to_string(),
-                RowKind::Del => " -".to_string(),
-                RowKind::Mod => " ~".to_string(),
-                _ => "  ".to_string(),
-            };
-        }
         if is_common_only_row(kind, runs) {
-            return format!("{}  ", format_line_num(new_line, new_line_width, &mut buf));
+            if new_line_width == 0 {
+                return "   ".to_string();
+            }
+            return format!(" {}  ", format_line_num(new_line, new_line_width, &mut buf));
         }
-        if let Some(side) = mod_side {
-            let glyph_str = group_glyph.map_or(" ", GroupGlyph::as_str);
-            return match side {
-                ModSide::Del => format!(
-                    "{}{glyph_str}-",
-                    format_line_num(old_line, new_line_width, &mut buf)
-                ),
-                ModSide::Add => format!(
-                    "{}{glyph_str}+",
-                    format_line_num(new_line, new_line_width, &mut buf)
-                ),
-            };
-        }
-        if kind == RowKind::Mov {
+        let frame = row_box_str(kind, mod_side, group, group_glyph).unwrap_or(" ");
+        let effective_kind = match mod_side {
+            Some(ModSide::Del) => RowKind::Del,
+            Some(ModSide::Add) => RowKind::Add,
+            None => kind,
+        };
+        if effective_kind == RowKind::Mov {
             return format!(
-                "{}{}",
+                "{frame}{}{}",
                 format_line_num(new_line.or(old_line), new_line_width, &mut buf),
-                mov_glyph_with_group(group, group_glyph)
+                mov_glyph(mov_side)
             );
         }
-        if kind == RowKind::Ctx
-            && let Some(frame) = group_box_str(group, group_glyph)
-        {
-            return format!(
-                "{}{frame} ",
-                format_line_num(new_line.or(old_line), new_line_width, &mut buf)
-            );
-        }
-        if let Some(frame) = multiline_box_str(group, group_glyph) {
-            return match kind {
-                RowKind::Add => format!(
-                    "{}{frame}+",
-                    format_line_num(new_line, new_line_width, &mut buf)
-                ),
-                RowKind::Del => format!(
-                    "{}{frame}-",
-                    format_line_num(old_line, new_line_width, &mut buf)
-                ),
-                RowKind::Mod => format!(
-                    "{}{frame}~",
-                    format_line_num(new_line, new_line_width, &mut buf)
-                ),
-                _ => format!(
-                    "{}  ",
-                    format_line_num(new_line.or(old_line), new_line_width, &mut buf)
-                ),
-            };
-        }
-        return match kind {
-            RowKind::Add => {
-                format!("{} +", format_line_num(new_line, new_line_width, &mut buf))
-            }
-            RowKind::Del => {
-                format!("{} -", format_line_num(old_line, new_line_width, &mut buf))
-            }
-            RowKind::Mod => {
-                format!("{} ~", format_line_num(new_line, new_line_width, &mut buf))
-            }
+        return match effective_kind {
+            RowKind::Add => format!(
+                "{frame}{} +",
+                format_line_num(new_line, new_line_width, &mut buf)
+            ),
+            RowKind::Del => format!(
+                "{frame}{} -",
+                format_line_num(old_line, new_line_width, &mut buf)
+            ),
+            RowKind::Mod => format!(
+                "{frame}{} ~",
+                format_line_num(new_line, new_line_width, &mut buf)
+            ),
             _ => format!(
-                "{}  ",
+                "{frame}{}  ",
                 format_line_num(new_line.or(old_line), new_line_width, &mut buf)
             ),
         };
@@ -730,46 +603,26 @@ pub fn prefix_of_with_mod_side_and_widths(
     let blank_new = blank_spaces(new_line_width);
 
     if is_common_only_row(kind, runs) {
-        return format!("{old_pad} {new_pad}  ");
+        return format!(" {old_pad} {new_pad}  ");
     }
-    if let Some(side) = mod_side {
-        let glyph_str = group_glyph.map_or(" ", GroupGlyph::as_str);
-        return match side {
-            ModSide::Del => format!("{old_pad} {blank_new}{glyph_str}-"),
-            ModSide::Add => format!("{blank_old} {new_pad}{glyph_str}+"),
-        };
-    }
-    if kind == RowKind::Mov {
+    let frame = row_box_str(kind, mod_side, group, group_glyph).unwrap_or(" ");
+    let effective_kind = match mod_side {
+        Some(ModSide::Del) => RowKind::Del,
+        Some(ModSide::Add) => RowKind::Add,
+        None => kind,
+    };
+    if effective_kind == RowKind::Mov {
         return if mov_side == Some(MovSide::Src) {
-            format!(
-                "{old_pad} {blank_new}{}",
-                mov_glyph_with_group(group, group_glyph)
-            )
+            format!("{frame}{old_pad} {blank_new}{}", mov_glyph(mov_side))
         } else {
-            format!(
-                "{blank_old} {new_pad}{}",
-                mov_glyph_with_group(group, group_glyph)
-            )
+            format!("{frame}{blank_old} {new_pad}{}", mov_glyph(mov_side))
         };
     }
-    if kind == RowKind::Ctx
-        && let Some(frame) = group_box_str(group, group_glyph)
-    {
-        return format!("{old_pad} {new_pad}{frame} ");
-    }
-    if let Some(frame) = multiline_box_str(group, group_glyph) {
-        return match kind {
-            RowKind::Add => format!("{blank_old} {new_pad}{frame}+"),
-            RowKind::Del => format!("{old_pad} {blank_new}{frame}-"),
-            RowKind::Mod => format!("{old_pad} {new_pad}{frame}~"),
-            _ => format!("{old_pad} {new_pad}  "),
-        };
-    }
-    match kind {
-        RowKind::Add => format!("{blank_old} {new_pad} +"),
-        RowKind::Del => format!("{old_pad} {blank_new} -"),
-        RowKind::Mod => format!("{old_pad} {new_pad} ~"),
-        _ => format!("{old_pad} {new_pad}  "),
+    match effective_kind {
+        RowKind::Add => format!("{frame}{blank_old} {new_pad} +"),
+        RowKind::Del => format!("{frame}{old_pad} {blank_new} -"),
+        RowKind::Mod => format!("{frame}{old_pad} {new_pad} ~"),
+        _ => format!("{frame}{old_pad} {new_pad}  "),
     }
 }
 
@@ -783,12 +636,17 @@ pub fn split_left_prefix_of(
     old_line_width: usize,
 ) -> String {
     if !is_left_active(kind, mov_side) {
-        return static_spaces(gutter_width(old_line_width)).to_string();
+        return if let Some(frame) = multiline_box_str(group, None) {
+            format!("{frame}{}", static_spaces(gutter_width(old_line_width) - 1))
+        } else {
+            static_spaces(gutter_width(old_line_width)).to_string()
+        };
     }
     let mut buf = [b' '; MAX_LINE_NUM_BUF_LEN];
     let pad = format_line_num(old_line, old_line_width, &mut buf);
-    let glyph = split_left_glyph(kind, mov_side, group);
-    format!("{pad}{glyph}")
+    let frame = row_box_str(kind, None, group, None).unwrap_or(" ");
+    let glyph = split_left_glyph(kind, mov_side);
+    format!("{frame}{pad}{glyph}")
 }
 
 /// Plain text gutter prefix for the right (new / post-image) pane of a split
@@ -802,18 +660,23 @@ pub fn split_right_prefix_of(
     new_line_width: usize,
 ) -> String {
     if !is_right_active(kind, mov_side) {
-        return static_spaces(gutter_width(new_line_width)).to_string();
+        return if let Some(frame) = multiline_box_str(group, None) {
+            format!("{frame}{}", static_spaces(gutter_width(new_line_width) - 1))
+        } else {
+            static_spaces(gutter_width(new_line_width)).to_string()
+        };
     }
     let mut buf = [b' '; MAX_LINE_NUM_BUF_LEN];
     let pad = format_line_num(new_line, new_line_width, &mut buf);
-    let glyph = split_right_glyph(kind, mov_side, group);
-    format!("{pad}{glyph}")
+    let frame = row_box_str(kind, None, group, None).unwrap_or(" ");
+    let glyph = split_right_glyph(kind, mov_side);
+    format!("{frame}{pad}{glyph}")
 }
 
 /// Generate the span-native coordinate gutter for an arbitrary line number
-/// width: line number plus kind glyph as ordered [`StyledSpan`]s riding on
-/// `bg`. When `line_num_width == 0`, line numbers are omitted entirely and only
-/// the 2-column kind glyphs / box borders are returned.
+/// width: box frame, line number, and kind glyphs as ordered [`StyledSpan`]s
+/// riding on `bg`. When `line_num_width == 0`, line numbers are omitted
+/// entirely and only the 3-column box border and kind glyphs are returned.
 #[allow(clippy::too_many_arguments)]
 pub fn styled_prefix_spans_with_width(
     kind: RowKind,
@@ -922,177 +785,141 @@ pub fn styled_prefix_spans_with_widths_for_focus(
         let mut buf = [b' '; MAX_LINE_NUM_BUF_LEN];
         if is_common_only_row(kind, runs) {
             if new_line_width == 0 {
-                return vec![ctx_num.span("  ", bg)];
+                return vec![ctx_num.span("   ", bg)];
             }
             let pad = format_line_num(new_line, new_line_width, &mut buf);
-            return vec![ctx_num.span(format!("{pad}  "), bg)];
+            return vec![ctx_num.span(format!(" {pad}  "), bg)];
         }
-        if let Some(side) = mod_side {
-            return match (side, group_glyph) {
-                (ModSide::Del, Some(g)) => {
-                    if new_line_width == 0 {
-                        vec![r#mod.icon.span(g.as_str(), bg), del.icon.span("-", bg)]
-                    } else {
-                        let pad = format_line_num(old_line, new_line_width, &mut buf);
-                        vec![
-                            del.num.span(pad, bg),
-                            r#mod.icon.span(g.as_str(), bg),
-                            del.icon.span("-", bg),
-                        ]
-                    }
-                }
-                (ModSide::Del, None) => {
-                    if new_line_width == 0 {
-                        vec![
-                            StyledSpan::styled(" ", Some(del.num.color), bg),
-                            del.icon.span("-", bg),
-                        ]
-                    } else {
-                        let pad = format_line_num(old_line, new_line_width, &mut buf);
-                        vec![
-                            del.num.span(pad, bg),
-                            StyledSpan::styled(" ", Some(del.num.color), bg),
-                            del.icon.span("-", bg),
-                        ]
-                    }
-                }
-                (ModSide::Add, Some(g)) => {
-                    if new_line_width == 0 {
-                        vec![r#mod.icon.span(g.as_str(), bg), add.icon.span("+", bg)]
-                    } else {
-                        let pad = format_line_num(new_line, new_line_width, &mut buf);
-                        vec![
-                            add.num.span(pad, bg),
-                            r#mod.icon.span(g.as_str(), bg),
-                            add.icon.span("+", bg),
-                        ]
-                    }
-                }
-                (ModSide::Add, None) => {
-                    if new_line_width == 0 {
-                        vec![StyledSpan::styled(" ", None, bg), add.icon.span("+", bg)]
-                    } else {
-                        let pad = format_line_num(new_line, new_line_width, &mut buf);
-                        vec![add.num.span(format!("{pad} "), bg), add.icon.span("+", bg)]
-                    }
-                }
-            };
-        }
-        if kind == RowKind::Mov {
+        let frame = row_box_str(kind, mod_side, group, group_glyph);
+        let effective_kind = match mod_side {
+            Some(ModSide::Del) => RowKind::Del,
+            Some(ModSide::Add) => RowKind::Add,
+            None => kind,
+        };
+        if effective_kind == RowKind::Mov {
             let mut spans = if new_line_width == 0 {
-                Vec::new()
-            } else {
-                let pad = format_line_num(new_line.or(old_line), new_line_width, &mut buf);
-                if mov_side == Some(MovSide::Src) {
-                    vec![movsrc_num.span(pad, bg)]
+                if let Some(frame) = frame {
+                    vec![r#mod.icon.span(frame, bg)]
                 } else {
-                    vec![movtgt_num.span(pad, bg)]
+                    vec![StyledSpan::styled(" ", None, bg)]
                 }
-            };
-            spans.extend(mov_glyph_spans(group, group_glyph, mov_side, theme, bg));
-            return spans;
-        }
-        if kind == RowKind::Ctx
-            && let Some(frame) = group_box_str(group, group_glyph)
-        {
-            let mut spans = if new_line_width == 0 {
-                Vec::new()
             } else {
                 let pad = format_line_num(new_line.or(old_line), new_line_width, &mut buf);
-                vec![ctx_num.span(pad, bg)]
+                let num_style = if mov_side == Some(MovSide::Src) {
+                    movsrc_num
+                } else {
+                    movtgt_num
+                };
+                if let Some(frame) = frame {
+                    vec![r#mod.icon.span(frame, bg), num_style.span(pad, bg)]
+                } else {
+                    vec![num_style.span(format!(" {pad}"), bg)]
+                }
             };
-            spans.push(r#mod.icon.span(frame, bg));
-            spans.push(ctx_num.span(" ", bg));
+            spans.extend(mov_glyph_spans(mov_side, theme, bg));
             return spans;
         }
-        if let Some(frame) = multiline_box_str(group, group_glyph) {
-            return match kind {
-                RowKind::Mod => {
-                    if new_line_width == 0 {
-                        vec![r#mod.icon.span(format!("{frame}~"), bg)]
-                    } else {
-                        let pad = format_line_num(new_line, new_line_width, &mut buf);
-                        vec![
-                            r#mod.num.span(pad, bg),
-                            r#mod.icon.span(format!("{frame}~"), bg),
-                        ]
-                    }
-                }
-                RowKind::Add => {
-                    if new_line_width == 0 {
-                        vec![r#mod.icon.span(frame, bg), add.icon.span("+", bg)]
-                    } else {
-                        let pad = format_line_num(new_line, new_line_width, &mut buf);
-                        vec![
-                            add.num.span(pad, bg),
-                            r#mod.icon.span(frame, bg),
-                            add.icon.span("+", bg),
-                        ]
-                    }
-                }
-                RowKind::Del => {
-                    if new_line_width == 0 {
-                        vec![r#mod.icon.span(frame, bg), del.icon.span("-", bg)]
-                    } else {
-                        let pad = format_line_num(old_line, new_line_width, &mut buf);
-                        vec![
-                            del.num.span(pad, bg),
-                            r#mod.icon.span(frame, bg),
-                            del.icon.span("-", bg),
-                        ]
-                    }
-                }
-                _ => {
-                    if new_line_width == 0 {
-                        vec![ctx_num.span("  ", bg)]
-                    } else {
-                        let pad = format_line_num(new_line.or(old_line), new_line_width, &mut buf);
-                        vec![ctx_num.span(format!("{pad}  "), bg)]
-                    }
-                }
-            };
-        }
-        return match kind {
+        return match effective_kind {
             RowKind::Del => {
                 if new_line_width == 0 {
-                    vec![
-                        StyledSpan::styled(" ", Some(del.num.color), bg),
-                        del.icon.span("-", bg),
-                    ]
+                    if let Some(frame) = frame {
+                        vec![
+                            r#mod.icon.span(frame, bg),
+                            StyledSpan::styled(" ", Some(del.num.color), bg),
+                            del.icon.span("-", bg),
+                        ]
+                    } else {
+                        vec![
+                            StyledSpan::styled("  ", Some(del.num.color), bg),
+                            del.icon.span("-", bg),
+                        ]
+                    }
                 } else {
                     let pad = format_line_num(old_line, new_line_width, &mut buf);
-                    vec![
-                        del.num.span(pad, bg),
-                        StyledSpan::styled(" ", Some(del.num.color), bg),
-                        del.icon.span("-", bg),
-                    ]
+                    if let Some(frame) = frame {
+                        vec![
+                            r#mod.icon.span(frame, bg),
+                            del.num.span(pad, bg),
+                            StyledSpan::styled(" ", Some(del.num.color), bg),
+                            del.icon.span("-", bg),
+                        ]
+                    } else {
+                        vec![
+                            del.num.span(format!(" {pad}"), bg),
+                            StyledSpan::styled(" ", Some(del.num.color), bg),
+                            del.icon.span("-", bg),
+                        ]
+                    }
                 }
             }
             RowKind::Add => {
                 if new_line_width == 0 {
-                    vec![StyledSpan::styled(" ", None, bg), add.icon.span("+", bg)]
+                    if let Some(frame) = frame {
+                        vec![
+                            r#mod.icon.span(frame, bg),
+                            StyledSpan::styled(" ", None, bg),
+                            add.icon.span("+", bg),
+                        ]
+                    } else {
+                        vec![StyledSpan::styled("  ", None, bg), add.icon.span("+", bg)]
+                    }
                 } else {
                     let pad = format_line_num(new_line, new_line_width, &mut buf);
-                    vec![add.num.span(format!("{pad} "), bg), add.icon.span("+", bg)]
+                    if let Some(frame) = frame {
+                        vec![
+                            r#mod.icon.span(frame, bg),
+                            add.num.span(format!("{pad} "), bg),
+                            add.icon.span("+", bg),
+                        ]
+                    } else {
+                        vec![add.num.span(format!(" {pad} "), bg), add.icon.span("+", bg)]
+                    }
                 }
             }
             RowKind::Mod => {
                 if new_line_width == 0 {
-                    vec![StyledSpan::styled(" ", None, bg), r#mod.icon.span("~", bg)]
+                    if let Some(frame) = frame {
+                        vec![
+                            r#mod.icon.span(frame, bg),
+                            StyledSpan::styled(" ", None, bg),
+                            r#mod.icon.span("~", bg),
+                        ]
+                    } else {
+                        vec![StyledSpan::styled("  ", None, bg), r#mod.icon.span("~", bg)]
+                    }
                 } else {
                     let pad = format_line_num(new_line, new_line_width, &mut buf);
-                    vec![
-                        r#mod.num.span(format!("{pad} "), bg),
-                        r#mod.icon.span("~", bg),
-                    ]
+                    if let Some(frame) = frame {
+                        vec![
+                            r#mod.icon.span(frame, bg),
+                            r#mod.num.span(format!("{pad} "), bg),
+                            r#mod.icon.span("~", bg),
+                        ]
+                    } else {
+                        vec![
+                            r#mod.num.span(format!(" {pad} "), bg),
+                            r#mod.icon.span("~", bg),
+                        ]
+                    }
                 }
             }
             _ => {
                 if new_line_width == 0 {
-                    vec![ctx_num.span("  ", bg)]
+                    if let Some(frame) = frame {
+                        vec![r#mod.icon.span(frame, bg), ctx_num.span("  ", bg)]
+                    } else {
+                        vec![ctx_num.span("   ", bg)]
+                    }
                 } else {
                     let pad = format_line_num(new_line.or(old_line), new_line_width, &mut buf);
-                    vec![ctx_num.span(format!("{pad}  "), bg)]
+                    if let Some(frame) = frame {
+                        vec![
+                            r#mod.icon.span(frame, bg),
+                            ctx_num.span(format!("{pad}  "), bg),
+                        ]
+                    } else {
+                        vec![ctx_num.span(format!(" {pad}  "), bg)]
+                    }
                 }
             }
         };
@@ -1104,107 +931,107 @@ pub fn styled_prefix_spans_with_widths_for_focus(
     let new_pad = format_line_num(new_line, new_line_width, &mut new_buf);
 
     if is_common_only_row(kind, runs) {
-        return vec![ctx_num.span(format!("{old_pad} {new_pad}  "), bg)];
+        return vec![ctx_num.span(format!(" {old_pad} {new_pad}  "), bg)];
     }
 
-    let pad_before_new = static_spaces(old_line_width + 1);
-    let pad_after_old = static_spaces(1 + new_line_width);
-    let pad_del_after_old = static_spaces(new_line_width + 2);
+    let frame = row_box_str(kind, mod_side, group, group_glyph);
+    let effective_kind = match mod_side {
+        Some(ModSide::Del) => RowKind::Del,
+        Some(ModSide::Add) => RowKind::Add,
+        None => kind,
+    };
+    let pad_before_new_grouped = static_spaces(old_line_width + 1);
+    let pad_before_new_ungrouped = static_spaces(old_line_width + 2);
+    let pad_after_old_mov = static_spaces(1 + new_line_width);
+    let pad_after_old_del = static_spaces(new_line_width + 2);
 
-    if let Some(side) = mod_side {
-        return match (side, group_glyph) {
-            (ModSide::Del, Some(g)) => vec![
-                del.num.span(old_pad, bg),
-                StyledSpan::styled(pad_after_old, Some(del.num.color), bg),
-                r#mod.icon.span(g.as_str(), bg),
-                del.icon.span("-", bg),
-            ],
-            (ModSide::Del, None) => vec![
-                del.num.span(old_pad, bg),
-                StyledSpan::styled(pad_del_after_old, Some(del.num.color), bg),
-                del.icon.span("-", bg),
-            ],
-            (ModSide::Add, Some(g)) => vec![
-                StyledSpan::styled(pad_before_new, Some(add.num.color), bg),
-                add.num.span(new_pad, bg),
-                r#mod.icon.span(g.as_str(), bg),
-                add.icon.span("+", bg),
-            ],
-            (ModSide::Add, None) => vec![
-                StyledSpan::styled(pad_before_new, Some(add.num.color), bg),
-                add.num.span(format!("{new_pad} "), bg),
-                add.icon.span("+", bg),
-            ],
-        };
-    }
-
-    if kind == RowKind::Mov {
+    if effective_kind == RowKind::Mov {
         let mut spans = if mov_side == Some(MovSide::Src) {
+            if let Some(frame) = frame {
+                vec![
+                    r#mod.icon.span(frame, bg),
+                    movsrc_num.span(old_pad, bg),
+                    StyledSpan::styled(pad_after_old_mov, Some(movsrc_num.color), bg),
+                ]
+            } else {
+                vec![
+                    movsrc_num.span(format!(" {old_pad}"), bg),
+                    StyledSpan::styled(pad_after_old_mov, Some(movsrc_num.color), bg),
+                ]
+            }
+        } else if let Some(frame) = frame {
             vec![
-                movsrc_num.span(old_pad, bg),
-                StyledSpan::styled(pad_after_old, Some(movsrc_num.color), bg),
+                r#mod.icon.span(frame, bg),
+                StyledSpan::styled(pad_before_new_grouped, Some(movtgt_num.color), bg),
+                movtgt_num.span(new_pad, bg),
             ]
         } else {
             vec![
-                StyledSpan::styled(pad_before_new, Some(movtgt_num.color), bg),
+                StyledSpan::styled(pad_before_new_ungrouped, Some(movtgt_num.color), bg),
                 movtgt_num.span(new_pad, bg),
             ]
         };
-        spans.extend(mov_glyph_spans(group, group_glyph, mov_side, theme, bg));
+        spans.extend(mov_glyph_spans(mov_side, theme, bg));
         return spans;
     }
 
-    if kind == RowKind::Ctx
-        && let Some(frame) = group_box_str(group, group_glyph)
-    {
-        return vec![
-            ctx_num.span(format!("{old_pad} {new_pad}"), bg),
-            r#mod.icon.span(frame, bg),
-            ctx_num.span(" ", bg),
-        ];
-    }
-
-    if let Some(frame) = multiline_box_str(group, group_glyph) {
-        return match kind {
-            RowKind::Mod => vec![
-                r#mod.num.span(old_pad, bg),
-                StyledSpan::styled(" ", Some(r#mod.num.color), bg),
-                r#mod.num.span(new_pad, bg),
-                r#mod.icon.span(format!("{frame}~"), bg),
-            ],
-            RowKind::Add => vec![
-                StyledSpan::styled(pad_before_new, Some(add.num.color), bg),
-                add.num.span(new_pad, bg),
-                r#mod.icon.span(frame, bg),
-                add.icon.span("+", bg),
-            ],
-            RowKind::Del => vec![
-                del.num.span(old_pad, bg),
-                StyledSpan::styled(pad_after_old, Some(del.num.color), bg),
-                r#mod.icon.span(frame, bg),
-                del.icon.span("-", bg),
-            ],
-            _ => vec![ctx_num.span(format!("{old_pad} {new_pad}  "), bg)],
-        };
-    }
-    match kind {
-        RowKind::Del => vec![
-            del.num.span(old_pad, bg),
-            StyledSpan::styled(pad_del_after_old, Some(del.num.color), bg),
-            del.icon.span("-", bg),
-        ],
-        RowKind::Add => vec![
-            StyledSpan::styled(pad_before_new, Some(add.num.color), bg),
-            add.num.span(format!("{new_pad} "), bg),
-            add.icon.span("+", bg),
-        ],
-        RowKind::Mod => vec![
-            r#mod.num.span(old_pad, bg),
-            StyledSpan::styled(" ", Some(r#mod.num.color), bg),
-            r#mod.num.span(format!("{new_pad} "), bg),
-            r#mod.icon.span("~", bg),
-        ],
-        _ => vec![ctx_num.span(format!("{old_pad} {new_pad}  "), bg)],
+    match effective_kind {
+        RowKind::Del => {
+            if let Some(frame) = frame {
+                vec![
+                    r#mod.icon.span(frame, bg),
+                    del.num.span(old_pad, bg),
+                    StyledSpan::styled(pad_after_old_del, Some(del.num.color), bg),
+                    del.icon.span("-", bg),
+                ]
+            } else {
+                vec![
+                    del.num.span(format!(" {old_pad}"), bg),
+                    StyledSpan::styled(pad_after_old_del, Some(del.num.color), bg),
+                    del.icon.span("-", bg),
+                ]
+            }
+        }
+        RowKind::Add => {
+            if let Some(frame) = frame {
+                vec![
+                    r#mod.icon.span(frame, bg),
+                    StyledSpan::styled(pad_before_new_grouped, Some(add.num.color), bg),
+                    add.num.span(format!("{new_pad} "), bg),
+                    add.icon.span("+", bg),
+                ]
+            } else {
+                vec![
+                    StyledSpan::styled(pad_before_new_ungrouped, Some(add.num.color), bg),
+                    add.num.span(format!("{new_pad} "), bg),
+                    add.icon.span("+", bg),
+                ]
+            }
+        }
+        RowKind::Mod => {
+            if let Some(frame) = frame {
+                vec![
+                    r#mod.icon.span(frame, bg),
+                    r#mod.num.span(format!("{old_pad} {new_pad} "), bg),
+                    r#mod.icon.span("~", bg),
+                ]
+            } else {
+                vec![
+                    r#mod.num.span(format!(" {old_pad} {new_pad} "), bg),
+                    r#mod.icon.span("~", bg),
+                ]
+            }
+        }
+        _ => {
+            if let Some(frame) = frame {
+                vec![
+                    r#mod.icon.span(frame, bg),
+                    ctx_num.span(format!("{old_pad} {new_pad}  "), bg),
+                ]
+            } else {
+                vec![ctx_num.span(format!(" {old_pad} {new_pad}  "), bg)]
+            }
+        }
     }
 }
 
@@ -1243,8 +1070,8 @@ pub fn styled_prefix_spans(
 }
 
 /// Helper for inactive (blank) split-pane gutter prefixes: draws the enclosing
-/// peer-group box frame (`┌ `/`│ `/`└ `) when `box_frame` is present so both
-/// split panes have identical vertical frame extent.
+/// peer-group box frame (`┌`/`│`/`└`) in the leftmost column when `box_frame`
+/// is present so both split panes have identical vertical frame extent.
 fn split_blank_gutter_spans(
     line_width: usize,
     box_frame: Option<&'static str>,
@@ -1253,18 +1080,10 @@ fn split_blank_gutter_spans(
 ) -> Vec<StyledSpan> {
     if let Some(frame) = box_frame {
         let r#mod = &theme.palette[Cursor::Rest][DiffKind::Mod].gutter;
-        if line_width == 0 {
-            vec![
-                r#mod.icon.span(frame, bg),
-                StyledSpan::styled(" ", None, bg),
-            ]
-        } else {
-            vec![
-                StyledSpan::styled(static_spaces(line_width), None, bg),
-                r#mod.icon.span(frame, bg),
-                StyledSpan::styled(" ", None, bg),
-            ]
-        }
+        vec![
+            r#mod.icon.span(frame, bg),
+            StyledSpan::styled(static_spaces(gutter_width(line_width) - 1), None, bg),
+        ]
     } else {
         vec![StyledSpan::styled(
             static_spaces(gutter_width(line_width)),
@@ -1364,37 +1183,62 @@ pub fn styled_split_left_prefix_spans_with_group_glyph_for_focus(
 
     if kind == RowKind::Mov && mov_side == Some(MovSide::Src) {
         let movsrc_num = palette[Cursor::Rest][DiffKind::MovSrc].gutter.num;
-        let mut spans = vec![movsrc_num.span(pad, bg)];
-        spans.extend(mov_glyph_spans(group, group_glyph, mov_side, theme, bg));
+        let frame = group_box_str(group, group_glyph);
+        let mut spans = if old_line_width == 0 {
+            if let Some(frame) = frame {
+                vec![r#mod.icon.span(frame, bg)]
+            } else {
+                vec![StyledSpan::styled(" ", None, bg)]
+            }
+        } else if let Some(frame) = frame {
+            vec![r#mod.icon.span(frame, bg), movsrc_num.span(pad, bg)]
+        } else {
+            vec![movsrc_num.span(format!(" {pad}"), bg)]
+        };
+        spans.extend(mov_glyph_spans(mov_side, theme, bg));
         return spans;
     }
-    if kind == RowKind::Ctx
-        && let Some(frame) = group_box_str(group, group_glyph)
-    {
-        return vec![
-            ctx_num.span(pad, bg),
-            r#mod.icon.span(frame, bg),
-            ctx_num.span(" ", bg),
-        ];
-    }
-    if let Some(frame) = multiline_frame {
-        return match kind {
-            RowKind::Mod | RowKind::Del => vec![
-                del.num.span(pad, bg),
+    if kind == RowKind::Ctx {
+        return if let Some(frame) = group_box_str(group, group_glyph) {
+            vec![
                 r#mod.icon.span(frame, bg),
-                del.icon.span("-", bg),
-            ],
-            _ => vec![ctx_num.span(format!("{pad}  "), bg)],
+                ctx_num.span(format!("{pad}  "), bg),
+            ]
+        } else {
+            vec![ctx_num.span(format!(" {pad}  "), bg)]
         };
     }
     match kind {
-        RowKind::Ctx => vec![ctx_num.span(format!("{pad}  "), bg)],
-        RowKind::Mod | RowKind::Del => vec![
-            del.num.span(pad, bg),
-            StyledSpan::styled(" ", Some(del.num.color), bg),
-            del.icon.span("-", bg),
-        ],
-        _ => vec![ctx_num.span(format!("{pad}  "), bg)],
+        RowKind::Mod | RowKind::Del => {
+            if old_line_width == 0 {
+                if let Some(frame) = multiline_frame {
+                    vec![
+                        r#mod.icon.span(frame, bg),
+                        StyledSpan::styled(" ", Some(del.num.color), bg),
+                        del.icon.span("-", bg),
+                    ]
+                } else {
+                    vec![
+                        StyledSpan::styled("  ", Some(del.num.color), bg),
+                        del.icon.span("-", bg),
+                    ]
+                }
+            } else if let Some(frame) = multiline_frame {
+                vec![
+                    r#mod.icon.span(frame, bg),
+                    del.num.span(pad, bg),
+                    StyledSpan::styled(" ", Some(del.num.color), bg),
+                    del.icon.span("-", bg),
+                ]
+            } else {
+                vec![
+                    del.num.span(format!(" {pad}"), bg),
+                    StyledSpan::styled(" ", Some(del.num.color), bg),
+                    del.icon.span("-", bg),
+                ]
+            }
+        }
+        _ => vec![ctx_num.span(format!(" {pad}  "), bg)],
     }
 }
 
@@ -1490,35 +1334,54 @@ pub fn styled_split_right_prefix_spans_with_group_glyph_for_focus(
         let movtgt_num = palette.tier_for(ctx_cat, ctx_cursor)[DiffKind::MovTgt]
             .gutter
             .num;
-        let mut spans = vec![movtgt_num.span(pad, bg)];
-        spans.extend(mov_glyph_spans(group, group_glyph, mov_side, theme, bg));
+        let frame = group_box_str(group, group_glyph);
+        let mut spans = if new_line_width == 0 {
+            if let Some(frame) = frame {
+                vec![r#mod.icon.span(frame, bg)]
+            } else {
+                vec![StyledSpan::styled(" ", None, bg)]
+            }
+        } else if let Some(frame) = frame {
+            vec![r#mod.icon.span(frame, bg), movtgt_num.span(pad, bg)]
+        } else {
+            vec![movtgt_num.span(format!(" {pad}"), bg)]
+        };
+        spans.extend(mov_glyph_spans(mov_side, theme, bg));
         return spans;
     }
-    if kind == RowKind::Ctx
-        && let Some(frame) = group_box_str(group, group_glyph)
-    {
-        return vec![
-            ctx_num.span(pad, bg),
-            r#mod.icon.span(frame, bg),
-            ctx_num.span(" ", bg),
-        ];
-    }
-    if let Some(frame) = multiline_frame {
-        return match kind {
-            RowKind::Mod | RowKind::Add => vec![
-                add.num.span(pad, bg),
+    if kind == RowKind::Ctx {
+        return if let Some(frame) = group_box_str(group, group_glyph) {
+            vec![
                 r#mod.icon.span(frame, bg),
-                add.icon.span("+", bg),
-            ],
-            _ => vec![ctx_num.span(format!("{pad}  "), bg)],
+                ctx_num.span(format!("{pad}  "), bg),
+            ]
+        } else {
+            vec![ctx_num.span(format!(" {pad}  "), bg)]
         };
     }
     match kind {
-        RowKind::Ctx => vec![ctx_num.span(format!("{pad}  "), bg)],
         RowKind::Mod | RowKind::Add => {
-            vec![add.num.span(format!("{pad} "), bg), add.icon.span("+", bg)]
+            if new_line_width == 0 {
+                if let Some(frame) = multiline_frame {
+                    vec![
+                        r#mod.icon.span(frame, bg),
+                        StyledSpan::styled(" ", None, bg),
+                        add.icon.span("+", bg),
+                    ]
+                } else {
+                    vec![StyledSpan::styled("  ", None, bg), add.icon.span("+", bg)]
+                }
+            } else if let Some(frame) = multiline_frame {
+                vec![
+                    r#mod.icon.span(frame, bg),
+                    add.num.span(format!("{pad} "), bg),
+                    add.icon.span("+", bg),
+                ]
+            } else {
+                vec![add.num.span(format!(" {pad} "), bg), add.icon.span("+", bg)]
+            }
         }
-        _ => vec![ctx_num.span(format!("{pad}  "), bg)],
+        _ => vec![ctx_num.span(format!(" {pad}  "), bg)],
     }
 }
 
@@ -1573,36 +1436,18 @@ pub fn continuation_prefix_spans_with_group_glyph_and_widths(
     old_line_width: usize,
     new_line_width: usize,
 ) -> Vec<StyledSpan> {
-    if old_line_width == 0 {
-        if let Some(glyph) = group_glyph {
-            let glyph_str = continuation_glyph_str(glyph);
-            let r#mod = &theme.palette[Cursor::Rest][DiffKind::Mod].gutter;
-            if new_line_width == 0 {
-                return vec![
-                    r#mod.icon.span(glyph_str, bg),
-                    StyledSpan::styled(" ", Some(Color::Fixed(242)), bg),
-                ];
-            }
-            return vec![
-                StyledSpan::styled(static_spaces(new_line_width), Some(Color::Fixed(242)), bg),
-                r#mod.icon.span(glyph_str, bg),
-                StyledSpan::styled(" ", Some(Color::Fixed(242)), bg),
-            ];
-        }
-        return continuation_prefix_spans_with_width(bg, new_line_width);
-    }
-
+    let total_w = dual_gutter_width(old_line_width, new_line_width);
     if let Some(glyph) = group_glyph {
         let glyph_str = continuation_glyph_str(glyph);
         let r#mod = &theme.palette[Cursor::Rest][DiffKind::Mod].gutter;
-        let pad_len = old_line_width + 1 + new_line_width;
-        vec![
-            StyledSpan::styled(static_spaces(pad_len), Some(Color::Fixed(242)), bg),
+        return vec![
             r#mod.icon.span(glyph_str, bg),
-            StyledSpan::styled(" ", Some(Color::Fixed(242)), bg),
-        ]
+            StyledSpan::styled(static_spaces(total_w - 1), Some(Color::Fixed(242)), bg),
+        ];
+    }
+    if old_line_width == 0 {
+        continuation_prefix_spans_with_width(bg, new_line_width)
     } else {
-        let total_w = dual_gutter_width(old_line_width, new_line_width);
         vec![StyledSpan::styled(
             static_spaces(total_w),
             Some(Color::Fixed(242)),
@@ -1649,12 +1494,12 @@ pub fn continuation_prefix_plain_with_group_glyph_and_widths(
         return continuation_prefix_plain_with_group_glyph_and_width(group_glyph, new_line_width)
             .to_string();
     }
+    let total_w = dual_gutter_width(old_line_width, new_line_width);
     if let Some(glyph) = group_glyph {
-        let pad_len = old_line_width + 1 + new_line_width;
         let glyph_str = continuation_glyph_str(glyph);
-        format!("{}{glyph_str} ", static_spaces(pad_len))
+        format!("{glyph_str}{}", static_spaces(total_w - 1))
     } else {
-        static_spaces(dual_gutter_width(old_line_width, new_line_width)).to_string()
+        static_spaces(total_w).to_string()
     }
 }
 
@@ -1687,18 +1532,14 @@ pub fn styled_split_left_continuation_prefix_spans_with_group_glyph(
     if let Some(g) = group_glyph {
         let r#mod = &theme.palette[Cursor::Rest][DiffKind::Mod].gutter;
         let glyph_str = continuation_glyph_str(g);
-        if old_line_width == 0 {
-            vec![
-                r#mod.icon.span(glyph_str, bg),
-                StyledSpan::styled(" ", Some(Color::Fixed(242)), bg),
-            ]
-        } else {
-            vec![
-                StyledSpan::styled(static_spaces(old_line_width), Some(Color::Fixed(242)), bg),
-                r#mod.icon.span(glyph_str, bg),
-                StyledSpan::styled(" ", Some(Color::Fixed(242)), bg),
-            ]
-        }
+        vec![
+            r#mod.icon.span(glyph_str, bg),
+            StyledSpan::styled(
+                static_spaces(gutter_width(old_line_width) - 1),
+                Some(Color::Fixed(242)),
+                bg,
+            ),
+        ]
     } else {
         styled_split_left_continuation_prefix_spans(bg, old_line_width)
     }
@@ -1761,7 +1602,7 @@ pub fn write_gutter_prefix<W: Write>(
     trailing_italic_off: bool,
 ) -> fmt::Result {
     let mut emitted_fg = false;
-    for (i, span) in spans.iter().enumerate() {
+    for span in spans {
         // Styled prefixes always carry a foreground; plain ones (the
         // unstyled CLI path) emit bare text with no closes, exactly as
         // the ANSI path passes the plain string through untouched.
@@ -1778,7 +1619,7 @@ pub fn write_gutter_prefix<W: Write>(
             emitted_fg = true;
         }
         out.write_str(&span.text)?;
-        if mid_italic_off && i == 0 && span_fg.is_some() {
+        if mid_italic_off && span.italic && span_fg.is_some() {
             out.write_str("\x1b[23m")?;
         }
     }

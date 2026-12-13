@@ -1172,15 +1172,15 @@ fn test_adapt_side_by_side_to_width() {
     state.adapt_side_by_side_to_width(180);
     assert!(state.side_by_side);
 
-    // Auto adapts to narrow (129 cols: left text cols is 59 < 60) ->
+    // Auto adapts to narrow (131 cols: left text cols is 59 < 60) ->
     // side_by_side false
-    state.adapt_side_by_side_to_width(129);
+    state.adapt_side_by_side_to_width(131);
     assert!(!state.side_by_side);
     assert_eq!(state.explicit_side_by_side, None);
 
-    // Auto adapts to boundary wide (130 cols: left text cols is 60 >= 60) ->
+    // Auto adapts to boundary wide (132 cols: left text cols is 60 >= 60) ->
     // side_by_side true
-    state.adapt_side_by_side_to_width(130);
+    state.adapt_side_by_side_to_width(132);
     assert!(state.side_by_side);
 
     // Auto adapts back to narrow (100 cols) -> side_by_side false

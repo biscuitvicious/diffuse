@@ -261,27 +261,20 @@ mod equivalence {
                     legacy.ctx_tint_bg,
                     None,
                     legacy.ctx_fg,
-                    legacy.ctx_gutter_out_hunk,
+                    legacy.add_gutter_num,
                     legacy.movtgt_gutter_icon,
                 ),
             ] {
                 let palette = theme.palette[cursor][kind];
                 // Context gutters switch in-hunk: Hunk and Row tiers
                 // resolve the in-hunk color, rest fall to out-of-hunk.
-                // MovTgt inherits ctx gutters for `num` while preserving
-                // its explicit `icon`.
+                // MovTgt uses add's gutter `num` and its move `icon`.
                 let (num, icon) = match (kind, cursor) {
                     (DiffKind::Ctx, Cursor::Hunk) | (DiffKind::Ctx, Cursor::Row) => {
                         (legacy.ctx_gutter_in_hunk, legacy.ctx_gutter_icon_in_hunk)
                     }
                     (DiffKind::Ctx, _) => {
                         (legacy.ctx_gutter_out_hunk, legacy.ctx_gutter_icon_out_hunk)
-                    }
-                    (DiffKind::MovTgt, Cursor::Hunk) | (DiffKind::MovTgt, Cursor::Row) => {
-                        (legacy.ctx_gutter_in_hunk, legacy.movtgt_gutter_icon)
-                    }
-                    (DiffKind::MovTgt, _) => {
-                        (legacy.ctx_gutter_out_hunk, legacy.movtgt_gutter_icon)
                     }
                     _ => (num, icon),
                 };

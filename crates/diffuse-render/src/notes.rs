@@ -14,8 +14,8 @@ use crate::{
     diff::render_source_rows,
     markdown::{MarkdownLine, MarkdownRun, markdown_lines, render_markdown_line},
     row::{
-        continuation_prefix_spans, display_text, expand_tabs, row_segment_spans,
-        styled_prefix_spans,
+        DEFAULT_PAGER_LINE_NUM_WIDTH, continuation_prefix_spans, display_text, expand_tabs,
+        gutter_width, row_segment_spans, styled_prefix_spans,
     },
     span::{StyledSpan, pad_spans},
     theme::{Cursor, DiffKind, DiffuseTheme, FocusCategory},
@@ -253,7 +253,9 @@ fn render_note_source_spans(
             out.push(line.spans);
             continue;
         }
-        let text_cols = width.saturating_sub(6).max(1);
+        let text_cols = width
+            .saturating_sub(gutter_width(DEFAULT_PAGER_LINE_NUM_WIDTH))
+            .max(1);
         let disp = display_text(&text, row.is_peer(), row.kind, &row.runs, 0, true);
         let exp = expand_tabs(&disp, 4);
         let len = display_width(&exp);

@@ -762,8 +762,9 @@ fn gutter_symbol_live_color(output: &str, symbol: char, fg: u8) -> bool {
         let Some(sym_idx) = stripped.find(symbol) else {
             continue;
         };
-        // Only gutter symbols (near line start) count, not code content.
-        if sym_idx > 6 {
+        // Only gutter symbols (within the pager gutter) count, not code
+        // content.
+        if sym_idx >= diffuse_render::gutter_width(diffuse_render::DEFAULT_PAGER_LINE_NUM_WIDTH) {
             continue;
         }
         let mut live_fg: Option<u8> = None;

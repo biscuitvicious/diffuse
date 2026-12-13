@@ -1195,34 +1195,34 @@ fn test_line_num_tracking_and_collapsible_gutter_boundaries() {
     state.new_line_num = LineNumTracking::new(50, 2);
     assert_eq!(state.show_old_line_gutter, None);
 
-    // expanded_gutter_w = 1 + 2 + 1 + 2 + 2 = 8
-    // Auto threshold 100 diff content cols requires content_width - 8 >= 100 ->
-    // content_width >= 108
-    assert!(!state.is_old_line_gutter_active(107));
-    assert_eq!(state.gutter_width_for(107), 5); // 1 + 2 + 2
-    assert!(state.is_old_line_gutter_active(108));
-    assert_eq!(state.gutter_width_for(108), 8);
+    // expanded_gutter_w = 1 + 1 + 2 + 1 + 2 + 2 = 9
+    // Auto threshold 100 diff content cols requires content_width - 9 >= 100 ->
+    // content_width >= 109
+    assert!(!state.is_old_line_gutter_active(108));
+    assert_eq!(state.gutter_width_for(108), 6); // 1 + 1 + 2 + 2
+    assert!(state.is_old_line_gutter_active(109));
+    assert_eq!(state.gutter_width_for(109), 9);
 
     // On narrow screen / phone (e.g. 48 cols), auto is inactive
     assert!(!state.is_old_line_gutter_active(48));
-    assert_eq!(state.gutter_width_for(48), 5);
+    assert_eq!(state.gutter_width_for(48), 6);
 
     // Forced on: Some(true) forces active even on narrow screen / phone (48
     // cols)
     state.show_old_line_gutter = Some(true);
     assert!(state.is_old_line_gutter_active(48));
-    assert_eq!(state.gutter_width_for(48), 8);
+    assert_eq!(state.gutter_width_for(48), 9);
 
     // Forced off: Some(false) forces inactive even on wide screen (200 cols)
     state.show_old_line_gutter = Some(false);
     assert!(!state.is_old_line_gutter_active(200));
-    assert_eq!(state.gutter_width_for(200), 5);
+    assert_eq!(state.gutter_width_for(200), 6);
 
     // If old_line_num.width is 0, never active even if forced on
     state.show_old_line_gutter = Some(true);
     state.old_line_num = LineNumTracking::new(0, 0);
     assert!(!state.is_old_line_gutter_active(200));
-    assert_eq!(state.gutter_width_for(200), 5);
+    assert_eq!(state.gutter_width_for(200), 6);
 }
 
 #[test]

@@ -621,8 +621,9 @@ fn test_initial_screen_rendered_visual_frame() {
     assert!(!screen_lines[3].contains("2 lines"));
     assert!(screen_lines[3].contains("· 1021 ▲"));
 
-    // Row 4..: Context and diff lines with gutter expand icon
-    assert!(screen_lines[4].contains("⬆1022"));
+    // Row 4..: Context and diff lines with gutter expand icon (col 0) + box
+    // col (col 1) + line number (cols 2..6)
+    assert!(screen_lines[4].contains("⬆ 1022"));
 
     // Row 7..: Diff lines with line numbers and change markers
     assert!(screen_lines[7].contains("1025"));
@@ -1183,14 +1184,14 @@ fn test_tui_collapsible_old_line_gutter_from_golden() {
     }
     assert!(found_ctx_221, "must find line 85 in rendered buffer");
 
-    // Exact boundary check: expanded gutter width is 1 (expand) + 4 (old) + 1
-    // (space) + 4 (new) + 2 (marker) = 12. Remaining diff content columns must
-    // be >= 100 to activate. 111 - 12 = 99 < 100 -> inactive
-    assert!(!state.is_old_line_gutter_active(111));
-    assert_eq!(state.gutter_width_for(111), 7);
-    // 112 - 12 = 100 >= 100 -> active
-    assert!(state.is_old_line_gutter_active(112));
-    assert_eq!(state.gutter_width_for(112), 12);
+    // Exact boundary check: expanded gutter width is 1 (expand) + 1 (box) + 4
+    // (old) + 1 (space) + 4 (new) + 2 (marker) = 13. Remaining diff content
+    // columns must be >= 100 to activate. 112 - 13 = 99 < 100 -> inactive
+    assert!(!state.is_old_line_gutter_active(112));
+    assert_eq!(state.gutter_width_for(112), 8);
+    // 113 - 13 = 100 >= 100 -> active
+    assert!(state.is_old_line_gutter_active(113));
+    assert_eq!(state.gutter_width_for(113), 13);
 
     // At terminal width 120 (content width 119 with scrollbar): active
     let (w_wide, h) = (120, 50);
@@ -1204,42 +1205,41 @@ fn test_tui_collapsible_old_line_gutter_from_golden() {
     };
 
     // Find a diff row that has both old and new line numbers (e.g. Ctx row in
-    // hunk
-    // 0) The dual gutter layout: [expand: 1][old: 4][space: 1][new: 4][marker:
-    // 2] -> 12 cols
+    // hunk 0). Dual gutter layout:
+    // [expand: 1][box: 1][old: 4][space: 1][new: 4][marker: 2] -> 13 cols
     let dual_prefix = (0..buf_wide.area().height)
-        .map(|y| get_prefix(&buf_wide, y, 12))
+        .map(|y| get_prefix(&buf_wide, y, 13))
         .find(|pfx| pfx.contains("84") || pfx.contains("85") || pfx.contains("86"))
         .expect("must find a diff row with line numbers");
 
-    // Verify dual line number gutter structure: old line number at cols 1..5,
-    // space at col 5, new line number at 6..10
+    // Verify dual line number gutter structure: old line number at cols 2..6,
+    // space at col 6, new line number at 7..11
     assert_eq!(
-        dual_prefix.chars().nth(5),
+        dual_prefix.chars().nth(6),
         Some(' '),
-        "col 5 must be separator space: {dual_prefix:?}"
+        "col 6 must be separator space: {dual_prefix:?}"
     );
 
     // Toggle old line gutter off via command
     state.execute(TuiCommand::ToggleOldLineGutter);
     assert_eq!(state.show_old_line_gutter, Some(false));
     assert!(!state.is_old_line_gutter_active(119));
-    assert_eq!(state.gutter_width_for(119), 7);
+    assert_eq!(state.gutter_width_for(119), 8);
 
     // Render with old gutter toggled off
     let buf_collapsed = state.render_to_buffer(w_wide, h);
 
-    // In collapsed gutter, gutter width is 7: [expand: 1][new: 4][marker: 2]
-    // The marker is at cols 5..7
+    // In collapsed gutter, gutter width is 8: [expand: 1][box: 1][new:
+    // 4][marker: 2] The marker is at cols 6..8
     let single_prefix = (0..buf_collapsed.area().height)
-        .map(|y| get_prefix(&buf_collapsed, y, 7))
+        .map(|y| get_prefix(&buf_collapsed, y, 8))
         .find(|pfx| pfx.contains("84") || pfx.contains("85") || pfx.contains("86"))
         .expect("must find diff row in collapsed buffer");
     let single_chars: Vec<char> = single_prefix.chars().collect();
-    let marker_str: String = single_chars[5..7].iter().collect();
+    let marker_str: String = single_chars[6..8].iter().collect();
     assert_eq!(
         marker_str, "  ",
-        "marker in collapsed 7-col gutter at cols 5..7: {single_prefix:?}"
+        "marker in collapsed 8-col gutter at cols 6..8: {single_prefix:?}"
     );
 
     // Toggle back on
@@ -1255,48 +1255,48 @@ fn test_tui_collapsible_old_line_gutter_from_golden() {
     let (w_narrow, h_narrow) = (100, 40);
     assert!(!state.is_old_line_gutter_active(99));
     assert!(!state.is_old_line_gutter_active(100));
-    assert_eq!(state.gutter_width_for(99), 7);
+    assert_eq!(state.gutter_width_for(99), 8);
 
     let buf_narrow = state.render_to_buffer(w_narrow, h_narrow);
 
     let narrow_prefix = (0..buf_narrow.area().height)
-        .map(|y| get_prefix(&buf_narrow, y, 7))
+        .map(|y| get_prefix(&buf_narrow, y, 8))
         .find(|pfx| pfx.contains("84") || pfx.contains("85") || pfx.contains("86"))
         .expect("must find diff row in narrow buffer");
     let narrow_chars: Vec<char> = narrow_prefix.chars().collect();
-    let narrow_marker: String = narrow_chars[5..7].iter().collect();
+    let narrow_marker: String = narrow_chars[6..8].iter().collect();
     assert_eq!(
         narrow_marker, "  ",
-        "narrow buffer automatically uses collapsed 7-col gutter"
+        "narrow buffer automatically uses collapsed 8-col gutter"
     );
 
     // Phone viewport: width 48, default inactive
     let (w_phone, h_phone) = (48, 24);
     assert!(!state.is_old_line_gutter_active(48));
-    assert_eq!(state.gutter_width_for(48), 7);
+    assert_eq!(state.gutter_width_for(48), 8);
 
     // User types '#' on phone -> explicitly forces old-line gutter on
     state.execute(TuiCommand::ToggleOldLineGutter);
     assert_eq!(state.show_old_line_gutter, Some(true));
     assert!(state.is_old_line_gutter_active(48));
-    assert_eq!(state.gutter_width_for(48), 12);
+    assert_eq!(state.gutter_width_for(48), 13);
 
     let buf_phone = state.render_to_buffer(w_phone, h_phone);
     let phone_prefix = (0..buf_phone.area().height)
-        .map(|y| get_prefix(&buf_phone, y, 12))
+        .map(|y| get_prefix(&buf_phone, y, 13))
         .find(|pfx| pfx.contains("84") || pfx.contains("85") || pfx.contains("86"))
         .expect("must find diff row in phone buffer with dual gutter");
     assert_eq!(
-        phone_prefix.chars().nth(5),
+        phone_prefix.chars().nth(6),
         Some(' '),
-        "phone dual gutter has separator at col 5"
+        "phone dual gutter has separator at col 6"
     );
 
     // User types '#' again on phone -> toggles back off
     state.execute(TuiCommand::ToggleOldLineGutter);
     assert_eq!(state.show_old_line_gutter, Some(false));
     assert!(!state.is_old_line_gutter_active(48));
-    assert_eq!(state.gutter_width_for(48), 7);
+    assert_eq!(state.gutter_width_for(48), 8);
 }
 
 #[test]
@@ -1422,19 +1422,20 @@ fn test_side_by_side_peer_group_gutter_icons() {
         screen.push('\n');
     }
     // Peer group heavy box frame spans all slots on both active and blank
-    // panes: top mod row draws ┌- on the left and ┌+ on the right; continuation
-    // adds draw │+ / └+ on the right and matching │  / └  on the blank left.
+    // panes to the left of line numbers: top mod row draws ┌ ... - on the left
+    // and ┌ ... + on the right; continuation adds draw │ ... + / └ ... + on the
+    // right and matching │ / └ on the blank left.
     assert!(
-        screen.contains("6┌-use std::fmt::{self, Write};") && screen.contains("6┌+use std::{"),
-        "top grouped mod row must draw ┌- on left and ┌+ on right:\n{screen}"
+        screen.contains("┌6 -use std::fmt::{self, Write};") && screen.contains("┌ 6 +use std::{"),
+        "top grouped mod row must draw ┌6 - on left and ┌ 6 + on right:\n{screen}"
     );
     assert!(
-        screen.contains("  │ ") && screen.contains("7│+    borrow::Cow,"),
-        "middle grouped add row must draw │+ on right and │ on blank left:\n{screen}"
+        screen.contains(" │   ") && screen.contains("│ 7 +    borrow::Cow,"),
+        "middle grouped add row must draw │ 7 + on right and │ on blank left:\n{screen}"
     );
     assert!(
-        screen.contains("  └ ") && screen.contains("9└+};"),
-        "bottom grouped add row must draw └+ on right and └ on blank left:\n{screen}"
+        screen.contains(" └   ") && screen.contains("└ 9 +};"),
+        "bottom grouped add row must draw └ 9 + on right and └ on blank left:\n{screen}"
     );
 }
 
@@ -1474,24 +1475,24 @@ fn test_tui_expanded_mod_inside_peer_group_merges_box_with_tee() {
     }
 
     assert!(
-        screen.contains("┌-use std::fmt::{self, Write};"),
-        "expanded Del side at top of peer group must draw ┌-:\n{screen}"
+        screen.contains("┌ 6 -use std::fmt::{self, Write};"),
+        "expanded Del side at top of peer group must draw ┌ on left and - on right:\n{screen}"
     );
     assert!(
-        screen.contains("│+use std::{"),
-        "expanded Add side inside peer group must draw │+:\n{screen}"
+        screen.contains("│ 6 +use std::{"),
+        "expanded Add side inside peer group must draw │ on left and + on right:\n{screen}"
     );
     assert!(
-        screen.contains("│+    borrow::Cow,"),
-        "middle grouped Add row must draw │+:\n{screen}"
+        screen.contains("│ 7 +    borrow::Cow,"),
+        "middle grouped Add row must draw │ on left and + on right:\n{screen}"
     );
     assert!(
-        screen.contains("└+};"),
-        "bottom grouped Add row must draw └+:\n{screen}"
+        screen.contains("└ 9 +};"),
+        "bottom grouped Add row must draw └ on left and + on right:\n{screen}"
     );
 
-    // Narrow viewport wrapping: ┌- continues with │, short expanded Add stays
-    // │+, and pure Add rows stay │+ / └+
+    // Narrow viewport wrapping: ┌ ... - continues with │, short expanded Add
+    // stays │ ... +, and pure Add rows stay │ ... + / └ ... +
     let narrow_buf = state.render_to_buffer(28, 24);
     let mut narrow = String::new();
     for y in 0..24 {
@@ -1501,11 +1502,11 @@ fn test_tui_expanded_mod_inside_peer_group_merges_box_with_tee() {
         narrow.push('\n');
     }
     assert!(
-        narrow.contains("┌-use std::fmt::{self, Wr")
-            && narrow.contains("  │ ite};")
-            && narrow.contains("│+use std::{")
-            && narrow.contains("│+    borrow::Cow,")
-            && narrow.contains("└+};"),
+        narrow.contains("┌ 6 -use std::fmt::{self, W")
+            && narrow.contains(" │    rite};")
+            && narrow.contains("│ 6 +use std::{")
+            && narrow.contains("│ 7 +    borrow::Cow,")
+            && narrow.contains("└ 9 +};"),
         "narrow wrapped expanded mod inside peer group must maintain heavy ┌/│/└ frame:\n{narrow}"
     );
 }
@@ -1542,7 +1543,7 @@ fn test_tui_expanded_mods_merge_dels_up_and_adds_down_in_scrollbar_geometry() {
     state.vis_line = 0;
 
     // Reflowed expanded mods inside peer group merge all 5 deletions above both
-    // additions, framed cleanly by heavy ┌ / │ / └
+    // additions, framed cleanly by heavy ┌ / │ / └ on the left of line numbers
     let buf = state.render_to_buffer(140, 40);
     let mut lines = Vec::new();
     for y in 0..40 {
@@ -1554,25 +1555,25 @@ fn test_tui_expanded_mods_merge_dels_up_and_adds_down_in_scrollbar_geometry() {
     }
     let idx_231 = lines
         .iter()
-        .position(|l| l.contains("231") && l.contains("┌-"))
-        .unwrap_or_else(|| panic!("must render 231 ┌-:\n{}", lines.join("\n")));
+        .position(|l| l.starts_with(" ┌ 231") && l.contains(" -"))
+        .unwrap_or_else(|| panic!("must render ┌ 231 ... -:\n{}", lines.join("\n")));
     let screen = lines[idx_231..idx_231 + 7].join("\n");
     assert!(
-        lines[idx_231].contains("231")
-            && lines[idx_231].contains("┌-")
-            && lines[idx_231 + 1].contains("232")
-            && lines[idx_231 + 1].contains("│-")
-            && lines[idx_231 + 2].contains("233")
-            && lines[idx_231 + 2].contains("│-")
-            && lines[idx_231 + 3].contains("234")
-            && lines[idx_231 + 3].contains("│-")
-            && lines[idx_231 + 4].contains("235")
-            && lines[idx_231 + 4].contains("│-")
-            && lines[idx_231 + 5].contains("243")
-            && lines[idx_231 + 5].contains("│+")
-            && lines[idx_231 + 6].contains("244")
-            && lines[idx_231 + 6].contains("└+"),
-        "expected reflowed dels (231..235) followed by adds (243..244) with heavy group frame:\n{screen}"
+        lines[idx_231].starts_with(" ┌ 231")
+            && lines[idx_231].contains(" -")
+            && lines[idx_231 + 1].starts_with(" │ 232")
+            && lines[idx_231 + 1].contains(" -")
+            && lines[idx_231 + 2].starts_with(" │ 233")
+            && lines[idx_231 + 2].contains(" -")
+            && lines[idx_231 + 3].starts_with(" │ 234")
+            && lines[idx_231 + 3].contains(" -")
+            && lines[idx_231 + 4].starts_with(" │ 235")
+            && lines[idx_231 + 4].contains(" -")
+            && lines[idx_231 + 5].starts_with(" │")
+            && lines[idx_231 + 5].contains("243 +")
+            && lines[idx_231 + 6].starts_with(" └")
+            && lines[idx_231 + 6].contains("244 +"),
+        "expected reflowed dels (231..235) followed by adds (243..244) with heavy group frame on left:\n{screen}"
     );
 }
 
@@ -1596,16 +1597,17 @@ fn test_side_by_side_grouped_deletion_gutter_icon() {
         }
         screen.push('\n');
     }
-    // Peer group mod rows draw heavy box frame + - on left / + on right
-    // (line 53/67 starts with ┌-/┌+, wrapped bottom line 54/68 draws │-/│+ on
-    // seg 0 and closes with └  on its final wrapped segment on both panes).
+    // Peer group mod rows draw heavy box frame on the left of line numbers and
+    // - on left / + on right (line 53/67 starts with ┌53 -/┌67 +, wrapped
+    // bottom line 54/68 draws │54 -/│68 + on seg 0 and closes with └ on its
+    // final wrapped segment on both panes).
     assert!(
-        screen.contains("53┌-")
-            && screen.contains("67┌+")
-            && screen.contains("54│-")
-            && screen.contains("68│+")
-            && screen.contains("  └ "),
-        "screen must contain peer group heavy box-framed split mod icons '┌-'/'┌+', '│-'/'│+', and wrapped closing '└ ':\n{screen}"
+        screen.contains("┌53 -")
+            && screen.contains("┌67 +")
+            && screen.contains("│54 -")
+            && screen.contains("│68 +")
+            && screen.contains("└    "),
+        "screen must contain peer group heavy box-framed split mod icons '┌53 -'/'┌67 +', '│54 -'/'│68 +', and wrapped closing '└    ':\n{screen}"
     );
     assert!(
         !screen.contains("┌~") && !screen.contains("│~") && !screen.contains("└~"),
@@ -2657,31 +2659,24 @@ fn test_split_mod_rows_use_del_add_gutter_number_styling() {
         let buf = state.render_to_buffer(w, h);
 
         let mut verified = false;
+        let (left_w, _) = diffuse_render::split_pane_widths(state.last_content_width);
+        let div_col = left_w as u16;
         for y in 0..h {
-            let line_str: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
-            let Some(div_byte) = line_str.find('│') else {
+            if buf[(div_col, y)].symbol() != "│" {
                 continue;
-            };
-            let left_str = &line_str[..div_byte];
-            let right_str = &line_str[div_byte + '│'.len_utf8()..];
-            let left_pat = if label == "grouped" {
-                format!("{old_str}┌-")
-            } else {
-                format!("{old_str} -")
-            };
-            let right_pat = if label == "grouped" {
-                format!("{new_str}┌+")
-            } else {
-                format!("{new_str} +")
-            };
+            }
+            let left_str: String = (0..div_col).map(|x| buf[(x, y)].symbol()).collect();
+            let right_str: String = ((div_col + 1)..w).map(|x| buf[(x, y)].symbol()).collect();
+            let line_str = format!("{left_str}│{right_str}");
+            let left_pat = format!("{old_str} -");
+            let right_pat = format!("{new_str} +");
             if let (Some(lb), Some(rb)) = (left_str.find(&left_pat), right_str.find(&right_pat)) {
                 let left_num_col = left_str[..lb].chars().count() as u16;
-                let left_frame_col = left_num_col + old_str.len() as u16;
-                let left_icon_col = left_frame_col + 1;
-                let div_col = left_str.chars().count() as u16;
+                let left_frame_col = 1u16;
+                let left_icon_col = left_num_col + old_str.len() as u16 + 1;
                 let right_num_col = div_col + 1 + right_str[..rb].chars().count() as u16;
-                let right_frame_col = right_num_col + new_str.len() as u16;
-                let right_icon_col = right_frame_col + 1;
+                let right_frame_col = div_col + 1;
+                let right_icon_col = right_num_col + new_str.len() as u16 + 1;
 
                 // Left pane Mod line number & '-' icon use Del gutter styling
                 let l_cell = &buf[(left_num_col, y)];
@@ -2764,7 +2759,7 @@ fn test_movsrc_and_movtgt_gutter_number_styling() {
     let movsrc_num = theme.palette[Cursor::Rest][DiffKind::MovSrc].gutter.num;
     let movsrc_fg = theme.palette[Cursor::Rest][DiffKind::MovSrc].surface.fg;
     let movsrc_cursor_bg = theme.palette[Cursor::Row][DiffKind::MovSrc].surface.bg;
-    let ctx_hunk_num = theme.palette[Cursor::Hunk][DiffKind::Ctx].gutter.num;
+    let movtgt_num = theme.palette[Cursor::Rest][DiffKind::Add].gutter.num;
 
     let mut state = AppState::new(out, "test".into(), temp_notes_path(), theme);
 
@@ -2861,7 +2856,7 @@ fn test_movsrc_and_movtgt_gutter_number_styling() {
         }
         assert!(found_src, "must find MovSrc row (split={split})");
 
-        // MovTgt (selected -> in_hunk): context hunk number color, non-italic
+        // MovTgt: add gutter number color, non-italic
         state.row_idx = movtgt_idx;
         state.vis_line = 0;
         let buf = state.render_to_buffer(w, h);
@@ -2885,13 +2880,12 @@ fn test_movsrc_and_movtgt_gutter_number_styling() {
                 let cell = &buf[(col, y)];
                 assert_eq!(
                     cell.fg,
-                    to_ratatui(ctx_hunk_num.color),
-                    "split={split} MovTgt gutter number must match context hunk num color: {line_str}"
+                    to_ratatui(movtgt_num.color),
+                    "split={split} MovTgt gutter number must match add num color: {line_str}"
                 );
-                assert_eq!(
-                    cell.modifier.contains(Modifier::ITALIC),
-                    ctx_hunk_num.italic,
-                    "split={split} MovTgt gutter number must match context italic: {line_str}"
+                assert!(
+                    !cell.modifier.contains(Modifier::ITALIC),
+                    "split={split} MovTgt gutter number must be non-italic: {line_str}"
                 );
                 found_tgt = true;
                 break;
@@ -4416,5 +4410,196 @@ fn test_split_mode_duplicates_file_and_hunk_headers_when_both_panes_fit_golden()
         buf_narrow[(nleft_w as u16, nhunk_y)].symbol(),
         "│",
         "fitting hunk header must still duplicate at narrow split width"
+    );
+}
+
+#[test]
+fn test_gutter_box_left_of_numbers_and_mov_sign_icons() {
+    let Some(out) = load_golden_corpus("row-groups-contrast") else {
+        return;
+    };
+    let theme = diffuse_render::DiffuseTheme::dark();
+    let mut state = AppState::new(out, "test".into(), temp_notes_path(), theme);
+
+    let movsrc_icon_fg = diffuse_tui::view::to_color(
+        theme.palette[diffuse_render::theme::Cursor::Rest][diffuse_render::theme::DiffKind::MovSrc]
+            .gutter
+            .icon
+            .color,
+    );
+    let movtgt_icon_fg = diffuse_tui::view::to_color(
+        theme.palette[diffuse_render::theme::Cursor::Rest][diffuse_render::theme::DiffKind::MovTgt]
+            .gutter
+            .icon
+            .color,
+    );
+    let del_icon_fg = diffuse_tui::view::to_color(
+        theme.palette[diffuse_render::theme::Cursor::Rest][diffuse_render::theme::DiffKind::Del]
+            .gutter
+            .icon
+            .color,
+    );
+    let add_icon_fg = diffuse_tui::view::to_color(
+        theme.palette[diffuse_render::theme::Cursor::Rest][diffuse_render::theme::DiffKind::Add]
+            .gutter
+            .icon
+            .color,
+    );
+    let mod_icon_fg = diffuse_tui::view::to_color(
+        theme.palette[diffuse_render::theme::Cursor::Rest][diffuse_render::theme::DiffKind::Mod]
+            .gutter
+            .icon
+            .color,
+    );
+
+    let find_first_idx = |pred: &dyn Fn(&diffuse_tui::core::wire::OutputRow) -> bool| -> usize {
+        state
+            .flat
+            .iter()
+            .position(|item| state.row_of(item).is_some_and(pred))
+            .expect("corpus must contain matching row")
+    };
+
+    let mov_src_idx = find_first_idx(&|r| {
+        r.kind == diffuse_tui::core::parse::RowKind::Mov
+            && r.mov_side == Some(diffuse_tui::core::wire::MovSide::Src)
+    });
+    let mov_tgt_idx = find_first_idx(&|r| {
+        r.kind == diffuse_tui::core::parse::RowKind::Mov
+            && r.mov_side == Some(diffuse_tui::core::wire::MovSide::Tgt)
+    });
+    let grouped_idx = find_first_idx(&|r| {
+        r.group
+            .is_some_and(diffuse_tui::core::parse::PeerGroup::is_multiline)
+    });
+
+    // 1. Unified mode: verify peer-group box glyph sits at col 1 (immediately
+    // after expand col 0 and flush left of line numbers).
+    state.side_by_side = false;
+    state.row_idx = grouped_idx;
+    state.vis_line = 0;
+    let (w, h) = (140u16, 30u16);
+    let buf = state.render_to_buffer(w, h);
+    let mut saw_left_box = false;
+    for y in 0..h {
+        let sym = buf[(1, y)].symbol();
+        if matches!(sym, "┌" | "│" | "└") && buf[(1, y)].fg == mod_icon_fg {
+            // Confirm digits follow to the right of col 1, and box glyph does
+            // NOT appear to the right of digits.
+            let line: String = (0..16u16).map(|x| buf[(x, y)].symbol()).collect();
+            if line.chars().skip(2).any(|c| c.is_ascii_digit()) {
+                saw_left_box = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        saw_left_box,
+        "peer-group box glyph must render at col 1 (between expand col 0 and line numbers)"
+    );
+
+    // 2. Unified mode: verify MovSrc renders `≈-` with MovSrc/Del icon colors.
+    state.row_idx = mov_src_idx;
+    state.vis_line = 0;
+    let buf_src = state.render_to_buffer(w, h);
+    let mut saw_mov_src = false;
+    for y in 0..h {
+        for x in 2..14u16 {
+            if buf_src[(x, y)].symbol() == "≈" && buf_src[(x + 1, y)].symbol() == "-" {
+                assert_eq!(buf_src[(x, y)].fg, movsrc_icon_fg, "MovSrc ≈ color");
+                assert_eq!(buf_src[(x + 1, y)].fg, del_icon_fg, "MovSrc - color");
+                saw_mov_src = true;
+                break;
+            }
+        }
+        if saw_mov_src {
+            break;
+        }
+    }
+    assert!(
+        saw_mov_src,
+        "unified MovSrc row must render `≈-` with MovSrc and Del icon colors"
+    );
+
+    // 3. Unified mode: verify MovTgt renders `≈+` with MovTgt/Add icon colors
+    // and line number in Add gutter number color.
+    state.row_idx = mov_tgt_idx;
+    state.vis_line = 0;
+    let buf_tgt = state.render_to_buffer(w, h);
+    let mut saw_mov_tgt = false;
+    for y in 0..h {
+        for x in 2..14u16 {
+            if buf_tgt[(x, y)].symbol() == "≈" && buf_tgt[(x + 1, y)].symbol() == "+" {
+                assert_eq!(
+                    buf_tgt[(x - 1, y)].fg,
+                    add_icon_fg,
+                    "MovTgt line number color"
+                );
+                assert_eq!(buf_tgt[(x, y)].fg, movtgt_icon_fg, "MovTgt ≈ color");
+                assert_eq!(buf_tgt[(x + 1, y)].fg, add_icon_fg, "MovTgt + color");
+                saw_mov_tgt = true;
+                break;
+            }
+        }
+        if saw_mov_tgt {
+            break;
+        }
+    }
+    assert!(
+        saw_mov_tgt,
+        "unified MovTgt row must render `≈+` with MovTgt and Add icon colors"
+    );
+
+    // 4. Split mode: verify MovSrc renders `≈-` on left pane and MovTgt renders
+    // `≈+` on right pane with the same icon colors.
+    state.side_by_side = true;
+    state.row_idx = mov_src_idx;
+    state.vis_line = 0;
+    let (sw, sh) = (180u16, 30u16);
+    let buf_split_src = state.render_to_buffer(sw, sh);
+    let cw = state.last_content_width;
+    let (left_w, _) = diffuse_render::split_pane_widths(cw);
+    let mut saw_split_src = false;
+    for y in 0..sh {
+        for x in 2..(left_w.min(16) as u16) {
+            if buf_split_src[(x, y)].symbol() == "≈" && buf_split_src[(x + 1, y)].symbol() == "-"
+            {
+                assert_eq!(buf_split_src[(x, y)].fg, movsrc_icon_fg);
+                assert_eq!(buf_split_src[(x + 1, y)].fg, del_icon_fg);
+                saw_split_src = true;
+                break;
+            }
+        }
+        if saw_split_src {
+            break;
+        }
+    }
+    assert!(
+        saw_split_src,
+        "split MovSrc row must render `≈-` in left pane with MovSrc and Del icon colors"
+    );
+
+    state.row_idx = mov_tgt_idx;
+    state.vis_line = 0;
+    let buf_split_tgt = state.render_to_buffer(sw, sh);
+    let right_start = (left_w + 1) as u16;
+    let mut saw_split_tgt = false;
+    for y in 0..sh {
+        for x in (right_start + 1)..(right_start + 14) {
+            if buf_split_tgt[(x, y)].symbol() == "≈" && buf_split_tgt[(x + 1, y)].symbol() == "+"
+            {
+                assert_eq!(buf_split_tgt[(x, y)].fg, movtgt_icon_fg);
+                assert_eq!(buf_split_tgt[(x + 1, y)].fg, add_icon_fg);
+                saw_split_tgt = true;
+                break;
+            }
+        }
+        if saw_split_tgt {
+            break;
+        }
+    }
+    assert!(
+        saw_split_tgt,
+        "split MovTgt row must render `≈+` in right pane with MovTgt and Add icon colors"
     );
 }

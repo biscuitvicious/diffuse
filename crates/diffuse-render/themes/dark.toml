@@ -127,6 +127,7 @@ char_literal = "#eb9bc3"
 code = "#ffd2ea"
 
 [rest.movtgt]           # post-image relocation target (inherits ctx; overridable)
+num = 120
 icon = 117
 
 [file.file_header]      # current-file state (fg lifts; bg only lifts when cursor is on header)
