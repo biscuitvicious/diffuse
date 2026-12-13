@@ -410,13 +410,30 @@ impl Repository {
         ))
     }
 
+    /// Open the Git index fresh from disk (falling back to an empty in-memory
+    /// index when `.git/index` does not yet exist). Avoids `gix`'s mtime-cached
+    /// `index_or_empty()`, which can return a stale snapshot if the index was
+    /// rewritten within the same filesystem timestamp tick.
+    fn open_fresh_index(&self) -> Result<gix::index::File, GitError> {
+        match self.inner.open_index() {
+            Ok(index) => Ok(index),
+            Err(_) if !self.inner.index_path().exists() => {
+                let state = gix::index::State::new(self.inner.object_hash());
+                Ok(gix::index::File::from_state(state, self.inner.index_path()))
+            }
+            Err(e) => Err(GitError::OperationFailed(format!(
+                "failed to open git index: {e}"
+            ))),
+        }
+    }
+
     /// Query staged changes comparing `HEAD^{tree}` to the current index.
     pub fn status_staged(&self, pathspecs: &[String]) -> Result<Vec<GitFileStatus>, GitError> {
         let head_tree_id = self
             .inner
             .head_tree_id_or_empty()
             .map_err(|e| GitError::OperationFailed(format!("failed to get HEAD tree: {e}")))?;
-        let index = self.inner.index_or_empty()?;
+        let index = self.open_fresh_index()?;
 
         let mut statuses = Vec::new();
         self.inner.tree_index_status(
@@ -523,9 +540,11 @@ impl Repository {
     /// Query unstaged changes comparing the current index to the active working
     /// tree.
     pub fn status_unstaged(&self, pathspecs: &[String]) -> Result<Vec<GitFileStatus>, GitError> {
+        let index = self.open_fresh_index()?;
         let platform = self
             .inner
             .status(gix::progress::Discard)?
+            .index(gix::worktree::IndexPersistedOrInMemory::InMemory(index))
             .index_worktree_rewrites(Some(gix::diff::Rewrites::default()))
             .index_worktree_submodules(gix::status::Submodule::AsConfigured { check_dirty: true })
             .untracked_files(gix::status::UntrackedFiles::None);

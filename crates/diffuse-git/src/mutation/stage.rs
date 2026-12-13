@@ -124,10 +124,8 @@ pub fn unstage_file(repo: &Repository, file_path: &str) -> Result<(), String> {
 
 /// Stage a single hunk from unstaged changes into the Git index.
 pub fn stage_hunk(repo: &Repository, file_path: &str, hunk: &Hunk) -> Result<(), String> {
-    let base_bytes = repo
-        .load_index_blob(file_path)
-        .map(|b| b.data)
-        .unwrap_or_default();
+    let base_bytes =
+        crate::objects::load_index_blob_bytes(repo.raw(), file_path).unwrap_or_default();
 
     let new_bytes = apply_hunk_to_buffer(&base_bytes, hunk, false)?;
 
@@ -188,9 +186,7 @@ pub fn stage_hunk(repo: &Repository, file_path: &str, hunk: &Hunk) -> Result<(),
 
 /// Unstage a single hunk from the Git index back to HEAD.
 pub fn unstage_hunk(repo: &Repository, file_path: &str, hunk: &Hunk) -> Result<(), String> {
-    let index_bytes = repo
-        .load_index_blob(file_path)
-        .map(|b| b.data)
+    let index_bytes = crate::objects::load_index_blob_bytes(repo.raw(), file_path)
         .ok_or_else(|| format!("file '{file_path}' is not in index"))?;
 
     let reverted_bytes = apply_hunk_to_buffer(&index_bytes, hunk, true)?;
