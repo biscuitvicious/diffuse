@@ -11,8 +11,25 @@ permissions:
   actions: write
 
 jobs:
+  build:
+    name: Build
+    if: github.ref != 'refs/heads/release' || github.event_name != 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+
+      - name: Build workspace
+        run: cargo build --workspace
+
   prune:
     name: Prune Stale Artifacts
+    if: github.ref == 'refs/heads/release' && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -24,9 +41,10 @@ jobs:
           MAX_ARTIFACTS_MB: "100"
         run: python3 .github/scripts/prune-artifacts.py
 
-  build:
-    name: Build (${{ matrix.target }})
+  release-build:
+    name: Build Release (${{ matrix.target }})
     needs: prune
+    if: github.ref == 'refs/heads/release' && github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -167,10 +185,10 @@ jobs:
           retention-days: 10
 
   publish:
-    name: Publish Release (main branch only)
-    needs: build
+    name: Publish Release (release branch only)
+    needs: release-build
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/release' && github.event_name == 'push'
 
     steps:
       - name: Checkout repository
