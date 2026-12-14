@@ -37,7 +37,7 @@ fn scroll_zone_at(state: &AppState, row: usize, col: usize) -> ScrollZone {
     let header_offset = state.last_viewport_start;
     let vh = state.viewport_height;
     if diff_x > 0 && col < diff_x && row >= header_offset && row < header_offset + vh {
-        if state.last_file_browser_has_scrollbar && col == state.last_file_browser_width {
+        if state.is_on_file_browser_scrollbar(col) {
             return ScrollZone::FileBrowserScrollbar;
         }
         return ScrollZone::FileBrowserContent;

@@ -146,7 +146,10 @@ impl AppState {
             && row >= header_offset
             && row < header_offset + vh;
         self.file_browser_hovered = in_fb;
-        let next_fb = if in_fb && col < self.last_file_browser_width {
+        let next_fb = if in_fb
+            && col < self.last_file_browser_width
+            && !self.is_on_file_browser_scrollbar(col)
+        {
             let tree_idx = self.file_browser_scroll + (row - header_offset);
             let tree = self.file_browser_tree();
             (tree_idx < tree.len()).then_some(tree_idx)

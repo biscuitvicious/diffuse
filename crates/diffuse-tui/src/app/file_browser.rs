@@ -17,6 +17,18 @@ impl AppState {
         self.file_browser_hovered && self.last_diff_x > 0
     }
 
+    /// Whether terminal column `col` falls within the file browser scrollbar's
+    /// 3-column hit area (the track column plus 1 column to its left and
+    /// right).
+    #[must_use]
+    pub(crate) fn is_on_file_browser_scrollbar(&self, col: usize) -> bool {
+        if !self.last_file_browser_has_scrollbar {
+            return false;
+        }
+        let bar_col = self.last_file_browser_width;
+        col >= bar_col.saturating_sub(1) && col <= bar_col + 1
+    }
+
     /// Return the cached flattened file tree for `self.output.files`, building
     /// it on first access after a content mutation.
     pub(crate) fn file_browser_tree(&mut self) -> Arc<Vec<FileTreeRow>> {
@@ -135,7 +147,7 @@ impl AppState {
         }
         let vh = self.viewport_height;
         let total = self.file_browser_tree().len();
-        let on_bar = self.last_file_browser_has_scrollbar && col == self.last_file_browser_width;
+        let on_bar = self.is_on_file_browser_scrollbar(col);
         if on_bar && total > vh && vh > 2 {
             let max_scroll = total.saturating_sub(vh) as f64;
             let exact_step = Self::scrollbar_step_exact(vh, vh, total, Self::MIN_MOUSE_WHEEL_LINES)

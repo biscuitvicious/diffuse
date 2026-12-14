@@ -308,7 +308,7 @@ impl AppState {
                     self.is_dragging_scrollbar = false;
                     self.scrollbar_drag_grab = None;
                     let rel_row = row - header_offset;
-                    if self.last_file_browser_has_scrollbar && col == self.last_file_browser_width {
+                    if self.is_on_file_browser_scrollbar(col) {
                         self.clear_hover();
                         self.on_file_browser_scrollbar_click(rel_row);
                     } else if col < self.last_file_browser_width {

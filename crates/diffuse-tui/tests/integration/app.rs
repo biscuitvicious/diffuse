@@ -4834,6 +4834,62 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
         "dragging file browser scrollbar to bottom must scroll the tree"
     );
 
+    // 1-col hit-area margin to the left (bar - 1) and right (bar + 1) of the
+    // file browser scrollbar track also grabs the scrollbar without selecting a
+    // file row or moving diff scroll.
+    let fi_before_margin_click = state.current_file_idx();
+    for margin_col in [fb_bar_col - 1, fb_bar_col + 1] {
+        state.file_browser_scroll = 0;
+        handle_event(
+            &mut state,
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: margin_col,
+                row: 5,
+                modifiers: KeyModifiers::NONE,
+            }),
+        );
+        assert_eq!(
+            state.file_browser_hover, None,
+            "hovering scrollbar hit margin col {margin_col} must not highlight a file row"
+        );
+        assert!(
+            state.file_browser_hovered,
+            "hovering scrollbar hit margin col {margin_col} remains inside the file browser pane"
+        );
+        handle_event(
+            &mut state,
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: margin_col,
+                row: 10,
+                modifiers: KeyModifiers::NONE,
+            }),
+        );
+        handle_event(
+            &mut state,
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Left),
+                column: margin_col,
+                row: 10,
+                modifiers: KeyModifiers::NONE,
+            }),
+        );
+        assert!(
+            state.file_browser_scroll > 0,
+            "clicking file browser scrollbar hit margin col {margin_col} must seek scrollbar"
+        );
+        assert_eq!(
+            state.current_file_idx(),
+            fi_before_margin_click,
+            "clicking file browser scrollbar hit margin col {margin_col} must not jump files"
+        );
+        assert_eq!(
+            state.scroll, diff_scroll_before,
+            "clicking file browser scrollbar hit margin col {margin_col} must not move diff scroll"
+        );
+    }
+
     // 5b. Hovering a file row in the browser sets file_browser_hover without
     //     affecting diff hover or selected file, and note badge 💬 renders on
     //     noted files.
