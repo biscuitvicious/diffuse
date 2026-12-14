@@ -102,6 +102,7 @@ impl AppState {
             is_dragging_file_browser_scrollbar: false,
             file_browser_scrollbar_drag_grab: None,
             file_browser_hover: None,
+            file_browser_hovered: false,
             last_diff_x: 0,
             last_file_browser_width: 0,
             last_file_browser_has_scrollbar: false,

@@ -4942,6 +4942,95 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
         "clicking a directory row must jump to its topmost descendant file"
     );
 
+    // 5d. While hovering over the file browser pane, Up/Down (and k/j) jump
+    //     between files like n/p; moving the pointer back over the diff pane
+    //     restores line-by-line movement.
+    state.goto_file_idx(0);
+    let _ = state.render_to_buffer(150, 30);
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 4,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+    );
+    assert_eq!(
+        state.current_file_idx(),
+        1,
+        "Down while hovering the file browser pane must jump to the next file"
+    );
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)),
+    );
+    assert_eq!(
+        state.current_file_idx(),
+        2,
+        "`j` while hovering the file browser pane must jump to the next file"
+    );
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
+    );
+    assert_eq!(
+        state.current_file_idx(),
+        1,
+        "Up while hovering the file browser pane must jump to the previous file"
+    );
+    // Hovering empty padding below the last tree row inside the file pane also
+    // keeps file-jump navigation active.
+    let empty_fb_row = (2 + tree.len()).min(28) as u16;
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 4,
+            row: empty_fb_row,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE)),
+    );
+    assert_eq!(
+        state.current_file_idx(),
+        0,
+        "`k` while hovering empty area of the file browser pane must jump to the previous file"
+    );
+
+    // Moving the pointer into the diff viewport restores normal line movement.
+    let diff_col = (state.last_diff_x + 4) as u16;
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: diff_col,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    let row_before_down = state.row_idx;
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+    );
+    assert_eq!(
+        state.current_file_idx(),
+        0,
+        "Down while hovering the diff viewport must stay within file 0"
+    );
+    assert!(
+        state.row_idx > row_before_down,
+        "Down while hovering the diff viewport must advance row_idx line by line"
+    );
+
     // 6. Keyboard shortcut `f` hides the auto-shown pane; `F4` brings it back.
     handle_event(
         &mut state,

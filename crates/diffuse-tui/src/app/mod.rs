@@ -108,6 +108,9 @@ pub struct AppState {
     pub file_browser_scrollbar_drag_grab: Option<isize>,
     /// Transient hovered row index in the flattened file browser tree.
     pub file_browser_hover: Option<usize>,
+    /// Whether the mouse pointer is currently hovering anywhere inside the
+    /// visible file browser pane (including padding and its scrollbar).
+    pub file_browser_hovered: bool,
     /// Horizontal X offset where the diff viewport begins (`0` when the file
     /// browser is hidden, `file_browser.total_w` when visible).
     pub last_diff_x: usize,

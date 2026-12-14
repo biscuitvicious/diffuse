@@ -80,16 +80,28 @@ impl AppState {
                 }
             }
             TuiCommand::MoveUp(n) => {
-                for _ in 0..n {
-                    self.move_up_wrap();
+                if self.is_file_browser_hovered() {
+                    for _ in 0..n {
+                        self.prev_file();
+                    }
+                } else {
+                    for _ in 0..n {
+                        self.move_up_wrap();
+                    }
                 }
             }
             TuiCommand::MouseScrollUp { n, row, col } => {
                 self.on_mouse_scroll(true, n, row, col);
             }
             TuiCommand::MoveDown(n) => {
-                for _ in 0..n {
-                    self.move_down_wrap();
+                if self.is_file_browser_hovered() {
+                    for _ in 0..n {
+                        self.next_file();
+                    }
+                } else {
+                    for _ in 0..n {
+                        self.move_down_wrap();
+                    }
                 }
             }
             TuiCommand::MouseScrollDown { n, row, col } => {

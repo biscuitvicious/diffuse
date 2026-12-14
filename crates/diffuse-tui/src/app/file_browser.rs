@@ -10,6 +10,13 @@ use crate::file_browser::{
 };
 
 impl AppState {
+    /// Whether the mouse pointer is currently hovering inside a visible file
+    /// browser pane.
+    #[must_use]
+    pub(crate) fn is_file_browser_hovered(&self) -> bool {
+        self.file_browser_hovered && self.last_diff_x > 0
+    }
+
     /// Return the cached flattened file tree for `self.output.files`, building
     /// it on first access after a content mutation.
     pub(crate) fn file_browser_tree(&mut self) -> Arc<Vec<FileTreeRow>> {

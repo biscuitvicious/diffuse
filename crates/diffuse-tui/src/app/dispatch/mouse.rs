@@ -141,18 +141,19 @@ impl AppState {
         }
         let header_offset = self.last_viewport_start;
         let vh = self.viewport_height;
-        let next_fb = if self.last_file_browser_width > 0
-            && col < self.last_file_browser_width
+        let in_fb = self.last_diff_x > 0
+            && col < self.last_diff_x
             && row >= header_offset
-            && row < header_offset + vh
-        {
+            && row < header_offset + vh;
+        self.file_browser_hovered = in_fb;
+        let next_fb = if in_fb && col < self.last_file_browser_width {
             let tree_idx = self.file_browser_scroll + (row - header_offset);
             let tree = self.file_browser_tree();
             (tree_idx < tree.len()).then_some(tree_idx)
         } else {
             None
         };
-        let next_diff = if next_fb.is_some() {
+        let next_diff = if in_fb {
             None
         } else {
             self.hover_target_at(row, col)
@@ -170,6 +171,7 @@ impl AppState {
     pub fn clear_hover(&mut self) -> bool {
         let a = self.hover.take().is_some();
         let b = self.file_browser_hover.take().is_some();
+        self.file_browser_hovered = false;
         a || b
     }
 
