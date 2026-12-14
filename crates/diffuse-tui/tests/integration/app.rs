@@ -4859,6 +4859,89 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
     assert_eq!(state.file_browser_hover, Some(target_tree_idx));
     assert_eq!(state.hover, None);
 
+    // 5c. Hovering over a directory row highlights the directory row itself,
+    //     and clicking the directory jumps to its topmost (first DFS) file.
+    let (dir_tree_idx, expected_top_file_idx, expected_top_fi) = tree
+        .iter()
+        .enumerate()
+        .find_map(|(i, row)| {
+            let diffuse_tui::file_browser::FileTreeRowKind::Dir { .. } = row.kind else {
+                return None;
+            };
+            let dir_depth = row.depth;
+            let (first_file_row, first_fi) = tree
+                .iter()
+                .enumerate()
+                .skip(i + 1)
+                .take_while(|(_, r)| r.depth > dir_depth)
+                .find_map(|(j, r)| match r.kind {
+                    diffuse_tui::file_browser::FileTreeRowKind::File { file_idx, .. } => {
+                        Some((j, file_idx))
+                    }
+                    diffuse_tui::file_browser::FileTreeRowKind::Dir { .. } => None,
+                })?;
+            (first_fi != state.current_file_idx() && first_file_row < 25).then_some((
+                i,
+                first_file_row,
+                first_fi,
+            ))
+        })
+        .expect("must have a visible directory whose topmost descendant file is not selected");
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 4,
+            row: (2 + dir_tree_idx) as u16,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert_eq!(
+        state.file_browser_hover,
+        Some(dir_tree_idx),
+        "hovering a directory must highlight the directory row itself"
+    );
+    let buf_dir_hover = state.render_to_buffer(150, 30);
+    let hover_bg = {
+        let c = theme.palette.hover(diffuse_render::Cursor::Row)[diffuse_render::DiffKind::Ctx]
+            .surface
+            .bg;
+        match c {
+            diffuse_render::Color::Fixed(n) => ratatui::style::Color::Indexed(n),
+            diffuse_render::Color::Rgb(r, g, b) => ratatui::style::Color::Rgb(r, g, b),
+            _ => ratatui::style::Color::Reset,
+        }
+    };
+    let base_bg = match theme.palette.ui.bg_base {
+        diffuse_render::Color::Fixed(n) => ratatui::style::Color::Indexed(n),
+        diffuse_render::Color::Rgb(r, g, b) => ratatui::style::Color::Rgb(r, g, b),
+        _ => ratatui::style::Color::Reset,
+    };
+    assert_eq!(
+        buf_dir_hover[(2, (2 + dir_tree_idx) as u16)].bg,
+        hover_bg,
+        "hovered directory row must render with hover bg"
+    );
+    assert_eq!(
+        buf_dir_hover[(2, (2 + expected_top_file_idx) as u16)].bg,
+        base_bg,
+        "unhovered descendant file row must remain at base bg when directory is hovered"
+    );
+    handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 4,
+            row: (2 + dir_tree_idx) as u16,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert_eq!(
+        state.current_file_idx(),
+        expected_top_fi,
+        "clicking a directory row must jump to its topmost descendant file"
+    );
+
     // 6. Keyboard shortcut `f` hides the auto-shown pane; `F4` brings it back.
     handle_event(
         &mut state,

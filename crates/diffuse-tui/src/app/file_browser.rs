@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::{AppState, geometry::ScrollbarCell};
 use crate::file_browser::{
     FileBrowserLayout, FileTreeRow, FileTreeRowKind, build_file_tree, compute_file_browser_layout,
+    resolve_tree_file_row,
 };
 
 impl AppState {
@@ -201,14 +202,16 @@ impl AppState {
     }
 
     /// Handle left-click on a content row in the file browser pane: jumps to
-    /// the clicked file (matching `@filename` / `n`/`p`).
+    /// the clicked file (or topmost descendant file when clicking a directory),
+    /// matching `@filename` / `n`/`p`.
     pub(crate) fn on_file_browser_click(&mut self, rel_row: usize) {
         let tree_idx = self.file_browser_scroll + rel_row;
         let tree = self.file_browser_tree();
-        if let Some(FileTreeRow {
-            kind: FileTreeRowKind::File { file_idx, .. },
-            ..
-        }) = tree.get(tree_idx)
+        if let Some(target_idx) = resolve_tree_file_row(&tree, tree_idx)
+            && let Some(FileTreeRow {
+                kind: FileTreeRowKind::File { file_idx, .. },
+                ..
+            }) = tree.get(target_idx)
         {
             let fi = *file_idx;
             self.file_browser_last_synced_file = Some(fi);

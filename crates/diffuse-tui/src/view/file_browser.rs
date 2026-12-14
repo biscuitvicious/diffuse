@@ -85,15 +85,17 @@ pub fn file_browser_lines(
 
         match &row.kind {
             FileTreeRowKind::Dir { name } => {
+                let is_hovered = hover_tree_idx == Some(tree_idx);
+                let row_bg = if is_hovered { hover_bg } else { base_bg };
                 let raw = format!("{name}/");
                 let avail = content_w.saturating_sub(indent_w + 1);
                 let shown = truncate_with_ellipsis(&raw, avail);
                 let used = indent_w + display_width(&shown);
                 let trail = " ".repeat(content_w.saturating_sub(used));
                 lines.push(Line::from(vec![
-                    Span::styled(indent, Style::default().bg(base_bg)),
-                    Span::styled(shown, Style::default().fg(dir_fg).bg(base_bg)),
-                    Span::styled(trail, Style::default().bg(base_bg)),
+                    Span::styled(indent, Style::default().bg(row_bg)),
+                    Span::styled(shown, Style::default().fg(dir_fg).bg(row_bg)),
+                    Span::styled(trail, Style::default().bg(row_bg)),
                 ]));
             }
             FileTreeRowKind::File { file_idx, name } => {

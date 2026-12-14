@@ -149,6 +149,32 @@ fn emit_node(node: &mut DirNode, depth: usize, out: &mut Vec<FileTreeRow>) {
     }
 }
 
+/// Resolve a tree row index (hovered or clicked) to the target `File` row
+/// index:
+/// - For a `File` row, returns `Some(tree_idx)`.
+/// - For a `Dir` row, returns the index of the first (topmost) descendant
+///   `File` row below it in depth-first order.
+/// - Returns `None` if `tree_idx` is out of bounds or has no descendant file.
+#[must_use]
+pub fn resolve_tree_file_row(rows: &[FileTreeRow], tree_idx: usize) -> Option<usize> {
+    let row = rows.get(tree_idx)?;
+    match row.kind {
+        FileTreeRowKind::File { .. } => Some(tree_idx),
+        FileTreeRowKind::Dir { .. } => {
+            let dir_depth = row.depth;
+            for (idx, candidate) in rows.iter().enumerate().skip(tree_idx + 1) {
+                if candidate.depth <= dir_depth {
+                    break;
+                }
+                if matches!(candidate.kind, FileTreeRowKind::File { .. }) {
+                    return Some(idx);
+                }
+            }
+            None
+        }
+    }
+}
+
 /// Single-character status indicator for a file row in the tree.
 #[must_use]
 pub const fn file_status_marker(status: FileStatus) -> &'static str {
@@ -560,5 +586,49 @@ mod tests {
             })
             .collect();
         assert_eq!(tree_indices, (0..files.len()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn test_resolve_tree_file_row_handles_dirs_empty_dirs_and_oob() {
+        let rows = vec![
+            FileTreeRow {
+                depth: 0,
+                kind: FileTreeRowKind::Dir {
+                    name: "empty".to_string(),
+                },
+            },
+            FileTreeRow {
+                depth: 0,
+                kind: FileTreeRowKind::Dir {
+                    name: "outer".to_string(),
+                },
+            },
+            FileTreeRow {
+                depth: 1,
+                kind: FileTreeRowKind::Dir {
+                    name: "inner".to_string(),
+                },
+            },
+            FileTreeRow {
+                depth: 2,
+                kind: FileTreeRowKind::File {
+                    file_idx: 0,
+                    name: "first.rs".to_string(),
+                },
+            },
+            FileTreeRow {
+                depth: 2,
+                kind: FileTreeRowKind::File {
+                    file_idx: 1,
+                    name: "second.rs".to_string(),
+                },
+            },
+        ];
+        assert_eq!(resolve_tree_file_row(&rows, 0), None);
+        assert_eq!(resolve_tree_file_row(&rows, 1), Some(3));
+        assert_eq!(resolve_tree_file_row(&rows, 2), Some(3));
+        assert_eq!(resolve_tree_file_row(&rows, 3), Some(3));
+        assert_eq!(resolve_tree_file_row(&rows, 4), Some(4));
+        assert_eq!(resolve_tree_file_row(&rows, 5), None);
     }
 }

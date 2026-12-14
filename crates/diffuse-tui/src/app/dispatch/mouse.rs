@@ -148,11 +148,7 @@ impl AppState {
         {
             let tree_idx = self.file_browser_scroll + (row - header_offset);
             let tree = self.file_browser_tree();
-            tree.get(tree_idx)
-                .is_some_and(|r| {
-                    matches!(r.kind, crate::file_browser::FileTreeRowKind::File { .. })
-                })
-                .then_some(tree_idx)
+            (tree_idx < tree.len()).then_some(tree_idx)
         } else {
             None
         };
