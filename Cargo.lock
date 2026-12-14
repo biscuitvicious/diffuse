@@ -541,7 +541,7 @@ checksum = "6184e33543162437515c2e2b48714794e37845ec9851711914eec9d308f6ebe8"
 
 [[package]]
 name = "diffuse"
-version = "0.1.0"
+version = "0.8.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "diffuse-algo"
-version = "0.1.0"
+version = "0.8.0"
 dependencies = [
  "rustc-hash",
  "tracing",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "diffuse-core"
-version = "0.1.0"
+version = "0.8.0"
 dependencies = [
  "compact_str",
  "diffuse-algo",
@@ -598,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "diffuse-git"
-version = "0.1.0"
+version = "0.8.0"
 dependencies = [
  "diffuse-algo",
  "diffuse-parse",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "diffuse-parse"
-version = "0.1.0"
+version = "0.8.0"
 dependencies = [
  "diffuse-algo",
  "serde",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "diffuse-render"
-version = "0.1.0"
+version = "0.8.0"
 dependencies = [
  "crossterm",
  "diffuse-core",
@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "diffuse-syntax"
-version = "0.1.0"
+version = "0.8.0"
 dependencies = [
  "pulldown-cmark",
  "regex",
@@ -654,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "diffuse-tui"
-version = "0.1.0"
+version = "0.8.0"
 dependencies = [
  "crossterm",
  "diffuse-core",
