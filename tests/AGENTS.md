@@ -48,6 +48,7 @@ discipline for any change in golden output.
 | `viewport-scroll-boundaries` | ✅ | ✅ | 0% validated | Viewport scroll boundaries and reflow expansion |
 | `container-compatibility` | ✅ | ✅ | 0% validated | Container compatibility in Gotoh alignment and submodule commit pairing (unreviewed post-lattice rework) |
 | `diffcoord-anchoring` | ✅ | ✅ | 0% validated | Two-sided coordinate anchoring, multi-line ranges, rich markdown formatting, and unanchored source line preservation |
+| `os-native-paths` | ✅ | ✅ | 0% validated | OS-native `PathBuf`/`OsString` migration across 119 files, Windows/macOS path handling, and 6-target CI test matrix |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`, and
