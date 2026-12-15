@@ -5374,3 +5374,57 @@ fn test_file_browser_widens_for_long_filenames_and_clamps_to_auto_budget() {
         "long filename must render untruncated in 240-col split view:\n{pane_s240}"
     );
 }
+
+#[test]
+fn test_control_chars_in_diff_and_status_message_never_panic_buffer_diff() {
+    use diffuse_core::{merge::RunKind, wire::OutputRun};
+    use ratatui::buffer::Buffer;
+
+    let Some(mut out) = load_golden_corpus("scrollbar-grab-drag") else {
+        return;
+    };
+    // Inject raw control characters (CR, LF, ESC, BEL, DEL, C1) into a visible
+    // diff row on the first file, simulating CRLF/binary/escape artifacts.
+    if let Some(row) = out.files[0].hunks[0].rows.first_mut() {
+        row.runs.push(OutputRun {
+            kind: RunKind::Ctx,
+            text: "\r\x1b[31m\x07\x7f\u{0085}ok".into(),
+            color: Default::default(),
+            sgr: None,
+        });
+    }
+
+    let mut state = AppState::new(
+        out,
+        "test".into(),
+        temp_notes_path(),
+        diffuse_render::DiffuseTheme::dark(),
+    );
+    // Multiline error message (e.g. from concurrent git lock failure).
+    state.set_status_message("fatal: index.lock exists\r\nretry later".to_string(), false);
+
+    for (sbs, w, h) in [(false, 150u16, 30u16), (true, 220u16, 30u16)] {
+        state.side_by_side = sbs;
+        let buf = state.render_to_buffer(w, h);
+        // Exercises ratatui's Buffer::diff -> Cell::cell_width debug_assert!
+        // that panics if any cell holds an unfiltered ASCII control byte.
+        let empty = Buffer::empty(*buf.area());
+        let _ = empty.diff(&buf);
+
+        for cell in &buf.content {
+            assert!(
+                !cell.symbol().contains(char::is_control),
+                "buffer cell must never contain a control character: {:?}",
+                cell.symbol()
+            );
+        }
+
+        // Status bar flattens multiline error into readable space-separated
+        // text.
+        let status_row: String = (0..w - 1).map(|x| buf[(x, 1)].symbol()).collect();
+        assert!(
+            status_row.contains("fatal: index.lock exists retry later"),
+            "status bar must flatten newlines to spaces: {status_row:?}"
+        );
+    }
+}

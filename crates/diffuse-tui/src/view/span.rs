@@ -101,6 +101,9 @@ pub fn render_lines_to_buffer(lines: &[Line<'_>], area: Rect, base_style: Style,
                     if x >= width {
                         break;
                     }
+                    if g.contains(char::is_control) {
+                        continue;
+                    }
                     let gw = grapheme_width(g);
                     if gw == 0 {
                         continue;
@@ -342,9 +345,15 @@ mod tests {
             Line::default(),
             // Overflowing ASCII span
             Line::from(vec![Span::raw("abcdefghijklmnopqrstuvwxyz")]),
+            // Control characters (C0, CRLF, DEL, C1) must be filtered out
+            // identically to Paragraph / Span::styled_graphemes so ratatui's
+            // Buffer::diff -> Cell::cell_width never panics.
+            Line::from(vec![Span::raw(
+                "a\rb\nc\td\x00e\x07f\x1b[31mg\x7fh\r\ni\u{0085}j",
+            )]),
         ];
 
-        for (w, h) in [(12u16, 7u16), (24, 6), (40, 5), (0, 5), (10, 0)] {
+        for (w, h) in [(12u16, 7u16), (24, 6), (40, 6), (0, 5), (10, 0)] {
             let full = Rect::new(0, 0, w.max(1), h.max(1));
             let area = Rect::new(0, 0, w, h);
 
@@ -355,6 +364,10 @@ mod tests {
 
             let mut buf_direct = Buffer::empty(full);
             render_lines_to_buffer(&lines, area, base, &mut buf_direct);
+
+            // Must not panic in ratatui's Buffer::diff -> Cell::cell_width.
+            let empty = Buffer::empty(full);
+            let _ = empty.diff(&buf_direct);
 
             for y in 0..full.height {
                 for x in 0..full.width {

@@ -4320,7 +4320,9 @@ fn test_slice_by_visual_width_ascii_and_unicode_fast_paths() {
     // Control characters, tabs, and wide Unicode fall back to tab-expanded /
     // grapheme slicing, including graphemes and tabs straddling wrap
     // boundaries.
-    assert_eq!(slice_by_visual_width("a\x07bc", 0, 2), "a\x07");
+    // Control characters count as zero columns, so taking 2 visual columns
+    // from "a\x07bc" includes both 'a' and 'b'.
+    assert_eq!(slice_by_visual_width("a\x07bc", 0, 2), "a\x07b");
     assert_eq!(slice_by_visual_width("\tabc", 2, 4), "  ab");
     assert_eq!(slice_by_visual_width("a\tb", 2, 3), "  b");
     assert_eq!(slice_by_visual_width("a✅b", 1, 2), "✅");

@@ -33,6 +33,9 @@ pub fn grapheme_width(glyph: impl AsRef<str>) -> usize {
     if is_printable_ascii(s) {
         return s.len();
     }
+    if s.contains(char::is_control) {
+        return 0;
+    }
     s.width()
 }
 
@@ -48,6 +51,10 @@ pub fn display_width(text: impl AsRef<str>) -> usize {
     let s = text.as_ref();
     if is_printable_ascii(s) {
         return s.len();
+    }
+    if s.contains(char::is_control) {
+        let filtered: String = s.chars().filter(|c| !c.is_control()).collect();
+        return filtered.width();
     }
     s.width()
 }
@@ -153,12 +160,13 @@ mod tests {
         assert_eq!(display_width("a✅b"), 4);
         assert_eq!(display_width(""), 0);
         assert_eq!(display_width("hello world! ~"), 14);
-        assert_eq!(
-            display_width("a\x00b\x1fc\x7fd"),
-            "a\x00b\x1fc\x7fd".width()
-        );
+        assert_eq!(display_width("a\x00b\x1fc\x7fd"), 4);
+        assert_eq!(display_width("a\r\nb\u{0085}c"), 3);
         assert_eq!(grapheme_width("a"), 1);
-        assert_eq!(grapheme_width("\x07"), "\x07".width());
+        assert_eq!(grapheme_width("\x07"), 0);
+        assert_eq!(grapheme_width("\r"), 0);
+        assert_eq!(grapheme_width("\r\n"), 0);
+        assert_eq!(grapheme_width("\u{0085}"), 0);
         assert_eq!(char_width(' '), 1);
         assert_eq!(char_width('~'), 1);
         assert_eq!(char_width('\x7f'), 0);

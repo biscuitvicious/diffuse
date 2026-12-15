@@ -82,7 +82,12 @@ impl AppState {
     }
 
     pub fn set_status_message_at(&mut self, msg: String, is_ok: bool, at: Instant) {
-        self.status_message = Some((msg, is_ok, at));
+        let clean = if msg.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\t')) {
+            msg.split_whitespace().collect::<Vec<_>>().join(" ")
+        } else {
+            msg
+        };
+        self.status_message = Some((clean, is_ok, at));
     }
 
     /// The message as of `now`, or `None` when absent/expired (pure).
