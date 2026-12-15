@@ -324,7 +324,8 @@ mod tests {
         assert_eq!(err.to_string(), "theme not found: 'solarized'");
     }
 
-    #[cfg(unix)]
+    // macOS APFS rejects invalid UTF-8 bytes in on-disk filenames (`EILSEQ`).
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn test_load_theme_from_non_utf8_path() {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};

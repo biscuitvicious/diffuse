@@ -58,6 +58,7 @@ jobs:
   test:
     name: Test (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -120,7 +121,7 @@ jobs:
         env:
           CC_x86_64_unknown_linux_musl: musl-gcc
           CC_aarch64_unknown_linux_musl: musl-gcc
-        run: cargo test --workspace --target ${{ matrix.target }}
+        run: cargo test --workspace --no-fail-fast --target ${{ matrix.target }}
 
   prune:
     name: Prune Stale Artifacts

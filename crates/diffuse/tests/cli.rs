@@ -14,6 +14,29 @@ use std::{
 
 use diffuse_git::testing::{commit_files, init_repo};
 
+/// Serialize `openpty()` (whose `ptsname()` is not thread-safe on macOS) and
+/// `pre_exec` PTY spawns, and mark both PTY ends `FD_CLOEXEC` so concurrent
+/// child processes never inherit sibling PTY descriptors.
+#[cfg(unix)]
+static PTY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(unix)]
+fn open_cloexec_pty(winsize: Option<&nix::pty::Winsize>) -> (File, File) {
+    use std::os::fd::AsRawFd;
+
+    let _guard = PTY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let pty = nix::pty::openpty(winsize, None).expect("openpty failed");
+    let master = File::from(pty.master);
+    let slave = File::from(pty.slave);
+    for fd in [master.as_raw_fd(), slave.as_raw_fd()] {
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if flags >= 0 {
+            let _ = unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+        }
+    }
+    (master, slave)
+}
+
 /// `diffuse < /dev/null | cat` with no git args and no JSON payload must
 /// route to the standalone reviewer (git repo resolution), never to the
 /// JSON contract — which would silently swallow the empty stdin and emit an
@@ -75,11 +98,7 @@ fn non_git_directory_exits_with_stderr_error_without_tui() {
 #[cfg(unix)]
 #[test]
 fn non_git_directory_in_pty_terminal_exits_with_stderr_without_tui() {
-    let pty = nix::pty::openpty(None, None).expect("openpty failed");
-    // master and slave are OwnedFd; keep master alive so the slave end stays
-    // open, then convert slave to File for use as stdin/stdout.
-    let _master = pty.master;
-    let slave = File::from(pty.slave);
+    let (_master, slave) = open_cloexec_pty(None);
 
     let dir = tempfile::tempdir().unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_diffuse"))
@@ -1900,9 +1919,7 @@ fn pty_one_shot_run_never_emits_osc11_background_query() {
 
     {
         let extra_args = &[] as &[&str];
-        let pty = nix::pty::openpty(None, None).expect("openpty failed");
-        let mut master = File::from(pty.master);
-        let slave = File::from(pty.slave);
+        let (mut master, slave) = open_cloexec_pty(None);
 
         // Scrub every env indicator so detection can only succeed via query;
         // force a query-capable TERM so the test is not vacuous.
@@ -1959,8 +1976,7 @@ fn pty_one_shot_run_never_emits_osc11_background_query() {
 fn pager_with_piped_stdout_never_emits_osc11_background_query() {
     use std::os::unix::process::CommandExt;
 
-    let pty = nix::pty::openpty(None, None).expect("openpty failed");
-    let slave = File::from(pty.slave);
+    let (_master, slave) = open_cloexec_pty(None);
     let repo = setup_repo();
 
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
@@ -2203,12 +2219,13 @@ fn test_dynamic_completion_pathspecs_after_double_dash() {
     // 1. `diffuse v1..v2 -- <TAB>` at root: single-level entries only,
     //    directories containing changes first, unchanged entries after, and no
     //    nested paths, subcommands, git refs, or files absent from v1..v2.
+    let sep = std::path::MAIN_SEPARATOR_STR;
     let range_root = run_complete(repo_dir, &["diffuse", "v1..v2", "--", ""], 3);
     assert_eq!(
         range_root,
         vec![
-            "src/".to_string(),
-            "docs/".to_string(),
+            format!("src{sep}"),
+            format!("docs{sep}"),
             "top_unchanged.md".to_string(),
         ],
         "root completion must only list top-level entries with changed dirs first"
@@ -2223,7 +2240,7 @@ fn test_dynamic_completion_pathspecs_after_double_dash() {
             "src/added.rs".to_string(),
             "src/changed.rs".to_string(),
             "src/removed.rs".to_string(),
-            "src/sub/".to_string(),
+            format!("src/sub{sep}"),
             "src/unchanged.rs".to_string(),
         ],
         "directory completion must show direct children with changed files first"
@@ -2248,8 +2265,8 @@ fn test_dynamic_completion_pathspecs_after_double_dash() {
         wt_root,
         vec![
             "local_untracked.txt".to_string(),
-            "src/".to_string(),
-            "docs/".to_string(),
+            format!("src{sep}"),
+            format!("docs{sep}"),
             "later_only.rs".to_string(),
             "top_unchanged.md".to_string(),
         ],
@@ -2820,9 +2837,7 @@ fn piped_diff_with_non_tui_flags() {
 #[cfg(unix)]
 #[test]
 fn piped_diff_into_diffuse_with_pty_and_pager_flag_never_enters_tui() {
-    let pty = nix::pty::openpty(None, None).expect("openpty failed");
-    let mut master = File::from(pty.master);
-    let slave = File::from(pty.slave);
+    let (mut master, slave) = open_cloexec_pty(None);
 
     let diff =
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-one\n+ONE\n";
@@ -2874,9 +2889,7 @@ fn piped_diff_into_diffuse_with_pty_stdout_enters_tui_and_quits() {
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    let pty = nix::pty::openpty(Some(&winsize), None).expect("openpty failed");
-    let mut master = File::from(pty.master);
-    let slave = File::from(pty.slave);
+    let (mut master, slave) = open_cloexec_pty(Some(&winsize));
 
     let diff =
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-one\n+ONE\n";
@@ -3030,9 +3043,8 @@ mod pty_tests {
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
-        let pty = nix::pty::openpty(Some(&winsize), None).expect("openpty failed");
-        let master = File::from(pty.master);
-        let slave = File::from(pty.slave);
+        let (master, slave) = open_cloexec_pty(Some(&winsize));
+        let raw = master.as_raw_fd();
 
         let repo = setup_repo();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
@@ -3063,12 +3075,13 @@ mod pty_tests {
             });
         }
 
+        let _spawn_guard = PTY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let child = cmd.spawn().unwrap();
+        drop(_spawn_guard);
         drop(cmd);
 
         // Non-blocking reads keep the waits honest: a child that writes nothing
         // at all cannot hold the reader past its budget.
-        let raw = master.as_raw_fd();
         let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
         assert!(flags >= 0, "fcntl(F_GETFL) failed on the pty master");
         let set = unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) };
@@ -3439,9 +3452,7 @@ fn piped_large_multi_file_diff_into_diffuse_with_pty_stdout_never_panics() {
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    let pty = nix::pty::openpty(Some(&winsize), None).expect("openpty failed");
-    let mut master = File::from(pty.master);
-    let slave = File::from(pty.slave);
+    let (mut master, slave) = open_cloexec_pty(Some(&winsize));
 
     let mut diff = String::new();
     for fi in 0..10 {
@@ -3950,7 +3961,9 @@ fn test_render_with_expand_mods_options() {
     );
 }
 
-#[cfg(unix)]
+// macOS APFS rejects invalid UTF-8 bytes in on-disk filenames (`EILSEQ`), so
+// this filesystem-level non-UTF-8 test targets non-macOS Unix filesystems.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn test_cli_non_utf8_paths_direct_diff_pathspec_theme_and_notes() {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};

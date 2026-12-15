@@ -2306,7 +2306,8 @@ fn test_worktree_submodule_dirty_and_pointer_bump() {
     );
 }
 
-#[cfg(unix)]
+// macOS APFS rejects invalid UTF-8 bytes in on-disk filenames (`EILSEQ`).
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn test_non_utf8_untracked_file_reads_and_completes_losslessly() {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
