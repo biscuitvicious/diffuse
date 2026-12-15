@@ -366,11 +366,12 @@ fn test_real_diffuse_render_scroll_is_pixel_identical_and_cuts_cells() {
     let frame0 = term.backend().buffer().clone();
 
     // Scroll down by 3 lines via real command dispatch (simulating two-finger
-    // scroll).
+    // scroll over the diff viewport).
+    let diff_col = state.last_diff_x + 10;
     state.execute(TuiCommand::MouseScrollDown {
         n: 3,
         row: 15,
-        col: 20,
+        col: diff_col,
     });
     term.draw(|f| state.render_ratatui_frame(f)).unwrap();
     let frame1 = term.backend().buffer().clone();
@@ -412,7 +413,7 @@ fn test_real_diffuse_render_scroll_is_pixel_identical_and_cuts_cells() {
     state.execute(TuiCommand::MouseScrollUp {
         n: 2,
         row: 15,
-        col: 20,
+        col: diff_col,
     });
     term.draw(|f| state.render_ratatui_frame(f)).unwrap();
     let frame2 = term.backend().buffer().clone();

@@ -204,7 +204,7 @@ fn test_file_collapse_toggle_and_click() {
     let click_row = state.last_viewport_start + header_vis.saturating_sub(state.scroll);
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: FILE_HEADER_INDICATOR_COL,
+        col: state.last_diff_x + FILE_HEADER_INDICATOR_COL,
         shift: false,
     });
     assert!(state.collapsed_files.contains(&0));
@@ -461,7 +461,7 @@ fn test_hunk_divider_click_expands_and_stays_pinned() {
     let gap_before_click = gap_before;
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: 0,
+        col: state.last_diff_x,
         shift: false,
     });
     let gap_after = state.hunk_leading_gap(fi, 1);
@@ -1004,9 +1004,11 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
     let first_row_screen =
         state.last_viewport_start + (starts[div_flat] + div_segs).saturating_sub(state.scroll);
 
-    // Verify cell (0, first_row_screen) has the '⬆' expand icon in the buffer
+    let dx = state.last_diff_x;
+
+    // Verify cell (dx, first_row_screen) has the '⬆' expand icon in the buffer
     let icon_cell = buf
-        .cell((0, first_row_screen as u16))
+        .cell((dx as u16, first_row_screen as u16))
         .map(|c| c.symbol())
         .unwrap_or(" ");
     assert_eq!(
@@ -1014,10 +1016,10 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
         "first diff row gutter col 0 must render ⬆ icon"
     );
 
-    // Verify cell (0, first_row_screen + 1) has no stem icon (single char
+    // Verify cell (dx, first_row_screen + 1) has no stem icon (single char
     // arrow)
     let stem_cell = buf
-        .cell((0, (first_row_screen + 1) as u16))
+        .cell((dx as u16, (first_row_screen + 1) as u16))
         .map(|c| c.symbol())
         .unwrap_or(" ");
     assert_eq!(
@@ -1037,7 +1039,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
     assert!(last_row_screen < h as usize);
 
     let down_icon_cell = buf
-        .cell((0, last_row_screen as u16))
+        .cell((dx as u16, last_row_screen as u16))
         .map(|c| c.symbol())
         .unwrap_or(" ");
     assert_eq!(
@@ -1046,7 +1048,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
     );
 
     let down_stem_cell = buf
-        .cell((0, (last_row_screen - 1) as u16))
+        .cell((dx as u16, (last_row_screen - 1) as u16))
         .map(|c| c.symbol())
         .unwrap_or(" ");
     assert_eq!(
@@ -1062,7 +1064,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
     //    expand lines) and swallows click
     state.execute(TuiCommand::MouseClick {
         row: first_row_screen,
-        col: 0,
+        col: dx,
         shift: false,
     });
     let gap_after_col0 = state.hunk_leading_gap(fi, hi);
@@ -1080,7 +1082,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
     //    also expands and swallows click
     state.execute(TuiCommand::MouseClick {
         row: first_row_screen,
-        col: 1,
+        col: dx + 1,
         shift: false,
     });
     let gap_after_col1 = state.hunk_leading_gap(fi, hi);
@@ -1098,7 +1100,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
     //    arrow, does NOT expand, moves cursor
     state.execute(TuiCommand::MouseClick {
         row: first_row_screen + 1,
-        col: 0,
+        col: dx,
         shift: false,
     });
     let gap_after_row1 = state.hunk_leading_gap(fi, hi);
@@ -1118,7 +1120,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
     // 6. Click at col 2 (outside hit area): does NOT expand, moves cursor
     state.execute(TuiCommand::MouseClick {
         row: first_row_screen,
-        col: 2,
+        col: dx + 2,
         shift: false,
     });
     let gap_after_col2 = state.hunk_leading_gap(fi, hi);
@@ -1193,13 +1195,15 @@ fn test_tui_collapsible_old_line_gutter_from_golden() {
     assert!(state.is_old_line_gutter_active(113));
     assert_eq!(state.gutter_width_for(113), 13);
 
-    // At terminal width 120 (content width 119 with scrollbar): active
-    let (w_wide, h) = (120, 50);
-    assert!(state.is_old_line_gutter_active(119));
+    // At terminal width 160 (diff content width >= 113 even with file pane
+    // visible): dual old+new gutter active.
+    let (w_wide, h) = (160, 50);
     let buf_wide = state.render_to_buffer(w_wide, h);
+    assert!(state.is_old_line_gutter_active(state.last_content_width));
+    let dx_wide = state.last_diff_x as u16;
 
-    let get_prefix = |buf: &ratatui::buffer::Buffer, y: u16, cols: u16| -> String {
-        (0..cols)
+    let get_prefix = |buf: &ratatui::buffer::Buffer, y: u16, x0: u16, cols: u16| -> String {
+        (x0..x0 + cols)
             .map(|x| buf.cell((x, y)).map(|c| c.symbol()).unwrap_or(" "))
             .collect()
     };
@@ -1208,7 +1212,7 @@ fn test_tui_collapsible_old_line_gutter_from_golden() {
     // hunk 0). Dual gutter layout:
     // [expand: 1][box: 1][old: 4][space: 1][new: 4][marker: 2] -> 13 cols
     let dual_prefix = (0..buf_wide.area().height)
-        .map(|y| get_prefix(&buf_wide, y, 13))
+        .map(|y| get_prefix(&buf_wide, y, dx_wide, 13))
         .find(|pfx| pfx.contains("84") || pfx.contains("85") || pfx.contains("86"))
         .expect("must find a diff row with line numbers");
 
@@ -1232,7 +1236,7 @@ fn test_tui_collapsible_old_line_gutter_from_golden() {
     // In collapsed gutter, gutter width is 8: [expand: 1][box: 1][new:
     // 4][marker: 2] The marker is at cols 6..8
     let single_prefix = (0..buf_collapsed.area().height)
-        .map(|y| get_prefix(&buf_collapsed, y, 8))
+        .map(|y| get_prefix(&buf_collapsed, y, dx_wide, 8))
         .find(|pfx| pfx.contains("84") || pfx.contains("85") || pfx.contains("86"))
         .expect("must find diff row in collapsed buffer");
     let single_chars: Vec<char> = single_prefix.chars().collect();
@@ -1259,8 +1263,9 @@ fn test_tui_collapsible_old_line_gutter_from_golden() {
 
     let buf_narrow = state.render_to_buffer(w_narrow, h_narrow);
 
+    let dx_narrow = state.last_diff_x as u16;
     let narrow_prefix = (0..buf_narrow.area().height)
-        .map(|y| get_prefix(&buf_narrow, y, 8))
+        .map(|y| get_prefix(&buf_narrow, y, dx_narrow, 8))
         .find(|pfx| pfx.contains("84") || pfx.contains("85") || pfx.contains("86"))
         .expect("must find diff row in narrow buffer");
     let narrow_chars: Vec<char> = narrow_prefix.chars().collect();
@@ -1283,7 +1288,7 @@ fn test_tui_collapsible_old_line_gutter_from_golden() {
 
     let buf_phone = state.render_to_buffer(w_phone, h_phone);
     let phone_prefix = (0..buf_phone.area().height)
-        .map(|y| get_prefix(&buf_phone, y, 13))
+        .map(|y| get_prefix(&buf_phone, y, state.last_diff_x as u16, 13))
         .find(|pfx| pfx.contains("84") || pfx.contains("85") || pfx.contains("86"))
         .expect("must find diff row in phone buffer with dual gutter");
     assert_eq!(
@@ -2410,13 +2415,14 @@ fn test_raw_diff_file_and_hunk_headers_colored() {
 
     // Check color of current file headers: brightened current file header
     // yellow
-    let minus_cell = &buf[(0, my)];
+    let dx = state.last_diff_x as u16;
+    let minus_cell = &buf[(dx, my)];
     assert_eq!(
         minus_cell.fg,
         ratatui::style::Color::Rgb(255, 225, 74),
         "minus line must be colored in current file header yellow"
     );
-    let plus_cell = &buf[(0, py)];
+    let plus_cell = &buf[(dx, py)];
     assert_eq!(
         plus_cell.fg,
         ratatui::style::Color::Rgb(255, 225, 74),
@@ -3768,18 +3774,19 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
     // Baseline: before mouse move, file > 0 header, hunk divider, and Ctx row
     // render in resting styles.
     let before = state.render_to_buffer(w, h);
-    assert_eq!(before[(20, hover_row_y)].bg, ctx_rest_bg);
-    assert_eq!(before[(1, hover_file_hdr_y)].fg, file_hdr_rest_fg);
-    assert_eq!(before[(1, hover_file_hdr_y)].bg, file_hdr_rest_bg);
-    assert_eq!(before[(1, hover_hunk_div_y)].fg, hunk_div_rest_fg);
-    assert_eq!(before[(1, hover_hunk_div_y)].bg, hunk_div_rest_bg);
+    let dx = state.last_diff_x as u16;
+    assert_eq!(before[(dx + 20, hover_row_y)].bg, ctx_rest_bg);
+    assert_eq!(before[(dx + 1, hover_file_hdr_y)].fg, file_hdr_rest_fg);
+    assert_eq!(before[(dx + 1, hover_file_hdr_y)].bg, file_hdr_rest_bg);
+    assert_eq!(before[(dx + 1, hover_hunk_div_y)].fg, hunk_div_rest_fg);
+    assert_eq!(before[(dx + 1, hover_hunk_div_y)].bg, hunk_div_rest_bg);
 
     // Move mouse pointer onto `hover_row_y`.
     handle_event(
         &mut state,
         Event::Mouse(MouseEvent {
             kind: MouseEventKind::Moved,
-            column: 20,
+            column: dx + 20,
             row: hover_row_y,
             modifiers: KeyModifiers::NONE,
         }),
@@ -3793,45 +3800,45 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
     // Keyboard cursor's file header fg remains brightened (additive hover),
     // with no bg highlight because the cursor is on a diff row, not the header.
     assert_eq!(
-        after[(1, file0_hdr_y)].fg,
+        after[(dx + 1, file0_hdr_y)].fg,
         file_hdr_cur_fg,
         "keyboard cursor file header fg must stay brightened while hovering another file"
     );
     assert_eq!(
-        after[(1, file0_hdr_y)].bg,
+        after[(dx + 1, file0_hdr_y)].bg,
         file_hdr_rest_bg,
         "file header bg must stay at rest when cursor is on a diff row"
     );
     // Hovered row lights up with hover row bg.
     assert_eq!(
-        after[(20, hover_row_y)].bg,
+        after[(dx + 20, hover_row_y)].bg,
         ctx_cursor_bg,
         "hovered Ctx row must light up with hover row background"
     );
     // Hovered file header fg brightens while bg stays at rest.
     assert_eq!(
-        after[(1, hover_file_hdr_y)].fg,
+        after[(dx + 1, hover_file_hdr_y)].fg,
         file_hdr_cur_fg,
         "hovered row's file header fg must brighten"
     );
     assert_eq!(
-        after[(1, hover_file_hdr_y)].bg,
+        after[(dx + 1, hover_file_hdr_y)].bg,
         file_hdr_rest_bg,
         "hovered row's file header bg must stay at rest"
     );
     // Hovered hunk header fg brightens while bg stays at rest.
     assert_eq!(
-        after[(1, hover_hunk_div_y)].fg,
+        after[(dx + 1, hover_hunk_div_y)].fg,
         hunk_div_cur_fg,
         "hovered row's hunk header fg must brighten"
     );
     assert_eq!(
-        after[(1, hover_hunk_div_y)].bg,
+        after[(dx + 1, hover_hunk_div_y)].bg,
         hunk_div_rest_bg,
         "hovered row's hunk header bg must stay at rest"
     );
     // Hovered hunk gutter (context line number digit) lights up.
-    let digit_col = (0..10u16)
+    let digit_col = (dx..dx + 10)
         .find(|&x| {
             after[(x, hover_row_y)]
                 .symbol()
@@ -3852,24 +3859,24 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
         &mut state,
         Event::Mouse(MouseEvent {
             kind: MouseEventKind::Moved,
-            column: 10,
+            column: dx + 10,
             row: hover_file_hdr_y,
             modifiers: KeyModifiers::NONE,
         }),
     );
     let on_fhdr = state.render_to_buffer(w, h);
-    assert_eq!(on_fhdr[(1, hover_file_hdr_y)].bg, file_hdr_row_bg);
+    assert_eq!(on_fhdr[(dx + 1, hover_file_hdr_y)].bg, file_hdr_row_bg);
     handle_event(
         &mut state,
         Event::Mouse(MouseEvent {
             kind: MouseEventKind::Moved,
-            column: 10,
+            column: dx + 10,
             row: hover_hunk_div_y,
             modifiers: KeyModifiers::NONE,
         }),
     );
     let on_hdiv = state.render_to_buffer(w, h);
-    assert_eq!(on_hdiv[(1, hover_hunk_div_y)].bg, hunk_div_row_bg);
+    assert_eq!(on_hdiv[(dx + 1, hover_hunk_div_y)].bg, hunk_div_row_bg);
 
     // Moving the pointer off the diff viewport (header bar at row 0) clears
     // hover and restores resting styles.
@@ -3877,17 +3884,17 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
         &mut state,
         Event::Mouse(MouseEvent {
             kind: MouseEventKind::Moved,
-            column: 20,
+            column: dx + 20,
             row: 0,
             modifiers: KeyModifiers::NONE,
         }),
     );
     let cleared = state.render_to_buffer(w, h);
-    assert_eq!(cleared[(20, hover_row_y)].bg, ctx_rest_bg);
-    assert_eq!(cleared[(1, hover_file_hdr_y)].fg, file_hdr_rest_fg);
-    assert_eq!(cleared[(1, hover_file_hdr_y)].bg, file_hdr_rest_bg);
-    assert_eq!(cleared[(1, hover_hunk_div_y)].fg, hunk_div_rest_fg);
-    assert_eq!(cleared[(1, hover_hunk_div_y)].bg, hunk_div_rest_bg);
+    assert_eq!(cleared[(dx + 20, hover_row_y)].bg, ctx_rest_bg);
+    assert_eq!(cleared[(dx + 1, hover_file_hdr_y)].fg, file_hdr_rest_fg);
+    assert_eq!(cleared[(dx + 1, hover_file_hdr_y)].bg, file_hdr_rest_bg);
+    assert_eq!(cleared[(dx + 1, hover_hunk_div_y)].fg, hunk_div_rest_fg);
+    assert_eq!(cleared[(dx + 1, hover_hunk_div_y)].bg, hunk_div_rest_bg);
     assert_eq!(cleared[(digit_col, hover_row_y)].fg, ctx_rest_num);
 
     // Hover again, then press a keyboard key -> hover persists cleanly.
@@ -3895,21 +3902,21 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
         &mut state,
         Event::Mouse(MouseEvent {
             kind: MouseEventKind::Moved,
-            column: 20,
+            column: dx + 20,
             row: hover_row_y,
             modifiers: KeyModifiers::NONE,
         }),
     );
     let rehovered = state.render_to_buffer(w, h);
-    assert_eq!(rehovered[(20, hover_row_y)].bg, ctx_cursor_bg);
+    assert_eq!(rehovered[(dx + 20, hover_row_y)].bg, ctx_cursor_bg);
 
     handle_event(
         &mut state,
         Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)),
     );
     let after_key = state.render_to_buffer(w, h);
-    assert_eq!(after_key[(20, hover_row_y)].bg, ctx_cursor_bg);
-    assert_eq!(after_key[(1, hover_file_hdr_y)].fg, file_hdr_cur_fg);
+    assert_eq!(after_key[(dx + 20, hover_row_y)].bg, ctx_cursor_bg);
+    assert_eq!(after_key[(dx + 1, hover_file_hdr_y)].fg, file_hdr_cur_fg);
 
     // Custom theme with distinct `[hover.*]` colors: hovering paints the
     // hovered row, hunk gutter, hunk header, and file header with the hover
@@ -3987,42 +3994,43 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
         let h_hdiv_y = (s.last_viewport_start + st[h_hdiv_flat].saturating_sub(s.scroll)) as u16;
         let f0_hdr_y = (s.last_viewport_start + st[0].saturating_sub(s.scroll)) as u16;
 
+        let dx2 = s.last_diff_x as u16;
         handle_event(
             &mut s,
             Event::Mouse(MouseEvent {
                 kind: MouseEventKind::Moved,
-                column: 20,
+                column: dx2 + 20,
                 row: h_row_y,
                 modifiers: KeyModifiers::NONE,
             }),
         );
         let buf = s.render_to_buffer(tw, th);
         assert_eq!(
-            buf[(1, f0_hdr_y)].fg,
+            buf[(dx2 + 1, f0_hdr_y)].fg,
             file_hdr_cur_fg,
             "cursor file header keeps cursor fg (sbs={side_by_side})"
         );
         assert_eq!(
-            buf[(1, f0_hdr_y)].bg,
+            buf[(dx2 + 1, f0_hdr_y)].bg,
             file_hdr_rest_bg,
             "cursor file header keeps rest bg when cursor is on a diff row (sbs={side_by_side})"
         );
         assert_eq!(
-            buf[(10, h_fhdr_y)].bg,
+            buf[(dx2 + 10, h_fhdr_y)].bg,
             RColor::Rgb(0x11, 0x22, 0x33),
             "hovered file header uses hover.file.file_header.bg (sbs={side_by_side})"
         );
         assert_eq!(
-            buf[(10, h_hdiv_y)].bg,
+            buf[(dx2 + 10, h_hdiv_y)].bg,
             RColor::Rgb(0x22, 0x33, 0x44),
             "hovered hunk divider uses hover.file.hunk_divider.bg (sbs={side_by_side})"
         );
         assert_eq!(
-            buf[(20, h_row_y)].bg,
+            buf[(dx2 + 20, h_row_y)].bg,
             RColor::Rgb(0x44, 0x55, 0x66),
             "hovered Ctx row uses hover.row.ctx.bg (sbs={side_by_side})"
         );
-        let dcol = (0..10u16)
+        let dcol = (dx2..dx2 + 10)
             .find(|&x| {
                 let sym = buf[(x, h_row_y)].symbol();
                 !sym.is_empty() && sym.chars().all(|c| c.is_ascii_digit())
@@ -4092,15 +4100,16 @@ fn test_file_header_focus_does_not_highlight_hunk_and_active_header_fgs_brighten
     state.row_idx = f0_hdr_flat;
     state.vis_line = 0;
     let buf_cur = state.render_to_buffer(w, h);
+    let dx = state.last_diff_x as u16;
     let f0_h0_y =
         (state.last_viewport_start + starts[f0_h0_flat].saturating_sub(state.scroll)) as u16;
     assert_eq!(
-        buf_cur[(1, f0_h0_y)].bg,
+        buf_cur[(dx + 1, f0_h0_y)].bg,
         hunk_div_rest_bg,
         "hunk 0 divider bg must stay at rest when keyboard cursor is on file header"
     );
     assert_eq!(
-        buf_cur[(1, f0_h0_y)].fg,
+        buf_cur[(dx + 1, f0_h0_y)].fg,
         hunk_div_rest_fg,
         "hunk 0 divider fg must stay at rest when keyboard cursor is on file header"
     );
@@ -4122,19 +4131,19 @@ fn test_file_header_focus_does_not_highlight_hunk_and_active_header_fgs_brighten
         &mut state,
         Event::Mouse(MouseEvent {
             kind: MouseEventKind::Moved,
-            column: 10,
+            column: dx + 10,
             row: f1_hdr_y,
             modifiers: KeyModifiers::NONE,
         }),
     );
     let buf_hov = state.render_to_buffer(w, h);
     assert_eq!(
-        buf_hov[(1, f1_h0_y)].bg,
+        buf_hov[(dx + 1, f1_h0_y)].bg,
         hunk_div_rest_bg,
         "file 1 hunk 0 divider bg must stay at rest when hovering file 1 header"
     );
     assert_eq!(
-        buf_hov[(1, f1_h0_y)].fg,
+        buf_hov[(dx + 1, f1_h0_y)].fg,
         hunk_div_rest_fg,
         "file 1 hunk 0 divider fg must stay at rest when hovering file 1 header"
     );
@@ -5427,4 +5436,105 @@ fn test_control_chars_in_diff_and_status_message_never_panic_buffer_diff() {
             "status bar must flatten newlines to spaces: {status_row:?}"
         );
     }
+}
+
+#[test]
+fn test_auto_split_requires_file_pane_and_single_file_shows_file_pane() {
+    let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
+        return;
+    };
+
+    // 1. Multi-file diff: monotonic progression across 100 -> 122 -> 183 -> 184
+    //    cols.
+    let mut state = AppState::new(
+        out.clone(),
+        "test".into(),
+        temp_notes_path(),
+        diffuse_render::DiffuseTheme::dark(),
+    )
+    .with_explicit_side_by_side(None);
+
+    state.adapt_side_by_side_to_width(100);
+    let _ = state.render_to_buffer(100, 30);
+    assert!(!state.side_by_side, "100 cols must stay unified");
+    assert_eq!(
+        state.last_file_browser_width, 0,
+        "100 cols must hide file pane"
+    );
+
+    state.adapt_side_by_side_to_width(122);
+    let _ = state.render_to_buffer(122, 30);
+    assert!(!state.side_by_side, "122 cols must stay unified");
+    assert!(
+        state.last_file_browser_width >= 30,
+        "122 cols must show a comfortably wide file pane (>= 30 cols) with >= 80 diff cols, got {}",
+        state.last_file_browser_width
+    );
+    assert!(
+        state.last_content_width >= 80,
+        "122 cols unified diff grid must retain >= 80 cols, got {}",
+        state.last_content_width
+    );
+
+    state.adapt_side_by_side_to_width(183);
+    let _ = state.render_to_buffer(183, 30);
+    assert!(
+        !state.side_by_side,
+        "183 cols must stay unified rather than hiding the file pane"
+    );
+    assert!(
+        state.last_file_browser_width >= 20,
+        "183 cols must keep file pane visible in unified mode"
+    );
+
+    state.adapt_side_by_side_to_width(184);
+    let _ = state.render_to_buffer(184, 30);
+    assert!(state.side_by_side, "184 cols must auto-enable split mode");
+    assert!(
+        state.last_file_browser_width >= 20,
+        "184 cols must show file pane alongside split panes"
+    );
+    let (lw, rw) = diffuse_render::split_pane_widths(state.last_content_width);
+    assert!(
+        lw >= 80 && rw >= 80,
+        "184 cols split mode must give >= 80 cols per pane, got ({lw}, {rw})"
+    );
+
+    // 2. Single-file diff: always shows file pane when width fits and uses the
+    //    exact same 184-col auto-split threshold.
+    let mut single_out = out;
+    single_out.files.truncate(1);
+    let mut single = AppState::new(
+        single_out,
+        "test".into(),
+        temp_notes_path(),
+        diffuse_render::DiffuseTheme::dark(),
+    )
+    .with_explicit_side_by_side(None);
+
+    single.adapt_side_by_side_to_width(100);
+    let _ = single.render_to_buffer(100, 30);
+    assert!(!single.side_by_side);
+    assert_eq!(single.last_file_browser_width, 0);
+
+    single.adapt_side_by_side_to_width(122);
+    let _ = single.render_to_buffer(122, 30);
+    assert!(!single.side_by_side);
+    assert!(
+        single.last_file_browser_width >= 20,
+        "single-file diff must show file pane at 122 cols"
+    );
+
+    single.adapt_side_by_side_to_width(183);
+    let _ = single.render_to_buffer(183, 30);
+    assert!(
+        !single.side_by_side,
+        "single-file diff must use the same 184-col split threshold"
+    );
+    assert!(single.last_file_browser_width >= 20);
+
+    single.adapt_side_by_side_to_width(184);
+    let _ = single.render_to_buffer(184, 30);
+    assert!(single.side_by_side);
+    assert!(single.last_file_browser_width >= 20);
 }

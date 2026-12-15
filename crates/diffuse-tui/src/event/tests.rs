@@ -1547,11 +1547,17 @@ fn test_event_resize_updates_geometry_and_adapts_side_by_side() {
     let mut s = state_with_rows().with_explicit_side_by_side(None);
     assert!(!s.side_by_side);
 
-    // Resize event to wide (180x30)
+    // Resize event to wide (190x30 >= 184)
+    handle_event(&mut s, Event::Resize(190, 30));
+    assert_eq!(s.terminal_width, 190);
+    assert_eq!(s.screen_height, 30);
+    assert!(s.side_by_side);
+
+    // Resize event to medium (180x30 < 184 -> unified + file pane)
     handle_event(&mut s, Event::Resize(180, 30));
     assert_eq!(s.terminal_width, 180);
     assert_eq!(s.screen_height, 30);
-    assert!(s.side_by_side);
+    assert!(!s.side_by_side);
 
     // Resize event to narrow (100x20)
     handle_event(&mut s, Event::Resize(100, 20));

@@ -64,7 +64,7 @@ index 1111111..2222222 100644
 
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: crate::view::diff_grid::FILE_HEADER_INDICATOR_COL,
+        col: state.last_diff_x + crate::view::diff_grid::FILE_HEADER_INDICATOR_COL,
         shift: false,
     });
     assert!(
@@ -76,7 +76,7 @@ index 1111111..2222222 100644
     // Expand again via the (now ▸) triangle
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: crate::view::diff_grid::FILE_HEADER_INDICATOR_COL,
+        col: state.last_diff_x + crate::view::diff_grid::FILE_HEADER_INDICATOR_COL,
         shift: false,
     });
     assert!(
@@ -88,7 +88,7 @@ index 1111111..2222222 100644
     // A click elsewhere on the header must NOT toggle — it selects.
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: crate::view::diff_grid::FILE_HEADER_INDICATOR_COL + 10,
+        col: state.last_diff_x + crate::view::diff_grid::FILE_HEADER_INDICATOR_COL + 10,
         shift: false,
     });
     assert!(
@@ -1163,24 +1163,23 @@ fn test_adapt_side_by_side_to_width() {
     assert!(!state.side_by_side);
     assert_eq!(state.explicit_side_by_side, None);
 
-    // Auto adapts to wide (180 cols) -> side_by_side true
-    state.adapt_side_by_side_to_width(180);
+    // Auto adapts to wide (200 cols >= 184) -> side_by_side true
+    state.adapt_side_by_side_to_width(200);
     assert!(state.side_by_side);
     assert_eq!(state.explicit_side_by_side, None);
 
     // Redundant adapt with same wide width is a no-op
-    state.adapt_side_by_side_to_width(180);
+    state.adapt_side_by_side_to_width(200);
     assert!(state.side_by_side);
 
-    // Auto adapts to narrow (131 cols: left text cols is 59 < 60) ->
-    // side_by_side false
-    state.adapt_side_by_side_to_width(131);
+    // Auto adapts to narrow (183 cols < 184: cannot fit file pane + two 80-col
+    // split panes) -> side_by_side false
+    state.adapt_side_by_side_to_width(183);
     assert!(!state.side_by_side);
     assert_eq!(state.explicit_side_by_side, None);
 
-    // Auto adapts to boundary wide (132 cols: left text cols is 60 >= 60) ->
-    // side_by_side true
-    state.adapt_side_by_side_to_width(132);
+    // Auto adapts to boundary wide (184 cols) -> side_by_side true
+    state.adapt_side_by_side_to_width(184);
     assert!(state.side_by_side);
 
     // Auto adapts back to narrow (100 cols) -> side_by_side false

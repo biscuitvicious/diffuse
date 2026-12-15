@@ -127,7 +127,7 @@ index 1111111..2222222 100644
 
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: crate::view::diff_grid::FILE_HEADER_INDICATOR_COL,
+        col: state.last_diff_x + crate::view::diff_grid::FILE_HEADER_INDICATOR_COL,
         shift: false,
     });
     assert!(
@@ -139,7 +139,7 @@ index 1111111..2222222 100644
     // Expand again via the (now ▸) triangle
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: crate::view::diff_grid::FILE_HEADER_INDICATOR_COL,
+        col: state.last_diff_x + crate::view::diff_grid::FILE_HEADER_INDICATOR_COL,
         shift: false,
     });
     assert!(
@@ -151,7 +151,7 @@ index 1111111..2222222 100644
     // A click elsewhere on the header must NOT toggle — it selects.
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: crate::view::diff_grid::FILE_HEADER_INDICATOR_COL + 10,
+        col: state.last_diff_x + crate::view::diff_grid::FILE_HEADER_INDICATOR_COL + 10,
         shift: false,
     });
     assert!(
@@ -1361,7 +1361,7 @@ index 1111111..2222222 100644
 
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: 0,
+        col: state.last_diff_x,
         shift: false,
     });
 
@@ -1446,7 +1446,7 @@ index 1111111..2222222 100644
     let gap_below_pre = state.hunk_trailing_gap(0);
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: 0,
+        col: state.last_diff_x,
         shift: false,
     });
     assert!(
@@ -2369,7 +2369,7 @@ index 1111111..2222222 100644
     let arrow_screen_row = state.last_viewport_start + div_screen_before + div_segs;
     state.execute(TuiCommand::MouseClick {
         row: arrow_screen_row,
-        col: 0,
+        col: state.last_diff_x,
         shift: false,
     });
 
@@ -3079,7 +3079,7 @@ index 1111111..2222222 100644
     //    stays on row 0)
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: 0,
+        col: state.last_diff_x,
         shift: false,
     });
     let gap_after_col0 = state.hunk_leading_gap(fi, 1);
@@ -3096,7 +3096,7 @@ index 1111111..2222222 100644
     //    click
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: 1,
+        col: state.last_diff_x + 1,
         shift: false,
     });
     let gap_after_col1 = state.hunk_leading_gap(fi, 1);
@@ -3113,7 +3113,7 @@ index 1111111..2222222 100644
     //    cursor
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: 2,
+        col: state.last_diff_x + 2,
         shift: false,
     });
     assert_eq!(
@@ -3211,7 +3211,7 @@ fn test_mouse_click_hunk_header_selects_hunk_divider() {
     // Click on column 0 of the hunk divider line (outside of any expand arrow)
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: 0,
+        col: state.last_diff_x,
         shift: false,
     });
 
@@ -3259,7 +3259,7 @@ fn test_mouse_click_note_line_selects_note() {
 
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: 10,
+        col: state.last_diff_x + 10,
         shift: false,
     });
 
@@ -3309,7 +3309,7 @@ fn test_mouse_click_multiline_note_selects_specific_line() {
 
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: 10,
+        col: state.last_diff_x + 10,
         shift: false,
     });
 
@@ -3348,7 +3348,7 @@ fn test_mouse_click_diff_row_with_hunk_divider_selects_code_row() {
 
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: 10,
+        col: state.last_diff_x + 10,
         shift: false,
     });
 
@@ -3920,7 +3920,7 @@ fn test_mouse_click_end_of_hunks_divider_selects() {
     // Click on col 0 of the end of hunks divider
     state.execute(TuiCommand::MouseClick {
         row: click_row,
-        col: 0,
+        col: state.last_diff_x,
         shift: false,
     });
 
@@ -4579,7 +4579,7 @@ fn test_expand_below_cursor_above_divider() {
 
             state.execute(TuiCommand::MouseClick {
                 row: click_row,
-                col: 0,
+                col: state.last_diff_x,
                 shift: false,
             });
             state.render_frame(120, 16);
@@ -4623,7 +4623,7 @@ fn test_expand_below_cursor_above_divider() {
 
             state.execute(TuiCommand::MouseClick {
                 row: click_row,
-                col: 0,
+                col: state.last_diff_x,
                 shift: false,
             });
             state.render_frame(120, 16);

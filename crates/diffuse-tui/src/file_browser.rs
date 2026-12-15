@@ -17,7 +17,7 @@ pub const FILE_BROWSER_MAX_WIDTH: usize = 72;
 
 /// Minimum remaining diff grid width (in columns) required to auto-show the
 /// file browser pane in unified mode.
-pub const FILE_BROWSER_UNIFIED_MIN_DIFF_COLS: usize = 100;
+pub const FILE_BROWSER_UNIFIED_MIN_DIFF_COLS: usize = 80;
 
 /// Minimum remaining width per individual split pane (in columns) required to
 /// auto-show the file browser pane in side-by-side mode.
@@ -26,6 +26,19 @@ pub const FILE_BROWSER_SPLIT_MIN_PANE_COLS: usize = 80;
 /// Width of the vertical divider column (`│`) separating the file browser from
 /// the diff viewport.
 pub const FILE_BROWSER_DIVIDER_WIDTH: usize = 1;
+
+/// Minimum full terminal width (in columns) required to auto-enable
+/// side-by-side split mode alongside the left-hand file browser pane:
+/// `1` (right-edge diff scrollbar) + [`FILE_BROWSER_MIN_WIDTH`] + `1`
+/// (file-browser scrollbar) + [`FILE_BROWSER_DIVIDER_WIDTH`] +
+/// `2 *` [`FILE_BROWSER_SPLIT_MIN_PANE_COLS`] + `1` (split center divider)
+/// = `184` columns.
+pub const AUTO_SPLIT_MIN_TERM_COLS: usize = 1
+    + FILE_BROWSER_MIN_WIDTH
+    + 1
+    + FILE_BROWSER_DIVIDER_WIDTH
+    + FILE_BROWSER_SPLIT_MIN_PANE_COLS * 2
+    + 1;
 
 /// One flattened visual row in the file browser tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,7 +231,7 @@ pub fn file_note_badge(file: &OutputFile) -> Option<String> {
 
 /// Ideal content width needed to fit the longest visible entry in `rows`,
 /// clamped to [`FILE_BROWSER_MIN_WIDTH`]..=[`FILE_BROWSER_MAX_WIDTH`] and
-/// capped at `term_width / 3`.
+/// capped at `term_width * 2 / 5` (40%).
 #[must_use]
 pub fn ideal_content_width(rows: &[FileTreeRow], files: &[OutputFile], term_width: usize) -> usize {
     let mut max_w = 0usize;
@@ -242,7 +255,7 @@ pub fn ideal_content_width(rows: &[FileTreeRow], files: &[OutputFile], term_widt
         };
         max_w = max_w.max(row_w);
     }
-    let cap = (term_width / 3).max(1);
+    let cap = (term_width * 2 / 5).max(1);
     let max_allowed = FILE_BROWSER_MAX_WIDTH.min(cap);
     let min_allowed = FILE_BROWSER_MIN_WIDTH.min(max_allowed);
     max_w.clamp(min_allowed, max_allowed)
@@ -254,8 +267,8 @@ pub fn ideal_content_width(rows: &[FileTreeRow], files: &[OutputFile], term_widt
 /// - `explicit = Some(true)` shows the pane whenever `avail_width` can still
 ///   accommodate `min_diff_width` columns for the diff grid.
 /// - `explicit = None` (auto):
-///   - Hidden when `file_count <= 1`.
-///   - In unified mode, shown iff remaining diff width `>= 100`.
+///   - Hidden only when the diff has zero files.
+///   - In unified mode, shown iff remaining diff width `>= 80`.
 ///   - In split mode, shown iff each split pane individually receives `>= 80`
 ///     columns from the remaining diff width.
 ///   - When long filenames exceed the spare width above the auto threshold, the
@@ -276,9 +289,6 @@ pub fn compute_file_browser_layout(
     if explicit == Some(false) || files.is_empty() {
         return FileBrowserLayout::default();
     }
-    if explicit.is_none() && files.len() <= 1 {
-        return FileBrowserLayout::default();
-    }
 
     let has_scrollbar = rows.len() > viewport_height && viewport_height > 2;
     let chrome_w = usize::from(has_scrollbar) + FILE_BROWSER_DIVIDER_WIDTH;
@@ -297,7 +307,7 @@ pub fn compute_file_browser_layout(
             FILE_BROWSER_UNIFIED_MIN_DIFF_COLS
         };
         let auto_max_total = avail_width.saturating_sub(auto_min_diff);
-        let min_content = FILE_BROWSER_MIN_WIDTH.min((term_width / 3).max(1));
+        let min_content = FILE_BROWSER_MIN_WIDTH.min((term_width * 2 / 5).max(1));
         if auto_max_total < min_content + chrome_w {
             return FileBrowserLayout::default();
         }
@@ -447,18 +457,24 @@ mod tests {
         let files = vec![f0, f1];
         let tree = build_file_tree(&files);
 
-        // Single-file diff stays auto-hidden even at wide width, but can be
-        // forced on.
+        // Single-file diff auto-shows whenever width fits (giving visual
+        // confirmation that there is only 1 file); empty diffs stay hidden.
+        assert_eq!(AUTO_SPLIT_MIN_TERM_COLS, 184);
+        assert!(!compute_file_browser_layout(&[], &[], None, false, 200, 200, 40, 10).visible);
         let single_files = vec![dummy_file("only.rs")];
         let single_tree = build_file_tree(&single_files);
+        assert!(
+            compute_file_browser_layout(&single_tree, &single_files, None, false, 200, 200, 40, 10)
+                .visible
+        );
         assert!(
             !compute_file_browser_layout(
                 &single_tree,
                 &single_files,
                 None,
                 false,
-                200,
-                200,
+                100,
+                100,
                 40,
                 10
             )
@@ -470,8 +486,8 @@ mod tests {
                 &single_files,
                 Some(true),
                 false,
-                200,
-                200,
+                100,
+                100,
                 40,
                 10
             )
@@ -479,14 +495,14 @@ mod tests {
         );
 
         // Short entries clamp to min width 20 (+1 divider = 21 total).
-        // Unified mode auto-shows iff remaining_diff_w >= 100 -> avail_width >=
-        // 121.
-        let l120 = compute_file_browser_layout(&tree, &files, None, false, 120, 121, 40, 10);
-        assert!(!l120.visible);
-        let l121 = compute_file_browser_layout(&tree, &files, None, false, 121, 122, 40, 10);
-        assert!(l121.visible);
-        assert_eq!(l121.content_w, 20);
-        assert_eq!(l121.total_w, 21);
+        // Unified mode auto-shows iff remaining_diff_w >= 80 -> avail_width >=
+        // 101.
+        let l100 = compute_file_browser_layout(&tree, &files, None, false, 100, 101, 40, 10);
+        assert!(!l100.visible);
+        let l101 = compute_file_browser_layout(&tree, &files, None, false, 101, 102, 40, 10);
+        assert!(l101.visible);
+        assert_eq!(l101.content_w, 20);
+        assert_eq!(l101.total_w, 21);
 
         // Split mode auto-shows iff each pane >= 80 -> remaining_diff_w >= 161
         // -> avail_width >= 182.
@@ -504,7 +520,7 @@ mod tests {
         let forced_narrow =
             compute_file_browser_layout(&tree, &files, Some(true), false, 60, 60, 40, 10);
         assert!(forced_narrow.visible);
-        assert_eq!(forced_narrow.content_w, 20); // 1/3 cap of 60
+        assert_eq!(forced_narrow.content_w, 20); // clamped to min(20, 40% of 60 = 24)
 
         // Too narrow to preserve min_diff_width hides gracefully even when
         // forced on.
@@ -535,20 +551,21 @@ mod tests {
         assert_eq!(wide.content_w, FILE_BROWSER_MAX_WIDTH);
         assert_eq!(FILE_BROWSER_MAX_WIDTH, 72);
 
-        // 2. Proportional cap (term_width / 3) applies when smaller than
-        //    FILE_BROWSER_MAX_WIDTH (180 / 3 = 60).
-        let mid_unified = compute_file_browser_layout(&tree, &files, None, false, 179, 180, 40, 10);
+        // 2. Proportional cap (term_width * 2 / 5 = 40%) applies when smaller
+        //    than FILE_BROWSER_MAX_WIDTH (150 * 2 / 5 = 60).
+        let mid_unified = compute_file_browser_layout(&tree, &files, None, false, 149, 150, 40, 10);
         assert!(mid_unified.visible);
         assert_eq!(mid_unified.content_w, 60);
 
-        // 3. Auto-budget clamping in unified mode: at avail_width = 140,
-        //    unified diff needs >= 100 cols -> auto_max_total = 40 (content_w =
-        //    39 with 1-col divider), staying visible instead of hiding.
+        // 3. Auto-budget clamping in unified mode: at avail_width = 121
+        //    (122-col terminal), unified diff needs >= 80 cols ->
+        //    auto_max_total = 41 (content_w = 40 with 1-col divider), staying
+        //    visible instead of hiding.
         let tight_unified =
-            compute_file_browser_layout(&tree, &files, None, false, 140, 141, 40, 10);
+            compute_file_browser_layout(&tree, &files, None, false, 121, 122, 40, 10);
         assert!(tight_unified.visible);
-        assert_eq!(tight_unified.content_w, 39);
-        assert_eq!(140 - tight_unified.total_w, 100);
+        assert_eq!(tight_unified.content_w, 40);
+        assert_eq!(121 - tight_unified.total_w, 80);
 
         // 4. Auto-budget clamping in split mode: at avail_width = 199, two
         //    80-col panes need 161 cols -> auto_max_total = 38 (content_w = 37

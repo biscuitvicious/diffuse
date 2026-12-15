@@ -362,9 +362,15 @@ fn test_run_session_with_expand_mods_expands_mod_rows() {
     assert!(last_frame.contains("2 +    let a = 10;"));
 }
 
+fn is_split_sample_frame(screen: &str) -> bool {
+    screen
+        .lines()
+        .any(|line| line.contains(r#"println!("old");"#) && line.contains(r#"println!("new");"#))
+}
+
 #[test]
 fn test_run_session_auto_defaults_side_by_side_on_wide_terminal() {
-    let mut session = BufferedSession::with_dimensions(180, 24, 0);
+    let mut session = BufferedSession::with_dimensions(190, 24, 0);
     let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     run_session(
         &mut session,
@@ -385,8 +391,8 @@ fn test_run_session_auto_defaults_side_by_side_on_wide_terminal() {
 
     let screen = &session.first_frame.unwrap().1;
     assert!(
-        screen.contains('│'),
-        "180-col terminal must auto-default to side-by-side with divider '│':\n{screen}"
+        is_split_sample_frame(screen),
+        "190-col terminal must auto-default to side-by-side:\n{screen}"
     );
 }
 
@@ -413,15 +419,15 @@ fn test_run_session_defaults_to_unified_on_narrow_terminal() {
 
     let screen = &session.first_frame.unwrap().1;
     assert!(
-        !screen.contains('│'),
-        "120-col terminal must default to unified diff (no divider):\n{screen}"
+        !is_split_sample_frame(screen),
+        "120-col terminal must default to unified diff:\n{screen}"
     );
 }
 
 #[test]
 fn test_run_session_auto_adapts_to_resize() {
-    let session = BufferedSession::with_dimensions(180, 24, 2);
-    session.push_event(Event::Resize(120, 24));
+    let session = BufferedSession::with_dimensions(190, 24, 2);
+    session.push_event(Event::Resize(180, 24));
     session.push_idle();
     session.push_event(Event::Resize(190, 24));
     session.push_idle();
@@ -447,17 +453,17 @@ fn test_run_session_auto_adapts_to_resize() {
 
     assert!(session.frames.len() >= 3);
     assert!(
-        session.frames[0].contains('│'),
-        "Frame 1 at 180 cols must be split mode:\n{}",
+        is_split_sample_frame(&session.frames[0]),
+        "Frame 1 at 190 cols must be split mode:\n{}",
         session.frames[0]
     );
     assert!(
-        !session.frames[1].contains('│'),
-        "Frame 2 at 120 cols must adapt to unified mode:\n{}",
+        !is_split_sample_frame(&session.frames[1]),
+        "Frame 2 at 180 cols must adapt to unified mode:\n{}",
         session.frames[1]
     );
     assert!(
-        session.frames[2].contains('│'),
+        is_split_sample_frame(&session.frames[2]),
         "Frame 3 at 190 cols must adapt to split mode:\n{}",
         session.frames[2]
     );
@@ -465,7 +471,7 @@ fn test_run_session_auto_adapts_to_resize() {
 
 #[test]
 fn test_run_session_explicit_cli_side_by_side_does_not_adapt() {
-    let session = BufferedSession::with_dimensions(180, 24, 1);
+    let session = BufferedSession::with_dimensions(190, 24, 1);
     session.push_event(Event::Resize(120, 24));
 
     let mut session = session;
@@ -488,9 +494,9 @@ fn test_run_session_explicit_cli_side_by_side_does_not_adapt() {
     .expect("the loop returns");
 
     assert!(session.frames.len() >= 2);
-    assert!(session.frames[0].contains('│'));
+    assert!(is_split_sample_frame(&session.frames[0]));
     assert!(
-        session.frames[1].contains('│'),
+        is_split_sample_frame(&session.frames[1]),
         "Frame 2 at 120 cols must remain split when explicit:\n{}",
         session.frames[1]
     );
@@ -521,9 +527,9 @@ fn test_run_session_explicit_cli_unified_does_not_adapt() {
     .expect("the loop returns");
 
     assert!(session.frames.len() >= 2);
-    assert!(!session.frames[0].contains('│'));
+    assert!(!is_split_sample_frame(&session.frames[0]));
     assert!(
-        !session.frames[1].contains('│'),
+        !is_split_sample_frame(&session.frames[1]),
         "Frame 2 at 190 cols must remain unified when explicit:\n{}",
         session.frames[1]
     );
@@ -531,7 +537,7 @@ fn test_run_session_explicit_cli_unified_does_not_adapt() {
 
 #[test]
 fn test_run_session_explicit_shortcut_locks_mode_across_resize() {
-    let session = BufferedSession::with_dimensions(180, 24, 2);
+    let session = BufferedSession::with_dimensions(190, 24, 2);
     session.push_event(Event::Key(KeyEvent::new(
         KeyCode::Char('\\'),
         KeyModifiers::NONE,
@@ -560,10 +566,10 @@ fn test_run_session_explicit_shortcut_locks_mode_across_resize() {
     .expect("the loop returns");
 
     assert!(session.frames.len() >= 3);
-    assert!(session.frames[0].contains('│'));
-    assert!(!session.frames[1].contains('│'));
+    assert!(is_split_sample_frame(&session.frames[0]));
+    assert!(!is_split_sample_frame(&session.frames[1]));
     assert!(
-        !session.frames[2].contains('│'),
+        !is_split_sample_frame(&session.frames[2]),
         "Frame 3 at 200 cols must remain unified after user toggled:\n{}",
         session.frames[2]
     );
@@ -595,9 +601,9 @@ fn test_run_session_f3_shortcut_toggles_side_by_side() {
     .expect("the loop returns");
 
     assert!(session.frames.len() >= 2);
-    assert!(!session.frames[0].contains('│'));
+    assert!(!is_split_sample_frame(&session.frames[0]));
     assert!(
-        session.frames[1].contains('│'),
+        is_split_sample_frame(&session.frames[1]),
         "Frame 2 after F3 must be split mode:\n{}",
         session.frames[1]
     );
@@ -632,9 +638,9 @@ fn test_run_session_b_shortcut_toggles_side_by_side() {
     .expect("the loop returns");
 
     assert!(session.frames.len() >= 2);
-    assert!(!session.frames[0].contains('│'));
+    assert!(!is_split_sample_frame(&session.frames[0]));
     assert!(
-        session.frames[1].contains('│'),
+        is_split_sample_frame(&session.frames[1]),
         "Frame 2 after 'b' must be split mode:\n{}",
         session.frames[1]
     );
