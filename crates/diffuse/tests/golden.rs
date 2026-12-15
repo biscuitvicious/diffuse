@@ -48,7 +48,10 @@ use diffuse::{
     render::{
         DiffuseTheme, default_theme, encode_sgr, render_pipeline_output, render_raw_pipeline_output,
     },
-    syntax::{profile::LangProfile, registry::lang_profile},
+    syntax::{
+        profile::LangProfile,
+        registry::{lang_profile, lang_profile_for_path},
+    },
     tui::AppState,
 };
 
@@ -77,13 +80,12 @@ fn golden_dir() -> PathBuf {
 
 /// The language profile a file's rows were built with — mirrors
 /// `pipeline::process_single_diff_file` (notes render as markdown; anything
-/// else keys off the path extension).
+/// else keys off file-pattern rules and path extension).
 fn row_lang_profile(f: &OutputFile) -> Option<&'static LangProfile> {
     if f.status == "note" {
         lang_profile("md")
     } else {
-        let ext = f.path.rsplit('.').next().unwrap_or("");
-        lang_profile(ext)
+        lang_profile_for_path(&f.path)
     }
 }
 

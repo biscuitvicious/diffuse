@@ -199,8 +199,7 @@ pub fn render_file_markdown(file: &OutputFile, options: &MarkdownOptions) -> Str
         out.push('\n');
     }
 
-    let ext = file.path.rsplit('.').next().unwrap_or("");
-    let profile = crate::syntax::registry::lang_profile(ext);
+    let profile = crate::syntax::registry::lang_profile_for_path(&file.path);
     let ctx = MarkdownRenderCtx {
         colorize: options.colorize,
         theme: &theme,

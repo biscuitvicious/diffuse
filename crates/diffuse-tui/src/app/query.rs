@@ -114,7 +114,7 @@ impl AppState {
         {
             return runs.clone();
         }
-        let ext = f.path.rsplit('.').next().unwrap_or("");
+        let ext = diffuse_syntax::registry::lang_ext_for_path(&f.path).unwrap_or("");
         context_line_runs(line_text, Some(line_num), ext)
     }
 

@@ -46,8 +46,10 @@ pub mod prelude {
             is_delimiter_run, is_opening_delimiter_char,
         },
         registry::{
-            REGISTERED_EXTENSIONS, all_registered_profiles, fence_lang_ext, first_word,
-            is_word_char, lang_profile, word_prefix, word_prefix_len,
+            FILE_PATTERN_RULES, FilePattern, FilePatternRule, REGISTERED_EXTENSIONS,
+            all_registered_profiles, fence_lang_ext, first_word, is_word_char, lang_ext_for_path,
+            lang_profile, lang_profile_for_path, lang_profile_for_path_with_rules,
+            resolve_lang_ext, word_prefix, word_prefix_len,
         },
     };
 }

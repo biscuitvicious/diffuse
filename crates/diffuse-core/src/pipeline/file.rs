@@ -12,7 +12,7 @@ use std::{
 
 use diffuse_syntax::{
     fence::fence_regions,
-    registry::{fence_lang_ext, lang_profile},
+    registry::{fence_lang_ext, lang_profile, lang_profile_for_path},
 };
 
 use crate::{
@@ -167,8 +167,7 @@ pub fn process_single_diff_file(
     if new_content.is_none() && old_content.is_none() {
         f.no_content = true;
     }
-    let ext = f.path.rsplit('.').next().unwrap_or("");
-    let profile = lang_profile(ext);
+    let profile = lang_profile_for_path(&f.path);
     let source_hunks = if !f.raw_hunks.is_empty() {
         &f.raw_hunks
     } else {

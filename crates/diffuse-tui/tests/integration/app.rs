@@ -5538,3 +5538,88 @@ fn test_auto_split_requires_file_pane_and_single_file_shows_file_pane() {
     assert!(single.side_by_side);
     assert!(single.last_file_browser_width >= 20);
 }
+
+#[test]
+fn test_cargo_lock_renders_toml_syntax_highlighting_and_context_expansion() {
+    use diffuse_core::{PipelineOptions, pipeline::run_pipeline_full};
+    use diffuse_render::{DiffuseTheme, ansi::Color as YColor};
+    use ratatui::style::Color as RColor;
+
+    let Some(out) = load_golden_corpus("theme-light-toggle") else {
+        return;
+    };
+    let to_ratatui = |c: YColor| match c {
+        YColor::Fixed(idx) => RColor::Indexed(idx),
+        YColor::Rgb(r, g, b) => RColor::Rgb(r, g, b),
+        _ => RColor::Reset,
+    };
+
+    let theme = DiffuseTheme::dark();
+    let syn = &theme.palette[diffuse_render::Cursor::Rest][diffuse_render::DiffKind::Ctx].syntax;
+    let str_fg = to_ratatui(syn.string);
+    let punct_fg = to_ratatui(syn.operator);
+
+    // Run fresh pipeline over Cargo.lock's diff from the golden fixture so this
+    // tests live syntax classification rather than frozen pre-classified wire
+    // runs.
+    let cargo_lock_diff = "\
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1,4 +1,5 @@
+ [[package]]
+ name = \"diffuse-render\"
+ version = \"0.1.0\"
++edition = 2024
+ dependencies = [
+";
+    let fresh = run_pipeline_full(cargo_lock_diff, None, None, PipelineOptions::default());
+    let mut state = AppState::new(fresh, "test".into(), temp_notes_path(), theme);
+    let buf = state.render_to_buffer(120, 20);
+
+    // Find the `name = "diffuse-render"` row and verify `=` is operator-colored
+    // and `"diffuse-render"` is string-colored (TOML profile).
+    let (eq_x, str_x, row_y) = (0..20u16)
+        .find_map(|y| {
+            let line: String = (0..120u16).map(|x| buf[(x, y)].symbol()).collect();
+            let eq = line.find("= \"diffuse-render\"")?;
+            let q = eq + 2;
+            Some((
+                line[..eq].chars().count() as u16,
+                line[..q].chars().count() as u16,
+                y,
+            ))
+        })
+        .expect("must render Cargo.lock name row");
+    assert_eq!(
+        buf[(eq_x, row_y)].fg,
+        punct_fg,
+        "`=` in Cargo.lock must highlight with TOML operator color"
+    );
+    assert_eq!(
+        buf[(str_x, row_y)].fg,
+        str_fg,
+        "string literal in Cargo.lock must highlight with TOML string color"
+    );
+
+    // Also confirm context expansion on Cargo.lock (which calls
+    // `AppState::get_line_runs`) classifies expanded lines with TOML colors.
+    let mut loaded = AppState::new(out, "test".into(), temp_notes_path(), theme);
+    let cargo_fi = loaded
+        .output
+        .files
+        .iter()
+        .position(|f| f.path == "Cargo.lock")
+        .expect("theme-light-toggle must contain Cargo.lock");
+    loaded.output.files[cargo_fi].content_runs.clear();
+    assert!(loaded.expand_hunk_above(cargo_fi, 0));
+    let first_expanded = &loaded.output.files[cargo_fi].hunks[0].rows[0];
+    assert!(
+        first_expanded
+            .runs
+            .iter()
+            .any(|r| r.color != diffuse_syntax::TokenColor::default()),
+        "expanded context lines in Cargo.lock must receive TOML token colors: {:?}",
+        first_expanded.runs
+    );
+}

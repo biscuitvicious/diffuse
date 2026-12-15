@@ -12,7 +12,11 @@ pub mod scanner;
 pub mod unicode;
 pub mod word;
 
-pub use map::{REGISTERED_EXTENSIONS, all_registered_profiles, fence_lang_ext, lang_profile};
+pub use map::{
+    FILE_PATTERN_RULES, FilePattern, FilePatternRule, REGISTERED_EXTENSIONS,
+    all_registered_profiles, fence_lang_ext, lang_ext_for_path, lang_profile,
+    lang_profile_for_path, lang_profile_for_path_with_rules, resolve_lang_ext,
+};
 pub use regex::token_re_for;
 pub use scanner::{for_each_syntax_token_span, syntax_token_spans};
 pub use word::{first_word, is_word_char, word_prefix, word_prefix_len};

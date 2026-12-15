@@ -515,8 +515,7 @@ impl OutputFile {
                 ));
             }
 
-            let ext = self.path.rsplit('.').next().unwrap_or("");
-            let profile = diffuse_syntax::registry::lang_profile(ext);
+            let profile = diffuse_syntax::registry::lang_profile_for_path(&self.path);
 
             // Universal closed-economy thermodynamic invariant:
             // Across the entire file, the multiset of characters in
