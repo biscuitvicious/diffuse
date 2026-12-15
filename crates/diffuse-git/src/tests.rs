@@ -61,9 +61,14 @@ fn test_repo_discovery_and_metadata() {
     let dir = tmp.path();
     let (_c1, _c2, _c3, c4) = init_test_git_repo(dir);
 
-    // Repo from root
+    // Repo from root (canonicalize both sides so Windows 8.3 short paths like
+    // `RUNNER~1` and macOS `/var` -> `/private/var` symlinks compare equal).
+    let expected_root = crate::path::canonicalize_path(dir);
     let repo = Repo::from_root(dir);
-    assert_eq!(repo.root(), Some(dir));
+    assert_eq!(
+        repo.root().map(crate::path::canonicalize_path),
+        Some(expected_root.clone())
+    );
     assert!(repo.is_work_tree());
     assert_eq!(repo.head_commit(), Some(c4.clone()));
     assert!(!repo.branch().is_empty());
@@ -72,7 +77,10 @@ fn test_repo_discovery_and_metadata() {
     let sub = dir.join("nested/subdir");
     fs::create_dir_all(&sub).unwrap();
     let discovered = Repo::discover(&sub).expect("discovery from subdir");
-    assert_eq!(discovered.root(), Some(dir));
+    assert_eq!(
+        discovered.root().map(crate::path::canonicalize_path),
+        Some(expected_root.clone())
+    );
     assert_eq!(discovered.head_commit(), Some(c4));
 
     // Discover outside repo
@@ -89,7 +97,6 @@ fn test_repo_discovery_and_metadata() {
 
     // Rooted without explicit key uses canonical path for key, file_name for
     // display
-    let expected_root = dir.canonicalize().unwrap();
     let expected_name = dir.file_name().unwrap().to_str().unwrap();
     assert_eq!(repo.key(), Some(expected_root.to_str().unwrap()));
     assert_eq!(repo.display_name(), expected_name);

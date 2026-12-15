@@ -183,17 +183,18 @@ fn test_watchable_dirs_skip_gitignored_trees() {
         std::fs::create_dir_all(root.join(dir)).unwrap();
     }
 
-    let dirs: Vec<String> = super::watchable_dirs(&root, &root)
+    let dirs: Vec<PathBuf> = super::watchable_dirs(&root, &root)
         .iter()
         .filter_map(|path| path.strip_prefix(&root).ok())
-        .map(|path| path.to_string_lossy().into_owned())
+        .map(Path::to_path_buf)
         .collect();
     assert!(
-        dirs.iter().any(|dir| dir == "src"),
+        dirs.iter().any(|dir| dir == Path::new("src")),
         "content directories stay watched: {dirs:?}"
     );
+    let nested_src = Path::new("crates").join("core").join("src");
     assert!(
-        dirs.iter().any(|dir| dir == "crates/core/src"),
+        dirs.iter().any(|dir| dir == &nested_src),
         "nested content directories stay watched: {dirs:?}"
     );
     assert!(

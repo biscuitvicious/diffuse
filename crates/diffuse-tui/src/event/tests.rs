@@ -4,7 +4,7 @@ use super::*;
 use crate::core::{PipelineOptions, pipeline::run_pipeline_full, wire::PipelineOutput};
 
 fn unique_notes_path() -> PathBuf {
-    PathBuf::from("/nonexistent-diffuse-test-notes.json")
+    crate::app::temp_notes_path()
 }
 
 fn state_with_draft() -> AppState {

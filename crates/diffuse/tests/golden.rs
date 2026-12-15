@@ -1471,10 +1471,16 @@ fn assert_tui_render_flavor_matches(
 
 fn assert_tui_render_matches(name: &str, fixture: &Fixture, output: &PipelineOutput) {
     let repo_name = fixture.repo_key.clone().unwrap_or_else(|| name.to_string());
-    let notes_path = fixture
-        .notes_file
-        .clone()
-        .unwrap_or_else(|| PathBuf::from("/nonexistent/notes.json"));
+    let notes_path = fixture.notes_file.clone().unwrap_or_else(|| {
+        #[cfg(windows)]
+        {
+            PathBuf::from(r"\\.\NUL\diffuse-golden-notes.json")
+        }
+        #[cfg(not(windows))]
+        {
+            PathBuf::from("/dev/null/diffuse-golden-notes.json")
+        }
+    });
     let spec = diffuse::core::ReviewSpec::diff_stream(
         repo_name.clone(),
         Vec::new(),

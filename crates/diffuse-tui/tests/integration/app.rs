@@ -15,7 +15,14 @@ use diffuse_tui::{
 };
 
 fn temp_notes_path() -> PathBuf {
-    PathBuf::from("/nonexistent-diffuse-test-notes.json")
+    #[cfg(windows)]
+    {
+        PathBuf::from(r"\\.\NUL\diffuse-test-notes.json")
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from("/dev/null/diffuse-test-notes.json")
+    }
 }
 
 fn sample_output() -> PipelineOutput {

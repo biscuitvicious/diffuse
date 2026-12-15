@@ -3003,12 +3003,24 @@ mod pty_tests {
     /// both stdin and stdout: the only configuration that reaches the TUI.
     struct PtyReview {
         child: std::process::Child,
-        master: File,
+        master: Option<File>,
         _repo: tempfile::TempDir,
+    }
+
+    impl PtyReview {
+        fn master_mut(&mut self) -> &mut File {
+            self.master
+                .as_mut()
+                .expect("pty master remains open until Drop")
+        }
     }
 
     impl Drop for PtyReview {
         fn drop(&mut self) {
+            // Close the PTY master BEFORE waiting on the child: on macOS (XNU),
+            // an exiting child with unread PTY output blocks in `ttywait` until
+            // the master end is drained or closed, deadlocking `child.wait()`.
+            drop(self.master.take());
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
@@ -3089,7 +3101,7 @@ mod pty_tests {
 
         PtyReview {
             child,
-            master,
+            master: Some(master),
             _repo: repo,
         }
     }
@@ -3107,7 +3119,7 @@ mod pty_tests {
         let mut seen = Vec::new();
         let mut chunk = [0u8; 4096];
         while started.elapsed() < budget {
-            match pty.master.read(&mut chunk) {
+            match pty.master_mut().read(&mut chunk) {
                 Ok(0) => break,
                 Ok(n) => seen.extend_from_slice(&chunk[..n]),
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
@@ -3136,13 +3148,13 @@ mod pty_tests {
         let mut answered = false;
         let mut chunk = [0u8; 4096];
         while started.elapsed() < budget {
-            match pty.master.read(&mut chunk) {
+            match pty.master_mut().read(&mut chunk) {
                 Ok(0) => break,
                 Ok(n) => {
                     seen.extend_from_slice(&chunk[..n]);
                     if !answered && seen.windows(6).any(|window| window == b"\x1b]11;?") {
                         answered = true;
-                        pty.master
+                        pty.master_mut()
                             .write_all(OSC11_LIGHT_REPLY)
                             .expect("failed to answer the OSC 11 query");
                     }
@@ -3174,7 +3186,7 @@ mod pty_tests {
         let mut answered = false;
         let mut chunk = [0u8; 4096];
         while started.elapsed() < budget {
-            match pty.master.read(&mut chunk) {
+            match pty.master_mut().read(&mut chunk) {
                 Ok(0) => break,
                 Ok(n) => {
                     seen.extend_from_slice(&chunk[..n]);
@@ -3184,7 +3196,7 @@ mod pty_tests {
                         // The child may already have exited; the write only
                         // fails when it has, which is exactly the failure under
                         // test.
-                        let _ = pty.master.write_all(OSC11_LIGHT_REPLY);
+                        let _ = pty.master_mut().write_all(OSC11_LIGHT_REPLY);
                     }
                 }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
@@ -3325,7 +3337,7 @@ mod pty_tests {
         let budget = Duration::from_secs(2);
 
         while started.elapsed() < budget {
-            match pty.master.read(&mut chunk) {
+            match pty.master_mut().read(&mut chunk) {
                 Ok(0) => break,
                 Ok(n) => {
                     seen.extend_from_slice(&chunk[..n]);
@@ -3344,7 +3356,7 @@ mod pty_tests {
                 && t.elapsed() >= delay
             {
                 answered_at = Some(Instant::now());
-                pty.master
+                pty.master_mut()
                     .write_all(OSC11_LIGHT_REPLY)
                     .expect("failed to answer delayed OSC 11 query");
             }
@@ -3397,7 +3409,7 @@ mod pty_tests {
         let budget = Duration::from_secs(2);
 
         while started.elapsed() < budget {
-            match pty.master.read(&mut chunk) {
+            match pty.master_mut().read(&mut chunk) {
                 Ok(0) => break,
                 Ok(n) => {
                     seen.extend_from_slice(&chunk[..n]);
@@ -3413,7 +3425,7 @@ mod pty_tests {
                 && t.elapsed() >= delay
             {
                 answered = true;
-                pty.master
+                pty.master_mut()
                     .write_all(OSC11_LIGHT_REPLY)
                     .expect("failed to answer delayed OSC 11 query");
             }

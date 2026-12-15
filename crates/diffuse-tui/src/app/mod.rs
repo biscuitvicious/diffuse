@@ -194,9 +194,18 @@ impl AppState {
     }
 }
 
+/// Return a notes database path that does not exist and cannot be created on
+/// any platform, keeping unit tests isolated without leaving files on disk.
 #[cfg(test)]
 pub(crate) fn temp_notes_path() -> std::path::PathBuf {
-    std::path::PathBuf::from("/nonexistent-diffuse-test-notes.json")
+    #[cfg(windows)]
+    {
+        std::path::PathBuf::from(r"\\.\NUL\diffuse-test-notes.json")
+    }
+    #[cfg(not(windows))]
+    {
+        std::path::PathBuf::from("/dev/null/diffuse-test-notes.json")
+    }
 }
 
 #[cfg(test)]
