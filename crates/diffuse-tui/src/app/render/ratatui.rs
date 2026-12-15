@@ -65,15 +65,14 @@ impl AppState {
         // The empty state ("No diff to display.") lives in the bar itself
         // with no timeout, so zero files always shows the bar.
         let expanded_diff = !self.is_side_by_side() && self.expand_mods == Some(true);
-        let show_status = status_msg_owned.is_some()
+        let show_status_base = status_msg_owned.is_some()
             || self.is_streaming
             || self.hunk_edit
             || self.raw_diff
             || expanded_diff
             || self.col_offset > 0
             || !self.num_buffer.is_empty()
-            || self.output.files.is_empty()
-            || common_prefix.is_some_and(|p| !p.is_empty());
+            || self.output.files.is_empty();
 
         // Scrollbar pre-pass: the horizontal split needs to know up front
         // whether the bar column exists. Heights come from the vertical
@@ -166,6 +165,7 @@ impl AppState {
             // secondary bar (persistent, no timeout).
             render_lines_to_buffer(&[], diff_area, Style::default().bg(bg), f.buffer_mut());
 
+            let show_status = show_status_base || common_prefix.is_some_and(|p| !p.is_empty());
             if show_status {
                 let cur_hunk = self.current_hunk().unwrap_or(0);
                 let none_file = None;
@@ -374,6 +374,11 @@ impl AppState {
                 f.buffer_mut(),
             );
         }
+        // When the file browser pane is visible, it already displays the
+        // shared directory path as its tree root, so omit it from the
+        // secondary status bar.
+        let status_common_prefix = (!fb_layout.visible).then_some(common_prefix).flatten();
+        let show_status = show_status_base || status_common_prefix.is_some_and(|p| !p.is_empty());
         if show_status {
             let cur_hunk = self.current_hunk().unwrap_or(0);
             let file_ref = self.output.files.get(cur_fi);
@@ -390,7 +395,7 @@ impl AppState {
                 expanded_diff,
                 col_offset: self.col_offset,
                 num_buffer: &self.num_buffer,
-                common_prefix,
+                common_prefix: status_common_prefix,
                 width: main_width,
                 is_streaming: self.is_streaming,
                 streaming_dot: self.streaming_dot(),

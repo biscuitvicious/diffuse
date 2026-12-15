@@ -5189,3 +5189,102 @@ fn test_streaming_append_slots_files_in_files_first_tree_order() {
         "collapsed_files indices must shift cleanly when earlier files slot in"
     );
 }
+
+#[test]
+fn test_secondary_status_bar_hides_common_prefix_when_file_browser_visible() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use diffuse_tui::handle_event;
+
+    let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
+        return;
+    };
+    let mut state = AppState::new(
+        out,
+        "test".into(),
+        temp_notes_path(),
+        diffuse_render::DiffuseTheme::dark(),
+    );
+    let prefix = "crates/diffuse-tui/src/";
+
+    // 1. Wide terminal: file browser is auto-shown -> shared prefix is omitted
+    //    from the 2nd status bar (row 1), while diff headers still strip it.
+    let buf_wide = state.render_to_buffer(150, 30);
+    assert!(
+        state.last_file_browser_width > 0,
+        "file browser must be visible at 150 cols"
+    );
+    let status_wide: String = (0..149u16).map(|x| buf_wide[(x, 1)].symbol()).collect();
+    assert!(
+        !status_wide.contains(prefix),
+        "2nd status bar must omit shared prefix when file browser is active: {status_wide:?}"
+    );
+    assert!(
+        status_wide.trim().is_empty(),
+        "2nd status bar must be blank with no active badges when file browser is active: {status_wide:?}"
+    );
+    let header_wide: String = (state.last_diff_x as u16..149u16)
+        .map(|x| buf_wide[(x, 2)].symbol())
+        .collect();
+    assert!(
+        header_wide.contains("app.rs") && !header_wide.contains(prefix),
+        "diff file header must keep stripping the shared prefix: {header_wide:?}"
+    );
+
+    // 2. Active badges (e.g. hunk edit) still render on the 2nd status bar
+    //    without prepending the shared prefix while the file browser is active.
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::NONE)),
+    );
+    let buf_wide_badge = state.render_to_buffer(150, 30);
+    let status_wide_badge: String = (0..149u16)
+        .map(|x| buf_wide_badge[(x, 1)].symbol())
+        .collect();
+    assert!(
+        status_wide_badge.contains("hunk edit") && !status_wide_badge.contains(prefix),
+        "2nd status bar must show badges without shared prefix when file browser is active: {status_wide_badge:?}"
+    );
+
+    // 3. Toggling the file browser off (`f`) restores the shared prefix on the
+    //    2nd status bar alongside active badges.
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)),
+    );
+    let buf_hidden = state.render_to_buffer(150, 30);
+    assert_eq!(state.last_file_browser_width, 0);
+    let status_hidden: String = (0..149u16).map(|x| buf_hidden[(x, 1)].symbol()).collect();
+    assert!(
+        status_hidden.contains(prefix) && status_hidden.contains("hunk edit"),
+        "2nd status bar must show shared prefix and badges when file browser is hidden: {status_hidden:?}"
+    );
+
+    // 4. Narrow terminal in auto mode: file browser auto-hides -> prefix shown;
+    //    forcing file browser open (`F4`) hides the prefix again.
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::NONE)),
+    );
+    state.show_file_browser = None;
+    let buf_narrow = state.render_to_buffer(100, 30);
+    assert_eq!(state.last_file_browser_width, 0);
+    let status_narrow: String = (0..99u16).map(|x| buf_narrow[(x, 1)].symbol()).collect();
+    assert!(
+        status_narrow.contains(prefix),
+        "2nd status bar must show shared prefix when file browser is auto-hidden: {status_narrow:?}"
+    );
+
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE)),
+    );
+    let buf_narrow_forced = state.render_to_buffer(100, 30);
+    assert!(state.last_file_browser_width > 0);
+    let status_narrow_forced: String = (0..99u16)
+        .map(|x| buf_narrow_forced[(x, 1)].symbol())
+        .collect();
+    assert!(
+        !status_narrow_forced.contains(prefix) && status_narrow_forced.trim().is_empty(),
+        "2nd status bar must omit shared prefix when file browser is forced visible: {status_narrow_forced:?}"
+    );
+}
