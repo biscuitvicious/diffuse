@@ -652,6 +652,11 @@ impl RepoWatcher {
         notes_path: Option<PathBuf>,
         tx: mpsc::Sender<FsChange>,
     ) -> Result<Self, notify::Error> {
+        // Canonicalize `repo_root` up front so symlinked roots (such as macOS
+        // `/var/folders` -> `/private/var/folders`, where FSEvents reports
+        // canonical paths) and Windows `\\?\` verbatim prefixes match
+        // `strip_prefix` consistently across event filtering and watch upkeep.
+        let repo_root = repo_root.map(|root| canonicalize_path(&root));
         let (directory_requests, directory_rx) = mpsc::channel::<PathBuf>();
         let (stop, stop_rx) = mpsc::channel::<()>();
         let (repo_git, submodules) = repo_root

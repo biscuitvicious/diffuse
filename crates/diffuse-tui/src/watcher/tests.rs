@@ -216,12 +216,21 @@ fn test_repo_watcher_watches_directories_created_after_spawn() {
 
     let nested = root.join("pkg/nested");
     std::fs::create_dir_all(&nested).unwrap();
-    // A directory is registered from its creation event, so give that a moment
-    // before writing inside it.
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    // Wait for the directory creation event (`FsChange::Global`) so the
+    // maintenance thread registers watches on the new directory tree before
+    // writing inside it (especially on macOS FSEvents, which restarts its
+    // stream when new paths are watched).
+    let reg_deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    while std::time::Instant::now() < reg_deadline {
+        let rem = reg_deadline.saturating_duration_since(std::time::Instant::now());
+        if matches!(rx.recv_timeout(rem), Ok(super::FsChange::Global)) {
+            break;
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(150));
     std::fs::write(nested.join("file.rs"), "fn main() {}\n").unwrap();
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2000);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(3000);
     loop {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         match rx.recv_timeout(remaining) {
@@ -244,16 +253,50 @@ fn test_repo_watcher_watches_directories_moved_into_the_tree() {
     std::fs::create_dir_all(&incoming).unwrap();
     std::fs::write(incoming.join("a.rs"), "fn a() {}\n").unwrap();
     std::fs::rename(&incoming, root.join("moved")).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    let reg_deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    while std::time::Instant::now() < reg_deadline {
+        let rem = reg_deadline.saturating_duration_since(std::time::Instant::now());
+        if matches!(rx.recv_timeout(rem), Ok(super::FsChange::Global)) {
+            break;
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(150));
     std::fs::write(root.join("moved/after.rs"), "fn b() {}\n").unwrap();
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2000);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(3000);
     loop {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         match rx.recv_timeout(remaining) {
             Ok(super::FsChange::File(path)) if path.ends_with("moved/after.rs") => break,
             Ok(_) => continue,
             Err(err) => panic!("no event for a file written in a moved directory: {err}"),
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_repo_watcher_reports_changes_through_symlinked_root() {
+    // Simulates macOS `/var/folders` -> `/private/var/folders`, where the
+    // caller passes a symlinked root while the OS watcher emits canonical
+    // target paths.
+    let tmp = tempfile::tempdir().unwrap();
+    let real_root = tmp.path().join("private_repo");
+    let link_root = tmp.path().join("var_repo");
+    std::fs::create_dir_all(&real_root).unwrap();
+    std::os::unix::fs::symlink(&real_root, &link_root).unwrap();
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _watcher = super::RepoWatcher::spawn(link_root, tx).expect("spawn watcher");
+
+    std::fs::write(real_root.join("hello.rs"), "fn hi() {}\n").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2000);
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(remaining) {
+            Ok(super::FsChange::File(path)) if path == Path::new("hello.rs") => break,
+            Ok(_) => continue,
+            Err(err) => panic!("no event for edit through symlinked repo root: {err}"),
         }
     }
 }
