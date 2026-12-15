@@ -4686,8 +4686,8 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
         .map(|byte_idx| row2_wide[..byte_idx].chars().count())
         .expect("diff file header must render to the right of the file browser");
     assert!(
-        (21..=38).contains(&header_col),
-        "file browser total width must fit clamped 20..=36 + chrome, got header_col={header_col}: {row2_wide:?}"
+        (21..=49).contains(&header_col),
+        "file browser total width must fit auto-budgeted width + chrome, got header_col={header_col}: {row2_wide:?}"
     );
     assert_eq!(
         buf_wide[((header_col - 1) as u16, 2)].symbol(),
@@ -5106,7 +5106,7 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
     let buf_forced = state.render_to_buffer(100, 30);
     let r2_forced: String = (0..100u16).map(|x| buf_forced[(x, 2)].symbol()).collect();
     assert!(
-        r2_forced.chars().take(30).any(|c| c == '│'),
+        r2_forced.chars().take(36).any(|c| c == '│'),
         "`F4` toggle must force the file browser visible even on narrow 100-col terminals: {r2_forced:?}"
     );
 }
@@ -5286,5 +5286,91 @@ fn test_secondary_status_bar_hides_common_prefix_when_file_browser_visible() {
     assert!(
         !status_narrow_forced.contains(prefix) && status_narrow_forced.trim().is_empty(),
         "2nd status bar must omit shared prefix when file browser is forced visible: {status_narrow_forced:?}"
+    );
+}
+
+#[test]
+fn test_file_browser_widens_for_long_filenames_and_clamps_to_auto_budget() {
+    let Some(out) = load_golden_corpus("theme-light-toggle") else {
+        return;
+    };
+    let mut state = AppState::new(
+        out,
+        "test".into(),
+        temp_notes_path(),
+        diffuse_render::DiffuseTheme::dark(),
+    );
+
+    // Jump to the last file (`plan/Light Theme & Automatic Terminal Mode
+    // Detection.md`) so it is scrolled into view in the file browser.
+    let last_fi = state.output.files.len() - 1;
+    state.goto_file_idx(last_fi);
+    let long_name = "Light Theme & Automatic Terminal Mode Detection.md";
+
+    // 1. Unified 200x30: pane widens past 36 cols to show the full 50-char
+    //    filename + counts without truncation while keeping >= 100 diff cols.
+    state.side_by_side = false;
+    let buf_u200 = state.render_to_buffer(200, 30);
+    assert!(
+        state.last_file_browser_width > 50,
+        "file browser must widen past 50 cols to fit long filename, got {}",
+        state.last_file_browser_width
+    );
+    assert!(
+        200 - state.last_diff_x > 100,
+        "unified diff grid must retain >= 100 cols"
+    );
+    let pane_u200: String = (2..29u16)
+        .map(|y| {
+            (0..state.last_file_browser_width as u16)
+                .map(|x| buf_u200[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        pane_u200.contains(long_name),
+        "long filename must render untruncated in 200-col unified view:\n{pane_u200}"
+    );
+
+    // 2. Split 200x30: auto-budget clamps the file browser instead of hiding
+    //    it, preserving >= 80 cols per split pane.
+    state.side_by_side = true;
+    let _buf_s200 = state.render_to_buffer(200, 30);
+    assert!(
+        state.last_file_browser_width >= 20,
+        "split 200-col view must keep file browser visible via auto-budget clamping, got {}",
+        state.last_file_browser_width
+    );
+    let (lw200, rw200) = diffuse_render::split_pane_widths(state.last_content_width);
+    assert!(
+        lw200 >= 80 && rw200 >= 80,
+        "split 200-col view must retain >= 80 cols per pane, got ({lw200}, {rw200})"
+    );
+
+    // 3. Split 240x30: enough room for the full 50-char filename + counts while
+    //    keeping >= 80 cols per split pane.
+    let buf_s240 = state.render_to_buffer(240, 30);
+    assert!(
+        state.last_file_browser_width > 50,
+        "split 240-col view must widen past 50 cols to fit long filename, got {}",
+        state.last_file_browser_width
+    );
+    let (lw240, rw240) = diffuse_render::split_pane_widths(state.last_content_width);
+    assert!(
+        lw240 >= 80 && rw240 >= 80,
+        "split 240-col view must retain >= 80 cols per pane, got ({lw240}, {rw240})"
+    );
+    let pane_s240: String = (2..29u16)
+        .map(|y| {
+            (0..state.last_file_browser_width as u16)
+                .map(|x| buf_s240[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        pane_s240.contains(long_name),
+        "long filename must render untruncated in 240-col split view:\n{pane_s240}"
     );
 }

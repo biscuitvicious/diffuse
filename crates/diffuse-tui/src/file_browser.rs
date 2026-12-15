@@ -13,7 +13,7 @@ pub const FILE_BROWSER_MIN_WIDTH: usize = 20;
 
 /// Maximum content width of the file browser pane (excluding scrollbar and
 /// vertical divider).
-pub const FILE_BROWSER_MAX_WIDTH: usize = 36;
+pub const FILE_BROWSER_MAX_WIDTH: usize = 72;
 
 /// Minimum remaining diff grid width (in columns) required to auto-show the
 /// file browser pane in unified mode.
@@ -218,7 +218,7 @@ pub fn file_note_badge(file: &OutputFile) -> Option<String> {
 
 /// Ideal content width needed to fit the longest visible entry in `rows`,
 /// clamped to [`FILE_BROWSER_MIN_WIDTH`]..=[`FILE_BROWSER_MAX_WIDTH`] and
-/// capped at `term_width / 4`.
+/// capped at `term_width / 3`.
 #[must_use]
 pub fn ideal_content_width(rows: &[FileTreeRow], files: &[OutputFile], term_width: usize) -> usize {
     let mut max_w = 0usize;
@@ -242,7 +242,7 @@ pub fn ideal_content_width(rows: &[FileTreeRow], files: &[OutputFile], term_widt
         };
         max_w = max_w.max(row_w);
     }
-    let cap = (term_width / 4).max(1);
+    let cap = (term_width / 3).max(1);
     let max_allowed = FILE_BROWSER_MAX_WIDTH.min(cap);
     let min_allowed = FILE_BROWSER_MIN_WIDTH.min(max_allowed);
     max_w.clamp(min_allowed, max_allowed)
@@ -258,6 +258,9 @@ pub fn ideal_content_width(rows: &[FileTreeRow], files: &[OutputFile], term_widt
 ///   - In unified mode, shown iff remaining diff width `>= 100`.
 ///   - In split mode, shown iff each split pane individually receives `>= 80`
 ///     columns from the remaining diff width.
+///   - When long filenames exceed the spare width above the auto threshold, the
+///     pane shrinks down to the available budget (at least
+///     [`FILE_BROWSER_MIN_WIDTH`]) rather than auto-hiding.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn compute_file_browser_layout(
@@ -285,32 +288,28 @@ pub fn compute_file_browser_layout(
     }
 
     let ideal_w = ideal_content_width(rows, files, term_width);
-    let content_w = ideal_w.min(max_total_allowed - chrome_w);
+    let mut content_w = ideal_w.min(max_total_allowed - chrome_w);
+
+    if explicit.is_none() {
+        let auto_min_diff = if side_by_side {
+            FILE_BROWSER_SPLIT_MIN_PANE_COLS * 2 + 1
+        } else {
+            FILE_BROWSER_UNIFIED_MIN_DIFF_COLS
+        };
+        let auto_max_total = avail_width.saturating_sub(auto_min_diff);
+        let min_content = FILE_BROWSER_MIN_WIDTH.min((term_width / 3).max(1));
+        if auto_max_total < min_content + chrome_w {
+            return FileBrowserLayout::default();
+        }
+        content_w = content_w.min(auto_max_total - chrome_w);
+    }
+
     let total_w = content_w + chrome_w;
-    let remaining_diff_w = avail_width.saturating_sub(total_w);
-
-    let visible = match explicit {
-        Some(true) => true,
-        Some(false) => false,
-        None => {
-            if side_by_side {
-                let (lw, rw) = diffuse_render::split_pane_widths(remaining_diff_w);
-                lw >= FILE_BROWSER_SPLIT_MIN_PANE_COLS && rw >= FILE_BROWSER_SPLIT_MIN_PANE_COLS
-            } else {
-                remaining_diff_w >= FILE_BROWSER_UNIFIED_MIN_DIFF_COLS
-            }
-        }
-    };
-
-    if visible {
-        FileBrowserLayout {
-            visible: true,
-            content_w,
-            has_scrollbar,
-            total_w,
-        }
-    } else {
-        FileBrowserLayout::default()
+    FileBrowserLayout {
+        visible: true,
+        content_w,
+        has_scrollbar,
+        total_w,
     }
 }
 
@@ -505,12 +504,61 @@ mod tests {
         let forced_narrow =
             compute_file_browser_layout(&tree, &files, Some(true), false, 60, 60, 40, 10);
         assert!(forced_narrow.visible);
-        assert_eq!(forced_narrow.content_w, 15); // 25% cap of 60
+        assert_eq!(forced_narrow.content_w, 20); // 1/3 cap of 60
 
         // Too narrow to preserve min_diff_width hides gracefully even when
         // forced on.
         assert!(
             !compute_file_browser_layout(&tree, &files, Some(true), false, 10, 10, 40, 10).visible
+        );
+    }
+
+    #[test]
+    fn test_file_browser_max_width_proportional_cap_and_auto_budget_clamping() {
+        let mut f0 = dummy_file(
+            "a/very_long_filename_that_exceeds_eighty_columns_when_combined_with_change_counts_0123456789.rs",
+        );
+        f0.counts = FileCounts {
+            dels: 12,
+            adds: 345,
+            mods: 67,
+            ..FileCounts::default()
+        };
+        let f1 = dummy_file("a/short.rs");
+        let files = vec![f0, f1];
+        let tree = build_file_tree(&files);
+
+        // 1. On ultra-wide terminals (300 cols), long entries cap at
+        //    FILE_BROWSER_MAX_WIDTH (72), not at 36.
+        let wide = compute_file_browser_layout(&tree, &files, None, false, 299, 300, 40, 10);
+        assert!(wide.visible);
+        assert_eq!(wide.content_w, FILE_BROWSER_MAX_WIDTH);
+        assert_eq!(FILE_BROWSER_MAX_WIDTH, 72);
+
+        // 2. Proportional cap (term_width / 3) applies when smaller than
+        //    FILE_BROWSER_MAX_WIDTH (180 / 3 = 60).
+        let mid_unified = compute_file_browser_layout(&tree, &files, None, false, 179, 180, 40, 10);
+        assert!(mid_unified.visible);
+        assert_eq!(mid_unified.content_w, 60);
+
+        // 3. Auto-budget clamping in unified mode: at avail_width = 140,
+        //    unified diff needs >= 100 cols -> auto_max_total = 40 (content_w =
+        //    39 with 1-col divider), staying visible instead of hiding.
+        let tight_unified =
+            compute_file_browser_layout(&tree, &files, None, false, 140, 141, 40, 10);
+        assert!(tight_unified.visible);
+        assert_eq!(tight_unified.content_w, 39);
+        assert_eq!(140 - tight_unified.total_w, 100);
+
+        // 4. Auto-budget clamping in split mode: at avail_width = 199, two
+        //    80-col panes need 161 cols -> auto_max_total = 38 (content_w = 37
+        //    with 1-col divider), staying visible with (80, 80) panes.
+        let tight_split = compute_file_browser_layout(&tree, &files, None, true, 199, 200, 40, 10);
+        assert!(tight_split.visible);
+        assert_eq!(tight_split.content_w, 37);
+        assert_eq!(
+            diffuse_render::split_pane_widths(199 - tight_split.total_w),
+            (80, 80)
         );
     }
 
