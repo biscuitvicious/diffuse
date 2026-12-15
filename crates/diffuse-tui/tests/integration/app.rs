@@ -644,7 +644,8 @@ fn test_initial_screen_rendered_visual_frame() {
 
     // Bottom Row: Keybindings Ribbon
     let ribbon_row = &screen_lines[height - 1];
-    assert!(ribbon_row.contains("[j/k]move"));
+    assert!(ribbon_row.contains("[↑/↓]move"));
+    assert!(ribbon_row.contains("[j/k]hunk"));
     assert!(ribbon_row.contains("[Enter]toggle"));
     assert!(ribbon_row.contains("[m]note"));
 }
@@ -712,7 +713,8 @@ diff --git a/crates/diffuse-core/src/moves/tests.rs b/crates/diffuse-core/src/mo
     assert!(screen_lines[2].contains("▼ 1/2 mod.rs"));
 
     // Bottom Navigation Ribbon
-    assert!(screen_lines[height - 1].contains("[j/k]move"));
+    assert!(screen_lines[height - 1].contains("[↑/↓]move"));
+    assert!(screen_lines[height - 1].contains("[j/k]hunk"));
     assert!(screen_lines[height - 1].contains("[n/p]file"));
 }
 
@@ -3919,7 +3921,7 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
 
     handle_event(
         &mut state,
-        Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)),
+        Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
     );
     let after_key = state.render_to_buffer(w, h);
     assert_eq!(after_key[(dx + 20, hover_row_y)].bg, ctx_cursor_bg);
@@ -4243,7 +4245,7 @@ fn test_hunk_edit_mode_gates_mutations_and_shows_orange_badge_golden() {
     let row_before = state.row_idx;
     handle_event(
         &mut state,
-        Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)),
+        Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
     );
     assert_ne!(state.row_idx, row_before, "navigation remains transparent");
 
@@ -5039,12 +5041,12 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
     );
     handle_event(
         &mut state,
-        Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)),
+        Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
     );
     assert_eq!(
         state.current_file_idx(),
         2,
-        "`j` while hovering the file browser pane must jump to the next file"
+        "second Down while hovering the file browser pane must jump to the next file"
     );
     handle_event(
         &mut state,
@@ -5069,12 +5071,12 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
     );
     handle_event(
         &mut state,
-        Event::Key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE)),
+        Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
     );
     assert_eq!(
         state.current_file_idx(),
         0,
-        "`k` while hovering empty area of the file browser pane must jump to the previous file"
+        "Up while hovering empty area of the file browser pane must jump to the previous file"
     );
 
     // Moving the pointer into the diff viewport restores normal line movement.
@@ -5628,5 +5630,138 @@ diff --git a/Cargo.lock b/Cargo.lock
             .any(|r| r.color != diffuse_syntax::TokenColor::default()),
         "expanded context lines in Cargo.lock must receive TOML token colors: {:?}",
         first_expanded.runs
+    );
+}
+
+/// Specification integration test: `j`/`k` navigate hunks (replacing line
+/// motion), `↑`/`↓` retain line-by-line motion, and `J`/`K` are completely
+/// unbound across both key handling and rendered UI hints (ribbon + help
+/// modal).
+#[test]
+fn test_jk_hunk_navigation_arrows_line_move_and_shift_jk_removed_golden() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use diffuse_tui::event::handle_event;
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+    let mut state = AppState::new(
+        out,
+        "diffuse".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    );
+    assert!(
+        state.hunk_starts.len() >= 3,
+        "fixture must contain multiple hunks"
+    );
+
+    let (w, h) = (140u16, 36u16);
+    let buf = state.render_to_buffer(w, h);
+    let ribbon: String = (0..w).map(|x| buf[(x, h - 1)].symbol()).collect();
+    assert!(
+        ribbon.contains("[↑/↓]move") && ribbon.contains("[j/k]hunk"),
+        "normal ribbon must advertise [↑/↓]move and [j/k]hunk: {ribbon:?}"
+    );
+    assert!(
+        !ribbon.contains("[j/k]move") && !ribbon.contains("[J/K]hunk"),
+        "normal ribbon must not mention legacy [j/k]move or [J/K]hunk: {ribbon:?}"
+    );
+
+    // `Down` / `Up` perform single-line cursor movement.
+    let start_row = state.row_idx;
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+    );
+    assert_eq!(state.row_idx, start_row + 1, "Down must advance one row");
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
+    );
+    assert_eq!(state.row_idx, start_row, "Up must step back one row");
+
+    // `j` jumps directly to the next hunk start; `k` returns to the previous
+    // hunk start.
+    let hunk0 = state.hunk_starts[0].flat;
+    let hunk1 = state.hunk_starts[1].flat;
+    let hunk2 = state.hunk_starts[2].flat;
+    assert_eq!(state.row_idx, start_row);
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)),
+    );
+    assert_eq!(state.row_idx, hunk1, "`j` must jump to hunk 1");
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)),
+    );
+    assert_eq!(state.row_idx, hunk2, "second `j` must jump to hunk 2");
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE)),
+    );
+    assert_eq!(state.row_idx, hunk1, "`k` must jump back to hunk 1");
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE)),
+    );
+    assert_eq!(state.row_idx, hunk0, "second `k` must jump back to hunk 0");
+
+    // Legacy `J` and `K` (both with SHIFT and NONE modifiers) must be no-ops.
+    for (ch, mods) in [
+        ('J', KeyModifiers::SHIFT),
+        ('J', KeyModifiers::NONE),
+        ('K', KeyModifiers::SHIFT),
+        ('K', KeyModifiers::NONE),
+    ] {
+        let before = state.row_idx;
+        handle_event(
+            &mut state,
+            Event::Key(KeyEvent::new(KeyCode::Char(ch), mods)),
+        );
+        assert_eq!(
+            state.row_idx, before,
+            "legacy `{ch}` ({mods:?}) must be completely unbound"
+        );
+    }
+
+    // Hunk-edit mode ribbon also reflects `[↑/↓]move` and `[j/k]hunk`.
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT)),
+    );
+    let buf_edit = state.render_to_buffer(w, h);
+    let ribbon_edit: String = (0..w).map(|x| buf_edit[(x, h - 1)].symbol()).collect();
+    assert!(
+        ribbon_edit.contains("[↑/↓]move") && ribbon_edit.contains("[j/k]hunk"),
+        "hunk-edit ribbon must advertise [↑/↓]move and [j/k]hunk: {ribbon_edit:?}"
+    );
+    assert!(
+        !ribbon_edit.contains("[j/k]move") && !ribbon_edit.contains("[J/K]hunk"),
+        "hunk-edit ribbon must not mention legacy [j/k]move or [J/K]hunk: {ribbon_edit:?}"
+    );
+
+    // Help modal renders updated bindings with zero legacy `J`/`K` entries.
+    handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE)),
+    );
+    let buf_help = state.render_to_buffer(w, h);
+    let help_text: String = (0..h)
+        .map(|y| {
+            (0..w)
+                .map(|x| buf_help[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        help_text.contains("↓ / ↑") && help_text.contains("j · } / k · {"),
+        "help modal must document ↓ / ↑ for lines and j · }} / k · {{ for hunks"
+    );
+    assert!(
+        !help_text.contains("j · ↓") && !help_text.contains("J · }"),
+        "help modal must not contain legacy j/k line or J/K hunk bindings"
     );
 }

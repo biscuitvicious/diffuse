@@ -177,12 +177,12 @@ categories are omitted.
 ### 4.2. Keybindings
 
 Cursor motion wraps around the edges of the content in both directions.
-File (`n`/`p`) and hunk (`J`/`K`) jumps wrap as well.
+File (`n`/`p`) and hunk (`j`/`k`) jumps wrap as well.
 
 | Key | Action |
 |---|---|
-| `j` / `k`, `↓` / `↑` | Move cursor down / up |
-| `J` / `K`, `}` / `{` | Jump to next / previous hunk |
+| `↓` / `↑` | Move cursor down / up |
+| `j` / `k`, `}` / `{` | Jump to next / previous hunk |
 | `n` / `p`, `]` / `[`, `Tab` / `Shift-Tab` | Jump to next / previous file |
 | `g` / `G`, `Home` / `End` | Jump to top / bottom of diff |
 | `<digits>` then `g` / `G` | Jump to the given line number |

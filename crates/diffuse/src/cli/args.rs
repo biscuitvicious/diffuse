@@ -540,7 +540,7 @@ pub enum SubCommand {
         about = "Interactive terminal diff reviewer (default in git repository)",
         long_about = "Launch the interactive Ratatui-based terminal diff reviewer. Features include:\n\
 - Unified diff view with token-level syntax alignments\n\
-- Vim-style motion navigation (j/k, Ctrl+d/u, gg/G, w/b)\n\
+- Keyboard navigation (↑/↓ line, j/k hunk, n/p file, Ctrl+d/u, g/G)\n\
 - Inline review note drafting ('n') and viewing\n\
 - Note status cycling: 'x' (Open 💬 -> InProgress 🔄 -> Resolved ✅)\n\
 - Resolved notes toggle: 'z' (show/hide resolved notes)\n\

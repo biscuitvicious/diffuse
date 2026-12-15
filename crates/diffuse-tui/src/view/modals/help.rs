@@ -13,8 +13,8 @@ use crate::render::DiffuseTheme;
 
 /// Canonical key bindings reference displayed in the `?` help dialog.
 pub const HELP_ENTRIES: &[(&str, &str)] = &[
-    ("j · ↓ / k · ↑", "next / prev line"),
-    ("J · } / K · {", "next / prev hunk"),
+    ("↓ / ↑", "next / prev line"),
+    ("j · } / k · {", "next / prev hunk"),
     ("Space · PgDn · Ctrl+d · Ctrl+f", "page down"),
     ("PgUp · Ctrl+u · Ctrl+b", "page up"),
     ("G · End / g · Home", "bottom / top"),

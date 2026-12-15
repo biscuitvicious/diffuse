@@ -566,16 +566,12 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
         }
         (KeyModifiers::NONE, KeyCode::Esc) => Some(TuiCommand::Dismiss),
         (KeyModifiers::NONE, KeyCode::Enter) => Some(TuiCommand::ToggleCollapseFile(None)),
-        (KeyModifiers::NONE, KeyCode::Char('j')) | (KeyModifiers::NONE, KeyCode::Down) => {
-            Some(TuiCommand::MoveDown(1))
-        }
-        (KeyModifiers::NONE, KeyCode::Char('k')) | (KeyModifiers::NONE, KeyCode::Up) => {
-            Some(TuiCommand::MoveUp(1))
-        }
-        (KeyModifiers::SHIFT, KeyCode::Char('J')) | (KeyModifiers::NONE, KeyCode::Char('}')) => {
+        (KeyModifiers::NONE, KeyCode::Down) => Some(TuiCommand::MoveDown(1)),
+        (KeyModifiers::NONE, KeyCode::Up) => Some(TuiCommand::MoveUp(1)),
+        (KeyModifiers::NONE, KeyCode::Char('j')) | (KeyModifiers::NONE, KeyCode::Char('}')) => {
             Some(TuiCommand::JumpHunkNext)
         }
-        (KeyModifiers::SHIFT, KeyCode::Char('K')) | (KeyModifiers::NONE, KeyCode::Char('{')) => {
+        (KeyModifiers::NONE, KeyCode::Char('k')) | (KeyModifiers::NONE, KeyCode::Char('{')) => {
             Some(TuiCommand::JumpHunkPrev)
         }
         (KeyModifiers::NONE, KeyCode::PageDown)

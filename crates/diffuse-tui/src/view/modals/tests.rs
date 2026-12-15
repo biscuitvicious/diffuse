@@ -102,10 +102,11 @@ fn test_ratatui_help_modal_visual_layout() {
     }
     let full_text = lines.join("\n");
     assert!(full_text.contains("KEY BINDINGS"));
-    assert!(full_text.contains("j · ↓ / k · ↑"));
+    assert!(full_text.contains("↓ / ↑"));
     assert!(full_text.contains("next / prev line"));
-    assert!(full_text.contains("J · } / K · {"));
+    assert!(full_text.contains("j · } / k · {"));
     assert!(full_text.contains("next / prev hunk"));
+    assert!(!full_text.contains("J · }"));
     assert!(full_text.contains("Space · PgDn ·"));
     assert!(full_text.contains("page down"));
     assert!(full_text.contains("Ctrl+d · Ctrl+f"));

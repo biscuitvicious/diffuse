@@ -211,9 +211,9 @@ pub fn bottom_ribbon_line(width: usize, ui: &UiPalette) -> Line<'static> {
 pub fn bottom_ribbon_line_for_mode(width: usize, ui: &UiPalette, hunk_edit: bool) -> Line<'static> {
     let bg = crate::view::to_color(ui.bg_base);
     let raw = if hunk_edit {
-        " [H/Esc]exit [s]tage [u]nstage [U]unstage file [x]discard [X]discard file [t]staged [j/k]move [J/K]hunk [n/p]file"
+        " [H/Esc]exit [s]tage [u]nstage [U]unstage file [x]discard [X]discard file [t]staged [↑/↓]move [j/k]hunk [n/p]file"
     } else {
-        " [?]help [q]uit [j/k]move [n/p]file [J/K]hunk [Enter]toggle [v]select [m]note [o]edit [t]staged [T]theme"
+        " [?]help [q]uit [↑/↓]move [j/k]hunk [n/p]file [Enter]toggle [v]select [m]note [o]edit [t]staged [T]theme"
     };
     let ribbon_text = truncate_pad(raw, width);
 

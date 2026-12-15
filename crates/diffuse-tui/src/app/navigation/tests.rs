@@ -561,7 +561,7 @@ fn test_next_and_prev_file_land_banner_at_row_zero() {
     assert_eq!(state.current_file_idx(), 0, "starts on file 0 (a.rs)");
 
     // Press 'n' -> next_file(): cursor lands on the file banner at row #0.
-    // J/K treat the banner as inside the first hunk, so J still advances.
+    // j/k treat the banner as inside the first hunk, so j still advances.
     state.next_file();
     assert_eq!(state.current_file_idx(), 1, "navigates to file 1 (b.rs)");
     let b_banner = state.first_row_of_file(1);
@@ -803,15 +803,15 @@ fn test_hunk_jump_wraps_around_at_edges() {
     let first = state.hunk_starts[0].flat;
     let last = state.hunk_starts[state.hunk_starts.len() - 1].flat;
 
-    // 'J' on the last hunk wraps to the first hunk.
+    // 'j' on the last hunk wraps to the first hunk.
     state.row_idx = last;
     state.next_hunk();
-    assert_eq!(state.row_idx, first, "J wraps to the first hunk");
+    assert_eq!(state.row_idx, first, "j wraps to the first hunk");
 
-    // 'K' on the first hunk wraps to the last hunk.
+    // 'k' on the first hunk wraps to the last hunk.
     state.row_idx = first;
     state.prev_hunk();
-    assert_eq!(state.row_idx, last, "K wraps to the last hunk");
+    assert_eq!(state.row_idx, last, "k wraps to the last hunk");
 }
 
 #[test]
@@ -940,20 +940,20 @@ index 1111111..2222222 100644
     assert!(last > 0, "fixture must have multiple rows");
     let last_segs = state.row_seg_count(last, 80);
 
-    // 'j' on the last segment of the last row wraps to the top.
+    // Down on the last segment of the last row wraps to the top.
     state.row_idx = last;
     state.vis_line = last_segs.saturating_sub(1);
     state.move_down_wrap();
-    assert_eq!(state.row_idx, 0, "j at bottom wraps to first row");
+    assert_eq!(state.row_idx, 0, "Down at bottom wraps to first row");
     assert_eq!(state.vis_line, 0);
 
-    // 'k' on the first row wraps to the bottom.
+    // Up on the first row wraps to the bottom.
     state.move_up_wrap();
-    assert_eq!(state.row_idx, last, "k at top wraps to last row");
+    assert_eq!(state.row_idx, last, "Up at top wraps to last row");
     assert_eq!(
         state.vis_line,
         last_segs.saturating_sub(1),
-        "k wrap lands on the last visual segment"
+        "Up wrap lands on the last visual segment"
     );
 
     // Plain moves (mouse wheel path) clamp instead of wrapping.

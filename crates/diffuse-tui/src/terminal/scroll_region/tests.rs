@@ -106,7 +106,7 @@ fn make_diffuse_screen(
     paint_row(
         &mut buf,
         height - 1,
-        " [?]help [q]uit [j/k]move [n/p]file",
+        " [?]help [q]uit [↑/↓]move [j/k]hunk [n/p]file",
         Color::Indexed(244),
         bg_base,
         false,

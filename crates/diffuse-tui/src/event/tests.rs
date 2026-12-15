@@ -937,11 +937,11 @@ fn test_dispatch_event_batch_global_coalescing_policies() {
 
     let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
 
-    // 1. Additive `j` + opposite `k` net cancellation: 8 downs + 3 ups == 5
+    // 1. Additive `Down` + opposite `Up` net cancellation: 8 downs + 3 ups == 5
     //    downs.
     let start_row = s.row_idx;
-    let mut seq = vec![key(KeyCode::Char('j')); 8];
-    seq.extend(vec![key(KeyCode::Char('k')); 3]);
+    let mut seq = vec![key(KeyCode::Down); 8];
+    seq.extend(vec![key(KeyCode::Up); 3]);
     dispatch_event_batch(&mut s, seq);
     assert_eq!(s.row_idx, start_row + 5);
 
@@ -949,10 +949,10 @@ fn test_dispatch_event_batch_global_coalescing_policies() {
     dispatch_event_batch(
         &mut s,
         vec![
-            key(KeyCode::Char('k')),
-            key(KeyCode::Char('k')),
-            key(KeyCode::Char('j')),
-            key(KeyCode::Char('j')),
+            key(KeyCode::Up),
+            key(KeyCode::Up),
+            key(KeyCode::Down),
+            key(KeyCode::Down),
         ],
     );
     assert_eq!(s.row_idx, start_row + 5);
