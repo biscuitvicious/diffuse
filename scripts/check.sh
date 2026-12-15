@@ -13,6 +13,7 @@ fmt_mode=apply
 clippy_mode=apply
 no_test=false
 no_cross=false
+pre_commit=false
 no_install=false
 TARGET_EXPLICIT=false
 if [ -n "${TARGET:-}" ] || [ -n "${DIFFUSE_TARGET:-}" ]; then
@@ -37,6 +38,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-cross)
             no_cross=true
+            shift
+            ;;
+        --pre-commit)
+            pre_commit=true
             shift
             ;;
         --no-install)
@@ -125,10 +130,17 @@ if [ "$clippy_mode" != "no" ]; then
     echo
     echo "-----{ CLIPPY: CHECK & FIX }-----"
     t_start=$(date +%s%N)
-    CLIPPY_CMD=(cargo clippy "${TARGET_ARGS[@]}" --quiet --no-deps --workspace --all-targets -- -D warnings)
+    CLIPPY_FEATURE_ARGS=()
+    if [ "$TARGET_EXPLICIT" = true ] && [ -n "$TARGET" ] && [ "$TARGET" != "$HOST_TARGET" ]; then
+        target_builder="$(detect_target_builder "$TARGET" "$HOST_TARGET" || true)"
+        if [ "$target_builder" != "cargo" ]; then
+            CLIPPY_FEATURE_ARGS=(--no-default-features)
+        fi
+    fi
+    CLIPPY_CMD=(cargo clippy "${TARGET_ARGS[@]}" "${CLIPPY_FEATURE_ARGS[@]}" --quiet --no-deps --workspace --all-targets -- -D warnings)
     if ! clippy_out=$("${CLIPPY_CMD[@]}" 2>&1); then
         echo "-----{ CLIPPY: WARNINGS DETECTED, APPLYING FIXES }-----"
-        cargo clippy --fix --allow-dirty --allow-staged --no-deps --all-targets --workspace "${TARGET_ARGS[@]}" -- -D warnings 2>&1 | grep -vE '^[[:space:]]*(Checking|Compiling|Finished)[[:space:]]' || true
+        cargo clippy --fix --allow-dirty --allow-staged --no-deps --all-targets --workspace "${TARGET_ARGS[@]}" "${CLIPPY_FEATURE_ARGS[@]}" -- -D warnings 2>&1 | grep -vE '^[[:space:]]*(Checking|Compiling|Finished)[[:space:]]' || true
         echo "-----{ CLIPPY: RE-CHECKING AFTER FIX }-----"
         "${CLIPPY_CMD[@]}" 2>&1
     fi
@@ -136,79 +148,140 @@ if [ "$clippy_mode" != "no" ]; then
     echo "-----{ CLIPPY: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
 fi
 
-# 3. Pre-build all workspace test targets
+# 3-4. Build and run workspace tests for the primary target
 if [ "$no_test" != true ]; then
-    echo
-    echo "-----{ BUILD: CARGO BUILD WORKSPACE (TEST TARGETS) }-----"
-    t_start=$(date +%s%N)
-    cargo test "${TARGET_ARGS[@]}" --no-run --workspace --all-targets --quiet
-    t_end=$(date +%s%N)
-    echo "-----{ BUILD: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
+    if [ "$TARGET_EXPLICIT" != true ] || [ -z "$TARGET" ]; then
+        echo
+        echo "-----{ BUILD: CARGO BUILD WORKSPACE (TEST TARGETS) }-----"
+        t_start=$(date +%s%N)
+        cargo test --no-run --workspace --all-targets --quiet
+        t_end=$(date +%s%N)
+        echo "-----{ BUILD: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
 
-    # 4. Run test suite — either natively or via detected emulator.
-    #    Without an explicit target the binaries are host-native by
-    #    construction, so no emulator is ever needed.
-    CAN_RUN_TESTS=false
-    if [ -z "$TARGET" ] || target_runs_natively "$TARGET" "$HOST_TARGET"; then
-        CAN_RUN_TESTS=true
-    elif runner=$(resolve_target_runner "$TARGET" "$HOST_TARGET"); then
-        upper_target=$(echo "$TARGET" | tr '[:lower:]-' '[:upper:]_')
-        export "CARGO_TARGET_${upper_target}_RUNNER"="$runner"
-        CAN_RUN_TESTS=true
-        echo "-----{ TEST: RUNNER DETECTED ($runner) }-----"
-    fi
-
-    if [ "$CAN_RUN_TESTS" = true ]; then
         echo
         echo "-----{ TEST: CARGO TEST (WARM RUN) }-----"
         t_start=$(date +%s%N)
-        cargo test "${TARGET_ARGS[@]}" --quiet --workspace
+        cargo test --quiet --workspace
         t_end=$(date +%s%N)
         echo "-----{ TEST: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
     else
+        IFS=$'\t' read -r target_tier target_builder target_runner target_detail < <(resolve_target_plan "$TARGET" "$HOST_TARGET")
         echo
-        echo "-----{ TEST: EXECUTION SKIPPED (NO EMULATOR) }-----"
-        echo "Host platform ($HOST_TARGET) cannot execute target binaries ($TARGET) without an emulator (e.g. qemu, wine)."
-        echo "All test targets were compiled and verified successfully."
+        echo "-----{ TARGET VERIFY ($TARGET): $target_tier ($target_detail) }-----"
+        t_start=$(date +%s%N)
+        run_target_verification "$TARGET" "$target_tier" "$target_builder" "$target_runner"
+        t_end=$(date +%s%N)
+        echo "-----{ TARGET VERIFY ($TARGET): ALL CLEAR ($target_tier, $(time_diff_sec "$t_start" "$t_end")s) }-----"
     fi
 fi
 
-# 5. Cross-target compile check across all non-host CI release targets
+# 5. Cross-target verification across all non-host CI release targets
+#    Default: fast strict compile check (`cargo check --tests` with `-D warnings`).
+#    With `--pre-commit`: auto-detects available cross toolchains and runners on
+#    the current host and executes the highest achievable tier per target:
+#      test  -> full workspace tests (native, Rosetta 2, binfmt_misc/QEMU, or Wine)
+#      build -> full workspace test binary compilation & linking (--no-run)
+#      check -> strict compile check (RUSTFLAGS="-D warnings" cargo check --tests)
 if [ "$no_cross" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
     echo
-    echo "-----{ CROSS-CHECK: CI RELEASE TARGETS (TESTS) }-----"
+    if [ "$pre_commit" = true ]; then
+        echo "-----{ CROSS-VERIFY: CI RELEASE TARGETS (PRE-COMMIT AUTO-TIERED) }-----"
+    else
+        echo "-----{ CROSS-CHECK: CI RELEASE TARGETS (COMPILE-ONLY) }-----"
+    fi
     t_start=$(date +%s%N)
-    cross_count=0
+
+    cross_targets=()
+    cross_tiers=()
+    cross_builders=()
+    cross_runners=()
+    cross_details=()
+
+    if [ "$pre_commit" = true ]; then
+        echo "Cross-target plan (host: $HOST_TARGET):"
+    fi
     for cross_target in "${CI_RELEASE_TARGETS[@]}"; do
         if [ "$cross_target" = "$HOST_TARGET" ]; then
             continue
         fi
-        ensure_toolchain_and_target "$cross_target" false
-        echo "Checking $cross_target..."
-        RUSTFLAGS="-D warnings" cargo check --workspace --tests --no-default-features --target "$cross_target" --quiet
-        cross_count=$((cross_count + 1))
+        if [ "$pre_commit" = true ]; then
+            IFS=$'\t' read -r tier builder runner detail < <(resolve_target_plan "$cross_target" "$HOST_TARGET")
+            printf '  %-28s %-6s (%s)\n' "$cross_target" "$tier" "$detail"
+        else
+            tier="check"
+            builder="none"
+            runner="none"
+            detail="cargo check --tests"
+        fi
+        cross_targets+=("$cross_target")
+        cross_tiers+=("$tier")
+        cross_builders+=("$builder")
+        cross_runners+=("$runner")
+        cross_details+=("$detail")
     done
+
+    tested_count=0
+    built_count=0
+    checked_count=0
+
+    for i in "${!cross_targets[@]}"; do
+        cross_target="${cross_targets[$i]}"
+        tier="${cross_tiers[$i]}"
+        builder="${cross_builders[$i]}"
+        runner="${cross_runners[$i]}"
+        detail="${cross_details[$i]}"
+
+        ensure_toolchain_and_target "$cross_target" false
+        if [ "$pre_commit" = true ]; then
+            echo
+            echo "[$cross_target] running $tier ($detail)..."
+        fi
+        step_start=$(date +%s%N)
+        run_target_verification "$cross_target" "$tier" "$builder" "$runner"
+        step_end=$(date +%s%N)
+        echo "[$cross_target] $tier passed ($(time_diff_sec "$step_start" "$step_end")s)"
+
+        case "$tier" in
+            test)  tested_count=$((tested_count + 1)) ;;
+            build) built_count=$((built_count + 1)) ;;
+            check) checked_count=$((checked_count + 1)) ;;
+        esac
+    done
+
     t_end=$(date +%s%N)
-    echo "-----{ CROSS-CHECK: ALL CLEAR (${cross_count} targets, $(time_diff_sec "$t_start" "$t_end")s) }-----"
+    if [ "$pre_commit" = true ]; then
+        echo
+        echo "-----{ CROSS-VERIFY: ALL CLEAR (${tested_count} tested, ${built_count} built-only, ${checked_count} checked, $(time_diff_sec "$t_start" "$t_end")s) }-----"
+    else
+        echo "-----{ CROSS-CHECK: ALL CLEAR (${checked_count} targets, $(time_diff_sec "$t_start" "$t_end")s) }-----"
+    fi
 fi
 
 # 6. Automatic Dev Install
 if [ "$no_install" != true ]; then
-    echo
-    echo "-----{ INSTALL: DEV BINARY }-----"
-    t_start=$(date +%s%N)
-    # When Step 3 ran `cargo test --no-run --workspace --all-targets`, the dev
-    # `diffuse` binary in target/debug/ is already freshly built; skip the
-    # redundant build unless --no-test was passed or INSTALL_HARVEST=1 is set.
-    install_skip_build=0
-    if [ "$no_test" != true ] && [ "${INSTALL_HARVEST:-}" != "1" ]; then
-        install_skip_build=1
+    if [ "$TARGET_EXPLICIT" = true ] && [ -n "$TARGET" ] && ! target_runs_natively "$TARGET" "$HOST_TARGET"; then
+        echo
+        echo "-----{ INSTALL: SKIPPED (NON-NATIVE TARGET $TARGET) }-----"
+    else
+        echo
+        echo "-----{ INSTALL: DEV BINARY }-----"
+        t_start=$(date +%s%N)
+        # When Step 3 ran `cargo test --no-run --workspace --all-targets`, the dev
+        # `diffuse` binary in target/debug/ is already freshly built; skip the
+        # redundant build unless --no-test was passed or INSTALL_HARVEST=1 is set.
+        install_skip_build=0
+        if [ "$no_test" != true ] && [ "$TARGET_EXPLICIT" != true ] && [ "${INSTALL_HARVEST:-}" != "1" ]; then
+            install_skip_build=1
+        fi
+        SKIP_BUILD="$install_skip_build" PROFILE=dev TARGET="$TARGET" "$SCRIPT_DIR/install.sh"
+        t_end=$(date +%s%N)
+        echo "-----{ INSTALL: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
     fi
-    SKIP_BUILD="$install_skip_build" PROFILE=dev TARGET="$TARGET" "$SCRIPT_DIR/install.sh"
-    t_end=$(date +%s%N)
-    echo "-----{ INSTALL: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
 fi
 
 total_end=$(date +%s%N)
 echo
 echo "-----{ DONE: ALL CHECKS PASSED CLEANLY! ($(time_diff_sec "$total_start" "$total_end")s) }-----"
+if [ "$pre_commit" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
+    echo "Tip: run ./scripts/check.sh --pre-commit to execute the full cross-platform test suite."
+fi

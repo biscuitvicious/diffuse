@@ -252,11 +252,26 @@ fn test_live_notes_mutation_detection() {
     // Write to notes.json
     fs::write(&notes_path, "{}").unwrap();
 
-    let change = rx
-        .recv_timeout(Duration::from_millis(500))
-        .expect("must detect mutation on notes.json");
+    // Drain events until we observe `FsChange::Notes`: on macOS FSEvents,
+    // buffered `.git/` events from `setup_repo()` can arrive ahead of the
+    // notes write.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut seen = Vec::new();
+    let mut saw_notes = false;
+    while Instant::now() < deadline {
+        if let Ok(change) = rx.recv_timeout(Duration::from_millis(100)) {
+            if change == FsChange::Notes {
+                saw_notes = true;
+                break;
+            }
+            seen.push(change);
+        }
+    }
 
-    assert_eq!(change, FsChange::Notes);
+    assert!(
+        saw_notes,
+        "must detect mutation on notes.json (saw: {seen:?})"
+    );
 }
 
 #[test]

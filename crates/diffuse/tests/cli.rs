@@ -271,13 +271,14 @@ fn large_changeset_progressive_streaming_performance() {
     BufRead::read_line(&mut stdout, &mut first_line).unwrap();
     let time_to_first_file = start.elapsed();
 
+    let budget = scaled_latency_budget(Duration::from_millis(500));
     assert!(
         !first_line.is_empty(),
         "must yield first file line progressively"
     );
     assert!(
-        time_to_first_file < Duration::from_millis(500),
-        "time to first file ({time_to_first_file:?}) must be under 500ms"
+        time_to_first_file < budget,
+        "time to first file ({time_to_first_file:?}) must be under {budget:?}"
     );
 
     io::copy(&mut stdout, &mut io::sink()).unwrap();
@@ -2971,6 +2972,18 @@ fn piped_diff_into_diffuse_with_pty_stdout_enters_tui_and_quits() {
     );
 }
 
+/// Scale a strict wall-clock latency budget only when an emulated test runner
+/// (such as QEMU user-mode or Wine) explicitly sets
+/// `DIFFUSE_TEST_TIMEOUT_SCALE`. Native runs always keep the exact `1x` budget.
+fn scaled_latency_budget(base: Duration) -> Duration {
+    let scale = std::env::var("DIFFUSE_TEST_TIMEOUT_SCALE")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|&n| n >= 1)
+        .unwrap_or(1);
+    base.saturating_mul(scale)
+}
+
 /// Add-row tint of the bundled light theme, as the pager paints it.
 const LIGHT_ADD_TINT: &[u8] = b"48;2;230;246;236";
 
@@ -3216,14 +3229,15 @@ mod pty_tests {
     #[test]
     fn tui_takes_over_the_terminal_promptly() {
         let mut pty = spawn_review_on_pty(Some("dark"));
+        let budget = scaled_latency_budget(TAKEOVER_BUDGET);
         let elapsed =
             wait_for_output(&mut pty, b"?1049", Duration::from_secs(5)).unwrap_or_else(|seen| {
                 panic!("TUI never entered the alternate screen, pty saw: {seen:?}")
             });
 
         assert!(
-            elapsed < TAKEOVER_BUDGET,
-            "TUI took {elapsed:?} to take over the terminal, budget is {TAKEOVER_BUDGET:?}"
+            elapsed < budget,
+            "TUI took {elapsed:?} to take over the terminal, budget is {budget:?}"
         );
     }
 
@@ -3233,13 +3247,16 @@ mod pty_tests {
     #[test]
     fn tui_renders_when_the_terminal_answers_no_query() {
         let mut pty = spawn_review_on_pty(Some("dark"));
-        let rendered = wait_for_output(&mut pty, b"a.txt", FIRST_FRAME_BUDGET).unwrap_or_else(|seen| {
-        panic!("the review never rendered on a terminal that answers no query, pty saw: {seen:?}")
-    });
+        let budget = scaled_latency_budget(FIRST_FRAME_BUDGET);
+        let rendered = wait_for_output(&mut pty, b"a.txt", budget).unwrap_or_else(|seen| {
+            panic!(
+                "the review never rendered on a terminal that answers no query, pty saw: {seen:?}"
+            )
+        });
 
         assert!(
-            rendered < FIRST_FRAME_BUDGET,
-            "the first frame took {rendered:?}, budget is {FIRST_FRAME_BUDGET:?}"
+            rendered < budget,
+            "the first frame took {rendered:?}, budget is {budget:?}"
         );
         assert_eq!(
             pty.child.try_wait().unwrap(),
@@ -3253,24 +3270,21 @@ mod pty_tests {
     #[test]
     fn tui_uses_the_background_the_terminal_reports() {
         let mut pty = spawn_review_on_pty(None);
-        let _ = wait_for_output_as_light_terminal(
-        &mut pty,
-        LIGHT_PALETTE_BG,
-        FIRST_FRAME_BUDGET,
-    )
-    .unwrap_or_else(|seen| {
-        let painted = if seen
-            .windows(DARK_PALETTE_BG.len())
-            .any(|w| w == DARK_PALETTE_BG)
-        {
-            "painted the dark palette"
-        } else {
-            "painted neither palette"
-        };
-        panic!(
-            "the terminal reported a light background but the review {painted}, pty saw: {seen:?}"
-        )
-    });
+        let budget = scaled_latency_budget(FIRST_FRAME_BUDGET);
+        let _ = wait_for_output_as_light_terminal(&mut pty, LIGHT_PALETTE_BG, budget)
+            .unwrap_or_else(|seen| {
+                let painted = if seen
+                    .windows(DARK_PALETTE_BG.len())
+                    .any(|w| w == DARK_PALETTE_BG)
+                {
+                    "painted the dark palette"
+                } else {
+                    "painted neither palette"
+                };
+                panic!(
+                    "the terminal reported a light background but the review {painted}, pty saw: {seen:?}"
+                )
+            });
     }
 
     /// The pager must follow the background the terminal reports: `diffuse -p`
