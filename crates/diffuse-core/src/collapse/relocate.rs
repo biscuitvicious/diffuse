@@ -20,7 +20,7 @@ use crate::{
         tokens::is_salient_word_match,
     },
     lcs::{
-        DEFAULT_MAX_SLOT_DISTANCE, line_has_salient_token, merged_runs_for_texts_with_profile,
+        DEFAULT_MAX_SLOT_DISTANCE, line_has_salient_token, merged_runs_for_evidence_with_profile,
         token_is_salient, tokenize_line, tokenizer::is_common_keyword,
     },
     merge::RunKind,
@@ -84,7 +84,7 @@ pub(crate) fn relocate_cross_slot_tokens(
                 .split_whitespace()
                 .any(|w| w.len() >= 3 && a_trim.contains(w))
             {
-                let runs = merged_runs_for_texts_with_profile(del_text, add_text, profile);
+                let runs = merged_runs_for_evidence_with_profile(del_text, add_text, profile);
                 let has_non_ws_ctx = runs
                     .iter()
                     .any(|r| r.kind == RunKind::Ctx && !trim_ascii_fast(r.text).is_empty());

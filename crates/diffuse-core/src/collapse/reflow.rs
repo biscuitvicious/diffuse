@@ -33,7 +33,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
     collapse::prose::{is_prose_boundary_wrap, is_prose_or_comment_line, prose_prefix_sig},
     lcs::{
-        merged_runs_for_texts_with_profile, token_is_salient, tokenize_line,
+        merged_runs_for_evidence_with_profile, token_is_salient, tokenize_line,
         tokenizer::is_common_keyword,
     },
     merge::RunKind,
@@ -1106,7 +1106,7 @@ fn has_unexplained_whole_identifier(
         Side::Old => (new_anchor, RunKind::Add, |k| !k.is_del_like()),
         Side::New => (old_anchor, RunKind::Del, |k| !k.is_add_like()),
     };
-    let runs = merged_runs_for_texts_with_profile(old_anchor, new_anchor, profile);
+    let runs = merged_runs_for_evidence_with_profile(old_anchor, new_anchor, profile);
     let mut covered = vec![false; donor_text.len()];
     let mut off = 0usize;
     for r in &runs {

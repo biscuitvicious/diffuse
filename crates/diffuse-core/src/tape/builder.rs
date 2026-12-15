@@ -31,7 +31,40 @@ impl<'a> AlignmentTape<'a> {
     }
 
     /// Construct an alignment tape from old and new line text with explicit
-    /// token cap.
+    /// token cap (including render-time Two-Part MDL polish coarsening).
+    pub fn from_texts_with_cap(
+        old_text: &'a str,
+        new_text: &'a str,
+        profile: Option<&LangProfile>,
+        cap: usize,
+    ) -> Self {
+        Self::from_texts_with_cap_and_mode(
+            old_text,
+            new_text,
+            profile,
+            cap,
+            crate::tape::mdl::CoarsenMode::RescueAndPolish,
+        )
+    }
+
+    /// Construct an alignment tape for pair-evidence evaluation (rescue-only
+    /// MDL coarsening, without render-time polish that could alter pairing
+    /// island counts).
+    pub(crate) fn from_texts_for_evidence(
+        old_text: &'a str,
+        new_text: &'a str,
+        profile: Option<&LangProfile>,
+        cap: usize,
+    ) -> Self {
+        Self::from_texts_with_cap_and_mode(
+            old_text,
+            new_text,
+            profile,
+            cap,
+            crate::tape::mdl::CoarsenMode::RescueOnly,
+        )
+    }
+
     #[tracing::instrument(
         level = "debug",
         skip_all,
@@ -44,11 +77,12 @@ impl<'a> AlignmentTape<'a> {
             ratio = tracing::field::Empty
         )
     )]
-    pub fn from_texts_with_cap(
+    fn from_texts_with_cap_and_mode(
         old_text: &'a str,
         new_text: &'a str,
         profile: Option<&LangProfile>,
         cap: usize,
+        coarsen_mode: crate::tape::mdl::CoarsenMode,
     ) -> Self {
         let mut tape = Self::default();
 
@@ -460,8 +494,14 @@ impl<'a> AlignmentTape<'a> {
         // Level 2 MDL coarsening: prune overfitting interior matched bridges
         // when the raw alignment fails Two-Part MDL compression over H0 and a
         // simpler coarsening recovers a compressing backbone (`net_bits > 0`).
-        let mdl_coarsened =
-            crate::tape::mdl::prune_interior_pairs_mdl(&ot, &nt, prefix, suffix, &mut sorted_pairs);
+        let mdl_coarsened = crate::tape::mdl::prune_interior_pairs_mdl(
+            &ot,
+            &nt,
+            prefix,
+            suffix,
+            &mut sorted_pairs,
+            coarsen_mode,
+        );
 
         let token_weight = |tokens: &[&str], idx: usize| -> f64 {
             let t = tokens[idx];

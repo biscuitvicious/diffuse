@@ -235,10 +235,36 @@ pub fn is_uniform_repeated_substitution(runs: &[Run<'_>]) -> bool {
     island_count >= 2
 }
 
-/// Level 2: Prune overfitting interior matched blocks from `sorted_pairs` when
-/// a heavily fragmented (`>= 3` edit islands) raw alignment fails Two-Part MDL
-/// compression (`I(T) - L_tape(T) <= 0`) and dissolving a subset of interior
-/// bridges recovers a compressing alignment (`I(T') - L_tape(T') > 0`).
+/// Controls when [`prune_interior_pairs_mdl`] coarsens interior matched
+/// bridges on a sub-line alignment tape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CoarsenMode {
+    /// Rescue-only: coarsen only heavily fragmented (`>= 3` islands) tapes
+    /// that fail Two-Part MDL (`initial_score <= 0.0`). Used by pairing
+    /// evidence so display polish never rescues a rejected `Del + Add` pair.
+    RescueOnly,
+    /// Rescue + display polish: in addition to rescue mode, polish
+    /// already-compressing (`initial_score > 0.0`) tapes by dissolving
+    /// low-information interior bridges whenever doing so strictly increases
+    /// Two-Part MDL compression, provided the bridge is either flanked on both
+    /// sides by two-sided substitutions (`Del + Add`), or carries word
+    /// characters (`alnum > 0`) between two edits where at least one side is a
+    /// two-sided substitution (preserving code delimiters next to one-sided
+    /// edits and never fabricating an edit between two pure
+    /// deletions/additions).
+    RescueAndPolish,
+}
+
+/// Level 2: Prune overfitting interior matched blocks from `sorted_pairs`
+/// under Two-Part MDL compression (`I(T) - L_tape(T)`).
+///
+/// - When `initial_score <= 0.0`: rescues heavily fragmented (`>= 3` edit
+///   islands) alignments when dissolving a subset of interior bridges recovers
+///   a compressing backbone (`best_score > 0.0`).
+/// - When `initial_score > 0.0` and `mode == CoarsenMode::RescueAndPolish`:
+///   polishes already-compressing alignments by dissolving low-information
+///   interior bridges flanked immediately on both sides by two-sided
+///   substitutions (`Del + Add`) whenever doing so strictly improves MDL.
 ///
 /// Exact shared boundary `prefix` (`0..prefix`) and `suffix`
 /// (`len - suffix..len`) tokens, leading non-whitespace anchors of either
@@ -252,6 +278,7 @@ pub(crate) fn prune_interior_pairs_mdl(
     prefix: usize,
     suffix: usize,
     sorted_pairs: &mut Vec<(usize, usize)>,
+    mode: CoarsenMode,
 ) -> bool {
     if sorted_pairs.is_empty() {
         return false;
@@ -413,22 +440,59 @@ pub(crate) fn prune_interior_pairs_mdl(
     let mut in_edit = false;
     let mut seen_del = false;
     let mut seen_add = false;
-    let mut candidates: Vec<usize> = Vec::new();
+    let mut rescue_candidates: Vec<usize> = Vec::new();
+    let mut polish_candidates: Vec<usize> = Vec::new();
     let mut total_ctx = 0usize;
     for (idx, seg) in segs.iter().enumerate() {
         match seg.kind {
             SegKind::Ctx { protected, .. } => {
                 total_ctx += 1;
                 if !protected {
-                    // Only interior bridges flanked on the left by edits on
-                    // *both* sides (not the leading non-whitespace anchor of
-                    // `old` or `new`, e.g. `.clamp(` folded into
-                    // `Some(prop_thumb.clamp(...)`) and on the right by an
-                    // edit split a rewrite into confetti islands.
+                    // Rescue candidates: interior bridges flanked on the left
+                    // by edits on *both* sides (protecting leading anchors)
+                    // and on the right by an edit.
                     let has_left_both = seen_del && seen_add;
                     let has_right_edit = idx + 1 < segs.len();
                     if has_left_both && has_right_edit {
-                        candidates.push(idx);
+                        rescue_candidates.push(idx);
+                    }
+                    // Polish candidates (for already-compressing tapes):
+                    // - Any interior bridge flanked immediately on BOTH sides
+                    //   by two-sided substitutions (`Del + Add`).
+                    // - Any word-bearing interior bridge (`seg.alnum > 0`)
+                    //   between two edits where at least one side is two-sided
+                    //   (merges prose/path/expression word bridges while
+                    //   protecting code delimiters like `=`, `);` next to
+                    //   one-sided edits and never fabricating a synthetic edit
+                    //   between two pure deletions/additions).
+                    if mode == CoarsenMode::RescueAndPolish {
+                        let mut left_del = false;
+                        let mut left_add = false;
+                        for prev in segs[..idx].iter().rev() {
+                            match prev.kind {
+                                SegKind::Ctx { .. } => break,
+                                SegKind::Del => left_del = true,
+                                SegKind::Add => left_add = true,
+                            }
+                        }
+                        let mut right_del = false;
+                        let mut right_add = false;
+                        for next in &segs[idx + 1..] {
+                            match next.kind {
+                                SegKind::Ctx { .. } => break,
+                                SegKind::Del => right_del = true,
+                                SegKind::Add => right_add = true,
+                            }
+                        }
+                        let left_any = left_del || left_add;
+                        let right_any = right_del || right_add;
+                        let left_both = left_del && left_add;
+                        let right_both = right_del && right_add;
+                        if (left_both && right_both)
+                            || (left_any && right_any && (left_both || right_both) && seg.alnum > 0)
+                        {
+                            polish_candidates.push(idx);
+                        }
                     }
                 }
                 in_edit = false;
@@ -450,9 +514,7 @@ pub(crate) fn prune_interior_pairs_mdl(
         }
     }
 
-    // Only genuinely fragmented alignments (`>= 3` edit islands) have interior
-    // confetti bridges; 1- and 2-island edits are coherent structural edits.
-    if edit_islands < 3 || candidates.is_empty() {
+    if edit_islands < 2 || (rescue_candidates.is_empty() && polish_candidates.is_empty()) {
         return false;
     }
 
@@ -491,10 +553,17 @@ pub(crate) fn prune_interior_pairs_mdl(
 
     let mut keep = vec![true; segs.len()];
     let initial_score = eval_keep(&keep);
-    // Only coarsen tapes that fail Two-Part MDL compression over H0: a tape
-    // that already compresses is a coherent edit whose short anchors stay
-    // fine-grained.
-    if initial_score > 0.0 {
+    let candidates = if initial_score <= 0.0 {
+        if edit_islands < 3 {
+            return false;
+        }
+        rescue_candidates
+    } else if mode == CoarsenMode::RescueAndPolish {
+        polish_candidates
+    } else {
+        return false;
+    };
+    if candidates.is_empty() {
         return false;
     }
     let mut best_score = initial_score;
@@ -798,13 +867,27 @@ mod tests {
     fn prune_interior_pairs_covers_early_exits_and_greedy_fallback() {
         // Empty pairs -> false.
         let mut pairs = Vec::new();
-        assert!(!prune_interior_pairs_mdl(&["a"], &["b"], 0, 0, &mut pairs));
+        assert!(!prune_interior_pairs_mdl(
+            &["a"],
+            &["b"],
+            0,
+            0,
+            &mut pairs,
+            CoarsenMode::RescueAndPolish,
+        ));
 
         // Pure one-sided content addition (`del_alnum == 0`) -> false.
         let ot: Vec<&str> = tokenize_line("a, b, c, d").collect();
         let nt: Vec<&str> = tokenize_line("x1 a, x2 b, x3 c, x4 d").collect();
         let mut pure_pairs = vec![(0, 2), (1, 3), (3, 6), (4, 7), (6, 10), (7, 11), (9, 14)];
-        assert!(!prune_interior_pairs_mdl(&ot, &nt, 0, 0, &mut pure_pairs));
+        assert!(!prune_interior_pairs_mdl(
+            &ot,
+            &nt,
+            0,
+            0,
+            &mut pure_pairs,
+            CoarsenMode::RescueAndPolish,
+        ));
 
         // Uniform repeated substitution -> false.
         let ot_u: Vec<&str> = tokenize_line("old_a + old_b + old_c").collect();
@@ -814,10 +897,18 @@ mod tests {
             .enumerate()
             .filter_map(|(i, &t)| (t != "old").then_some((i, i)))
             .collect();
-        assert!(!prune_interior_pairs_mdl(&ot_u, &nt_u, 0, 0, &mut u_pairs));
+        assert!(!prune_interior_pairs_mdl(
+            &ot_u,
+            &nt_u,
+            0,
+            0,
+            &mut u_pairs,
+            CoarsenMode::RescueAndPolish,
+        ));
 
-        // Coherent already-compressing 3-island edit (`initial_score > 0`) ->
-        // false.
+        // Coherent already-compressing 3-island edit (`initial_score > 0`):
+        // RescueOnly leaves it untouched, while RescueAndPolish coarsens the
+        // low-information punctuation bridges between the 3 substitutions.
         let ot_c: Vec<&str> = tokenize_line(
             "/// Resolve a theme by name (`\"magic\"`, `\"deep_black\"`, `\"legacy\"`).",
         )
@@ -829,7 +920,36 @@ mod tests {
             .into_iter()
             .collect();
         c_pairs.sort_unstable_by_key(|&(o, _)| o);
-        assert!(!prune_interior_pairs_mdl(&ot_c, &nt_c, 10, 3, &mut c_pairs));
+        assert!(!prune_interior_pairs_mdl(
+            &ot_c,
+            &nt_c,
+            10,
+            3,
+            &mut c_pairs,
+            CoarsenMode::RescueOnly,
+        ));
+        assert!(prune_interior_pairs_mdl(
+            &ot_c,
+            &nt_c,
+            10,
+            3,
+            &mut c_pairs,
+            CoarsenMode::RescueAndPolish,
+        ));
+
+        // Non-compressing 2-island edit (`initial_score <= 0` with `< 3`
+        // islands) is never rescued in either mode.
+        let ot_nc: Vec<&str> = tokenize_line("alpha_one x beta_two").collect();
+        let nt_nc: Vec<&str> = tokenize_line("gamma_three x delta_four").collect();
+        let mut nc_pairs = vec![(1, 1), (2, 2), (3, 3)];
+        assert!(!prune_interior_pairs_mdl(
+            &ot_nc,
+            &nt_nc,
+            0,
+            0,
+            &mut nc_pairs,
+            CoarsenMode::RescueAndPolish,
+        ));
 
         // `k > 12` interior candidates exercises greedy backward elimination
         // and cleans up non-boundary orphaned whitespace pairs between dropped
@@ -863,7 +983,8 @@ mod tests {
             &nt_g,
             prefix,
             0,
-            &mut g_pairs
+            &mut g_pairs,
+            CoarsenMode::RescueOnly,
         ));
         assert_eq!(g_pairs.len(), prefix);
     }

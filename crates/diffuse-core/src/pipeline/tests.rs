@@ -1479,13 +1479,12 @@ fn test_synthesize_plain_common_context_hunk() {
     assert!(matches!(hunk.rows[1], crate::parse::Row::Ctx { .. }));
 }
 
-// Render unification: a row carrying assemble's profiled merged runs must
-// render the profiled split form (Del "10" / Add "5" / Common "..=" /
-// Del "17"), while a row without cached runs keeps the legacy unprofiled
-// recompute (wholesale Del "10..=17").
+// Render unification: a row carrying cached merged runs must render those
+// cached runs verbatim, while an uncached row falls back to recomputing the
+// polished render tape.
 #[test]
 fn test_colored_runs_prefers_cached_profiled_runs() {
-    use crate::lcs::{word_spans_and_runs_with_profile, word_spans_with_profile};
+    use crate::lcs::{merged_runs_for_evidence_with_profile, word_spans_with_profile};
 
     let profile = diffuse_syntax::registry::lang_profile("rs");
     let del = "    assert_eq!(f.hunks[0].rows.len(), 8); // lines 10..=17";
@@ -1499,17 +1498,20 @@ fn test_colored_runs_prefers_cached_profiled_runs() {
     };
     assert!(
         kinds(&colored_runs(&plain, None, &[]))
-            .contains(&("Del".to_string(), "10..=17".to_string())),
-        "uncached row keeps the legacy wholesale render"
+            .contains(&("Del".to_string(), "8); // lines 10..=17".to_string())),
+        "uncached row recomputes the polished render tape"
     );
 
-    let (_, runs) = word_spans_and_runs_with_profile(del, add, profile);
-    let stored = Row::mod_with_alignment(DelLine::new(1, del), AddLine::new(1, add), spans, runs);
+    let cached: Vec<(RunKind, String)> = merged_runs_for_evidence_with_profile(del, add, profile)
+        .into_iter()
+        .map(|r| (r.kind, r.text.to_string()))
+        .collect();
+    let stored = Row::mod_with_alignment(DelLine::new(1, del), AddLine::new(1, add), spans, cached);
     let rendered = kinds(&colored_runs(&stored, None, &[]));
     for want in [("Del", "10"), ("Add", "5"), ("Ctx", "..="), ("Del", "17")] {
         assert!(
             rendered.contains(&(want.0.to_string(), want.1.to_string())),
-            "cached row must render the profiled split form, missing {want:?}"
+            "cached row must render its stored runs verbatim, missing {want:?}"
         );
     }
 }

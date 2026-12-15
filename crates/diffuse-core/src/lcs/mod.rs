@@ -31,6 +31,7 @@ pub use raw::{
     is_container_delim, raw_lcs_pairs, raw_lcs_pairs_with_arena,
     raw_lcs_pairs_with_arena_and_weights, raw_lcs_pairs_with_context, raw_lcs_pairs_with_lookahead,
 };
+pub(crate) use spans::merged_runs_for_evidence_with_profile;
 pub use spans::{
     WordSpans, is_affix_pair, merged_runs_for_texts_with_profile,
     merged_runs_for_texts_with_profile_and_cap, owned_runs_for_texts_with_profile, spans_from,

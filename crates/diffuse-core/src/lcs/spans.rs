@@ -96,6 +96,16 @@ pub fn merged_runs_for_texts_with_profile<'a>(
     merged_runs_for_texts_with_profile_and_cap(old_text, new_text, profile, token_product_cap())
 }
 
+/// Borrowed merged runs from a single profiled alignment tape for
+/// pair-evidence evaluation (rescue-only MDL, without display polish).
+pub(crate) fn merged_runs_for_evidence_with_profile<'a>(
+    old_text: &'a str,
+    new_text: &'a str,
+    profile: Option<&LangProfile>,
+) -> Vec<Run<'a>> {
+    merged_runs_for_texts_impl(old_text, new_text, profile, token_product_cap(), true)
+}
+
 /// Borrowed merged runs from a single profiled alignment tape with explicit
 /// token product cap. Matches the run stream of
 /// [`word_spans_and_runs_with_profile_and_cap`] while skipping span
@@ -105,6 +115,16 @@ pub fn merged_runs_for_texts_with_profile_and_cap<'a>(
     new_text: &'a str,
     profile: Option<&LangProfile>,
     cap: usize,
+) -> Vec<Run<'a>> {
+    merged_runs_for_texts_impl(old_text, new_text, profile, cap, false)
+}
+
+fn merged_runs_for_texts_impl<'a>(
+    old_text: &'a str,
+    new_text: &'a str,
+    profile: Option<&LangProfile>,
+    cap: usize,
+    for_evidence: bool,
 ) -> Vec<Run<'a>> {
     if !old_text.is_empty() && old_text == new_text {
         return vec![Run {
@@ -163,7 +183,11 @@ pub fn merged_runs_for_texts_with_profile_and_cap<'a>(
         ];
     }
 
-    let tape = crate::tape::AlignmentTape::from_texts_with_cap(old_text, new_text, profile, cap);
+    let tape = if for_evidence {
+        crate::tape::AlignmentTape::from_texts_for_evidence(old_text, new_text, profile, cap)
+    } else {
+        crate::tape::AlignmentTape::from_texts_with_cap(old_text, new_text, profile, cap)
+    };
     tape.to_merged_runs()
 }
 

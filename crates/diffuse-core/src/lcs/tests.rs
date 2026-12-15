@@ -805,7 +805,7 @@ fn test_pi_review_path_alignment() {
         .collect();
     assert_eq!(
         formatted,
-        "   TypeScript. It lives at `[-~/lab-]{+extension+}/pi[--review-]/review.ts` {+in this workspace +}(the[- functions-]"
+        "   TypeScript. It lives at `[-~/lab/pi-review-]{+extension/pi+}/review.ts` {+in this workspace +}(the[- functions-]"
     );
 }
 

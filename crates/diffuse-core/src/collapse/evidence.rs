@@ -24,7 +24,7 @@ use crate::{
     },
     lcs::{
         for_each_token, is_affix_pair, is_token_salient_in_context, line_has_salient_token,
-        merged_runs_for_texts_with_profile, tokenize_line,
+        merged_runs_for_evidence_with_profile, tokenize_line,
     },
     merge::{Run, RunKind},
     tape::mdl::{
@@ -287,7 +287,7 @@ pub(crate) fn pair_evidence_prepared(
     // Build one borrowed profiled alignment tape (no `WordSpans`, no per-run
     // `String` clones) and reuse it for wholesale rejection, admissibility,
     // matched-character scoring, and salient context checks.
-    let runs = merged_runs_for_texts_with_profile(u.text, v.text, profile);
+    let runs = merged_runs_for_evidence_with_profile(u.text, v.text, profile);
     let matched = matched_chars(&runs);
     if matched == 0 {
         return None;
@@ -503,7 +503,7 @@ pub(crate) fn is_admissible_mod_pair(
         return true;
     }
 
-    let runs = merged_runs_for_texts_with_profile(del_text, add_text, profile);
+    let runs = merged_runs_for_evidence_with_profile(del_text, add_text, profile);
     admissible_from_runs(del_text, add_text, &runs, profile)
 }
 

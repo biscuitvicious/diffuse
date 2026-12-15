@@ -729,13 +729,10 @@ fn profiled_unprofiled_merged_runs_agree() {
 }
 
 // Divergence witness (diffuse-history-mid golden): numbers inside a
-// rewritten comment tail anchor differently under the rs profile — the
-// unprofiled legacy tape keeps the wholesale tail while the profiled tape
-// splits the numbers out. Under render unification the profiled form is the
-// canonical presentation (assemble and render share one tape); the
-// unprofiled computation survives only as the fallback for rows without
-// cached runs. This witness pins both forms so any drift in either tape
-// surfaces immediately.
+// rewritten comment tail anchor differently under the rs profile on the
+// unpolished evidence tape — the unprofiled tape keeps the wholesale tail
+// while the profiled tape splits the numbers around `..=`. Render-time MDL
+// polish then collapses both forms to a single replacement span.
 #[test]
 fn profiled_unprofiled_merged_runs_diverge_on_comment_tail_numbers() {
     use RunKind::{Add, Ctx, Del};
@@ -743,15 +740,15 @@ fn profiled_unprofiled_merged_runs_diverge_on_comment_tail_numbers() {
     let profile = lang_profile("rs").expect("rs profile must exist");
     let del = "    assert_eq!(f.hunks[0].rows.len(), 8); // lines 10..=17";
     let add = "    assert_eq!(f.hunks[0].rows.len(), 18); // lines 5..=22 (6 above + mod11 + ctx12..15 + mod16 + 6 below)";
-    let runs = |p| {
-        AlignmentTape::from_texts(del, add, p)
+    let evidence_runs = |p| {
+        AlignmentTape::from_texts_for_evidence(del, add, p, crate::lcs::token_product_cap())
             .to_merged_runs()
             .iter()
             .map(|r| (r.kind, r.text))
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        runs(None),
+        evidence_runs(None),
         vec![
             (Ctx, "    assert_eq!(f.hunks[0].rows.len(), "),
             (Del, "8"),
@@ -763,10 +760,10 @@ fn profiled_unprofiled_merged_runs_diverge_on_comment_tail_numbers() {
                 "5..=22 (6 above + mod11 + ctx12..15 + mod16 + 6 below)",
             ),
         ],
-        "unprofiled render tape keeps the wholesale comment tail"
+        "unprofiled evidence tape keeps the wholesale comment tail"
     );
     assert_eq!(
-        runs(Some(profile)),
+        evidence_runs(Some(profile)),
         vec![
             (Ctx, "    assert_eq!(f.hunks[0].rows.len(), "),
             (Del, "8"),
@@ -778,7 +775,24 @@ fn profiled_unprofiled_merged_runs_diverge_on_comment_tail_numbers() {
             (Del, "17"),
             (Add, "22 (6 above + mod11 + ctx12..15 + mod16 + 6 below)"),
         ],
-        "profiled assemble tape splits the comment tail numbers out"
+        "profiled evidence tape splits the comment tail around `..=`"
+    );
+    let polished: Vec<(RunKind, &str)> = AlignmentTape::from_texts(del, add, Some(profile))
+        .to_merged_runs()
+        .iter()
+        .map(|r| (r.kind, r.text))
+        .collect();
+    assert_eq!(
+        polished,
+        vec![
+            (Ctx, "    assert_eq!(f.hunks[0].rows.len(), "),
+            (Del, "8); // lines 10..=17"),
+            (
+                Add,
+                "18); // lines 5..=22 (6 above + mod11 + ctx12..15 + mod16 + 6 below)",
+            ),
+        ],
+        "render-time MDL polish merges the fragmented tail into one crisp span"
     );
 }
 
