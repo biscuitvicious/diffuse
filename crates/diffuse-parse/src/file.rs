@@ -1,8 +1,13 @@
 //! Unified diff file models, status enumerations, and path header parsers.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
-use crate::hunk::Hunk;
+use crate::{
+    hunk::Hunk,
+    path::{path_from_bytes, path_is_empty, serde_opt_path, serde_path},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -107,8 +112,10 @@ impl From<&str> for FileStatus {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct DiffFile {
     /// Repo-relative path of the NEW side (old path for deletions).
-    pub path: String,
-    pub old_path: Option<String>,
+    #[serde(with = "serde_path")]
+    pub path: PathBuf,
+    #[serde(with = "serde_opt_path")]
+    pub old_path: Option<PathBuf>,
     pub old_mode: Option<String>,
     pub new_mode: Option<String>,
     pub status: FileStatus,
@@ -132,7 +139,7 @@ pub struct DiffFile {
 }
 
 impl DiffFile {
-    pub fn new(path: impl Into<String>) -> Self {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
         DiffFile {
             path: path.into(),
             old_path: None,
@@ -168,26 +175,85 @@ impl DiffFile {
     }
 }
 
-pub fn unquote_git_path(raw: &str) -> String {
-    let mut s = raw.trim_end_matches(['\r', '\n']);
-    if s.starts_with('"') {
-        let end = if s.ends_with('"') {
-            s.len() - 1
-        } else {
-            s.len()
-        };
-        s = &s[1..end];
-        return s
-            .replace("\\t", "\t")
-            .replace("\\n", "\n")
-            .replace("\\\"", "\"")
-            .replace("\\\\", "\\");
+pub fn unquote_git_path(raw: &str) -> PathBuf {
+    let s = raw.trim_end_matches(['\r', '\n']);
+    if !s.starts_with('"') {
+        return PathBuf::from(s);
     }
-    s.to_string()
+    let end = if s.ends_with('"') && s.len() >= 2 {
+        s.len() - 1
+    } else {
+        s.len()
+    };
+    let inner = &s.as_bytes()[1..end];
+    let mut out = Vec::with_capacity(inner.len());
+    let mut i = 0;
+    while i < inner.len() {
+        if inner[i] == b'\\' && i + 1 < inner.len() {
+            match inner[i + 1] {
+                b'a' => {
+                    out.push(0x07);
+                    i += 2;
+                }
+                b'b' => {
+                    out.push(0x08);
+                    i += 2;
+                }
+                b't' => {
+                    out.push(b'\t');
+                    i += 2;
+                }
+                b'n' => {
+                    out.push(b'\n');
+                    i += 2;
+                }
+                b'v' => {
+                    out.push(0x0b);
+                    i += 2;
+                }
+                b'f' => {
+                    out.push(0x0c);
+                    i += 2;
+                }
+                b'r' => {
+                    out.push(b'\r');
+                    i += 2;
+                }
+                b'"' => {
+                    out.push(b'"');
+                    i += 2;
+                }
+                b'\\' => {
+                    out.push(b'\\');
+                    i += 2;
+                }
+                b'0'..=b'3'
+                    if i + 3 < inner.len()
+                        && (b'0'..=b'7').contains(&inner[i + 2])
+                        && (b'0'..=b'7').contains(&inner[i + 3]) =>
+                {
+                    let val = ((inner[i + 1] - b'0') << 6)
+                        | ((inner[i + 2] - b'0') << 3)
+                        | (inner[i + 3] - b'0');
+                    out.push(val);
+                    i += 4;
+                }
+                other => {
+                    out.push(b'\\');
+                    out.push(other);
+                    i += 2;
+                }
+            }
+        } else {
+            out.push(inner[i]);
+            i += 1;
+        }
+    }
+    path_from_bytes(out)
 }
 
 /// The `+++`/`---` path (minus the a/ b/ prefix, unquoted).
-pub fn hunk_path(sign: &str, line: &str) -> Option<String> {
+pub fn hunk_path(sign: &str, line: &str) -> Option<PathBuf> {
     let p_full = &line[4..];
     let p = if let Some(rest) = p_full.strip_prefix('"') {
         if let Some(end_quote) = rest.find('"') {
@@ -224,7 +290,7 @@ pub fn hunk_path(sign: &str, line: &str) -> Option<String> {
     Some(unquote_git_path(&stripped))
 }
 
-pub fn parse_diff_git_paths(rest: &str) -> (Option<String>, Option<String>) {
+pub fn parse_diff_git_paths(rest: &str) -> (Option<PathBuf>, Option<PathBuf>) {
     let mut rest = rest.trim();
     if rest.is_empty() {
         return (None, None);
@@ -262,7 +328,7 @@ pub fn parse_diff_git_paths(rest: &str) -> (Option<String>, Option<String>) {
 
 #[inline]
 pub fn is_valid_diff_file(f: &DiffFile) -> bool {
-    !f.path.is_empty()
+    !path_is_empty(&f.path)
         && (!f.hunks.is_empty()
             || f.has_file_headers
             || f.status == FileStatus::Renamed

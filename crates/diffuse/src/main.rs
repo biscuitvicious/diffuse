@@ -13,6 +13,7 @@ use diffuse::init_logging;
 // System allocators (glibc ptmalloc2, musl mallocng, Windows UCRT, macOS
 // libmalloc) contend on cross-thread frees between rayon workers and the main
 // consumer thread; use mimalloc across all targets.
+#[cfg(feature = "mimalloc")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

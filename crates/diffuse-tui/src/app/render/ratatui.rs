@@ -165,7 +165,8 @@ impl AppState {
             // secondary bar (persistent, no timeout).
             render_lines_to_buffer(&[], diff_area, Style::default().bg(bg), f.buffer_mut());
 
-            let show_status = show_status_base || common_prefix.is_some_and(|p| !p.is_empty());
+            let show_status = show_status_base
+                || common_prefix.is_some_and(|p| !crate::core::parse::path_is_empty(p));
             if show_status {
                 let cur_hunk = self.current_hunk().unwrap_or(0);
                 let none_file = None;
@@ -378,7 +379,8 @@ impl AppState {
         // shared directory path as its tree root, so omit it from the
         // secondary status bar.
         let status_common_prefix = (!fb_layout.visible).then_some(common_prefix).flatten();
-        let show_status = show_status_base || status_common_prefix.is_some_and(|p| !p.is_empty());
+        let show_status = show_status_base
+            || status_common_prefix.is_some_and(|p| !crate::core::parse::path_is_empty(p));
         if show_status {
             let cur_hunk = self.current_hunk().unwrap_or(0);
             let file_ref = self.output.files.get(cur_fi);
@@ -458,19 +460,19 @@ impl AppState {
         // 8. Note Draft Modal Overlay
         if self.note_draft.is_some() || self.note_editor.is_some() {
             let loc = if let Some(sel) = self.compute_selection() {
-                sel.loc_label(file_path.as_str())
+                sel.loc_label(&file_path)
             } else if let Some(fr) = self.current_flat_row() {
                 if let crate::types::FlatRowKind::FileHeader = fr.kind {
-                    file_path.clone()
+                    crate::core::parse::path_display(&file_path).into_owned()
                 } else {
                     let coord = self
                         .row_of(fr)
                         .and_then(crate::core::notes::DiffCoord::from_row)
                         .map_or_else(String::new, crate::core::notes::DiffCoord::label);
-                    format!("{file_path}:{coord}")
+                    format!("{}:{coord}", crate::core::parse::path_display(&file_path))
                 }
             } else {
-                file_path.clone()
+                crate::core::parse::path_display(&file_path).into_owned()
             };
             let note_area = if !self.raw_diff && has_scrollbar {
                 main_area

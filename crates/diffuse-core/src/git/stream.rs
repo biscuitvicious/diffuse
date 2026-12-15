@@ -1,4 +1,10 @@
-use std::{collections::HashSet, fs, path::Path, sync::Arc};
+use std::{
+    collections::HashSet,
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use super::{
     blob::load_git_blob, get_current_branch, is_inside_work_tree, load_explicit_unchanged_file,
@@ -23,7 +29,7 @@ use super::{
 pub fn stream_git_repo_to_producer(
     repo_root: &Path,
     base_args: &[String],
-    paths: &[String],
+    paths: &[OsString],
     staged: bool,
     context: usize,
     producer: crate::streaming::StreamingProducer,
@@ -54,7 +60,7 @@ pub fn stream_git_repo_to_producer(
 pub fn stream_git_compare_to_producer(
     repo_root: &Path,
     compare: &diffuse_git::GitCompare,
-    paths: &[String],
+    paths: &[OsString],
     context: usize,
     producer: crate::streaming::StreamingProducer,
     meta_tx: &std::sync::mpsc::Sender<Result<crate::streaming::GitRepoMeta, String>>,
@@ -74,7 +80,7 @@ pub fn stream_git_compare_to_producer(
     let branch = get_current_branch(repo_root);
     tracing::info!(branch = %branch, "Streaming git repository diff");
 
-    let mut seen_paths: HashSet<String> = HashSet::new();
+    let mut seen_paths: HashSet<PathBuf> = HashSet::new();
     let refs = compare.to_ref_pair();
     let staged = compare.is_staged();
 

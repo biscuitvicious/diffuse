@@ -177,13 +177,14 @@ impl GitCompare {
 /// Separate git CLI arguments into revisions and pathspecs.
 pub fn parse_git_rev_and_pathspecs(
     repo_root: Option<&std::path::Path>,
-    git_args: &[String],
-) -> (Vec<String>, Vec<String>) {
+    git_args: &[std::ffi::OsString],
+) -> (Vec<String>, Vec<std::ffi::OsString>) {
     if let Some(pos) = git_args.iter().position(|a| a == "--") {
         let revs = git_args[..pos]
             .iter()
+            .filter_map(|a| a.to_str())
             .filter(|a| !a.starts_with('-'))
-            .cloned()
+            .map(ToOwned::to_owned)
             .collect();
         let paths = git_args[pos + 1..].to_vec();
         return (revs, paths);
@@ -195,17 +196,21 @@ pub fn parse_git_rev_and_pathspecs(
     let repo = repo_root.and_then(|r| crate::repository::Repository::open(r).ok());
 
     for arg in git_args {
-        if arg.starts_with('-') {
+        let Some(arg_str) = arg.to_str() else {
+            paths.push(arg.clone());
+            continue;
+        };
+        if arg_str.starts_with('-') {
             continue;
         }
-        if arg.contains("..") || arg.contains("...") || arg.ends_with("^!") {
-            revs.push(arg.clone());
+        if arg_str.contains("..") || arg_str.contains("...") || arg_str.ends_with("^!") {
+            revs.push(arg_str.to_string());
             continue;
         }
         if let Some(ref r) = repo {
-            let is_commit = r.is_commit(arg);
+            let is_commit = r.is_commit(arg_str);
             if is_commit && revs.len() < 2 && !r.work_dir().is_some_and(|w| w.join(arg).exists()) {
-                revs.push(arg.clone());
+                revs.push(arg_str.to_string());
             } else {
                 paths.push(arg.clone());
             }

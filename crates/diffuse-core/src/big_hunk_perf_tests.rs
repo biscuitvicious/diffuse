@@ -5,6 +5,7 @@
 use std::{
     collections::HashMap,
     fs,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -57,9 +58,9 @@ fn pairing_time(num_lines: usize) -> Option<Duration> {
         diff.push('\n');
     }
     let mut new_content = HashMap::new();
-    new_content.insert("render.txt".to_string(), new_lines.join("\n") + "\n");
+    new_content.insert(PathBuf::from("render.txt"), new_lines.join("\n") + "\n");
     let mut old_content = HashMap::new();
-    old_content.insert("render.txt".to_string(), old_lines.join("\n") + "\n");
+    old_content.insert(PathBuf::from("render.txt"), old_lines.join("\n") + "\n");
 
     let t = Instant::now();
     let out = run_pipeline_full(
@@ -123,9 +124,9 @@ fn wholesale_pairing_time(num_lines: usize) -> Option<Duration> {
         diff.push('\n');
     }
     let mut new_content = HashMap::new();
-    new_content.insert("render.txt".to_string(), new_lines.join("\n") + "\n");
+    new_content.insert(PathBuf::from("render.txt"), new_lines.join("\n") + "\n");
     let mut old_content = HashMap::new();
-    old_content.insert("render.txt".to_string(), old_lines.join("\n") + "\n");
+    old_content.insert(PathBuf::from("render.txt"), old_lines.join("\n") + "\n");
 
     let t = Instant::now();
     let out = run_pipeline_full(

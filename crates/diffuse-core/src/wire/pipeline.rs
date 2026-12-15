@@ -3,12 +3,18 @@
 //! Encodes the top-level wire contract payload containing processed file diffs,
 //! branch metadata, byte size formatting, and directory prefix analysis.
 
-use std::fmt::{self, Debug, Display};
+use std::{
+    fmt::{self, Debug, Display},
+    path::{Component, Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
 use super::OutputFile;
-use crate::{counts::FileCounts, parse::DiffFile};
+use crate::{
+    counts::FileCounts,
+    parse::{DiffFile, path_display, serde_vec_path},
+};
 
 /// The top-level wire contract payload containing processed file diffs, branch
 /// name, and untracked file metadata.
@@ -18,8 +24,12 @@ pub struct PipelineOutput {
     pub files: Vec<OutputFile>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub branch: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub untracked_skipped: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "serde_vec_path"
+    )]
+    pub untracked_skipped: Vec<PathBuf>,
 }
 
 impl PipelineOutput {
@@ -51,36 +61,36 @@ impl PipelineOutput {
 
     /// Computes the longest common directory prefix shared across all files in
     /// the diff (both `path` and `old_path`), if there are 2 or more files.
-    /// Returns `Some(prefix)` with a trailing slash (e.g.
-    /// `"crates/diffuse-core/src/"`) or `None` if there is no shared
-    /// directory prefix or fewer than 2 files.
-    pub fn common_directory_prefix(&self) -> Option<String> {
+    /// Returns `Some(prefix)` (e.g. `PathBuf::from("crates/diffuse-core/src")`)
+    /// or `None` if there is no shared directory prefix or fewer than 2 files.
+    pub fn common_directory_prefix(&self) -> Option<PathBuf> {
         if self.files.len() < 2 {
             return None;
         }
 
-        let first = &self.files[0].path;
-        let first_slash = first.rfind('/')?;
-        let mut prefix = &first[..=first_slash];
+        fn parent_components(path: &Path) -> Vec<Component<'_>> {
+            let mut comps: Vec<Component<'_>> = path.components().collect();
+            if comps.len() <= 1 {
+                return Vec::new();
+            }
+            comps.pop();
+            comps
+        }
 
-        let shrink = |prefix: &mut &str, path: &str| -> bool {
-            if path.starts_with(*prefix) {
-                return true;
-            }
-            let mut last_slash = 0usize;
-            for (i, (&pb, &b)) in prefix.as_bytes().iter().zip(path.as_bytes()).enumerate() {
-                if pb != b {
-                    break;
-                }
-                if pb == b'/' {
-                    last_slash = i + 1;
-                }
-            }
-            if last_slash == 0 {
-                return false;
-            }
-            *prefix = &prefix[..last_slash];
-            true
+        let mut prefix = parent_components(&self.files[0].path);
+        if prefix.is_empty() {
+            return None;
+        }
+
+        let shrink = |prefix: &mut Vec<Component<'_>>, path: &Path| -> bool {
+            let cand = parent_components(path);
+            let common = prefix
+                .iter()
+                .zip(cand.iter())
+                .take_while(|(a, b)| a == b)
+                .count();
+            prefix.truncate(common);
+            !prefix.is_empty()
         };
 
         if let Some(ref old) = self.files[0].old_path
@@ -98,9 +108,27 @@ impl PipelineOutput {
                 return None;
             }
         }
-        Some(prefix.to_string())
+        let mut out = PathBuf::new();
+        for comp in prefix {
+            out.push(comp.as_os_str());
+        }
+        Some(out)
     }
+}
 
+/// Format a directory prefix [`Path`] for human display with a trailing `/`
+/// (preserving `"/"` without duplicating the slash).
+#[must_use]
+pub fn format_directory_prefix(prefix: &Path) -> String {
+    let display = path_display(prefix);
+    if display.ends_with('/') {
+        display.into_owned()
+    } else {
+        format!("{display}/")
+    }
+}
+
+impl PipelineOutput {
     /// Validates cross-pipeline invariants: all files are valid and total
     /// counts match.
     pub fn validate_invariants(&self) -> Result<(), String> {

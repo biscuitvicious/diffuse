@@ -5,7 +5,10 @@
 //! Ratatui spans, the pager and batch printer as ANSI. Content, ordering, and
 //! colors therefore cannot drift between modes.
 
-use std::fmt::{self, Write};
+use std::{
+    fmt::{self, Write},
+    path::Path,
+};
 
 use unicode_segmentation::UnicodeSegmentation;
 use yansi::Color;
@@ -26,7 +29,7 @@ use crate::{
 pub struct FileHeaderSpec<'a> {
     pub badge: Option<Badge>,
     pub is_collapsed: bool,
-    pub common_prefix: Option<&'a str>,
+    pub common_prefix: Option<&'a Path>,
 }
 
 /// Styling role of one banner run, independent of any renderer's escape
@@ -312,11 +315,14 @@ pub fn write_file_header_bar_with_split<W: Write>(
 pub fn raw_file_header_lines(file: &OutputFile) -> (String, String) {
     let old_side = match file.status {
         FileStatus::Added | FileStatus::Untracked => "/dev/null".to_string(),
-        _ => format!("a/{}", file.old_path.as_deref().unwrap_or(&file.path)),
+        _ => format!(
+            "a/{}",
+            crate::core::parse::path_display(file.old_path.as_deref().unwrap_or(&file.path))
+        ),
     };
     let new_side = match file.status {
         FileStatus::Deleted => "/dev/null".to_string(),
-        _ => format!("b/{}", file.path),
+        _ => format!("b/{}", crate::core::parse::path_display(&file.path)),
     };
     (format!("--- {old_side}"), format!("+++ {new_side}"))
 }

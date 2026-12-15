@@ -1,5 +1,7 @@
 //! Interactive Git Actions for Diffuse TUI (stage, unstage, discard, reload).
 
+use std::{ffi::OsString, path::PathBuf};
+
 use diffuse_git::mutation;
 
 use crate::core::{
@@ -148,7 +150,7 @@ pub fn reload_diff(state: &mut AppState) -> Result<(), String> {
 
 /// Reload a specific subset of files in the git repository diff and re-anchor
 /// state. Returns the number of files checked/reloaded.
-pub fn reload_specific_files(state: &mut AppState, paths: &[String]) -> Result<usize, String> {
+pub fn reload_specific_files(state: &mut AppState, paths: &[PathBuf]) -> Result<usize, String> {
     if paths.is_empty() {
         return Ok(0);
     }
@@ -158,11 +160,12 @@ pub fn reload_specific_files(state: &mut AppState, paths: &[String]) -> Result<u
     let repo_root = repo_root.to_path_buf();
     let compare = compare.clone();
     let notes_db = state.visible_notes_db();
+    let os_paths: Vec<OsString> = paths.iter().map(|p| p.as_os_str().to_os_string()).collect();
 
     let git_res = load_git_compare_subset_with_notes(
         &repo_root,
         &compare,
-        paths,
+        &os_paths,
         &state.spec.paths,
         ENGINE_CONTEXT,
         Some(&notes_db),

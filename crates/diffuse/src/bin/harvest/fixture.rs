@@ -1,6 +1,11 @@
 //! Fixture serialization, repository detection, and golden tagging.
 
-use std::{collections::HashMap, fs, path::Path, process};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    process,
+};
 
 use serde::Serialize;
 
@@ -12,9 +17,9 @@ pub struct FixtureOutput {
     #[serde(skip_serializing)]
     pub diff: String,
     #[serde(skip_serializing)]
-    pub new_content: HashMap<String, String>,
+    pub new_content: HashMap<PathBuf, String>,
     #[serde(skip_serializing)]
-    pub old_content: HashMap<String, String>,
+    pub old_content: HashMap<PathBuf, String>,
     /// The revision (range) this fixture was harvested from, pinned to
     /// absolute short commit ids (`WORKTREE` records the working tree's
     /// `HEAD`). The diff and the old/new side contents travel as separate

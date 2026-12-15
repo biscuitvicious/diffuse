@@ -1,9 +1,11 @@
-use crate::core::wire::OutputFile;
+use std::path::{Path, PathBuf};
+
+use crate::core::{parse::path_display, wire::OutputFile};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileMatch {
     pub file_idx: usize,
-    pub path: String,
+    pub path: PathBuf,
     pub score: i64,
     pub match_indices: Vec<usize>,
 }
@@ -88,8 +90,9 @@ impl FileFinderState {
 
 /// Score a candidate path against query fragments.
 /// Higher score means a better match.
-pub fn score_match(path: &str, query: &str) -> Option<(i64, Vec<usize>)> {
-    let lower_path = path.to_lowercase();
+pub fn score_match(path: &Path, query: &str) -> Option<(i64, Vec<usize>)> {
+    let display = path_display(path);
+    let lower_path = display.to_lowercase();
     let fragments: Vec<&str> = query.split_whitespace().collect();
     if fragments.is_empty() {
         return Some((0, Vec::new()));
@@ -98,8 +101,11 @@ pub fn score_match(path: &str, query: &str) -> Option<(i64, Vec<usize>)> {
     let mut total_score = 0;
     let mut all_indices = Vec::new();
 
-    let basename = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-    let basename_offset = path.len().saturating_sub(basename.len());
+    let basename = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_else(|| lower_path.clone());
+    let basename_offset = lower_path.len().saturating_sub(basename.len());
 
     for frag in fragments {
         if let Some(pos) = basename.find(frag) {

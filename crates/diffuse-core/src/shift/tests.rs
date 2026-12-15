@@ -98,7 +98,7 @@ fn test_semantic_boundary_score() {
 #[test]
 fn test_inline_hunk_merging() {
     let mut f = DiffFile {
-        path: "src/main.rs".to_string(),
+        path: std::path::PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -165,7 +165,7 @@ fn test_inline_hunk_merging() {
 #[test]
 fn test_context_budget_normalization() {
     let mut f = DiffFile {
-        path: "src/main.rs".to_string(),
+        path: std::path::PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -247,7 +247,7 @@ fn test_semantic_slide_addition_to_function_header() {
 #[test]
 fn test_normalize_and_merge_hunks() {
     let mut f = DiffFile {
-        path: "src/main.rs".to_string(),
+        path: std::path::PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -433,7 +433,7 @@ fn context_expansion_stops_at_snapshot_disagreement() {
         "f".into(),              // 9
     ];
     let mut f = DiffFile {
-        path: "src/main.rs".to_string(),
+        path: std::path::PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -492,7 +492,7 @@ fn context_expansion_treats_fallback_unknown_as_agreement() {
     // a disagreement — expansion keeps its legacy single-side behavior
     // (files reviewed with only one snapshot available).
     let mut f = DiffFile {
-        path: "src/main.rs".to_string(),
+        path: std::path::PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,

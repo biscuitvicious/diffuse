@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -33,7 +33,7 @@ index 1111111..2222222 100644
 "#;
     let prefix: String = (1..1025).map(|i| format!("line {i}\n")).collect();
     let new_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         format!(
             "{prefix}    let x = 1;\n    // new comment — em dash updated\n    let y = 2;\n}}\n"
         ),
@@ -41,7 +41,7 @@ index 1111111..2222222 100644
     .into_iter()
     .collect();
     let old_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         format!("{prefix}    let x = 1;\n    // old comment — em dash\n}}\n"),
     )]
     .into_iter()
@@ -88,14 +88,14 @@ index 1111111..2222222 100644
  }
 "#;
     let new_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // new comment — em dash updated\n    let y = 2;\n}\n"
             .to_string(),
     )]
     .into_iter()
     .collect();
     let old_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // old comment — em dash\n}\n".to_string(),
     )]
     .into_iter()
@@ -443,13 +443,13 @@ fn test_raw_diff_toggle_anchors_cursor() {
 fn test_raw_diff_exact_input_reproduction() {
     let diff = "diff --git a/cache.rs b/cache.rs\n--- a/cache.rs\n+++ b/cache.rs\n@@ -1,4 +1,4 @@\n-fn a() {\n-    let x = 1;\n-    let y = 2;\n+fn a() {\n+    let x = 10;\n+    let y = 20;\n }\n";
     let new_content = [(
-        "cache.rs".to_string(),
+        PathBuf::from("cache.rs"),
         "fn a() {\n    let x = 10;\n    let y = 20;\n}\n".to_string(),
     )]
     .into_iter()
     .collect();
     let old_content = [(
-        "cache.rs".to_string(),
+        PathBuf::from("cache.rs"),
         "fn a() {\n    let x = 1;\n    let y = 2;\n}\n".to_string(),
     )]
     .into_iter()
@@ -508,7 +508,7 @@ fn test_toggle_raw_diff_preserves_cursor_screen_pivot() {
             lines.push(format!(" line {i}"));
         }
     }
-    let new_content = [("test.rs".to_string(), lines.join("\n") + "\n")]
+    let new_content = [(PathBuf::from("test.rs"), lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     let out = run_pipeline_full(diff, Some(new_content), None, PipelineOptions::default());
@@ -555,7 +555,7 @@ fn test_raw_diff_no_right_padding_or_scrollbar() {
  -let short = 1;
  +let short = 2;
  "#;
-    let new_content = [("test.rs".to_string(), "let short = 2;\n".to_string())]
+    let new_content = [(PathBuf::from("test.rs"), "let short = 2;\n".to_string())]
         .into_iter()
         .collect();
     let out = run_pipeline_full(diff, Some(new_content), None, PipelineOptions::default());
@@ -588,7 +588,7 @@ fn test_raw_diff_wrapped_line_no_false_trailing_highlight() {
 +6. Segment Rule: Each upper captures the contiguous run of read-only layers directly beneath it.
 "#;
     let new_content = [(
-            "test.rs".to_string(),
+            PathBuf::from("test.rs"),
             "6. Segment Rule: Each upper captures the contiguous run of read-only layers directly beneath it.\n".to_string(),
         )]
         .into_iter()
@@ -632,13 +632,13 @@ fn test_toggle_raw_diff_from_deleted_line_to_merged_mod_line() {
   context line 84
  "#;
     let new_content = [(
-            "cache.rs".to_string(),
+            PathBuf::from("cache.rs"),
             "context line 80\ncontext line 81\n/// LRU cache for path resolution results with modtime validation and\ncontext line 83\ncontext line 84\n".to_string(),
         )]
         .into_iter()
         .collect();
     let old_content = [(
-            "cache.rs".to_string(),
+            PathBuf::from("cache.rs"),
             "context line 80\ncontext line 81\n/// LRU cache for path resolution results with modtime validation.\ncontext line 83\ncontext line 84\n".to_string(),
         )]
         .into_iter()
@@ -1026,7 +1026,7 @@ fn test_separator_expand_by_enter_and_click_and_merge() {
         .output
         .files
         .iter()
-        .position(|f| f.path.contains("collapse/mod.rs"))
+        .position(|f| f.path.to_string_lossy().contains("collapse/mod.rs"))
         .expect("collapse/mod.rs must exist");
 
     // Initial hunk count for collapse/mod.rs
@@ -1121,7 +1121,7 @@ fn test_hunk_divider_arrow_click_and_syntax_highlighted_expansion() {
         .output
         .files
         .iter()
-        .position(|f| f.path.contains("collapse/mod.rs"))
+        .position(|f| f.path.to_string_lossy().contains("collapse/mod.rs"))
         .expect("collapse/mod.rs must exist");
 
     let initial_h2_above = state.hunk_meta[fi][1].above;
@@ -1249,7 +1249,7 @@ index 111..222 100644
             new_lines.push(format!("// context line {i}"));
         }
     }
-    let new_content: HashMap<String, String> = [("cache.rs".to_string(), new_lines.join("\n"))]
+    let new_content: HashMap<PathBuf, String> = [(PathBuf::from("cache.rs"), new_lines.join("\n"))]
         .into_iter()
         .collect();
     let output = run_pipeline_full(diff, Some(new_content), None, PipelineOptions::default());
@@ -1266,7 +1266,7 @@ index 111..222 100644
         .output
         .files
         .iter()
-        .position(|f| f.path.contains("cache.rs"))
+        .position(|f| f.path.to_string_lossy().contains("cache.rs"))
         .expect("cache.rs must exist");
 
     let init_hunks = state.output.files[fi].hunks.len();
@@ -1322,10 +1322,10 @@ index 1111111..2222222 100644
     new_lines.insert(10, "// line 11 added".to_string());
     new_lines.insert(11, "// line 12 added".to_string());
 
-    let contents = [("TODO.md".to_string(), new_lines.join("\n") + "\n")]
+    let contents = [(PathBuf::from("TODO.md"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_contents = [("TODO.md".to_string(), old_lines.join("\n") + "\n")]
+    let old_contents = [(PathBuf::from("TODO.md"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     let output = PipelineInput::new(diff)
@@ -1407,10 +1407,10 @@ index 1111111..2222222 100644
             new_lines.push(format!("// line {i}"));
         }
     }
-    let contents = [("sample.rs".to_string(), new_lines.join("\n") + "\n")]
+    let contents = [(PathBuf::from("sample.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_contents = [("sample.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_contents = [(PathBuf::from("sample.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     let opts_u0 = PipelineOptions {
@@ -1530,10 +1530,10 @@ index 1111111..2222222 100644
             new_lines.push(format!("// line {i}"));
         }
     }
-    let contents = [("sample.rs".to_string(), new_lines.join("\n") + "\n")]
+    let contents = [(PathBuf::from("sample.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_contents = [("sample.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_contents = [(PathBuf::from("sample.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     let output = PipelineInput::new(diff)
@@ -1640,10 +1640,10 @@ index 1111111..2222222 100644
             new_lines.push(format!("// line {i}"));
         }
     }
-    let contents = [("sample.rs".to_string(), new_lines.join("\n") + "\n")]
+    let contents = [(PathBuf::from("sample.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_contents = [("sample.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_contents = [(PathBuf::from("sample.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     let output = PipelineInput::new(diff)
@@ -2313,10 +2313,10 @@ index 1111111..2222222 100644
             new_lines.push(format!("// line {i}"));
         }
     }
-    let contents = [("sample.rs".to_string(), new_lines.join("\n") + "\n")]
+    let contents = [(PathBuf::from("sample.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_contents = [("sample.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_contents = [(PathBuf::from("sample.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     let output = PipelineInput::new(diff)
@@ -2455,10 +2455,10 @@ index 1111111..2222222 100644
             new_lines.push(format!("// line {i}{pad}"));
         }
     }
-    let contents = [("wide.rs".to_string(), new_lines.join("\n") + "\n")]
+    let contents = [(PathBuf::from("wide.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_contents = [("wide.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_contents = [(PathBuf::from("wide.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     let output = PipelineInput::new(diff)
@@ -2969,7 +2969,7 @@ fn test_mov_target_and_source_render_in_tui() {
         .output
         .files
         .iter()
-        .position(|f| f.path.contains("collapse/mod.rs"))
+        .position(|f| f.path.to_string_lossy().contains("collapse/mod.rs"))
         .expect("collapse/mod.rs must exist");
 
     // Jump to collapse/mod.rs
@@ -3044,8 +3044,8 @@ index 1111111..2222222 100644
  22
 "#;
     let old_lines: Vec<String> = (1..=30).map(|i| i.to_string()).collect();
-    let contents: HashMap<String, String> =
-        [("sample.rs".to_string(), old_lines.join("\n") + "\n")]
+    let contents: HashMap<PathBuf, String> =
+        [(PathBuf::from("sample.rs"), old_lines.join("\n") + "\n")]
             .into_iter()
             .collect();
     let output = PipelineInput::new(diff)
@@ -3880,10 +3880,10 @@ index 1111111..2222222 100644
         })
         .collect();
     let old_lines: Vec<String> = (1..=14).map(|i| format!("// line {i}")).collect();
-    let contents = [("sample.rs".to_string(), new_lines.join("\n") + "\n")]
+    let contents = [(PathBuf::from("sample.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_contents = [("sample.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_contents = [(PathBuf::from("sample.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     run_pipeline_full(
@@ -3956,10 +3956,10 @@ index 1111111..2222222 100644
 "#;
     let new_lines: Vec<String> = (1..=5).map(|i| format!("// line {i}")).collect();
     let old_lines: Vec<String> = (1..=10).map(|i| format!("// line {i}")).collect();
-    let contents = [("sample.rs".to_string(), new_lines.join("\n") + "\n")]
+    let contents = [(PathBuf::from("sample.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_contents = [("sample.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_contents = [(PathBuf::from("sample.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     run_pipeline_full(
@@ -4000,10 +4000,10 @@ index 1111111..2222222 100644
 "#;
     let new_lines: Vec<String> = vec!["// line 1".into(), "// line 5".into()];
     let old_lines: Vec<String> = (1..=5).map(|i| format!("// line {i}")).collect();
-    let contents = [("sample.rs".to_string(), new_lines.join("\n") + "\n")]
+    let contents = [(PathBuf::from("sample.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_contents = [("sample.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_contents = [(PathBuf::from("sample.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     run_pipeline_full(
@@ -4119,10 +4119,10 @@ index 1111111..2222222 100644
         })
         .collect();
     let old_lines: Vec<String> = (1..=68).map(|i| format!("// line {i}")).collect();
-    let contents = [("sample.rs".to_string(), new_lines.join("\n") + "\n")]
+    let contents = [(PathBuf::from("sample.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_contents = [("sample.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_contents = [(PathBuf::from("sample.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     run_pipeline_full(
@@ -4666,7 +4666,7 @@ fn test_sticky_file_banner_sticks_to_top_when_scrolling_down() {
     let diff = format!(
         "diff --git a/a.rs b/a.rs\nindex 000..111 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,30 @@\n{diff_a}"
     );
-    let new_content = [("a.rs".to_string(), lines_a)].into_iter().collect();
+    let new_content = [(PathBuf::from("a.rs"), lines_a)].into_iter().collect();
 
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
@@ -4718,9 +4718,12 @@ fn test_sticky_file_banner_pushed_upwards_by_next_banner() {
     let diff = format!(
         "diff --git a/a.rs b/a.rs\nindex 000..111 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,10 @@\n{diff_a}diff --git a/b.rs b/b.rs\nindex 222..333 100644\n--- a/b.rs\n+++ b/b.rs\n@@ -0,0 +1,10 @@\n{diff_b}"
     );
-    let new_content = [("a.rs".to_string(), lines_a), ("b.rs".to_string(), lines_b)]
-        .into_iter()
-        .collect();
+    let new_content = [
+        (PathBuf::from("a.rs"), lines_a),
+        (PathBuf::from("b.rs"), lines_b),
+    ]
+    .into_iter()
+    .collect();
 
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
@@ -4789,7 +4792,7 @@ fn test_clicking_sticky_header_toggles_collapse() {
     let diff = format!(
         "diff --git a/a.rs b/a.rs\nindex 000..111 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,30 @@\n{diff_a}"
     );
-    let new_content = [("a.rs".to_string(), lines_a)].into_iter().collect();
+    let new_content = [(PathBuf::from("a.rs"), lines_a)].into_iter().collect();
 
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
@@ -4833,7 +4836,7 @@ fn test_sticky_hunk_header_sticks_below_file_header() {
     let diff = format!(
         "diff --git a/a.rs b/a.rs\nindex 000..111 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,30 @@\n{diff_a}"
     );
-    let new_content = [("a.rs".to_string(), lines_a)].into_iter().collect();
+    let new_content = [(PathBuf::from("a.rs"), lines_a)].into_iter().collect();
 
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
@@ -4997,7 +5000,7 @@ fn test_clicking_sticky_hunk_header_selects_hunk() {
     let diff = format!(
         "diff --git a/a.rs b/a.rs\nindex 000..111 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,30 @@\n{diff_a}"
     );
-    let new_content = [("a.rs".to_string(), lines_a)].into_iter().collect();
+    let new_content = [(PathBuf::from("a.rs"), lines_a)].into_iter().collect();
 
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),

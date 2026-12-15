@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::{
     app::{AppState, temp_notes_path},
     core::{
@@ -22,7 +24,7 @@ index 1111111..2222222 100644
 "#;
     let prefix: String = (1..1025).map(|i| format!("line {i}\n")).collect();
     let new_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         format!(
             "{prefix}    let x = 1;\n    // new comment — em dash updated\n    let y = 2;\n}}\n"
         ),
@@ -30,7 +32,7 @@ index 1111111..2222222 100644
     .into_iter()
     .collect();
     let old_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         format!("{prefix}    let x = 1;\n    // old comment — em dash\n}}\n"),
     )]
     .into_iter()
@@ -57,14 +59,14 @@ index 1111111..2222222 100644
  }
 "#;
     let new_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // new comment — em dash updated\n    let y = 2;\n}\n"
             .to_string(),
     )]
     .into_iter()
     .collect();
     let old_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // old comment — em dash\n}\n".to_string(),
     )]
     .into_iter()
@@ -148,7 +150,7 @@ index 1111111..2222222 100644
 +line 40
 "#;
     let new_content = [(
-        "many.rs".to_string(),
+        PathBuf::from("many.rs"),
         (1..=40).map(|i| format!("line {i}\n")).collect::<String>(),
     )]
     .into_iter()
@@ -210,7 +212,7 @@ fn test_page_up_with_sticky_header_scrolls_one_third() {
     let diff = format!(
         "diff --git a/a.rs b/a.rs\nindex 000..111 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,100 @@\n{diff_lines}"
     );
-    let new_content = [("a.rs".to_string(), lines)].into_iter().collect();
+    let new_content = [(PathBuf::from("a.rs"), lines)].into_iter().collect();
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
         "test_repo".into(),
@@ -254,8 +256,8 @@ fn test_goto_file_lands_on_banner_with_viewport_margin() {
         "diff --git a/file1.rs b/file1.rs\nindex 000..111 100644\n--- a/file1.rs\n+++ b/file1.rs\n@@ -1,0 +1,0 @@\n{lines1}diff --git a/file2.rs b/file2.rs\nindex 222..333 100644\n--- a/file2.rs\n+++ b/file2.rs\n@@ -1,0 +1,0 @@\n{lines2}"
     );
     let new_content = [
-        ("file1.rs".to_string(), lines1),
-        ("file2.rs".to_string(), lines2),
+        (PathBuf::from("file1.rs"), lines1),
+        (PathBuf::from("file2.rs"), lines2),
     ]
     .into_iter()
     .collect();
@@ -301,7 +303,7 @@ fn test_goto_line_places_at_closest_edge_when_outside_view() {
     let diff = format!(
         "diff --git a/big.rs b/big.rs\nindex 000..111 100644\n--- a/big.rs\n+++ b/big.rs\n@@ -0,0 +1,50 @@\n{diff_lines}"
     );
-    let new_content = [("big.rs".to_string(), lines)].into_iter().collect();
+    let new_content = [(PathBuf::from("big.rs"), lines)].into_iter().collect();
 
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
@@ -340,7 +342,7 @@ fn test_goto_line_preserves_scroll_when_visible_anywhere_in_view() {
     let diff = format!(
         "diff --git a/big.rs b/big.rs\nindex 000..111 100644\n--- a/big.rs\n+++ b/big.rs\n@@ -0,0 +1,50 @@\n{diff_lines}"
     );
-    let new_content = [("big.rs".to_string(), lines)].into_iter().collect();
+    let new_content = [(PathBuf::from("big.rs"), lines)].into_iter().collect();
 
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
@@ -416,7 +418,7 @@ fn test_jump_to_row_centered_edge_cases() {
     let diff = format!(
         "diff --git a/big.rs b/big.rs\nindex 000..111 100644\n--- a/big.rs\n+++ b/big.rs\n@@ -0,0 +1,50 @@\n{diff_lines}"
     );
-    let new_content = [("big.rs".to_string(), lines)].into_iter().collect();
+    let new_content = [(PathBuf::from("big.rs"), lines)].into_iter().collect();
 
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
@@ -460,7 +462,7 @@ fn test_move_bottom_preserves_viewport_margin_below() {
     let diff = format!(
         "diff --git a/big.rs b/big.rs\nindex 000..111 100644\n--- a/big.rs\n+++ b/big.rs\n@@ -1,1 +1,1 @@\n{lines}"
     );
-    let new_content = [("big.rs".to_string(), lines)].into_iter().collect();
+    let new_content = [(PathBuf::from("big.rs"), lines)].into_iter().collect();
 
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
@@ -541,9 +543,9 @@ fn test_next_and_prev_file_land_banner_at_row_zero() {
         "diff --git a/a.rs b/a.rs\nindex 000..111 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,30 @@\n{diff_a}diff --git a/b.rs b/b.rs\nindex 222..333 100644\n--- a/b.rs\n+++ b/b.rs\n@@ -0,0 +1,30 @@\n{diff_b}diff --git a/c.rs b/c.rs\nindex 444..555 100644\n--- a/c.rs\n+++ b/c.rs\n@@ -0,0 +1,30 @@\n{diff_c}"
     );
     let new_content = [
-        ("a.rs".to_string(), lines_a),
-        ("b.rs".to_string(), lines_b),
-        ("c.rs".to_string(), lines_c),
+        (PathBuf::from("a.rs"), lines_a),
+        (PathBuf::from("b.rs"), lines_b),
+        (PathBuf::from("c.rs"), lines_c),
     ]
     .into_iter()
     .collect();
@@ -650,9 +652,12 @@ fn test_prev_file_in_first_file_reveals_banner() {
     let diff = format!(
         "diff --git a/a.rs b/a.rs\nindex 000..111 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,30 @@\n{diff_a}diff --git a/b.rs b/b.rs\nindex 222..333 100644\n--- a/b.rs\n+++ b/b.rs\n@@ -0,0 +1,30 @@\n{diff_b}"
     );
-    let new_content = [("a.rs".to_string(), lines_a), ("b.rs".to_string(), lines_b)]
-        .into_iter()
-        .collect();
+    let new_content = [
+        (PathBuf::from("a.rs"), lines_a),
+        (PathBuf::from("b.rs"), lines_b),
+    ]
+    .into_iter()
+    .collect();
 
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
@@ -716,9 +721,12 @@ fn test_next_file_wraps_around_at_end() {
     let diff = format!(
         "diff --git a/a.rs b/a.rs\nindex 000..111 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,30 @@\n{diff_a}diff --git a/b.rs b/b.rs\nindex 222..333 100644\n--- a/b.rs\n+++ b/b.rs\n@@ -0,0 +1,30 @@\n{diff_b}"
     );
-    let new_content = [("a.rs".to_string(), lines_a), ("b.rs".to_string(), lines_b)]
-        .into_iter()
-        .collect();
+    let new_content = [
+        (PathBuf::from("a.rs"), lines_a),
+        (PathBuf::from("b.rs"), lines_b),
+    ]
+    .into_iter()
+    .collect();
 
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
@@ -772,10 +780,10 @@ fn test_hunk_jump_wraps_around_at_edges() {
     new_lines.push("    let y = 2;".to_string());
     new_lines.push("    return 2;".to_string());
     new_lines.push("}".to_string());
-    let new_content = [("foo.rs".to_string(), new_lines.join("\n") + "\n")]
+    let new_content = [(PathBuf::from("foo.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_content = [("foo.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_content = [(PathBuf::from("foo.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
 
@@ -836,10 +844,10 @@ fn test_hunk_jump_places_head_line_at_top() {
     new_lines.push("    let y = 2;".to_string());
     new_lines.push("    return 2;".to_string());
     new_lines.push("}".to_string());
-    let new_content = [("foo.rs".to_string(), new_lines.join("\n") + "\n")]
+    let new_content = [(PathBuf::from("foo.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_content = [("foo.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_content = [(PathBuf::from("foo.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
 
@@ -904,13 +912,13 @@ index 1111111..2222222 100644
  }
  "#;
     let new_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // new comment\n    let y = 2;\n}\n".to_string(),
     )]
     .into_iter()
     .collect();
     let old_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // old comment\n}\n".to_string(),
     )]
     .into_iter()
@@ -974,9 +982,12 @@ fn test_hunk_jump_onto_first_hunk_keeps_banner() {
     let diff = format!(
         "diff --git a/a.rs b/a.rs\nindex 000..111 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,30 @@\n{diff_a}diff --git a/b.rs b/b.rs\nindex 222..333 100644\n--- a/b.rs\n+++ b/b.rs\n@@ -0,0 +1,30 @@\n{diff_b}"
     );
-    let new_content = [("a.rs".to_string(), lines_a), ("b.rs".to_string(), lines_b)]
-        .into_iter()
-        .collect();
+    let new_content = [
+        (PathBuf::from("a.rs"), lines_a),
+        (PathBuf::from("b.rs"), lines_b),
+    ]
+    .into_iter()
+    .collect();
 
     let mut state = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
@@ -1051,10 +1062,10 @@ fn test_hunk_jump_from_banner_counts_as_inside_first_hunk() {
     new_lines.push("    let y = 2;".to_string());
     new_lines.push("    return 2;".to_string());
     new_lines.push("}".to_string());
-    let new_content = [("foo.rs".to_string(), new_lines.join("\n") + "\n")]
+    let new_content = [(PathBuf::from("foo.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_content = [("foo.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_content = [(PathBuf::from("foo.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
 
@@ -1110,7 +1121,7 @@ index 1111111..2222222 100644
 +fn extra() {}
 "#;
     let new_content = [(
-        "tracked.rs".to_string(),
+        PathBuf::from("tracked.rs"),
         "fn main() {}\nfn extra() {}\n".to_string(),
     )]
     .into_iter()
@@ -1119,7 +1130,7 @@ index 1111111..2222222 100644
     out.files.insert(
         0,
         OutputFile {
-            path: "a_untracked.rs".to_string(),
+            path: PathBuf::from("a_untracked.rs"),
             old_path: None,
             old_mode: None,
             new_mode: None,
@@ -1396,8 +1407,8 @@ index 000..111 100644
 
     let mut state = AppState::new(
         diffuse_core::pipeline::PipelineInput::new(diff)
-            .with_new_content([("trailing.rs".to_string(), new_content)].into())
-            .with_old_content([("trailing.rs".to_string(), old_content)].into())
+            .with_new_content([(PathBuf::from("trailing.rs"), new_content)].into())
+            .with_old_content([(PathBuf::from("trailing.rs"), old_content)].into())
             .run(),
         "test_repo".into(),
         temp_notes_path(),
@@ -1485,8 +1496,8 @@ fn test_jump_to_opposing_move_side() {
 
     let output = run_pipeline_full(
         diff,
-        Some([("test.rs".to_string(), new)].into_iter().collect()),
-        Some([("test.rs".to_string(), old)].into_iter().collect()),
+        Some([(PathBuf::from("test.rs"), new)].into_iter().collect()),
+        Some([(PathBuf::from("test.rs"), old)].into_iter().collect()),
         PipelineOptions::default(),
     );
 

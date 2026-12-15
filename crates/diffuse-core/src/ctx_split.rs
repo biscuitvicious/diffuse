@@ -220,7 +220,7 @@ mod tests {
         let files = crate::parse::parse_diff(&patch).unwrap();
         let f = files
             .into_iter()
-            .find(|f| f.path.contains("dispatch.rs"))
+            .find(|f| f.path.to_string_lossy().contains("dispatch.rs"))
             .expect("dispatch.rs must parse");
         let out = crate::pipeline::process_single_diff_file(
             f,
@@ -274,7 +274,7 @@ mod tests {
         let files = crate::parse::parse_diff(&patch).unwrap();
         let f = files
             .into_iter()
-            .find(|f| f.path.contains("dispatch.rs"))
+            .find(|f| f.path.to_string_lossy().contains("dispatch.rs"))
             .expect("dispatch.rs must parse");
         let out = crate::pipeline::process_single_diff_file(
             f,

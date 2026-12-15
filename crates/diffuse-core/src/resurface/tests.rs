@@ -461,9 +461,9 @@ fn pipeline_surfaces_reindent_with_true_pairing() {
     // policy, the pairing is the contract).
     let diff = "diff --git a/f.rs b/f.rs\nindex 1111111..2222222 100644\n--- a/f.rs\n+++ b/f.rs\n";
     let mut old_map = HashMap::new();
-    old_map.insert("f.rs".to_string(), "fn a() {\n    x();\n}\n".to_string());
+    old_map.insert(PathBuf::from("f.rs"), "fn a() {\n    x();\n}\n".to_string());
     let mut new_map = HashMap::new();
-    new_map.insert("f.rs".to_string(), "fn a() {\n\tx();\n}\n".to_string());
+    new_map.insert(PathBuf::from("f.rs"), "fn a() {\n\tx();\n}\n".to_string());
     let out = run_pipeline_full(
         diff,
         Some(new_map),
@@ -509,9 +509,9 @@ fn dispatch_w_tape_pairs_reindented_blocks_with_true_sources() {
     };
 
     let mut old_map = HashMap::new();
-    old_map.insert("dispatch.rs".to_string(), old);
+    old_map.insert(PathBuf::from("dispatch.rs"), old);
     let mut new_map = HashMap::new();
-    new_map.insert("dispatch.rs".to_string(), new);
+    new_map.insert(PathBuf::from("dispatch.rs"), new);
     let out = run_pipeline_full(
         DISPATCH_W_PATCH,
         Some(new_map),
@@ -522,7 +522,7 @@ fn dispatch_w_tape_pairs_reindented_blocks_with_true_sources() {
     let rows: Vec<&OutputRow> = out
         .files
         .iter()
-        .filter(|f| f.path == "dispatch.rs")
+        .filter(|f| f.path == std::path::Path::new("dispatch.rs"))
         .flat_map(|f| f.hunks.iter())
         .flat_map(|h| h.rows.iter())
         .collect();

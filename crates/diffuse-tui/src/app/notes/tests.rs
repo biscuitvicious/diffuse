@@ -1,4 +1,7 @@
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     app::{AppState, temp_notes_path},
@@ -34,7 +37,7 @@ index 1111111..2222222 100644
 "#;
     let prefix: String = (1..1025).map(|i| format!("line {i}\n")).collect();
     let new_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         format!(
             "{prefix}    let x = 1;\n    // new comment — em dash updated\n    let y = 2;\n}}\n"
         ),
@@ -42,7 +45,7 @@ index 1111111..2222222 100644
     .into_iter()
     .collect();
     let old_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         format!("{prefix}    let x = 1;\n    // old comment — em dash\n}}\n"),
     )]
     .into_iter()
@@ -77,11 +80,11 @@ index 3333333..4444444 100644
 "#;
     let new_content = [
         (
-            "first.rs".to_string(),
+            PathBuf::from("first.rs"),
             "fn first() {\n    let x = 2;\n}\n".to_string(),
         ),
         (
-            "second.rs".to_string(),
+            PathBuf::from("second.rs"),
             "fn second() {\n    let a = 20;\n}\n".to_string(),
         ),
     ]
@@ -89,11 +92,11 @@ index 3333333..4444444 100644
     .collect();
     let old_content = [
         (
-            "first.rs".to_string(),
+            PathBuf::from("first.rs"),
             "fn first() {\n    let x = 1;\n}\n".to_string(),
         ),
         (
-            "second.rs".to_string(),
+            PathBuf::from("second.rs"),
             "fn second() {\n    let a = 10;\n}\n".to_string(),
         ),
     ]
@@ -1671,7 +1674,7 @@ diff --git a/test.rs b/test.rs
         .collect();
     let content = file_lines.join("\n") + "\n";
     let mut new_map = HashMap::new();
-    new_map.insert("test.rs".to_string(), content.clone());
+    new_map.insert(PathBuf::from("test.rs"), content.clone());
 
     // Without notes, pipeline produces 2 hunks: @@ -10,3 @@ and @@ -30,3 @@
     let base_out = run_pipeline_full(
@@ -1749,7 +1752,7 @@ diff --git a/test.rs b/test.rs
         },
         original_source_rows: window.clone(),
         content_hash: LineHash::of_rows(&window),
-        ..db["test_repo"][""]["test.rs"][0].clone()
+        ..db["test_repo"][""][Path::new("test.rs")][0].clone()
     };
     let mut db = HashMap::new();
     add_note(&mut db, "test_repo", "", relocated);
@@ -1770,7 +1773,8 @@ diff --git a/test.rs b/test.rs
         "must not be on file banner"
     );
 
-    let target_row = state.note_target_row(0, &state.notes["test_repo"][""]["test.rs"][0]);
+    let target_row =
+        state.note_target_row(0, &state.notes["test_repo"][""][Path::new("test.rs")][0]);
     assert_ne!(
         target_row, banner_idx,
         "target row must be inside the merged hunk"
@@ -1802,7 +1806,7 @@ fn test_diff_notes_db_resolved_and_unresolved() {
         .unwrap()
         .get_mut("")
         .unwrap()
-        .get_mut("src/lib.rs")
+        .get_mut(Path::new("src/lib.rs"))
         .unwrap()
         .get_mut(0)
         .unwrap();
@@ -1870,7 +1874,7 @@ fn test_diff_notes_db_add_delete_edit() {
         .unwrap()
         .get_mut("")
         .unwrap()
-        .get_mut("src/lib.rs")
+        .get_mut(Path::new("src/lib.rs"))
         .unwrap()
         .get_mut(0)
         .unwrap()
@@ -1931,7 +1935,7 @@ fn test_reload_notes_from_disk_updates_counts_and_hides_resolved() {
         .unwrap()
         .get_mut("")
         .unwrap()
-        .get_mut("filesystem.rs")
+        .get_mut(Path::new("filesystem.rs"))
         .unwrap()
         .get_mut(0)
         .unwrap()
@@ -1997,7 +2001,10 @@ fn test_reload_notes_from_disk_cursor_on_resolved_note_is_clamped_safely() {
     state.notes = db.clone();
     state.sync_all_notes();
 
-    let target_row = state.note_target_row(0, &state.notes["test_repo"][""]["filesystem.rs"][0]);
+    let target_row = state.note_target_row(
+        0,
+        &state.notes["test_repo"][""][Path::new("filesystem.rs")][0],
+    );
     state.row_idx = target_row;
     state.vis_line = 1;
 
@@ -2008,7 +2015,7 @@ fn test_reload_notes_from_disk_cursor_on_resolved_note_is_clamped_safely() {
         .unwrap()
         .get_mut("")
         .unwrap()
-        .get_mut("filesystem.rs")
+        .get_mut(Path::new("filesystem.rs"))
         .unwrap()
         .get_mut(0)
         .unwrap()
@@ -2055,7 +2062,7 @@ fn test_diff_notes_db_in_progress_and_plural_formatting() {
         .unwrap()
         .get_mut("")
         .unwrap()
-        .get_mut("src/lib.rs")
+        .get_mut(Path::new("src/lib.rs"))
         .unwrap()
         .get_mut(0)
         .unwrap()

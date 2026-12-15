@@ -1,7 +1,14 @@
 //! Visual line height caching, geometry projection, and cursor coordinate
 //! calculation.
 
-use std::{collections::HashMap, panic::Location, sync::Arc, time::Instant, vec::Vec};
+use std::{
+    collections::HashMap,
+    panic::Location,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+    vec::Vec,
+};
 
 use rayon::prelude::*;
 
@@ -56,7 +63,7 @@ enum IntrinsicWidthsData {
 /// mutations. Invalidated only by [`AppState::bump_content`].
 pub(crate) struct IntrinsicWidths {
     key: IntrinsicWidthsKey,
-    common_prefix: Option<String>,
+    common_prefix: Option<PathBuf>,
     total_counts: FileCounts,
     data: IntrinsicWidthsData,
     /// Salient visual width for each `hunk_starts[k]` divider (empty in raw
@@ -85,7 +92,7 @@ pub(crate) struct CachedGeometry {
     pub(crate) nav_counts: Vec<usize>,
     pub(crate) total_vis_lines: usize,
     pub(crate) callouts: HashMap<usize, Vec<ratatui::text::Line<'static>>>,
-    pub(crate) common_prefix: Option<String>,
+    pub(crate) common_prefix: Option<PathBuf>,
     pub(crate) total_counts: FileCounts,
 }
 
@@ -351,7 +358,7 @@ impl AppState {
         &self,
         item: &FlatRow,
         content_width: usize,
-        common_prefix: Option<&str>,
+        common_prefix: Option<&Path>,
     ) -> Option<usize> {
         match item.kind {
             FlatRowKind::FileHeader => {
@@ -405,7 +412,7 @@ impl AppState {
         idx: usize,
         content_width: usize,
         gutter_w: usize,
-        common_prefix: Option<&str>,
+        common_prefix: Option<&Path>,
     ) -> usize {
         let Some(item) = self.flat.get(idx) else {
             return 1;
@@ -434,7 +441,7 @@ impl AppState {
         content_width: usize,
         left_cols: usize,
         right_cols: usize,
-        common_prefix: Option<&str>,
+        common_prefix: Option<&Path>,
     ) -> usize {
         let Some(item) = self.flat.get(idx) else {
             return 1;
@@ -858,7 +865,7 @@ impl AppState {
         &self,
         content_width: usize,
         callouts: &HashMap<usize, Vec<ratatui::text::Line<'static>>>,
-        common_prefix: Option<&str>,
+        common_prefix: Option<&Path>,
     ) -> (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>, usize) {
         self.assert_content_width_fits_gutter(content_width);
 

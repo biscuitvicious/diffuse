@@ -1,16 +1,20 @@
 //! Canonical review specification ([`ReviewSpec`]), inspection subject
 //! ([`ReviewSubject`]), and notes scoping ([`NotesScope`]).
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
+use diffuse_git::path::{canonicalize_path, subdir_prefix_bstring};
 pub use diffuse_git::{GitCompare, RevisionRange};
+use diffuse_parse::path_is_empty;
 pub use diffuse_parse::pathspec::{
     pathspec_clean, pathspec_has_dir_suffix, pathspec_is_exclude, pathspec_is_glob,
     pathspec_matches_single, pathspec_strip_exclude, pathspecs_match,
 };
 
 use crate::notes::NotesDB;
-use diffuse_git::path::{canonicalize_path, rel_path_to_git_string, subdir_prefix};
 
 fn canonicalize_root(path: &Path) -> PathBuf {
     canonicalize_path(path)
@@ -170,7 +174,7 @@ pub struct ReviewSpec {
     /// The underlying subject being inspected.
     pub subject: ReviewSubject,
     /// Pathspecs / file filters applied uniformly across every subject.
-    pub paths: Vec<String>,
+    pub paths: Vec<OsString>,
     /// `Some(scope)` when review notes are enabled; `None` disables notes.
     pub notes: Option<NotesScope>,
 }
@@ -181,7 +185,7 @@ impl ReviewSpec {
     pub fn git(
         root: impl Into<PathBuf>,
         compare: GitCompare,
-        paths: Vec<String>,
+        paths: Vec<OsString>,
         notes: Option<NotesScope>,
     ) -> Self {
         let root = canonicalize_root(&root.into());
@@ -197,7 +201,7 @@ impl ReviewSpec {
     pub fn paths(
         old: impl Into<PathBuf>,
         new: impl Into<PathBuf>,
-        paths: Vec<String>,
+        paths: Vec<OsString>,
         notes: Option<NotesScope>,
     ) -> Self {
         Self {
@@ -214,7 +218,7 @@ impl ReviewSpec {
     #[must_use]
     pub fn patch_file(
         path: impl Into<PathBuf>,
-        paths: Vec<String>,
+        paths: Vec<OsString>,
         notes: Option<NotesScope>,
     ) -> Self {
         Self {
@@ -228,7 +232,7 @@ impl ReviewSpec {
     #[must_use]
     pub fn diff_stream(
         label: impl Into<String>,
-        paths: Vec<String>,
+        paths: Vec<OsString>,
         notes: Option<NotesScope>,
     ) -> Self {
         Self {
@@ -258,7 +262,7 @@ impl ReviewSpec {
 
     /// Attach or replace pathspecs on this specification.
     #[must_use]
-    pub fn with_paths(mut self, paths: Vec<String>) -> Self {
+    pub fn with_paths(mut self, paths: Vec<OsString>) -> Self {
         self.paths = paths;
         self
     }
@@ -381,17 +385,17 @@ impl ReviewSpec {
         match &self.subject {
             ReviewSubject::Git { root, .. } => root
                 .file_name()
-                .and_then(|f| f.to_str())
+                .map(|f| f.to_string_lossy())
                 .filter(|s| !s.is_empty())
-                .map_or_else(|| "<unnamed>".to_string(), ToString::to_string),
+                .map_or_else(|| "<unnamed>".to_string(), |s| s.into_owned()),
             ReviewSubject::Paths { old, new } => {
                 format!("{} ↔ {}", old.display(), new.display())
             }
             ReviewSubject::PatchFile(path) => path
                 .file_name()
-                .and_then(|f| f.to_str())
+                .map(|f| f.to_string_lossy())
                 .filter(|s| !s.is_empty())
-                .map_or_else(|| path.display().to_string(), ToString::to_string),
+                .map_or_else(|| path.display().to_string(), |s| s.into_owned()),
             ReviewSubject::DiffStream { label } => {
                 if label.is_empty() {
                     "<unnamed>".to_string()
@@ -405,7 +409,8 @@ impl ReviewSpec {
     /// Check whether `file_path` matches `self.paths`, supporting exclusions,
     /// directory prefixes, and `current_dir`-relative specs for git subjects.
     #[must_use]
-    pub fn matches_path(&self, file_path: &str, current_dir: &Path) -> bool {
+    pub fn matches_path(&self, file_path: impl AsRef<Path>, current_dir: &Path) -> bool {
+        let file_path = file_path.as_ref();
         if self.paths.is_empty() {
             return true;
         }
@@ -416,22 +421,26 @@ impl ReviewSpec {
         let Some((root, _)) = self.git_subject() else {
             return false;
         };
-        let resolved: Vec<String> = self
+        let canon_root = canonicalize_path(root);
+        let canon_cwd = canonicalize_path(current_dir);
+        let resolved: Vec<OsString> = self
             .paths
             .iter()
             .map(|spec| {
                 if let Some(inner) = pathspec_strip_exclude(spec) {
-                    if let Ok(rel) = current_dir.join(inner).strip_prefix(root)
-                        && let Some(rel_str) = rel_path_to_git_string(rel)
+                    if let Ok(rel) = canon_cwd.join(inner).strip_prefix(&canon_root)
+                        && !path_is_empty(rel)
                     {
-                        return format!(":!{rel_str}");
+                        let mut out = OsString::from(":!");
+                        out.push(rel.as_os_str());
+                        return out;
                     }
                     return spec.clone();
                 }
-                if let Ok(rel) = current_dir.join(spec).strip_prefix(root)
-                    && let Some(rel_str) = rel_path_to_git_string(rel)
+                if let Ok(rel) = canon_cwd.join(spec).strip_prefix(&canon_root)
+                    && !path_is_empty(rel)
                 {
-                    return rel_str;
+                    return rel.as_os_str().to_os_string();
                 }
                 spec.clone()
             })
@@ -448,14 +457,15 @@ pub fn validate_git_pathspecs(
     repo_root: &Path,
     repo: &diffuse_git::Repository,
     compare: &GitCompare,
-    paths: &[String],
-) -> Result<(), Vec<String>> {
+    paths: &[OsString],
+) -> Result<(), Vec<OsString>> {
     if paths.is_empty() {
         return Ok(());
     }
 
     let work_dir = repo.work_dir().unwrap_or(repo_root);
-    let subdir_prefix = subdir_prefix(work_dir, repo_root);
+    let subdir_rel: Option<PathBuf> = subdir_prefix_bstring(work_dir, repo_root)
+        .map(|b| diffuse_git::path::bstr_to_path_buf(b.as_ref()));
 
     let mut missing = Vec::new();
     for raw_ps in paths {
@@ -463,13 +473,13 @@ pub fn validate_git_pathspecs(
             continue;
         }
         let clean = pathspec_clean(raw_ps);
-        if clean.is_empty() || clean == "." {
+        if path_is_empty(&clean) || clean == Path::new(".") {
             continue;
         }
         let exists = repo.pathspec_exists(compare, &clean)
-            || subdir_prefix
+            || subdir_rel
                 .as_ref()
-                .is_some_and(|prefix| repo.pathspec_exists(compare, &format!("{prefix}{clean}")));
+                .is_some_and(|prefix| repo.pathspec_exists(compare, prefix.join(&clean)));
         if !exists {
             missing.push(raw_ps.clone());
         }
@@ -488,14 +498,12 @@ pub fn validate_git_pathspecs(
 pub fn validate_disk_pathspecs(
     old: &Path,
     new: &Path,
-    paths: &[String],
-) -> Result<(), Vec<String>> {
+    paths: &[OsString],
+) -> Result<(), Vec<OsString>> {
     if paths.is_empty() {
         return Ok(());
     }
 
-    let old_str = old.to_str();
-    let new_str = new.to_str();
     let both_dirs = old.is_dir() && new.is_dir();
 
     let mut missing = Vec::new();
@@ -504,14 +512,13 @@ pub fn validate_disk_pathspecs(
             continue;
         }
         let clean = pathspec_clean(raw_ps);
-        if clean.is_empty() || clean == "." {
+        if path_is_empty(&clean) || clean == Path::new(".") {
             continue;
         }
         let exists = if both_dirs {
             old.join(&clean).exists() || new.join(&clean).exists()
         } else {
-            old_str.is_some_and(|s| pathspec_matches_single(s, raw_ps))
-                || new_str.is_some_and(|s| pathspec_matches_single(s, raw_ps))
+            pathspec_matches_single(old, raw_ps) || pathspec_matches_single(new, raw_ps)
         };
         if !exists {
             missing.push(raw_ps.clone());
@@ -613,6 +620,17 @@ mod tests {
         assert!(spec.matches_path("src/a.rs", &dir.join("src")));
         assert!(!spec.matches_path("src/b.rs", &dir.join("src")));
 
+        // Symlinked `current_dir` (simulating macOS `/var/folders` ->
+        // `/private/var/folders`) must still match repo-relative paths.
+        #[cfg(unix)]
+        {
+            let link_tmp = tempfile::tempdir().unwrap();
+            let link_dir = link_tmp.path().join("var_link");
+            std::os::unix::fs::symlink(dir, &link_dir).unwrap();
+            assert!(spec.matches_path("src/a.rs", &link_dir.join("src")));
+            assert!(!spec.matches_path("src/b.rs", &link_dir.join("src")));
+        }
+
         // Mutable access allows switching comparison mode cleanly.
         if let Some((_, cmp)) = spec.git_subject_mut() {
             *cmp = GitCompare::Staged;
@@ -647,7 +665,7 @@ mod tests {
         );
         assert_eq!(
             validate_git_pathspecs(&dir.join("sub"), &repo, &cmp, &["absent.rs".into()]),
-            Err(vec!["absent.rs".to_string()])
+            Err(vec![OsString::from("absent.rs")])
         );
 
         // File-to-file disk validation.
@@ -656,10 +674,10 @@ mod tests {
         std::fs::write(&f1, "a\n").unwrap();
         std::fs::write(&f2, "b\n").unwrap();
         assert!(validate_disk_pathspecs(&f1, &f2, &[":!nope".into(), ".".into()]).is_ok());
-        assert!(validate_disk_pathspecs(&f1, &f2, &[f2.to_string_lossy().into_owned()]).is_ok());
+        assert!(validate_disk_pathspecs(&f1, &f2, &[f2.as_os_str().to_os_string()]).is_ok());
         assert_eq!(
             validate_disk_pathspecs(&f1, &f2, &["other.txt".into()]),
-            Err(vec!["other.txt".to_string()])
+            Err(vec![OsString::from("other.txt")])
         );
     }
 }

@@ -1,4 +1,8 @@
-use std::{fs, path::PathBuf};
+use std::{
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use diffuse_git::testing::{commit_files, init_repo};
 
@@ -223,7 +227,7 @@ fn test_reload_specific_files() {
         .output
         .files
         .iter()
-        .find(|f| f.path == "b.txt")
+        .find(|f| f.path == Path::new("b.txt"))
         .unwrap()
         .hunks[0]
         .clone();
@@ -236,7 +240,7 @@ fn test_reload_specific_files() {
     .unwrap();
 
     // Reload only file.rs
-    let count = reload_specific_files(&mut state, &["file.rs".to_string()]).unwrap();
+    let count = reload_specific_files(&mut state, &[PathBuf::from("file.rs")]).unwrap();
     assert_eq!(count, 1);
     assert_eq!(state.output.files.len(), 2);
 
@@ -244,7 +248,7 @@ fn test_reload_specific_files() {
         .output
         .files
         .iter()
-        .find(|f| f.path == "file.rs")
+        .find(|f| f.path == Path::new("file.rs"))
         .unwrap();
     let all_text = updated_file_rs.hunks[0]
         .rows
@@ -261,7 +265,7 @@ fn test_reload_specific_files() {
         .output
         .files
         .iter()
-        .find(|f| f.path == "b.txt")
+        .find(|f| f.path == Path::new("b.txt"))
         .unwrap();
     assert_eq!(
         untouched_b.hunks[0].rows, original_b_hunk.rows,
@@ -273,10 +277,10 @@ fn test_reload_specific_files() {
 
     // Reload b.txt -> since it has no diff hunks, it must be removed from
     // output.files
-    let count2 = reload_specific_files(&mut state, &["b.txt".to_string()]).unwrap();
+    let count2 = reload_specific_files(&mut state, &[PathBuf::from("b.txt")]).unwrap();
     assert_eq!(count2, 1);
     assert_eq!(state.output.files.len(), 1, "clean b.txt must be removed");
-    assert_eq!(state.output.files[0].path, "file.rs");
+    assert_eq!(state.output.files[0].path, Path::new("file.rs"));
 
     // 3. Reload empty list
     assert_eq!(reload_specific_files(&mut state, &[]).unwrap(), 0);
@@ -315,7 +319,7 @@ fn test_reload_diff_and_toggle_staged_preserve_pathspecs() {
     let spec = diffuse_core::ReviewSpec::git(
         &repo_root,
         diffuse_core::GitCompare::Worktree,
-        vec!["clean.rs".to_string()],
+        vec![OsString::from("clean.rs")],
         Some(diffuse_core::NotesScope::new(
             notes_path.clone(),
             "test",
@@ -338,7 +342,7 @@ fn test_reload_diff_and_toggle_staged_preserve_pathspecs() {
         1,
         "reload_diff must not leak unrelated dirty files when pathspecs are set"
     );
-    assert_eq!(state.output.files[0].path, "clean.rs");
+    assert_eq!(state.output.files[0].path, Path::new("clean.rs"));
     assert_eq!(
         state.output.files[0].status,
         diffuse_core::FileStatus::Unmodified
@@ -352,7 +356,7 @@ fn test_reload_diff_and_toggle_staged_preserve_pathspecs() {
         1,
         "toggle_staged_action must preserve pathspecs"
     );
-    assert_eq!(state.output.files[0].path, "clean.rs");
+    assert_eq!(state.output.files[0].path, Path::new("clean.rs"));
     assert_eq!(
         state.output.files[0].status,
         diffuse_core::FileStatus::Unmodified
@@ -363,7 +367,7 @@ fn test_reload_diff_and_toggle_staged_preserve_pathspecs() {
     let spec_file = diffuse_core::ReviewSpec::git(
         &repo_root,
         diffuse_core::GitCompare::Worktree,
-        vec!["file.rs".to_string()],
+        vec![OsString::from("file.rs")],
         Some(diffuse_core::NotesScope::new(notes_path, "test", None)),
     );
     let mut state2 = AppState::from_spec(
@@ -385,9 +389,9 @@ fn test_reload_diff_and_toggle_staged_preserve_pathspecs() {
     // Revert file.rs to HEAD content.
     let head_bytes = repo.load_blob("HEAD", "file.rs").unwrap().data;
     fs::write(repo_root.join("file.rs"), head_bytes).unwrap();
-    reload_specific_files(&mut state2, &["file.rs".to_string()]).unwrap();
+    reload_specific_files(&mut state2, &[PathBuf::from("file.rs")]).unwrap();
     assert_eq!(state2.output.files.len(), 1);
-    assert_eq!(state2.output.files[0].path, "file.rs");
+    assert_eq!(state2.output.files[0].path, Path::new("file.rs"));
     assert_eq!(
         state2.output.files[0].status,
         diffuse_core::FileStatus::Unmodified

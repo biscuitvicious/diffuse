@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use super::*;
 use crate::{
     core::{
@@ -25,7 +27,7 @@ fn test_render_status_bar_styling() {
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
-        common_prefix: Some("crates/diffuse-core/src/"),
+        common_prefix: Some(Path::new("crates/diffuse-core/src/")),
         width: 100,
         is_streaming: false,
         streaming_dot: "●",
@@ -89,7 +91,7 @@ fn test_render_status_bar_styling() {
 #[test]
 fn test_ratatui_header_and_status_lines() {
     let file = OutputFile {
-        path: "src/main.rs".to_string(),
+        path: PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -140,8 +142,8 @@ fn test_ratatui_header_and_status_lines() {
 
     // Rename file test
     let rename_file = OutputFile {
-        path: "crates/diffuse-core/src/algo.rs".to_string(),
-        old_path: Some("crates/diffuse-core/src/algo/mod.rs".to_string()),
+        path: PathBuf::from("crates/diffuse-core/src/algo.rs"),
+        old_path: Some(PathBuf::from("crates/diffuse-core/src/algo/mod.rs")),
         old_mode: None,
         new_mode: None,
         status: diffuse_core::FileStatus::Renamed,
@@ -193,7 +195,7 @@ fn test_ratatui_header_and_status_lines() {
         expanded_diff: false,
         col_offset: 4,
         num_buffer: "12",
-        common_prefix: Some("src/"),
+        common_prefix: Some(Path::new("src/")),
         width: 80,
         is_streaming: true,
         streaming_dot: "●",
@@ -236,7 +238,7 @@ fn test_ratatui_header_and_status_lines() {
     );
     // Renamed files do not show path in the secondary status bar.
     let rename_ctx = StatusBarContext {
-        common_prefix: Some("crates/"),
+        common_prefix: Some(Path::new("crates/")),
         file: Some(&rename_file),
         ..ctx
     };
@@ -268,7 +270,7 @@ fn test_ratatui_header_and_status_lines() {
 #[test]
 fn test_header_bar_zero_notes_suppressed() {
     let file = OutputFile {
-        path: "src/main.rs".to_string(),
+        path: PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -334,7 +336,7 @@ fn test_header_bar_zero_notes_suppressed() {
 #[test]
 fn test_header_bar_nonzero_notes_shown() {
     let file = OutputFile {
-        path: "src/main.rs".to_string(),
+        path: PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -357,7 +359,7 @@ fn test_header_bar_nonzero_notes_shown() {
         notes: vec![
             OutputNote {
                 id: "n1".to_string(),
-                file: "src/main.rs".to_string(),
+                file: PathBuf::from("src/main.rs"),
                 location: crate::core::notes::NoteLocation::line(
                     crate::core::notes::DiffCoord::new_side(1),
                 ),
@@ -370,7 +372,7 @@ fn test_header_bar_nonzero_notes_shown() {
             },
             OutputNote {
                 id: "n2".to_string(),
-                file: "src/main.rs".to_string(),
+                file: PathBuf::from("src/main.rs"),
                 location: crate::core::notes::NoteLocation::line(
                     crate::core::notes::DiffCoord::new_side(2),
                 ),
@@ -559,7 +561,7 @@ fn test_status_bar_streaming_dot_blinking() {
 #[test]
 fn test_status_bar_omits_modified_status_and_shows_others() {
     let mut file = OutputFile {
-        path: "src/main.rs".to_string(),
+        path: PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -691,7 +693,7 @@ fn test_visible_width_emoji_zwj_and_ansi() {
 #[test]
 fn test_header_bar_global_mod_counts_ratatui() {
     let file = OutputFile {
-        path: "AGENTS.md".to_string(),
+        path: PathBuf::from("AGENTS.md"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -860,7 +862,7 @@ fn test_header_bar_global_mod_counts_with_common_prefix_and_none_file() {
 
     // Common prefix + file
     let file = OutputFile {
-        path: "crates/diffuse-tui/src/main.rs".to_string(),
+        path: PathBuf::from("crates/diffuse-tui/src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -917,7 +919,7 @@ fn test_header_bar_global_mod_counts_with_common_prefix_and_none_file() {
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
-        common_prefix: Some("crates/diffuse-tui/src/"),
+        common_prefix: Some(Path::new("crates/diffuse-tui/src/")),
         width: 120,
         is_streaming: false,
         streaming_dot: "●",
@@ -1150,7 +1152,7 @@ fn test_status_bar_shows_file_and_hunk_stats() {
     };
     let _ = MovSide::Tgt;
     let file = OutputFile {
-        path: "AGENTS.md".to_string(),
+        path: PathBuf::from("AGENTS.md"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -1178,7 +1180,7 @@ fn test_status_bar_shows_file_and_hunk_stats() {
         fences: vec![],
         notes: vec![OutputNote {
             id: "n1".to_string(),
-            file: "AGENTS.md".to_string(),
+            file: PathBuf::from("AGENTS.md"),
             location: crate::core::notes::NoteLocation::line(
                 crate::core::notes::DiffCoord::new_side(1),
             ),
@@ -1229,7 +1231,7 @@ fn test_status_bar_shows_file_and_hunk_stats() {
 
 fn status_test_file(path: &str) -> OutputFile {
     OutputFile {
-        path: path.to_string(),
+        path: PathBuf::from(path),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -1344,12 +1346,12 @@ fn test_truncate_status_path_unit_cases() {
 #[test]
 fn test_stripped_file_path_rename_and_prefix() {
     let file = OutputFile {
-        path: "crates/diffuse-core/src/algo.rs".to_string(),
-        old_path: Some("crates/diffuse-core/src/algo/mod.rs".to_string()),
+        path: PathBuf::from("crates/diffuse-core/src/algo.rs"),
+        old_path: Some(PathBuf::from("crates/diffuse-core/src/algo/mod.rs")),
         ..Default::default()
     };
     assert_eq!(
-        stripped_file_path(&file, Some("crates/")),
+        stripped_file_path(&file, Some(Path::new("crates/"))),
         "diffuse-core/src/algo/mod.rs -> diffuse-core/src/algo.rs"
     );
     assert_eq!(

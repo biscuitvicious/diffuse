@@ -6,9 +6,12 @@ pub mod stream;
 
 use std::{
     collections::{HashMap, HashSet},
+    ffi::{OsStr, OsString},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
+
+use diffuse_parse::{path_display, path_is_empty};
 
 pub use blob::{load_git_blob, load_git_blobs_batch, load_git_blobs_native};
 pub use diffuse_git::{
@@ -45,19 +48,20 @@ pub fn is_inside_work_tree(cwd: &Path) -> bool {
 
 /// Bare unified-diff header (no hunks) for a file surfaced solely so review
 /// notes or explicit unmodified pathspecs can be displayed.
-pub(crate) fn synthetic_unmodified_diff(file_path: &str) -> String {
+pub(crate) fn synthetic_unmodified_diff(file_path: &Path) -> String {
     synthetic_unmodified_diff_for_file(file_path, false)
 }
 
 /// Bare unified-diff header for an unmodified file, appending a binary marker
 /// when `is_binary` is true so diff parsers classify the file as binary.
-pub(crate) fn synthetic_unmodified_diff_for_file(file_path: &str, is_binary: bool) -> String {
+pub(crate) fn synthetic_unmodified_diff_for_file(file_path: &Path, is_binary: bool) -> String {
+    let display = path_display(file_path);
     let mut s = format!(
-        "diff --git a/{file_path} b/{file_path}\nunmodified file mode 100644\n--- a/{file_path}\n+++ b/{file_path}\n"
+        "diff --git a/{display} b/{display}\nunmodified file mode 100644\n--- a/{display}\n+++ b/{display}\n"
     );
     if is_binary {
         s.push_str(&format!(
-            "Binary files a/{file_path} and b/{file_path} differ\n"
+            "Binary files a/{display} and b/{display} differ\n"
         ));
     }
     s
@@ -66,7 +70,7 @@ pub(crate) fn synthetic_unmodified_diff_for_file(file_path: &str, is_binary: boo
 /// Resolved snapshot of an explicitly named pathspec that exists in the active
 /// target without any diff changes.
 pub(crate) struct ExplicitUnmodifiedFile {
-    pub path: String,
+    pub path: PathBuf,
     pub content: Option<String>,
     pub byte_len: usize,
     pub is_binary: bool,
@@ -80,9 +84,9 @@ pub(crate) fn load_explicit_unchanged_file(
     git_repo: &diffuse_git::Repository,
     refs: &RefPair,
     staged: bool,
-    raw_pathspec: &str,
-    active_filter_paths: &[String],
-    seen_paths: &HashSet<String>,
+    raw_pathspec: &OsStr,
+    active_filter_paths: &[OsString],
+    seen_paths: &HashSet<PathBuf>,
 ) -> Option<ExplicitUnmodifiedFile> {
     if diffuse_parse::pathspec::pathspec_is_exclude(raw_pathspec)
         || diffuse_parse::pathspec::pathspec_has_dir_suffix(raw_pathspec)
@@ -92,16 +96,17 @@ pub(crate) fn load_explicit_unchanged_file(
     }
 
     let clean = diffuse_parse::pathspec::pathspec_clean(raw_pathspec);
-    if clean.is_empty() || clean == "." {
+    if path_is_empty(&clean) || clean == Path::new(".") {
         return None;
     }
 
     let work_dir = git_repo.work_dir().unwrap_or(repo_root);
     let mut candidate_paths = vec![clean.clone()];
-    if let Some(prefix) = diffuse_git::path::subdir_prefix(work_dir, repo_root)
-        && !clean.starts_with(&prefix)
-    {
-        candidate_paths.push(format!("{prefix}{clean}"));
+    if let Some(prefix_bstr) = diffuse_git::path::subdir_prefix_bstring(work_dir, repo_root) {
+        let prefix = diffuse_git::path::bstr_to_path_buf(prefix_bstr.as_ref());
+        if !clean.starts_with(&prefix) {
+            candidate_paths.push(prefix.join(&clean));
+        }
     }
 
     for candidate in candidate_paths {
@@ -122,7 +127,7 @@ fn load_target_file_snapshot(
     git_repo: &diffuse_git::Repository,
     refs: &RefPair,
     staged: bool,
-    path: &str,
+    path: &Path,
 ) -> Option<ExplicitUnmodifiedFile> {
     if staged {
         let blob = git_repo
@@ -147,19 +152,19 @@ fn load_target_file_snapshot(
         diffuse_git::status::is_binary_buf(&bytes) || git_repo.is_path_binary(path, &bytes);
     let content = (!is_binary).then(|| String::from_utf8_lossy(&bytes).into_owned());
     Some(ExplicitUnmodifiedFile {
-        path: path.to_string(),
+        path: path.to_path_buf(),
         content,
         byte_len,
         is_binary,
     })
 }
 
-fn blob_to_unmodified_file(path: &str, blob: diffuse_git::GitBlob) -> ExplicitUnmodifiedFile {
+fn blob_to_unmodified_file(path: &Path, blob: diffuse_git::GitBlob) -> ExplicitUnmodifiedFile {
     let byte_len = blob.data.len();
     let is_binary = blob.is_binary || diffuse_git::status::is_binary_buf(&blob.data);
     let content = (!is_binary).then(|| String::from_utf8_lossy(&blob.data).into_owned());
     ExplicitUnmodifiedFile {
-        path: path.to_string(),
+        path: path.to_path_buf(),
         content,
         byte_len,
         is_binary,
@@ -191,9 +196,9 @@ pub fn resolve_commit_range(cwd: &Path, base_args: &[String]) -> Option<String> 
 
 #[derive(Debug, Clone)]
 pub struct GitFileItem {
-    pub path: String,
+    pub path: PathBuf,
     pub status: String,
-    pub old_path: Option<String>,
+    pub old_path: Option<PathBuf>,
     pub new_content: Option<String>,
     pub old_content: Option<String>,
     pub no_content: bool,
@@ -202,10 +207,10 @@ pub struct GitFileItem {
 #[derive(Debug)]
 pub struct LoadGitResult {
     pub diff: String,
-    pub new_content: HashMap<String, String>,
-    pub old_content: HashMap<String, String>,
+    pub new_content: HashMap<PathBuf, String>,
+    pub old_content: HashMap<PathBuf, String>,
     pub branch: String,
-    pub untracked_skipped: Vec<String>,
+    pub untracked_skipped: Vec<PathBuf>,
     pub commit_range: Option<String>,
 }
 

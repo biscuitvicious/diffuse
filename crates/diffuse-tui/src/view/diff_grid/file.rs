@@ -1,7 +1,9 @@
+use std::path::{Component, Path, PathBuf};
+
 use ratatui::text::Line;
 
 use crate::{
-    core::wire::OutputFile,
+    core::wire::{OutputFile, format_directory_prefix},
     render::{
         Badge, Cursor, DiffuseTheme, FileHeaderBanner, FileHeaderSpec, FocusCategory, HeaderRole,
         banner_spans, file_header_banner_for_focus, file_header_text as canonical_file_header_text,
@@ -15,7 +17,7 @@ use crate::{
 fn rename_prefix_visual_span(
     file: &OutputFile,
     banner: &FileHeaderBanner,
-    common_prefix: Option<&str>,
+    common_prefix: Option<&Path>,
 ) -> Option<(usize, usize)> {
     let old_path = file.old_path.as_deref()?;
     if old_path == file.path {
@@ -23,23 +25,15 @@ fn rename_prefix_visual_span(
     }
 
     let (old, new) = match common_prefix {
-        Some(prefix) => {
-            let stripped_old = old_path
-                .strip_prefix(prefix)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| old_path.to_string());
-            let stripped_new = file
-                .path
-                .strip_prefix(prefix)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| file.path.clone());
-            (stripped_old, stripped_new)
-        }
-        None => (old_path.to_string(), file.path.clone()),
+        Some(prefix) => (
+            old_path.strip_prefix(prefix).unwrap_or(old_path),
+            file.path.strip_prefix(prefix).unwrap_or(&file.path),
+        ),
+        None => (old_path, file.path.as_path()),
     };
 
-    let old_parts: Vec<&str> = old.split('/').collect();
-    let new_parts: Vec<&str> = new.split('/').collect();
+    let old_parts: Vec<Component<'_>> = old.components().collect();
+    let new_parts: Vec<Component<'_>> = new.components().collect();
 
     let mut common_len = 0;
     while common_len + 1 < old_parts.len()
@@ -50,7 +44,11 @@ fn rename_prefix_visual_span(
     }
 
     if common_len > 0 {
-        let prefix = old_parts[..common_len].join("/");
+        let mut prefix_path = PathBuf::new();
+        for comp in &old_parts[..common_len] {
+            prefix_path.push(comp.as_os_str());
+        }
+        let prefix = format_directory_prefix(&prefix_path);
         // Prefix starts at the `HeaderRole::Path` span (after the leading
         // ruler, optional collapse caret, and position badge) and includes the
         // trailing '/'.
@@ -60,7 +58,7 @@ fn rename_prefix_visual_span(
             .take_while(|s| s.role != HeaderRole::Path)
             .map(|s| display_width(&s.text))
             .sum();
-        let p_len = display_width(prefix) + 1;
+        let p_len = display_width(&prefix);
         Some((p_start, p_start + p_len))
     } else {
         None
@@ -76,7 +74,7 @@ pub fn file_header_text_with_prefix(
     file: &OutputFile,
     badge: Badge,
     is_collapsed: bool,
-    common_prefix: Option<&str>,
+    common_prefix: Option<&Path>,
 ) -> String {
     canonical_file_header_text(
         file,
@@ -108,7 +106,7 @@ pub fn file_header_segment_line(
     seg_start: usize,
     content_width: usize,
     theme: &DiffuseTheme,
-    common_prefix: Option<&str>,
+    common_prefix: Option<&Path>,
 ) -> Line<'static> {
     let tier = Cursor::from_banner_state(is_selected, is_current || in_band);
     file_header_segment_line_for_focus(
@@ -141,7 +139,7 @@ pub fn file_header_segment_line_for_focus(
     content_width: usize,
     side_by_side: bool,
     theme: &DiffuseTheme,
-    common_prefix: Option<&str>,
+    common_prefix: Option<&Path>,
 ) -> Line<'static> {
     let banner = file_header_banner_for_focus(
         file,

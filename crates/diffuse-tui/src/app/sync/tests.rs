@@ -1,4 +1,7 @@
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     app::{AppState, temp_notes_path},
@@ -12,8 +15,8 @@ use crate::{
 fn test_incremental_file_append_and_streaming_navigation() {
     let diff = "diff --git a/file1.rs b/file1.rs\n--- a/file1.rs\n+++ b/file1.rs\n@@ -1,1 +1,1 @@\n-fn one() {}\n+fn one_mod() {}\ndiff --git a/file2.rs b/file2.rs\n--- a/file2.rs\n+++ b/file2.rs\n@@ -1,1 +1,1 @@\n-fn two() {}\n+fn two_mod() {}\n";
     let new_content = [
-        ("file1.rs".to_string(), "fn one_mod() {}\n".to_string()),
-        ("file2.rs".to_string(), "fn two_mod() {}\n".to_string()),
+        (PathBuf::from("file1.rs"), "fn one_mod() {}\n".to_string()),
+        (PathBuf::from("file2.rs"), "fn two_mod() {}\n".to_string()),
     ]
     .into_iter()
     .collect();
@@ -48,22 +51,22 @@ fn test_incremental_file_append_and_streaming_navigation() {
     state.append_file(files[0].clone());
     assert_eq!(state.output.files.len(), 1);
     assert_eq!(state.current_file_idx(), 0);
-    assert_eq!(state.output.files[0].path, "file1.rs");
+    assert_eq!(state.output.files[0].path, Path::new("file1.rs"));
 
     // Ingest file 1
     state.append_file(files[1].clone());
     assert_eq!(state.output.files.len(), 2);
-    assert_eq!(state.output.files[1].path, "file2.rs");
+    assert_eq!(state.output.files[1].path, Path::new("file2.rs"));
 
     // Navigate to next file
     state.next_file();
     assert_eq!(state.current_file_idx(), 1);
-    assert_eq!(state.current_file().unwrap().path, "file2.rs");
+    assert_eq!(state.current_file().unwrap().path, Path::new("file2.rs"));
 
     // Navigate to prev file
     state.prev_file();
     assert_eq!(state.current_file_idx(), 0);
-    assert_eq!(state.current_file().unwrap().path, "file1.rs");
+    assert_eq!(state.current_file().unwrap().path, Path::new("file1.rs"));
 }
 
 #[test]
@@ -101,7 +104,7 @@ fn test_streaming_append_file_multi_hunk_with_gap() {
         .output
         .files
         .iter()
-        .position(|f| f.path.contains("PLAN.md"))
+        .position(|f| f.path.to_string_lossy().contains("PLAN.md"))
         .expect("PLAN.md must exist");
 
     // Jump to PLAN.md
@@ -137,7 +140,7 @@ fn test_streaming_append_file_multi_hunk_with_gap() {
 #[test]
 fn test_reset_for_streaming_reload() {
     let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n-fn one() {}\n+fn one_mod() {}\n";
-    let new_content = [("a.rs".to_string(), "fn one_mod() {}\n".to_string())]
+    let new_content = [(PathBuf::from("a.rs"), "fn one_mod() {}\n".to_string())]
         .into_iter()
         .collect();
     let out = crate::core::pipeline::run_pipeline_full(
@@ -175,8 +178,8 @@ fn test_reset_for_streaming_reload() {
 fn test_reload_files_preserves_cursor_and_screen_position() {
     let diff = "diff --git a/file1.rs b/file1.rs\n--- a/file1.rs\n+++ b/file1.rs\n@@ -1,1 +1,1 @@\n-fn one() {}\n+fn one_mod() {}\ndiff --git a/file2.rs b/file2.rs\n--- a/file2.rs\n+++ b/file2.rs\n@@ -1,1 +1,1 @@\n-fn two() {}\n+fn two_mod() {}\n";
     let new_content = [
-        ("file1.rs".to_string(), "fn one_mod() {}\n".to_string()),
-        ("file2.rs".to_string(), "fn two_mod() {}\n".to_string()),
+        (PathBuf::from("file1.rs"), "fn one_mod() {}\n".to_string()),
+        (PathBuf::from("file2.rs"), "fn two_mod() {}\n".to_string()),
     ]
     .into_iter()
     .collect();
@@ -199,15 +202,15 @@ fn test_reload_files_preserves_cursor_and_screen_position() {
 
     // Navigate to file2.rs and set cursor and scroll
     state.next_file();
-    assert_eq!(state.current_file().unwrap().path, "file2.rs");
+    assert_eq!(state.current_file().unwrap().path, Path::new("file2.rs"));
     state.scroll = 2; // Simulate being scrolled down 2 lines
 
     let snapshot = state.capture_cursor_snapshot();
-    assert_eq!(snapshot.file_path, "file2.rs");
+    assert_eq!(snapshot.file_path, Path::new("file2.rs"));
 
     // Simulate reloading file1.rs only
     let updated_file1_diff = "diff --git a/file1.rs b/file1.rs\n--- a/file1.rs\n+++ b/file1.rs\n@@ -1,1 +1,1 @@\n-fn one() {}\n+fn one_v2() {}\n";
-    let updated_file1_content = [("file1.rs".to_string(), "fn one_v2() {}\n".to_string())]
+    let updated_file1_content = [(PathBuf::from("file1.rs"), "fn one_v2() {}\n".to_string())]
         .into_iter()
         .collect();
     let updated_out = crate::core::pipeline::run_pipeline_full(
@@ -217,10 +220,10 @@ fn test_reload_files_preserves_cursor_and_screen_position() {
         PipelineOptions::default(),
     );
 
-    state.reload_files(updated_out.files, &["file1.rs".to_string()]);
+    state.reload_files(updated_out.files, &[PathBuf::from("file1.rs")]);
 
     // Cursor must still be on file2.rs at the same screen Y position!
-    assert_eq!(state.current_file().unwrap().path, "file2.rs");
+    assert_eq!(state.current_file().unwrap().path, Path::new("file2.rs"));
     let current_screen_y = state.cursor_visual_line().saturating_sub(state.scroll);
     assert_eq!(
         current_screen_y, snapshot.screen_y,
@@ -231,7 +234,7 @@ fn test_reload_files_preserves_cursor_and_screen_position() {
 #[test]
 fn test_replace_or_insert_file_preserves_cursor() {
     let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n-fn one() {}\n+fn one_mod() {}\n";
-    let new_content = [("a.rs".to_string(), "fn one_mod() {}\n".to_string())]
+    let new_content = [(PathBuf::from("a.rs"), "fn one_mod() {}\n".to_string())]
         .into_iter()
         .collect();
     let out = crate::core::pipeline::run_pipeline_full(
@@ -261,7 +264,7 @@ fn test_reload_insert_remove_retain_and_on_demand_preserve_tree_order_and_indice
     use std::collections::HashSet;
 
     let make_file = |path: &str, status: crate::core::parse::FileStatus| OutputFile {
-        path: path.to_string(),
+        path: PathBuf::from(path),
         status,
         ..OutputFile::default()
     };
@@ -283,8 +286,13 @@ fn test_reload_insert_remove_retain_and_on_demand_preserve_tree_order_and_indice
         crate::render::DiffuseTheme::dark(),
     );
     // Initial from_spec sorts files-first: dir/a.rs before dir/sub/z.rs.
-    let paths =
-        |s: &AppState| -> Vec<String> { s.output.files.iter().map(|f| f.path.clone()).collect() };
+    let paths = |s: &AppState| -> Vec<String> {
+        s.output
+            .files
+            .iter()
+            .map(|f| f.path.to_string_lossy().into_owned())
+            .collect()
+    };
     assert_eq!(paths(&state), vec!["dir/a.rs", "dir/sub/z.rs"]);
 
     state.collapsed_files.insert(1); // dir/sub/z.rs
@@ -310,7 +318,7 @@ fn test_reload_insert_remove_retain_and_on_demand_preserve_tree_order_and_indice
         make_file("dir/sub/z.rs", crate::core::parse::FileStatus::Modified),
     );
     assert!(!state.loading_files.contains(&2));
-    assert_eq!(state.output.files[2].path, "dir/sub/z.rs");
+    assert_eq!(state.output.files[2].path, Path::new("dir/sub/z.rs"));
 
     // reload_files inserts a root file and removes dir/a.rs, shifting indices.
     state.collapsed_files.insert(2);
@@ -320,7 +328,7 @@ fn test_reload_insert_remove_retain_and_on_demand_preserve_tree_order_and_indice
             "AGENTS.md",
             crate::core::parse::FileStatus::Untracked,
         )],
-        &["AGENTS.md".to_string(), "dir/a.rs".to_string()],
+        &[PathBuf::from("AGENTS.md"), PathBuf::from("dir/a.rs")],
     );
     assert_eq!(
         paths(&state),
@@ -338,9 +346,9 @@ fn test_reload_insert_remove_retain_and_on_demand_preserve_tree_order_and_indice
     // retain_files_preserving_snapshot drops AGENTS.md and shifts remaining
     // indices.
     let snap2 = state.capture_cursor_snapshot();
-    let seen: HashSet<String> = ["README.md", "dir/sub/z.rs"]
+    let seen: HashSet<PathBuf> = ["README.md", "dir/sub/z.rs"]
         .into_iter()
-        .map(String::from)
+        .map(PathBuf::from)
         .collect();
     state.retain_files_preserving_snapshot(&seen, &snap2);
     assert_eq!(paths(&state), vec!["README.md", "dir/sub/z.rs"]);

@@ -6,6 +6,8 @@ license.workspace = true
 description = "diff-engine token-stream & terminal renderer"
 
 [features]
+default = ["mimalloc"]
+mimalloc = ["dep:mimalloc"]
 harvest = ["dep:flate2"]
 
 [lib]
@@ -39,14 +41,16 @@ clap_complete = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 flate2 = { workspace = true, optional = true }
-mimalloc = { workspace = true }
+mimalloc = { workspace = true, optional = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 yansi = { workspace = true }
 
 [dev-dependencies]
 difflib = { workspace = true }
-libc = { workspace = true }
 rayon = { workspace = true }
 tempfile = { workspace = true }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = { workspace = true }
 nix = { version = "0.31", features = ["term"] }

@@ -41,7 +41,7 @@ impl AppState {
                 panic!(
                     "FlatRow hunk_idx {} out of bounds for '{}' (has {} hunks)",
                     hunk_idx,
-                    file.path,
+                    file.path.display(),
                     hunks.len()
                 )
             });
@@ -49,7 +49,7 @@ impl AppState {
                 panic!(
                     "FlatRow row_idx {} out of bounds for '{}' hunk {} (has {} rows)",
                     row_idx,
-                    file.path,
+                    file.path.display(),
                     hunk_idx,
                     hunk.rows.len()
                 )
@@ -59,7 +59,7 @@ impl AppState {
                 panic!(
                     "FlatRow row_idx {} out of bounds for '{}' (has {} visible rows)",
                     row_idx,
-                    file.path,
+                    file.path.display(),
                     file.rows.len()
                 )
             }))
@@ -68,7 +68,7 @@ impl AppState {
                 panic!(
                     "FlatRow hunk_idx {} out of bounds for '{}' (has {} hunks)",
                     hunk_idx,
-                    file.path,
+                    file.path.display(),
                     file.hunks.len()
                 )
             });
@@ -76,7 +76,7 @@ impl AppState {
                 panic!(
                     "FlatRow row_idx {} out of bounds for '{}' hunk {} (has {} rows)",
                     row_idx,
-                    file.path,
+                    file.path.display(),
                     hunk_idx,
                     hunk.rows.len()
                 )

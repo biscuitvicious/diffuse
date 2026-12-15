@@ -1,9 +1,10 @@
 //! Command-line argument definitions and Clap schema.
 
+use std::{ffi::OsString, path::PathBuf};
+
 use clap::{Parser, Subcommand};
 use clap_complete::engine::{ArgValueCompleter, PathCompleter};
 use diffuse::prelude::*;
-use std::path::PathBuf;
 
 use super::complete::complete_git_revision;
 
@@ -61,7 +62,7 @@ reading diff inputs, or loading source files. Can be specified multiple times."
         long_help = "Read the unified diff from the specified file path instead of \
 spawning git or reading standard input."
     )]
-    pub diff: Option<String>,
+    pub diff: Option<PathBuf>,
 
     /// Root directory of old pre-image files (for diff hydration).
     #[arg(
@@ -102,7 +103,7 @@ hydrate context, token classification, and function boundary pairing."
         long_help = "Path to the JSON review notes database file. \
 Defaults to $XDG_STATE_HOME/diffuse/notes.json (or ~/.local/state/diffuse/notes.json)."
     )]
-    pub notes_file: Option<String>,
+    pub notes_file: Option<PathBuf>,
 
     /// Repository review key for notes lookup and scoping.
     #[arg(
@@ -417,7 +418,7 @@ installed at $XDG_CONFIG_HOME/diffuse/themes/<THEME>.toml \
 Unresolvable or malformed themes fall back to the default with an error. \
 Overrides the DIFFUSE_THEME environment variable."
     )]
-    pub theme: Option<String>,
+    pub theme: Option<OsString>,
 
     /// Gutter line number column width (0..=16, 0 hides line numbers).
     #[arg(
@@ -493,7 +494,7 @@ pub struct RevisionArgs {
         help = "Git revision arguments (revisions or commit ranges)",
         long_help = "Arguments specifying commits (e.g. HEAD~1) or ranges (e.g. main..feat)."
     )]
-    pub git_revs: Vec<String>,
+    pub git_revs: Vec<OsString>,
 
     /// File pathspecs scoping the diff (after `--`)
     #[arg(
@@ -505,11 +506,11 @@ pub struct RevisionArgs {
         long_help = "File pathspecs (e.g. src/lib.rs) scoping the review. Everything after `--` \
 is treated as a pathspec, mirroring `git diff [revs] -- [paths]`."
     )]
-    pub pathspecs: Vec<String>,
+    pub pathspecs: Vec<OsString>,
 }
 
 impl RevisionArgs {
-    pub fn new(git_revs: Vec<String>) -> Self {
+    pub fn new(git_revs: Vec<OsString>) -> Self {
         Self {
             git_revs,
             pathspecs: Vec::new(),
@@ -581,7 +582,7 @@ review notes integration). Emits the structured result as JSON, JSON Lines, or M
             help = "Read raw diff from file instead of stdin",
             long_help = "Read the raw unified diff from the specified file path instead of standard input."
         )]
-        diff: Option<String>,
+        diff: Option<PathBuf>,
 
         /// Emit single JSON document (default).
         #[arg(
@@ -901,7 +902,7 @@ those rows and never drifts when the diff changes.",
             help_heading = "Target & Coordinates",
             help = "Target file path or new-side coordinate (e.g. 'src/lib.rs:42', 'src/lib.rs:10-25')"
         )]
-        target: Option<String>,
+        target: Option<OsString>,
 
         /// Pre-image (old-side) line or range: `N` or `N-M`
         #[arg(

@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use super::*;
 use crate::{
     core::{
@@ -9,7 +11,7 @@ use crate::{
 
 fn dummy_file() -> OutputFile {
     OutputFile {
-        path: "src/main.rs".to_string(),
+        path: PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -104,7 +106,7 @@ fn test_file_header_has_background_stripe() {
 fn test_binary_file_header_has_no_expand_caret() {
     let mut f = dummy_file();
     f.is_binary = true;
-    f.path = "test.png".to_string();
+    f.path = PathBuf::from("test.png");
     let rendered = file_header_line(
         &f,
         Badge {
@@ -614,7 +616,7 @@ fn test_hunk_divider_wraps_across_segments_when_wide() {
 #[test]
 fn test_ratatui_diff_grid_lines() {
     let file = OutputFile {
-        path: "src/main.rs".to_string(),
+        path: PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -680,8 +682,8 @@ fn test_ratatui_diff_grid_lines() {
 #[test]
 fn test_render_file_header_segment_narrow_width() {
     let file = OutputFile {
-        path: "crates/diffuse-tui/src/view/modals/mod.rs".to_string(),
-        old_path: Some("crates/diffuse-tui/src/view/modals.rs".to_string()),
+        path: PathBuf::from("crates/diffuse-tui/src/view/modals/mod.rs"),
+        old_path: Some(PathBuf::from("crates/diffuse-tui/src/view/modals.rs")),
         old_mode: None,
         new_mode: None,
         status: diffuse_core::FileStatus::Renamed,
@@ -761,8 +763,8 @@ fn test_file_header_wrapping_preserves_common_prefix_and_underline() {
     use crate::render::DiffuseTheme;
 
     let file = OutputFile {
-        path: "crates/diffuse-core/src/algo.rs".to_string(),
-        old_path: Some("crates/diffuse-core/src/algo/mod.rs".to_string()),
+        path: PathBuf::from("crates/diffuse-core/src/algo.rs"),
+        old_path: Some(PathBuf::from("crates/diffuse-core/src/algo/mod.rs")),
         old_mode: None,
         new_mode: None,
         status: diffuse_core::FileStatus::Renamed,
@@ -784,7 +786,7 @@ fn test_file_header_wrapping_preserves_common_prefix_and_underline() {
     };
 
     let theme = DiffuseTheme::dark();
-    let common_prefix = Some("crates/");
+    let common_prefix = Some(Path::new("crates/"));
 
     // Total plain text:
     // "──── ▶ diffuse-core/src/algo/mod.rs -> algo.rs (100B) -0 +0 ~0
@@ -1119,8 +1121,8 @@ fn test_file_header_rename_prefix_underline_offsets_past_badge() {
     use ratatui::style::Modifier;
 
     let mut f = dummy_file();
-    f.old_path = Some("crates/core/old.rs".to_string());
-    f.path = "crates/core/new.rs".to_string();
+    f.old_path = Some(PathBuf::from("crates/core/old.rs"));
+    f.path = PathBuf::from("crates/core/new.rs");
     let line = file_header_line(
         &f,
         Badge {
@@ -1199,7 +1201,7 @@ fn test_raw_file_header_segment_line_formatting_and_colors() {
     // Renamed file uses old_path on minus side
     let mut f_renamed = dummy_file();
     f_renamed.status = diffuse_core::FileStatus::Renamed;
-    f_renamed.old_path = Some("src/old.rs".to_string());
+    f_renamed.old_path = Some(PathBuf::from("src/old.rs"));
     let seg_ren0 = raw_file_header_segment_line(&f_renamed, 0, 80, &theme, false, false, false);
     assert_eq!(seg_ren0.to_string().trim_end(), "--- a/src/old.rs");
 }

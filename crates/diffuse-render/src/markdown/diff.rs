@@ -1,4 +1,7 @@
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 use super::{highlight::write_markdown_line_highlighted, options::MarkdownOptions};
 use crate::{
@@ -34,11 +37,21 @@ pub fn file_raw_counts(file: &OutputFile) -> (usize, usize) {
     (dels, adds)
 }
 
-fn format_md_path(path: &str) -> Cow<'_, str> {
-    if path.contains('\t') {
-        Cow::Owned(path.replace('\t', "⇥"))
+fn format_md_path(path: &Path) -> Cow<'_, str> {
+    let display = crate::core::parse::path_display(path);
+    if display.contains('\t') {
+        Cow::Owned(display.replace('\t', "⇥"))
     } else {
-        Cow::Borrowed(path)
+        display
+    }
+}
+
+fn format_md_rename_path(old_path: &Path, new_path: &Path) -> String {
+    let formatted = crate::core::wire::format_rename_path(old_path, new_path);
+    if formatted.contains('\t') {
+        formatted.replace('\t', "⇥")
+    } else {
+        formatted
     }
 }
 
@@ -47,8 +60,8 @@ fn format_md_path(path: &str) -> Cow<'_, str> {
 /// after rendering its body while still emitting the top-level summary table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkdownFileSummary {
-    pub path: String,
-    pub old_path: Option<String>,
+    pub path: PathBuf,
+    pub old_path: Option<PathBuf>,
     pub display_status: String,
     pub dels: usize,
     pub adds: usize,
@@ -116,10 +129,7 @@ pub fn render_markdown_summary(
         for s in summaries {
             let path_display = if let Some(ref old_path) = s.old_path {
                 if old_path != &s.path {
-                    crate::core::wire::format_rename_path(
-                        &format_md_path(old_path),
-                        &format_md_path(&s.path),
-                    )
+                    format_md_rename_path(old_path, &s.path)
                 } else {
                     format_md_path(&s.path).into_owned()
                 }
@@ -166,10 +176,7 @@ pub fn render_file_markdown(file: &OutputFile, options: &MarkdownOptions) -> Str
     let stats = format!("{}: -{} +{}", file.display_status(), dels, adds);
     let md_path = if let Some(ref old_path) = file.old_path {
         if old_path != &file.path {
-            crate::core::wire::format_rename_path(
-                &format_md_path(old_path),
-                &format_md_path(&file.path),
-            )
+            format_md_rename_path(old_path, &file.path)
         } else {
             format_md_path(&file.path).into_owned()
         }

@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashSet,
+    path::PathBuf,
     sync::{Arc, mpsc},
     time::Instant,
 };
@@ -158,7 +159,7 @@ pub struct AppState {
     /// the file paths noted *before* the mutation (so deleting the last note on
     /// a synthetic file still re-streams it for removal). The event loop
     /// consumes it to re-stream only the affected files.
-    pub pending_notes_reload: Option<Vec<String>>,
+    pub pending_notes_reload: Option<Vec<PathBuf>>,
     pub commit_range: Option<String>,
     pub last_stream_activity: Option<Instant>,
     pub start_time: Instant,

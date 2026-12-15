@@ -19,7 +19,7 @@ pub fn load_git_blobs_native(repo_root: &Path, specs: &[String]) -> HashMap<Stri
 pub fn load_git_blob(
     repo_root: &Path,
     ref_str: &str,
-    path: &str,
+    path: impl AsRef<Path>,
 ) -> (Option<String>, Option<usize>) {
     if let Ok(repo) = diffuse_git::Repository::open(repo_root)
         && let Some(blob) = repo.load_blob(ref_str, path)

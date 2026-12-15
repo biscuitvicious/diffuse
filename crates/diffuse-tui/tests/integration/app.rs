@@ -1,5 +1,5 @@
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -32,7 +32,7 @@ index 1111111..2222222 100644
 "#;
     let prefix: String = (1..1025).map(|i| format!("line {i}\n")).collect();
     let new_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         format!(
             "{prefix}    let x = 1;\n    // new comment — em dash updated\n    let y = 2;\n}}\n"
         ),
@@ -40,7 +40,7 @@ index 1111111..2222222 100644
     .into_iter()
     .collect();
     let old_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         format!("{prefix}    let x = 1;\n    // old comment — em dash\n}}\n"),
     )]
     .into_iter()
@@ -91,10 +91,10 @@ index 1111111..2222222 100644
         })
         .collect();
     let old_lines: Vec<String> = (1..=28).map(|i| format!("// line {i}")).collect();
-    let contents = [("sample.rs".to_string(), new_lines.join("\n") + "\n")]
+    let contents = [(PathBuf::from("sample.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_contents = [("sample.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_contents = [(PathBuf::from("sample.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     PipelineInput::new(diff)
@@ -125,11 +125,11 @@ index 3333333..4444444 100644
 "#;
     let new_content = [
         (
-            "file1.rs".to_string(),
+            PathBuf::from("file1.rs"),
             "fn a() {}\nfn b_mod() {}\nfn c() {}\n".to_string(),
         ),
         (
-            "file2.rs".to_string(),
+            PathBuf::from("file2.rs"),
             "fn x() {}\nfn y_mod() {}\nfn z() {}\n".to_string(),
         ),
     ]
@@ -137,11 +137,11 @@ index 3333333..4444444 100644
     .collect();
     let old_content = [
         (
-            "file1.rs".to_string(),
+            PathBuf::from("file1.rs"),
             "fn a() {}\nfn b() {}\nfn c() {}\n".to_string(),
         ),
         (
-            "file2.rs".to_string(),
+            PathBuf::from("file2.rs"),
             "fn x() {}\nfn y() {}\nfn z() {}\n".to_string(),
         ),
     ]
@@ -532,14 +532,14 @@ new file mode 100644
 @@ -0,0 +1 @@
 +new content
 "#;
-    let new_content = [("new_stream.rs".to_string(), "new content\n".to_string())]
+    let new_content = [(PathBuf::from("new_stream.rs"), "new content\n".to_string())]
         .into_iter()
         .collect();
     let out = run_pipeline_full(diff, Some(new_content), None, PipelineOptions::default());
     let new_file = out
         .files
         .into_iter()
-        .find(|f| f.path == "new_stream.rs")
+        .find(|f| f.path == Path::new("new_stream.rs"))
         .unwrap();
     state.append_file(new_file);
     assert_eq!(state.output.files.len(), before_files + 1);
@@ -547,7 +547,7 @@ new file mode 100644
         state
             .flat
             .iter()
-            .any(|fr| { state.output.files[fr.file_idx].path == "new_stream.rs" })
+            .any(|fr| { state.output.files[fr.file_idx].path == Path::new("new_stream.rs") })
     );
 }
 
@@ -1852,7 +1852,7 @@ fn test_scrollbar_grab_drag_blank_line_is_ctx() {
         .files
         .iter()
         .enumerate()
-        .find(|(_, f)| f.path.contains("dispatch.rs"))
+        .find(|(_, f)| f.path.to_string_lossy().contains("dispatch.rs"))
         .expect("dispatch.rs must be present");
 
     let mut matching_rows = Vec::new();
@@ -1920,7 +1920,7 @@ fn test_scrollbar_grab_drag_closure_param_moved_with_trailing_space() {
         .files
         .iter()
         .enumerate()
-        .find(|(_, f)| f.path.contains("dispatch.rs"))
+        .find(|(_, f)| f.path.to_string_lossy().contains("dispatch.rs"))
         .expect("dispatch.rs must be present");
 
     // Check WireRow / OutputRow level:
@@ -2034,7 +2034,7 @@ fn test_scrollbar_grab_drag_geometry_lines_241_242_are_pure_add() {
     let file = out
         .files
         .iter()
-        .find(|f| f.path.contains("geometry.rs"))
+        .find(|f| f.path.to_string_lossy().contains("geometry.rs"))
         .expect("geometry.rs must be present");
 
     let row_241 = file
@@ -2530,7 +2530,7 @@ fn test_theme_scrollbar_palette_agents_md_moved_tgt_renders_as_context() {
         .files
         .iter()
         .enumerate()
-        .find(|(_, f)| f.path == "AGENTS.md")
+        .find(|(_, f)| f.path == Path::new("AGENTS.md"))
         .expect("AGENTS.md must be present");
 
     let row_21 = file
@@ -5131,7 +5131,7 @@ fn test_streaming_append_slots_files_in_files_first_tree_order() {
         temp_notes_path(),
         diffuse_render::DiffuseTheme::dark(),
     );
-    let batch_paths: Vec<String> = batch_state
+    let batch_paths: Vec<PathBuf> = batch_state
         .output
         .files
         .iter()
@@ -5140,7 +5140,7 @@ fn test_streaming_append_slots_files_in_files_first_tree_order() {
 
     // Confirm raw pipeline order (git diff order) actually differs from UI
     // files-first tree order on this corpus (so this test is non-vacuous).
-    let pipeline_paths: Vec<String> = out.files.iter().map(|f| f.path.clone()).collect();
+    let pipeline_paths: Vec<PathBuf> = out.files.iter().map(|f| f.path.clone()).collect();
     assert_ne!(
         pipeline_paths, batch_paths,
         "theme-scrollbar-palette must have files whose git diff order differs from files-first tree order"
@@ -5172,7 +5172,7 @@ fn test_streaming_append_slots_files_in_files_first_tree_order() {
         stream_state.append_file(f);
     }
 
-    let streamed_paths: Vec<String> = stream_state
+    let streamed_paths: Vec<PathBuf> = stream_state
         .output
         .files
         .iter()
@@ -5609,7 +5609,7 @@ diff --git a/Cargo.lock b/Cargo.lock
         .output
         .files
         .iter()
-        .position(|f| f.path == "Cargo.lock")
+        .position(|f| f.path == Path::new("Cargo.lock"))
         .expect("theme-light-toggle must contain Cargo.lock");
     loaded.output.files[cargo_fi].content_runs.clear();
     assert!(loaded.expand_hunk_above(cargo_fi, 0));

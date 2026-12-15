@@ -1,6 +1,6 @@
 //! Handler for listing review notes across files and revisions.
 
-use std::{io, path::Path};
+use std::{ffi::OsString, io, path::Path};
 
 use diffuse::prelude::*;
 
@@ -56,7 +56,7 @@ pub fn handle_list(
     combined_revision.extend(&notes_args.revision);
     combined_revision.extend(&sub_revision);
     if let Some(r) = list_rev.as_ref().or(notes_args.rev.as_ref()) {
-        combined_revision.git_revs.push(r.clone());
+        combined_revision.git_revs.push(OsString::from(r));
     }
 
     let (revs, mut paths) =
@@ -91,7 +91,7 @@ pub fn handle_list(
         notes: Some(notes_scope),
     };
 
-    let mut all_notes: Vec<(&str, &ReviewNote)> = Vec::new();
+    let mut all_notes: Vec<(&Path, &ReviewNote)> = Vec::new();
     if let Some(rev_map) = db.get(repo_key) {
         for rk in &rev_keys {
             if let Some(file_map) = rev_map.get(*rk) {
@@ -100,7 +100,7 @@ pub fn handle_list(
                         continue;
                     }
                     for note in notes {
-                        all_notes.push((file.as_str(), note));
+                        all_notes.push((file.as_path(), note));
                     }
                 }
             }
@@ -113,7 +113,7 @@ pub fn handle_list(
         .filter(|(_, n)| n.status.is_resolved())
         .count();
 
-    let filtered: Vec<(&str, &ReviewNote)> = all_notes
+    let filtered: Vec<(&Path, &ReviewNote)> = all_notes
         .into_iter()
         .filter(|(_, n)| {
             if all {
@@ -151,7 +151,8 @@ pub fn handle_list(
         for (file, note) in &filtered {
             let glyph = note.status.glyph();
             let lines = note.location.label();
-            println!("### {glyph} `{file}:{lines}` (`{}`)\n", note.id);
+            let file_display = diffuse::core::parse::path_display(file);
+            println!("### {glyph} `{file_display}:{lines}` (`{}`)\n", note.id);
             if show_source && !note.original_source_rows.is_empty() {
                 println!(
                     "```\n{}\n```\n",
@@ -179,6 +180,7 @@ pub fn handle_list(
 
     for (file, note) in &filtered {
         let lines = note.location.label();
+        let file_display = diffuse::core::parse::path_display(file);
         if use_color {
             let glyph_color = match note.status {
                 NoteStatus::Open => "\x1b[38;5;214m",
@@ -186,12 +188,16 @@ pub fn handle_list(
                 NoteStatus::Resolved => "\x1b[38;5;120m",
             };
             println!(
-                "{glyph_color}{}\x1b[0m \x1b[1m{file}:{lines}\x1b[0m \x1b[2m[{}]\x1b[0m",
+                "{glyph_color}{}\x1b[0m \x1b[1m{file_display}:{lines}\x1b[0m \x1b[2m[{}]\x1b[0m",
                 note.status.glyph(),
                 note.id
             );
         } else {
-            println!("{} {file}:{lines} [{}]", note.status.glyph(), note.id);
+            println!(
+                "{} {file_display}:{lines} [{}]",
+                note.status.glyph(),
+                note.id
+            );
         }
 
         if show_source && !note.original_source_rows.is_empty() {

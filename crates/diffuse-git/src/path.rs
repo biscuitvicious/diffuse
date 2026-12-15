@@ -5,7 +5,7 @@
 //! backslash replacement.
 
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     path::{Component, Path, PathBuf, Prefix},
 };
 
@@ -112,65 +112,66 @@ pub fn bstr_to_os_string(bytes: &BStr) -> Option<OsString> {
         .map(|p| p.into_owned().into_os_string())
 }
 
-/// Normalize a raw CLI path token (`&OsStr`) into `(has_dot_slash, git_bytes)`
-/// using [`Path::components`] and [`std::path::is_separator`] without lossy
-/// UTF-8 conversion.
+/// Convert a git-style byte path (`&BStr`) into a platform [`PathBuf`].
 ///
-/// Leading `./` is stripped and reported via `has_dot_slash`; a trailing
-/// platform separator is preserved as a trailing `b'/'` so directory-level
-/// completion prefixes remain intact.
+/// Lossless on Unix; falls back to UTF-8 replacement only if `gix` rejects the
+/// byte sequence on non-Unix targets.
 #[must_use]
-pub fn normalize_os_path_token(raw: &OsStr) -> Option<(bool, BString)> {
-    let raw_bytes = gix::path::os_str_into_bstr(raw).ok()?;
-    if raw_bytes.is_empty() {
-        return Some((false, BString::default()));
+pub fn bstr_to_path_buf(bytes: &BStr) -> PathBuf {
+    gix::path::from_bstr(bytes)
+        .map(|p| p.into_owned())
+        .unwrap_or_else(|_| diffuse_parse::path_from_bytes(bytes.as_bytes().to_vec()))
+}
+
+/// Convert a [`Path`] into a git-style `/`-joined [`BString`], preserving raw
+/// OS bytes losslessly when possible.
+#[must_use]
+pub fn path_to_bstring(path: &Path) -> BString {
+    rel_path_to_bstring(path).unwrap_or_else(|| {
+        gix::path::os_str_into_bstr(path.as_os_str())
+            .map(|b| b.to_owned())
+            .unwrap_or_else(|_| BString::from(diffuse_parse::path_display(path).as_ref()))
+    })
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use std::os::windows::ffi::OsStringExt;
+
+    use super::*;
+
+    #[test]
+    fn test_windows_strip_verbatim_prefix_and_path_helpers() {
+        assert_eq!(
+            strip_verbatim_prefix(PathBuf::from(r"\\?\C:\repo\src\lib.rs")),
+            PathBuf::from(r"C:\repo\src\lib.rs")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share\repo\lib.rs")),
+            PathBuf::from(r"\\server\share\repo\lib.rs")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(PathBuf::from(r"C:\repo\src\lib.rs")),
+            PathBuf::from(r"C:\repo\src\lib.rs")
+        );
+
+        // Backslash relative paths normalize to git `/`-joined BStrings.
+        assert_eq!(
+            rel_path_to_bstring(Path::new(r"crates\diffuse-git\src\path.rs")),
+            Some(BString::from("crates/diffuse-git/src/path.rs"))
+        );
+
+        // Lone UTF-16 surrogates fail gracefully in `os_str_into_bstr`
+        // (`None`), while `path_to_bstring` degrades cleanly via
+        // `path_display`.
+        let mut wide: Vec<u16> = r"dir_".encode_utf16().collect();
+        wide.push(0xD800);
+        wide.extend(r"\file.rs".encode_utf16());
+        let surrogate_path = PathBuf::from(OsString::from_wide(&wide));
+        assert_eq!(rel_path_to_bstring(&surrogate_path), None);
+        assert_eq!(
+            path_to_bstring(&surrogate_path).as_slice(),
+            "dir_\u{FFFD}/file.rs".as_bytes()
+        );
     }
-
-    let trailing_sep = raw_bytes
-        .last()
-        .copied()
-        .is_some_and(|b| b.is_ascii() && std::path::is_separator(char::from(b)));
-
-    let mut comps = Path::new(raw).components().peekable();
-    let has_dot_slash =
-        matches!(comps.peek(), Some(Component::CurDir)) && (raw_bytes.len() > 1 || trailing_sep);
-
-    let mut out = BString::default();
-    let mut seen_non_cur = false;
-    for comp in comps {
-        match comp {
-            Component::CurDir if !seen_non_cur => {}
-            Component::CurDir => {}
-            Component::Normal(part) => {
-                seen_non_cur = true;
-                let bytes = gix::path::os_str_into_bstr(part).ok()?;
-                if !out.is_empty() {
-                    out.push(b'/');
-                }
-                out.extend_from_slice(bytes.as_ref());
-            }
-            Component::ParentDir => {
-                seen_non_cur = true;
-                if !out.is_empty() {
-                    out.push(b'/');
-                }
-                out.extend_from_slice(b"..");
-            }
-            Component::RootDir => {
-                seen_non_cur = true;
-                out.push(b'/');
-            }
-            Component::Prefix(prefix) => {
-                seen_non_cur = true;
-                let bytes = gix::path::os_str_into_bstr(prefix.as_os_str()).ok()?;
-                out.extend_from_slice(bytes.as_ref());
-            }
-        }
-    }
-
-    if trailing_sep && !out.is_empty() && !out.ends_with(b"/") {
-        out.push(b'/');
-    }
-
-    Some((has_dot_slash, out))
 }

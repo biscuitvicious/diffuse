@@ -1,4 +1,8 @@
-use std::{collections::HashMap, fs};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use diffuse_syntax::color::TokenColor;
 
@@ -38,7 +42,7 @@ fn test_mod_comment_row_preserves_comment_color_after_subword_fill() {
     let diff = "diff --git a/test.rs b/test.rs\n--- a/test.rs\n+++ b/test.rs\n@@ -1,1 +1,1 @@\n-// The lowest layer the lower-walk may descend to: a directory found with\n+// The deepest layer the below-walk may descend to: a directory found with\n";
     let mut new_content = HashMap::new();
     new_content.insert(
-        "test.rs".to_string(),
+        PathBuf::from("test.rs"),
         "// The deepest layer the below-walk may descend to: a directory found with\n".to_string(),
     );
     let output = run_pipeline(diff, Some(new_content));
@@ -119,14 +123,14 @@ index 111..222 100644
 ";
     let mut new_content = HashMap::new();
     new_content.insert(
-        "src/a.rs".to_string(),
+        PathBuf::from("src/a.rs"),
         "new line one\nnew line two".to_string(),
     );
 
     let wire = run_pipeline(diff, Some(new_content));
     let reconstructed_files = wire.reconstruct();
     assert_eq!(reconstructed_files.len(), 1);
-    assert_eq!(reconstructed_files[0].path, "src/a.rs");
+    assert_eq!(reconstructed_files[0].path, Path::new("src/a.rs"));
 
     // Involution on wire output: wire.reverse().reverse() == wire
     let wire_rev = wire.clone().reverse();
@@ -165,12 +169,12 @@ fn test_run_pipeline_full_with_old_contents() {
     let diff = "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -250,2 +250,2 @@\n                     origin: Mount::Overlay {\n-                    resolved_layers: unresolved,\n+                    layers: unresolved,\n";
     let mut new_content = HashMap::new();
     new_content.insert(
-        "src/lib.rs".to_string(),
+        PathBuf::from("src/lib.rs"),
         "pub fn into_filesystem() {\n    Box::new(OverlayFilesystem {\n        layers: unresolved,\n    })\n}".to_string(),
     );
     let mut old_content = HashMap::new();
     old_content.insert(
-        "src/lib.rs".to_string(),
+        PathBuf::from("src/lib.rs"),
         "pub fn into_filesystem() {\n    Box::new(OverlayFilesystem {\n        resolved_layers: unresolved,\n    })\n}".to_string(),
     );
     let out = run_pipeline_full(
@@ -247,7 +251,7 @@ index 759adaf..fbe3b20 100644
 +"#;
     let mut new_content = HashMap::new();
     new_content.insert(
-        ".cargo/config.toml".to_string(),
+        PathBuf::from(".cargo/config.toml"),
         r#"[env]
 CARGO_WORKSPACE_DIR = { value = "", relative = true }
 RUST_TEST_THREADS = { value = "4" }
@@ -372,7 +376,7 @@ fn test_visible_context_rows_populate_text() {
 "#;
     let new_content_str = "fn foo() {\n    let x = 2;\n}";
     let mut new_content = HashMap::new();
-    new_content.insert("src/lib.rs".to_string(), new_content_str.to_string());
+    new_content.insert(PathBuf::from("src/lib.rs"), new_content_str.to_string());
 
     let output = run_pipeline(diff, Some(new_content));
     assert_eq!(output.files.len(), 1);
@@ -411,7 +415,7 @@ fn test_run_pipeline_with_no_contents_autonomous() {
     let output = run_pipeline_diff(diff);
     assert_eq!(output.files.len(), 1);
     let file = &output.files[0];
-    assert_eq!(file.path, "src/lib.rs");
+    assert_eq!(file.path, Path::new("src/lib.rs"));
     assert_eq!(file.hunks.len(), 1);
     assert_eq!(file.hunks[0].rows.len(), 4); // Ctx, Mod, Ctx, Ctx
     assert_eq!(file.new_content.len(), 4);
@@ -560,14 +564,14 @@ fn test_pipeline_pure_rename_renders_entire_file_as_context() {
     let diff = "diff --git a/old.rs b/new.rs\nsimilarity index 100%\nrename from old.rs\nrename to new.rs\n";
     let mut new_content = HashMap::new();
     new_content.insert(
-        "new.rs".to_string(),
+        PathBuf::from("new.rs"),
         "fn alpha() {\n    println!(\"hello\");\n}\n".to_string(),
     );
     let output = run_pipeline(diff, Some(new_content));
     assert_eq!(output.files.len(), 1);
     let f = &output.files[0];
-    assert_eq!(f.path, "new.rs");
-    assert_eq!(f.old_path, Some("old.rs".to_string()));
+    assert_eq!(f.path, Path::new("new.rs"));
+    assert_eq!(f.old_path, Some(PathBuf::from("old.rs")));
     assert_eq!(f.status, "renamed");
     assert_eq!(f.counts.adds, 0);
     assert_eq!(f.counts.dels, 0);
@@ -1151,7 +1155,7 @@ fn test_pipeline_notes_counts_with_resolved_repo() {
             "",
             ReviewNote {
                 id: format!("n{i}"),
-                file: "a.txt".to_string(),
+                file: PathBuf::from("a.txt"),
                 location: crate::notes::NoteLocation::line(crate::notes::DiffCoord::new_side(1)),
                 text: text.to_string(),
                 created_at: 0,
@@ -1167,7 +1171,7 @@ fn test_pipeline_notes_counts_with_resolved_repo() {
         "",
         ReviewNote {
             id: "other".to_string(),
-            file: "unrelated.rs".to_string(),
+            file: PathBuf::from("unrelated.rs"),
             location: crate::notes::NoteLocation::line(crate::notes::DiffCoord::new_side(1)),
             text: "other".to_string(),
             created_at: 0,
@@ -1211,7 +1215,7 @@ fn test_pipeline_note_status_filtering_and_counts() {
         "",
         ReviewNote {
             id: "n_open".to_string(),
-            file: "a.txt".to_string(),
+            file: PathBuf::from("a.txt"),
             location: crate::notes::NoteLocation::line(crate::notes::DiffCoord::new_side(1)),
             text: "open note".to_string(),
             status: NoteStatus::Open,
@@ -1224,7 +1228,7 @@ fn test_pipeline_note_status_filtering_and_counts() {
         "",
         ReviewNote {
             id: "n_in_progress".to_string(),
-            file: "a.txt".to_string(),
+            file: PathBuf::from("a.txt"),
             location: crate::notes::NoteLocation::line(crate::notes::DiffCoord::new_side(1)),
             text: "in progress note".to_string(),
             status: NoteStatus::InProgress,
@@ -1237,7 +1241,7 @@ fn test_pipeline_note_status_filtering_and_counts() {
         "",
         ReviewNote {
             id: "n_resolved".to_string(),
-            file: "a.txt".to_string(),
+            file: PathBuf::from("a.txt"),
             location: crate::notes::NoteLocation::line(crate::notes::DiffCoord::new_side(1)),
             text: "resolved note".to_string(),
             status: NoteStatus::Resolved,
@@ -1535,11 +1539,11 @@ fn test_markdown_and_doc_comment_table_pipeline() {
 
     let mut new_content = HashMap::new();
     new_content.insert(
-        "test.md".to_string(),
+        PathBuf::from("test.md"),
         "| Col A | Col B |\n| :--- | :---: |\n| val1 | val2 |\n".to_string(),
     );
     new_content.insert(
-        "test.rs".to_string(),
+        PathBuf::from("test.rs"),
         "/// | Header A | Header B |\n/// | :--- | :---: |\n/// | Item 1 | Item 2 |\n".to_string(),
     );
 
@@ -1648,12 +1652,12 @@ fn test_mod_row_in_table_structure_with_adds_and_dels() {
 
     let mut new_content = HashMap::new();
     new_content.insert(
-        "table.md".to_string(),
+        PathBuf::from("table.md"),
         "| Feature | New Description |\n| :--- | :---: |\n| `--theme <NAME>` | Color theme (`default`, `dark`, `black`) |\n".to_string(),
     );
     let mut old_content = HashMap::new();
     old_content.insert(
-        "table.md".to_string(),
+        PathBuf::from("table.md"),
         "| Feature | Old Description |\n| | |\n| `--theme <NAME>` | Color theme (`magic` default, `default`, etc.) |\n".to_string(),
     );
 
@@ -1836,7 +1840,7 @@ diff --git a/test.rs b/test.rs
  line 12
 ";
     let mut new_content = HashMap::new();
-    new_content.insert("test.rs".to_string(), full_content);
+    new_content.insert(PathBuf::from("test.rs"), full_content);
 
     let mut db = HashMap::new();
     add_note(
@@ -1893,7 +1897,7 @@ diff --git a/test.rs b/test.rs
  line 12
 ";
     let mut new_content = HashMap::new();
-    new_content.insert("test.rs".to_string(), full_content);
+    new_content.insert(PathBuf::from("test.rs"), full_content);
 
     let mut db = HashMap::new();
     // Diff hunk with visual_context=4 ends around line 12 + 4 = 16.
@@ -1960,7 +1964,7 @@ diff --git a/test.rs b/test.rs
  line 12
 ";
     let mut new_content = HashMap::new();
-    new_content.insert("test.rs".to_string(), full_content);
+    new_content.insert(PathBuf::from("test.rs"), full_content);
 
     let mut db = HashMap::new();
     // Note 1 at line 60, Note 2 at line 65. Distance is 5 <= 2*N = 8, so
@@ -2087,9 +2091,9 @@ diff --git a/test.rs b/test.rs
 +inserted d
 ";
     let mut new_map = HashMap::new();
-    new_map.insert("test.rs".to_string(), new_content);
+    new_map.insert(PathBuf::from("test.rs"), new_content);
     let mut old_map = HashMap::new();
-    old_map.insert("test.rs".to_string(), old_content);
+    old_map.insert(PathBuf::from("test.rs"), old_content);
 
     let mut db = HashMap::new();
     // Note on Old side at line 50. Delta is +3, so new line is 53.
@@ -2144,9 +2148,9 @@ fn test_synthetic_note_hunk_anchoring() {
     let old_content: String = (1..=100).map(|i| format!("line {i}\n")).collect();
 
     let mut new_map = HashMap::new();
-    new_map.insert("test.rs".to_string(), new_content);
+    new_map.insert(PathBuf::from("test.rs"), new_content);
     let mut old_map = HashMap::new();
-    old_map.insert("test.rs".to_string(), old_content);
+    old_map.insert(PathBuf::from("test.rs"), old_content);
 
     // Note 1: multi-line note (lines 50..=52) that matches cleanly and is
     // unique.
@@ -2213,9 +2217,9 @@ fn test_collapse_block_wholesale_rejection_preserves_absorbed_dels() {
     let new_content = "let selected_rows: Vec<_> = self\n";
 
     let mut old_map = HashMap::new();
-    old_map.insert("test.rs".to_string(), old_content.to_string());
+    old_map.insert(PathBuf::from("test.rs"), old_content.to_string());
     let mut new_map = HashMap::new();
-    new_map.insert("test.rs".to_string(), new_content.to_string());
+    new_map.insert(PathBuf::from("test.rs"), new_content.to_string());
 
     let out = PipelineInput::new(diff)
         .with_new_content(new_map)
@@ -3066,7 +3070,7 @@ fn test_tier2_residual_rival_in_content_prevents_theft() {
     // Simulate that `pub enum Side {` was moved elsewhere in the new file
     // snapshot.
     new_content.insert(
-        "src/types.rs".to_string(),
+        PathBuf::from("src/types.rs"),
         "ctx_before\npub struct DiffCoord {\n    pub line: u32,\n}\nctx_after\npub enum Side {\n    Old,\n    New,\n}\n".to_string(),
     );
 
@@ -3105,7 +3109,7 @@ fn test_cross_cluster_strong_move_group_guards_against_spurious_mod() {
     let f = repo_diff
         .files
         .into_iter()
-        .find(|f| f.path.contains("dispatch.rs"))
+        .find(|f| f.path.to_string_lossy().contains("dispatch.rs"))
         .expect("dispatch.rs must be in diff");
     let new_c = repo_diff.new_content.get(&f.path).map(|s| s.as_str());
     let old_c = repo_diff
@@ -3215,7 +3219,7 @@ fn test_dispatch_move_block_absorbs_uniform_tail() {
     let f = repo_diff
         .files
         .into_iter()
-        .find(|f| f.path.contains("dispatch.rs"))
+        .find(|f| f.path.to_string_lossy().contains("dispatch.rs"))
         .expect("dispatch.rs must be in diff");
     let new_c = repo_diff.new_content.get(&f.path).map(|s| s.as_str());
     let old_c = repo_diff
@@ -3397,7 +3401,7 @@ fn test_touching_move_halves_collapse_to_mod() {
     let f = repo_diff
         .files
         .into_iter()
-        .find(|f| f.path.contains("dispatch.rs"))
+        .find(|f| f.path.to_string_lossy().contains("dispatch.rs"))
         .expect("dispatch.rs must be in diff");
     let new_c = repo_diff.new_content.get(&f.path).map(|s| s.as_str());
     let old_c = repo_diff
@@ -3672,9 +3676,9 @@ diff --git a/a.rs b/a.rs
 ";
 
     let mut old_map = HashMap::new();
-    old_map.insert("a.rs".to_string(), old_src.to_string());
+    old_map.insert(PathBuf::from("a.rs"), old_src.to_string());
     let mut new_map = HashMap::new();
-    new_map.insert("a.rs".to_string(), new_src.to_string());
+    new_map.insert(PathBuf::from("a.rs"), new_src.to_string());
 
     let retained = run_pipeline_full(
         diff,

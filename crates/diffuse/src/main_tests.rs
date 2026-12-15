@@ -1,4 +1,4 @@
-use std::{env, sync::Mutex};
+use std::{env, ffi::OsStr, path::Path, sync::Mutex};
 
 use clap::Parser;
 
@@ -18,7 +18,7 @@ fn interactive_stdin_is_git_mode() {
 
 #[test]
 fn diff_file_flag_is_diff_stream_mode() {
-    assert!(route_mode(Some("x.diff"), &[], true, false));
+    assert!(route_mode(Some(Path::new("x.diff")), &[], true, false));
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn test_cli_args_no_color() {
 #[test]
 fn test_cli_args_theme_flag() {
     let args = Args::try_parse_from(["diffuse", "--theme", "dark"]).unwrap();
-    assert_eq!(args.theme.as_deref(), Some("dark"));
+    assert_eq!(args.theme.as_deref(), Some(OsStr::new("dark")));
 }
 
 #[test]
@@ -145,14 +145,14 @@ fn test_resolve_theme_prefers_cli_flag() {
     let _guard = ENV_MUTEX.lock().unwrap();
     unsafe { env::remove_var("DIFFUSE_THEME") };
     assert_eq!(
-        super::resolve_theme(Some("dark"), ThemeTarget::Batch),
+        super::resolve_theme(Some(OsStr::new("dark")), ThemeTarget::Batch),
         DiffuseTheme::dark()
     );
     assert_eq!(
-        super::resolve_theme(Some("light"), ThemeTarget::Batch),
+        super::resolve_theme(Some(OsStr::new("light")), ThemeTarget::Batch),
         DiffuseTheme::light()
     );
-    let auto_theme = super::resolve_theme(Some("auto"), ThemeTarget::Batch);
+    let auto_theme = super::resolve_theme(Some(OsStr::new("auto")), ThemeTarget::Batch);
     assert!(auto_theme == DiffuseTheme::dark() || auto_theme == DiffuseTheme::light());
     assert_eq!(
         super::resolve_theme(None, ThemeTarget::Batch),
@@ -178,22 +178,22 @@ fn test_resolve_theme_non_interactive_auto_matches_env_only() {
     }
     // Named themes resolve identically across batch and TUI (no OSC 11 probe).
     assert_eq!(
-        super::resolve_tui_theme(Some("dark")),
+        super::resolve_tui_theme(Some(OsStr::new("dark"))),
         diffuse::TuiTheme::Resolved(DiffuseTheme::dark())
     );
     assert_eq!(
-        super::resolve_tui_theme(Some("light")),
+        super::resolve_tui_theme(Some(OsStr::new("light"))),
         diffuse::TuiTheme::Resolved(DiffuseTheme::light())
     );
     // Explicit auto in a non-TTY test session falls back to the default;
     // the pager arm may only add the query, never change env tiers, while
     // the TUI defers OSC 11 probing to its active raw-mode session.
-    let auto_safe = super::resolve_theme(Some("auto"), ThemeTarget::Batch);
+    let auto_safe = super::resolve_theme(Some(OsStr::new("auto")), ThemeTarget::Batch);
     assert!(auto_safe == DiffuseTheme::dark() || auto_safe == DiffuseTheme::light());
-    let auto_pager = super::resolve_theme(Some("auto"), ThemeTarget::Pager);
+    let auto_pager = super::resolve_theme(Some(OsStr::new("auto")), ThemeTarget::Pager);
     assert_eq!(auto_pager, auto_safe);
     assert_eq!(
-        super::resolve_tui_theme(Some("auto")),
+        super::resolve_tui_theme(Some(OsStr::new("auto"))),
         diffuse::TuiTheme::AutoDetect(DiffuseTheme::dark())
     );
     assert_eq!(
@@ -252,7 +252,7 @@ fn test_resolve_theme_falls_back_on_unknown_name() {
         env::remove_var("TERM_BACKGROUND");
     }
     assert_eq!(
-        super::resolve_theme(Some("bogus-theme"), ThemeTarget::Batch),
+        super::resolve_theme(Some(OsStr::new("bogus-theme")), ThemeTarget::Batch),
         DiffuseTheme::dark()
     );
 }
@@ -271,7 +271,7 @@ fn test_resolve_theme_loads_theme_file_from_path() {
     )
     .unwrap();
 
-    let theme = super::resolve_theme(Some(theme_path.to_str().unwrap()), ThemeTarget::Batch);
+    let theme = super::resolve_theme(Some(theme_path.as_os_str()), ThemeTarget::Batch);
     assert_eq!(theme.name, "path-custom");
     assert_eq!(theme.mode, diffuse::render::theme::Mode::Dark);
     assert_eq!(
@@ -292,7 +292,7 @@ fn test_resolve_theme_falls_back_on_malformed_theme_file() {
     std::fs::write(&theme_path, "not [ valid [ toml").unwrap();
 
     assert_eq!(
-        super::resolve_theme(Some(theme_path.to_str().unwrap()), ThemeTarget::Batch),
+        super::resolve_theme(Some(theme_path.as_os_str()), ThemeTarget::Batch),
         DiffuseTheme::dark()
     );
 }
@@ -352,7 +352,7 @@ fn test_diff_paths_files_and_directories() {
     )
     .unwrap();
     assert_eq!(dir_diff.files.len(), 1);
-    assert_eq!(dir_diff.files[0].path, "test.txt");
+    assert_eq!(dir_diff.files[0].path, Path::new("test.txt"));
 }
 
 #[test]

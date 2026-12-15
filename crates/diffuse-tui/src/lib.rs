@@ -34,6 +34,7 @@ pub use types::{
 use std::{
     collections::HashSet,
     io,
+    path::PathBuf,
     sync::mpsc::{self, Receiver, TryRecvError},
     time::{Duration, Instant},
 };
@@ -56,8 +57,8 @@ pub enum StreamMeta {
 /// Collect the paths that must be re-streamed after a notes change: every file
 /// that currently carries notes (visible or not), plus `previously` noted paths
 /// so note removal can drop a synthetic file from the view.
-fn affected_notes_files(state: &AppState, previously: &[String]) -> Vec<String> {
-    let mut affected: HashSet<String> = diffuse_core::notes::note_files_for_repo(
+fn affected_notes_files(state: &AppState, previously: &[PathBuf]) -> Vec<PathBuf> {
+    let mut affected: HashSet<PathBuf> = diffuse_core::notes::note_files_for_repo(
         &state.notes,
         state.spec.repo_key(),
         state.spec.rev_key(),
@@ -85,7 +86,7 @@ fn affected_notes_files(state: &AppState, previously: &[String]) -> Vec<String> 
 /// Re-stream exactly the files affected by a notes change and reflect the
 /// outcome in the status bar. Assumes the notes database in `state` already
 /// contains the post-change state. Returns whether the view changed.
-fn apply_targeted_notes_reload(state: &mut AppState, previously: &[String]) -> bool {
+fn apply_targeted_notes_reload(state: &mut AppState, previously: &[PathBuf]) -> bool {
     if state.spec.git_subject().is_none() {
         return false;
     }
@@ -120,7 +121,7 @@ fn trigger_streaming_reload(
     stream_meta: &mut Option<StreamMeta>,
     streaming_active: &mut bool,
     reload_snapshot: &mut Option<CursorSnapshot>,
-    reload_seen_paths: &mut Option<HashSet<String>>,
+    reload_seen_paths: &mut Option<HashSet<PathBuf>>,
     announce: bool,
 ) {
     let Some((repo_root, compare)) = state.spec.git_subject() else {
@@ -354,7 +355,7 @@ pub fn run_session<S: Session + ?Sized>(
     let mut streaming_rx = streaming_rx;
     let mut stream_meta = stream_meta;
     let mut reload_snapshot: Option<CursorSnapshot> = None;
-    let mut reload_seen_paths: Option<HashSet<String>> = None;
+    let mut reload_seen_paths: Option<HashSet<PathBuf>> = None;
     if streaming_rx.is_some() {
         state.is_streaming = true;
     }
@@ -483,7 +484,7 @@ pub fn run_session<S: Session + ?Sized>(
                         }
                     }
 
-                    let old_note_files: Vec<String> = if reload_notes {
+                    let old_note_files: Vec<PathBuf> = if reload_notes {
                         diffuse_core::notes::note_files_for_repo(
                             &state.notes,
                             state.spec.repo_key(),
@@ -508,7 +509,7 @@ pub fn run_session<S: Session + ?Sized>(
                     if let Some(diff) = diff_action {
                         match diff {
                             crate::watcher::FsDiffEvent::Paths(paths) => {
-                                let paths: Vec<String> = if state.spec.paths.is_empty() {
+                                let paths: Vec<PathBuf> = if state.spec.paths.is_empty() {
                                     paths
                                 } else {
                                     paths
@@ -597,7 +598,12 @@ pub fn run_session<S: Session + ?Sized>(
                             state.set_status_message(format!("corrupt diff: {err}"), false);
                             dirty = true;
                         } else if !outcome.unmatched_pathspecs.is_empty() {
-                            let joined = outcome.unmatched_pathspecs.join(", ");
+                            let joined = outcome
+                                .unmatched_pathspecs
+                                .iter()
+                                .map(|p| p.to_string_lossy())
+                                .collect::<Vec<_>>()
+                                .join(", ");
                             state.set_status_message(
                                 format!("warning: pathspec not found in diff: {joined}"),
                                 false,

@@ -268,7 +268,7 @@ mod tests {
 
     fn make_file(path: &str, status: FileStatus, counts: FileCounts) -> OutputFile {
         OutputFile {
-            path: path.to_string(),
+            path: path.into(),
             status,
             counts,
             ..OutputFile::default()

@@ -59,11 +59,11 @@ use diffuse::{
 #[serde(rename_all = "camelCase")]
 struct Fixture {
     diff: Arc<String>,
-    new_content: HashMap<String, Arc<String>>,
+    new_content: HashMap<PathBuf, Arc<String>>,
     /// The OLD file contents, harvested alongside the diff (the apply-oracle
     /// (PLAN.md §4 Phase 6) uses it to prove `apply(diff, old) == new`
     /// mechanically — the diff is a semantic program, not just a render).
-    old_content: HashMap<String, Arc<String>>,
+    old_content: HashMap<PathBuf, Arc<String>>,
     #[serde(skip)]
     notes_file: Option<PathBuf>,
     #[serde(skip)]
@@ -127,7 +127,7 @@ struct CorpusMeta {
 /// Snapshot keys derived from the parsed diff: `(new_key, old_key)`. The
 /// new side is keyed by the diff's new path, the old side by the rename
 /// source when present — exactly how the harvester keys its content maps.
-fn fixture_snapshot_keys(diff: &str, name: &str) -> Vec<(String, String)> {
+fn fixture_snapshot_keys(diff: &str, name: &str) -> Vec<(PathBuf, PathBuf)> {
     diffuse::core::parse::parse_diff(diff)
         .unwrap_or_else(|e| panic!("failed parsing fixture/diff.patch for {name}: {e}"))
         .into_iter()
@@ -142,13 +142,13 @@ fn fixture_snapshot_keys(diff: &str, name: &str) -> Vec<(String, String)> {
 /// diff — a stray snapshot would otherwise load silently into nothing.
 fn assert_no_stray_snapshots(
     name: &str,
-    keys: &[(String, String)],
+    keys: &[(PathBuf, PathBuf)],
     old_dir: &Path,
     new_dir: &Path,
 ) {
     use std::collections::HashSet;
-    let expected_old: HashSet<&str> = keys.iter().map(|(_, o)| o.as_str()).collect();
-    let expected_new: HashSet<&str> = keys.iter().map(|(n, _)| n.as_str()).collect();
+    let expected_old: HashSet<&Path> = keys.iter().map(|(_, o)| o.as_path()).collect();
+    let expected_new: HashSet<&Path> = keys.iter().map(|(n, _)| n.as_path()).collect();
     for (dir, expected, side) in [
         (old_dir, &expected_old, "old"),
         (new_dir, &expected_new, "new"),
@@ -169,10 +169,9 @@ fn assert_no_stray_snapshots(
                 if path.is_dir() {
                     stack.push(path);
                 } else if let Ok(rel) = path.strip_prefix(dir) {
-                    let rel_str = rel.to_string_lossy();
                     assert!(
-                        expected.contains(rel_str.as_ref()),
-                        "[{name}] stray fixture/{side} snapshot {rel_str:?} is not named by the diff"
+                        expected.contains(rel),
+                        "[{name}] stray fixture/{side} snapshot {rel:?} is not named by the diff"
                     );
                 }
             }
@@ -208,7 +207,7 @@ fn load_fixture(name: &str) -> Arc<Fixture> {
     assert_no_stray_snapshots(name, &keys, &old_dir, &new_dir);
 
     use rayon::prelude::*;
-    let loaded: Vec<(String, String, Option<String>, Option<String>)> = keys
+    let loaded: Vec<(PathBuf, PathBuf, Option<String>, Option<String>)> = keys
         .into_par_iter()
         .map(|(new_key, old_key)| {
             let new_disk = new_dir.join(&new_key);
@@ -351,8 +350,8 @@ fn assert_diff_invariants(
     patch: &str,
     out: &PipelineOutput,
     corpus: &str,
-    old_snap: &std::collections::HashMap<String, std::sync::Arc<String>>,
-    new_snap: &std::collections::HashMap<String, std::sync::Arc<String>>,
+    old_snap: &std::collections::HashMap<PathBuf, std::sync::Arc<String>>,
+    new_snap: &std::collections::HashMap<PathBuf, std::sync::Arc<String>>,
 ) {
     use std::collections::HashMap;
 
@@ -464,12 +463,12 @@ fn assert_diff_invariants(
         let (path, old_path, req_old, req_new) =
             (&freq.display, &freq.old_path, &freq.req_old, &freq.req_new);
         let old_lines: Option<Vec<&str>> = old_snap
-            .get(old_path.as_str())
-            .or_else(|| old_snap.get(path.as_str()))
+            .get(Path::new(old_path.as_str()))
+            .or_else(|| old_snap.get(Path::new(path.as_str())))
             .map(|c| c.lines().collect());
         let new_lines: Option<Vec<&str>> = new_snap
-            .get(path.as_str())
-            .or_else(|| new_snap.get(old_path.as_str()))
+            .get(Path::new(path.as_str()))
+            .or_else(|| new_snap.get(Path::new(old_path.as_str())))
             .map(|c| c.lines().collect());
         // Record an old-side line, firing on contradictory duplicates
         // (same number, different text — overlapping hunks may repeat a
@@ -789,18 +788,19 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                     _ => {}
                 }
                 // The line-number rules per kind.
+                let fpath = f.path.display();
                 match r.kind {
                     RowKind::Add => check!(
                         r.new_line.is_some() && r.old_line.is_none(),
                         "{}: add row has newLine {:?} and oldLine {:?}",
-                        f.path,
+                        fpath,
                         r.new_line,
                         r.old_line
                     ),
                     RowKind::Del => check!(
                         r.old_line.is_some() && r.new_line.is_none(),
                         "{}: del row has newLine {:?} and oldLine {:?}",
-                        f.path,
+                        fpath,
                         r.new_line,
                         r.old_line
                     ),
@@ -809,7 +809,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                             check!(
                                 r.old_line.is_some() && r.new_line.is_none(),
                                 "{}: mov src row has newLine {:?} and oldLine {:?}",
-                                f.path,
+                                fpath,
                                 r.new_line,
                                 r.old_line
                             );
@@ -817,7 +817,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                             check!(
                                 r.new_line.is_some() && r.old_line.is_none(),
                                 "{}: mov tgt row has newLine {:?} and oldLine {:?}",
-                                f.path,
+                                fpath,
                                 r.new_line,
                                 r.old_line
                             );
@@ -827,7 +827,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                         check!(
                             r.new_line.is_some() && r.old_line.is_some(),
                             "{}: mod row has newLine {:?} and oldLine {:?}",
-                            f.path,
+                            fpath,
                             r.new_line,
                             r.old_line
                         );
@@ -836,7 +836,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                         check!(
                             r.new_line.is_some() && r.old_line.is_some(),
                             "{}: ctx row has newLine {:?} and oldLine {:?}",
-                            f.path,
+                            fpath,
                             r.new_line,
                             r.old_line
                         );
@@ -850,7 +850,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                     check!(
                         s <= e && e <= text_chars,
                         "{}: add span {s}..{e} beyond text len {text_chars}",
-                        f.path
+                        fpath
                     );
                 }
                 let ot = r.old_text();
@@ -859,7 +859,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                     check!(
                         s <= e && e <= del_chars,
                         "{}: del span {s}..{e} beyond oldText len {del_chars}",
-                        f.path
+                        fpath
                     );
                 }
                 // The runs concatenate to the display text; del runs carry
@@ -871,7 +871,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                 check!(
                     concat == expected,
                     "{}:{}: runs concatenate to the display text ({} chars vs {})",
-                    f.path,
+                    fpath,
                     r.new_line.unwrap_or(0),
                     concat.chars().count(),
                     expected.chars().count()
@@ -892,7 +892,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                     check!(
                         kept == r.new_text(),
                         "{}:{}: the strike-removed (forward) render differs from the new line",
-                        f.path,
+                        fpath,
                         r.new_line.unwrap_or(0)
                     );
                 }
@@ -907,7 +907,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                     check!(
                         rev == old_text,
                         "{}:{}: the add-removed (reverse) render differs from the old line. Expected: {:?}, Got: {:?}",
-                        f.path,
+                        fpath,
                         r.old_line.unwrap_or(0),
                         old_text,
                         rev
@@ -920,14 +920,14 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                         RunKind::Del | RunKind::MovedSrc => check!(
                             run.color.is_default() && run.sgr.is_none(),
                             "{}: a del run carries no color/sgr",
-                            f.path
+                            fpath
                         ),
                         RunKind::Add | RunKind::Ctx | RunKind::MovedTgt => {
                             if let Some(s) = run.sgr {
                                 check!(
                                     matches!(s, 1 | 3 | 4 | 9 | 14),
                                     "{}: invalid sgr {s} (md emphasis)",
-                                    f.path
+                                    fpath
                                 );
                             }
                         }
@@ -952,7 +952,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                         check!(
                             missing.is_empty(),
                             "{}:{}: moved-out tokens survive nowhere in-hunk: {:?} (run {:?})",
-                            f.path,
+                            fpath,
                             r.old_line.unwrap_or(0),
                             missing,
                             run.text
@@ -973,7 +973,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                         check!(
                             missing.is_empty(),
                             "{}:{}: moved-in tokens come from nowhere in-hunk: {:?} (run {:?})",
-                            f.path,
+                            fpath,
                             r.new_line.unwrap_or(0),
                             missing,
                             run.text
@@ -984,18 +984,19 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                     check!(
                         r.wholesale == is_wholesale_mod(&Row::from(r)),
                         "{}: the wire wholesale flag matches the engine",
-                        f.path
+                        fpath
                     );
                 }
             }
         }
+        let fpath = f.path.display();
         check!(
             f.counts.adds == adds
                 && f.counts.dels == dels
                 && f.counts.mods == mods
                 && f.counts.movs == movs,
             "{}: header counts {:?} != walked adds {adds} dels {dels} mods {mods} movs {movs}",
-            f.path,
+            fpath,
             f.counts
         );
         // The fence regions: sorted, non-overlapping, in the file's bounds,
@@ -1004,7 +1005,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
             check!(
                 fence.start <= fence.end && fence.end <= f.new_line_count as u32,
                 "{}: fence {i} out of bounds [{},{}]",
-                f.path,
+                fpath,
                 fence.start,
                 fence.end
             );
@@ -1012,7 +1013,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                 check!(
                     f.fences[i - 1].end + 1 < fence.start,
                     "{}: fences overlap (region {i})",
-                    f.path
+                    fpath
                 );
             }
             // The lang is the NORMALIZED profile key the engine emits on
@@ -1024,7 +1025,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
             assert!(
                 fence.lang.is_empty() || lang_profile(&fence.lang).is_some(),
                 "{}: fence {i} lang `{}` is not a normalized profile key (got a raw doctest tag?)",
-                f.path,
+                fpath,
                 fence.lang
             );
             let _ = &fence.lang;
@@ -1038,7 +1039,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
             check!(
                 f.new_content.len() == f.new_line_count,
                 "{}: new_content len {} != new_line_count {}",
-                f.path,
+                fpath,
                 f.new_content.len(),
                 f.new_line_count
             );
@@ -1047,7 +1048,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
             check!(
                 f.old_content.len() == f.old_line_count,
                 "{}: old_content len {} != old_line_count {}",
-                f.path,
+                fpath,
                 f.old_content.len(),
                 f.old_line_count
             );
@@ -1073,7 +1074,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                         check!(
                             r.new_text() == expected_text,
                             "{}:{}: visible row {} text {:?} != new_content text {:?}",
-                            f.path,
+                            fpath,
                             nl,
                             ri,
                             r.new_text(),
@@ -1091,7 +1092,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                     check!(
                         r.old_text() == expected_text,
                         "{}:{}: visible old row {} text {:?} != old_content text {:?}",
-                        f.path,
+                        fpath,
                         ol,
                         ri,
                         r.old_text(),
@@ -1103,7 +1104,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                     check!(
                         r.new_line.is_some() || r.old_line.is_some(),
                         "{}: visible ctx row {} missing line number",
-                        f.path,
+                        fpath,
                         ri
                     );
                     if !r.has_edit_runs() {
@@ -1111,7 +1112,7 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                         check!(
                             concat == r.new_text(),
                             "{}: visible ctx row {} runs concat {:?} != text {:?}",
-                            f.path,
+                            fpath,
                             ri,
                             concat,
                             r.new_text()
@@ -1577,7 +1578,10 @@ fn assert_markdown_matches(output: &PipelineOutput, name: &str) {
 fn render_structure(output: &PipelineOutput) -> String {
     let mut out = String::new();
     for file in &output.files {
-        out.push_str(&format!("=== {} ===\n", file.path));
+        out.push_str(&format!(
+            "=== {} ===\n",
+            diffuse::core::parse::path_display(&file.path)
+        ));
         for hunk in &file.hunks {
             out.push_str(&format!(
                 "@@ -{},{} +{},{} @@\n",
@@ -2264,8 +2268,9 @@ fn run_oracle_for_corpus(name: &str, fixture: &Fixture, wire: &PipelineOutput) {
         let Some(old) = fixture.old_content.get(path) else {
             continue;
         };
-        let slice = file_diff_slice(&fixture.diff, path);
-        assert!(!slice.is_empty(), "{name}: no diff slice for {path}");
+        let path_str = diffuse::core::parse::path_display(path);
+        let slice = file_diff_slice(&fixture.diff, &path_str);
+        assert!(!slice.is_empty(), "{name}: no diff slice for {path_str}");
         let old_vec: Vec<String> = old.split('\n').map(String::from).collect();
         // The validity predicate is apply(resurface(tape), old) == new: a
         // whitespace-insensitive tape suppresses whitespace-only changes
@@ -2286,8 +2291,10 @@ fn run_oracle_for_corpus(name: &str, fixture: &Fixture, wire: &PipelineOutput) {
         let applied = apply_hunk_rows(&hunks, &old_vec);
         let expected: Vec<String> = new.split('\n').map(String::from).collect();
         assert_eq!(
-            applied, expected,
-            "[{name}:{path}] apply(resurface(file_diff), old) != new — the fixture's diff is not a valid transformation"
+            applied,
+            expected,
+            "[{name}:{}] apply(resurface(file_diff), old) != new — the fixture's diff is not a valid transformation",
+            path.display()
         );
     }
 
@@ -2317,8 +2324,10 @@ fn run_oracle_for_corpus(name: &str, fixture: &Fixture, wire: &PipelineOutput) {
                 };
                 let applied_forward = apply_hunk_rows(hunks, &old_vec);
                 assert_eq!(
-                    applied_forward, expected,
-                    "[{name}:{path}] apply(old, wire.reconstruct()) != new"
+                    applied_forward,
+                    expected,
+                    "[{name}:{}] apply(old, wire.reconstruct()) != new",
+                    path.display()
                 );
             }
 
@@ -2330,8 +2339,10 @@ fn run_oracle_for_corpus(name: &str, fixture: &Fixture, wire: &PipelineOutput) {
                 };
                 let applied_backward = apply_hunk_rows(hunks_rev, &expected);
                 assert_eq!(
-                    applied_backward, old_vec,
-                    "[{name}:{path}] apply(new, wire.reverse().reconstruct()) != old"
+                    applied_backward,
+                    old_vec,
+                    "[{name}:{}] apply(new, wire.reverse().reconstruct()) != old",
+                    path.display()
                 );
             }
         }
@@ -2447,7 +2458,7 @@ fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
         return;
     }
     let (fixture, output) = cached_pipeline_output("scrollbar-grab-drag");
-    let path = "crates/diffuse-tui/src/app/dispatch.rs";
+    let path = Path::new("crates/diffuse-tui/src/app/dispatch.rs");
     let old_str = fixture.old_content.get(path).expect("old content present");
     let old_vec: Vec<String> = old_str.split('\n').map(String::from).collect();
 
@@ -2533,7 +2544,7 @@ fn test_prose_relocation_hygiene_and_comment_code_parity_across_goldens() {
         old_line: Option<u32>,
         new_line: Option<u32>,
     ) -> Option<&'a diffuse::core::wire::OutputRow> {
-        let file = out.files.iter().find(|f| f.path == path)?;
+        let file = out.files.iter().find(|f| f.path == Path::new(path))?;
         file.hunks.iter().flat_map(|h| &h.rows).find(|r| {
             old_line.is_none_or(|ol| r.old_line == Some(ol))
                 && new_line.is_none_or(|nl| r.new_line == Some(nl))
@@ -2674,7 +2685,7 @@ fn test_prose_boundary_wrap_folding_and_comment_prefix_preservation() {
         old_line: Option<u32>,
         new_line: Option<u32>,
     ) -> Option<&'a diffuse::core::wire::OutputRow> {
-        let file = out.files.iter().find(|f| f.path == path)?;
+        let file = out.files.iter().find(|f| f.path == Path::new(path))?;
         file.hunks.iter().flat_map(|h| &h.rows).find(|r| {
             old_line.is_none_or(|ol| r.old_line == Some(ol))
                 && new_line.is_none_or(|nl| r.new_line == Some(nl))
@@ -2791,7 +2802,7 @@ fn test_scrollbar_grab_drag_dispatch_hunk_1_has_no_groups() {
         return;
     }
     let (_, output) = cached_pipeline_output("scrollbar-grab-drag");
-    let path = "crates/diffuse-tui/src/app/dispatch.rs";
+    let path = Path::new("crates/diffuse-tui/src/app/dispatch.rs");
     let file = output
         .files
         .iter()
@@ -2831,7 +2842,7 @@ fn test_theme_scrollbar_palette_agents_md_tight_formation_no_hull() {
     let file = output
         .files
         .iter()
-        .find(|f| f.path == "AGENTS.md")
+        .find(|f| f.path == Path::new("AGENTS.md"))
         .expect("AGENTS.md in theme-scrollbar-palette");
     let hunk0 = &file.hunks[0];
 
@@ -2893,7 +2904,7 @@ fn test_scrollbar_grab_drag_reference_formations_and_pairings() {
         output
             .files
             .iter()
-            .find(|f| f.path == path)
+            .find(|f| f.path == Path::new(path))
             .unwrap_or_else(|| panic!("{path} missing from scrollbar-grab-drag"))
     };
 
@@ -3105,20 +3116,22 @@ fn fixture_dirs_match_loaded_content() {
     let new_dir = fixture_new_dir(name).expect("ansi-optimizer has fixture/new");
     for (path, expected) in &fixture.old_content {
         let actual = fs::read_to_string(old_dir.join(path))
-            .unwrap_or_else(|e| panic!("fixture/old/{path} must exist: {e}"));
+            .unwrap_or_else(|e| panic!("fixture/old/{} must exist: {e}", path.display()));
         assert_eq!(
             actual.as_str(),
             expected.as_str(),
-            "fixture/old/{path} matches loaded old_content"
+            "fixture/old/{} matches loaded old_content",
+            path.display()
         );
     }
     for (path, expected) in &fixture.new_content {
         let actual = fs::read_to_string(new_dir.join(path))
-            .unwrap_or_else(|e| panic!("fixture/new/{path} must exist: {e}"));
+            .unwrap_or_else(|e| panic!("fixture/new/{} must exist: {e}", path.display()));
         assert_eq!(
             actual.as_str(),
             expected.as_str(),
-            "fixture/new/{path} matches loaded new_content"
+            "fixture/new/{} matches loaded new_content",
+            path.display()
         );
     }
 }
@@ -3336,7 +3349,7 @@ fn test_whole_symbol_residual_and_stage1_locality_golden() {
         old_line: Option<u32>,
         new_line: Option<u32>,
     ) -> Option<&'a OutputRow> {
-        let file = out.files.iter().find(|f| f.path == path)?;
+        let file = out.files.iter().find(|f| f.path == Path::new(path))?;
         file.hunks.iter().flat_map(|h| &h.rows).find(|r| {
             old_line.is_none_or(|ol| r.old_line == Some(ol))
                 && new_line.is_none_or(|nl| r.new_line == Some(nl))
@@ -3452,7 +3465,7 @@ fn test_subword_only_multi_island_pairs_dissolve_golden() {
         old_line: Option<u32>,
         new_line: Option<u32>,
     ) -> Option<&'a OutputRow> {
-        let file = out.files.iter().find(|f| f.path == path)?;
+        let file = out.files.iter().find(|f| f.path == Path::new(path))?;
         file.hunks.iter().flat_map(|h| &h.rows).find(|r| {
             old_line.is_none_or(|ol| r.old_line == Some(ol))
                 && new_line.is_none_or(|nl| r.new_line == Some(nl))
@@ -3706,7 +3719,7 @@ fn test_mdl_dissolves_fragmented_agents_md_and_prevents_fallback_pair() {
     let file = out
         .files
         .iter()
-        .find(|f| f.path == "AGENTS.md")
+        .find(|f| f.path == Path::new("AGENTS.md"))
         .expect("AGENTS.md in theme-scrollbar-palette");
     let hunk2 = &file.hunks[2];
 

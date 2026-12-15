@@ -17,8 +17,10 @@ mod tests;
 use std::{
     collections::HashMap,
     env,
+    ffi::OsString,
     fs::{self, File},
     io::Write,
+    path::{Path, PathBuf},
     process,
 };
 
@@ -60,7 +62,7 @@ fn main() {
             .iter()
             .any(|p| p == "tests/golden" || p == "tests/golden/")
     {
-        exclude.push("tests/golden".to_string());
+        exclude.push(OsString::from("tests/golden"));
     }
 
     // `WORKTREE` diffs the (uncommitted) working tree against HEAD; any
@@ -206,7 +208,7 @@ fn main() {
             fs::write(fixture_dir.join("diff.patch"), &fixture.diff)
                 .expect("write fixture/diff.patch");
 
-            let mut all_paths: Vec<String> = fixture
+            let mut all_paths: Vec<PathBuf> = fixture
                 .new_content
                 .keys()
                 .chain(fixture.old_content.keys())
@@ -253,8 +255,7 @@ fn main() {
             fs::write(corpus_dir.join("meta.json"), meta_json).expect("write meta.json");
 
             if let Some(ref notes) = harvested_notes {
-                let notes_json = serde_json::to_string_pretty(notes).expect("serialize notes.json");
-                fs::write(fixture_dir.join("notes.json"), notes_json)
+                diffuse::core::notes::save_notes(&fixture_dir.join("notes.json"), notes)
                     .expect("write fixture/notes.json");
                 let note_count: usize = notes
                     .values()

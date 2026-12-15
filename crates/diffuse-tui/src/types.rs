@@ -1,7 +1,9 @@
 //! TUI Domain Types — selection, navigation coordinates, and flat visual row
 //! models.
 
-use diffuse_core::{GroupGlyph, ModSide, notes::DiffCoord, wire::OutputRow};
+use std::path::{Path, PathBuf};
+
+use diffuse_core::{GroupGlyph, ModSide, notes::DiffCoord, parse::path_display, wire::OutputRow};
 
 /// Context expansion indicator icon displayed in the TUI expand gutter column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,11 +115,12 @@ impl Selection {
     /// (plain numbers on the new side, `old` prefix only for pre-image
     /// coordinates).
     #[must_use]
-    pub fn loc_label(&self, file_path: &str) -> String {
+    pub fn loc_label(&self, file_path: &Path) -> String {
+        let display = path_display(file_path);
         if self.start == self.end {
-            format!("{file_path}:{}", self.start.label())
+            format!("{display}:{}", self.start.label())
         } else {
-            format!("{file_path}:{}-{}", self.start.label(), self.end.label())
+            format!("{display}:{}-{}", self.start.label(), self.end.label())
         }
     }
 }
@@ -126,7 +129,7 @@ impl Selection {
 /// used to retain exact viewport position across full or granular diff reloads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CursorSnapshot {
-    pub file_path: String,
+    pub file_path: PathBuf,
     pub file_idx: usize,
     pub is_file_header: bool,
     pub is_hunk_divider: bool,

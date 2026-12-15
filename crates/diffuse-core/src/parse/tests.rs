@@ -1,5 +1,7 @@
 //! Unit tests for diff parsing and line number reconstruction.
 
+use std::path::Path;
+
 use super::*;
 const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs
 index 111..222 100644
@@ -42,7 +44,7 @@ fn parse_diff_multi_file_new_deleted_rename() {
     let files = parse_diff(DIFF).unwrap();
     assert_eq!(files.len(), 4, "expected 4 files");
     let a = &files[0];
-    assert_eq!(a.path, "src/a.rs");
+    assert_eq!(a.path, Path::new("src/a.rs"));
     assert_eq!(a.status, FileStatus::Modified, "file 0 modified");
     assert_eq!(a.hunks.len(), 1, "file 0 one hunk");
     assert_eq!(
@@ -80,10 +82,10 @@ fn parse_diff_multi_file_new_deleted_rename() {
     assert_eq!(files[3].status, FileStatus::Renamed);
     assert_eq!(
         files[3].old_path.as_deref(),
-        Some("old_renamed.rs"),
+        Some(Path::new("old_renamed.rs")),
         "rename from"
     );
-    assert_eq!(files[3].path, "new_renamed.rs", "rename to");
+    assert_eq!(files[3].path, Path::new("new_renamed.rs"), "rename to");
 }
 
 #[test]
@@ -96,8 +98,8 @@ rename to src/new.rs
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].status, FileStatus::Renamed);
-    assert_eq!(files[0].old_path.as_deref(), Some("src/old.rs"));
-    assert_eq!(files[0].path, "src/new.rs");
+    assert_eq!(files[0].old_path.as_deref(), Some(Path::new("src/old.rs")));
+    assert_eq!(files[0].path, Path::new("src/new.rs"));
     assert!(files[0].hunks.is_empty());
 }
 
@@ -114,7 +116,7 @@ index 1111111..2222222 100644
 ";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "f.rs");
+    assert_eq!(files[0].path, Path::new("f.rs"));
     assert!(files[0].hunks.is_empty());
 }
 
@@ -135,7 +137,7 @@ fn test_diff_components_reverse_involution() {
             rev.reverse(),
             *f,
             "DiffFile reverse is an involution for {}",
-            f.path
+            f.path.display()
         );
         for h in &f.hunks {
             let h_rev = h.clone().reverse();
@@ -222,8 +224,8 @@ fn test_parse_diff_tab_terminated_paths() {
 ";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "plan/Ratatui Migration.md");
-    assert!(!files[0].path.ends_with('\t'));
+    assert_eq!(files[0].path, Path::new("plan/Ratatui Migration.md"));
+    assert!(!files[0].path.to_string_lossy().ends_with('\t'));
 }
 
 #[test]
@@ -243,8 +245,8 @@ diff --git \"a/file\\twith\\ttab\" \"b/file\\twith\\ttab\"
 ";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 2);
-    assert_eq!(files[0].path, "file with space ");
-    assert_eq!(files[1].path, "file\twith\ttab");
+    assert_eq!(files[0].path, Path::new("file with space "));
+    assert_eq!(files[1].path, Path::new("file\twith\ttab"));
 }
 
 #[test]
@@ -255,7 +257,7 @@ new mode 100755
 ";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "script.sh");
+    assert_eq!(files[0].path, Path::new("script.sh"));
     assert_eq!(files[0].old_mode.as_deref(), Some("100644"));
     assert_eq!(files[0].new_mode.as_deref(), Some("100755"));
     assert_eq!(files[0].status, FileStatus::ModeChanged);
@@ -273,8 +275,8 @@ rename to new.sh
 ";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "new.sh");
-    assert_eq!(files[0].old_path.as_deref(), Some("old.sh"));
+    assert_eq!(files[0].path, Path::new("new.sh"));
+    assert_eq!(files[0].old_path.as_deref(), Some(Path::new("old.sh")));
     assert_eq!(files[0].old_mode.as_deref(), Some("100644"));
     assert_eq!(files[0].new_mode.as_deref(), Some("100755"));
     assert_eq!(files[0].status, FileStatus::Renamed);
@@ -294,13 +296,13 @@ Binary files a/old.bin and b/new.bin differ
 ";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 2);
-    assert_eq!(files[0].path, "logo.png");
+    assert_eq!(files[0].path, Path::new("logo.png"));
     assert!(files[0].is_binary);
     assert_eq!(files[0].status, FileStatus::Modified);
     assert!(files[0].hunks.is_empty());
 
-    assert_eq!(files[1].path, "new.bin");
-    assert_eq!(files[1].old_path.as_deref(), Some("old.bin"));
+    assert_eq!(files[1].path, Path::new("new.bin"));
+    assert_eq!(files[1].old_path.as_deref(), Some(Path::new("old.bin")));
     assert!(files[1].is_binary);
     assert_eq!(files[1].status, FileStatus::Renamed);
     assert!(files[1].hunks.is_empty());
@@ -311,7 +313,7 @@ fn test_parse_diff_unmodified_file() {
     let diff = "diff --git a/src/untouched.rs b/src/untouched.rs\nunmodified file mode 100644\n--- a/src/untouched.rs\n+++ b/src/untouched.rs\n";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "src/untouched.rs");
+    assert_eq!(files[0].path, Path::new("src/untouched.rs"));
     assert_eq!(files[0].status, FileStatus::Unmodified);
     assert!(is_valid_diff_file(&files[0]));
     assert_eq!(files[0].status.reverse(), FileStatus::Unmodified);

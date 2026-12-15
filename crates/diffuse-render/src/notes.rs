@@ -484,7 +484,7 @@ mod tests {
         let theme = DiffuseTheme::dark();
         let out_note = OutputNote {
             id: "test-note".to_string(),
-            file: "foo.rs".to_string(),
+            file: std::path::PathBuf::from("foo.rs"),
             location: diffuse_core::notes::NoteLocation::line(
                 diffuse_core::notes::DiffCoord::new_side(1),
             ),

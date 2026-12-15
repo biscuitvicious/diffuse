@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use super::*;
 use crate::{
     Badge, DiffuseTheme,
@@ -13,10 +15,10 @@ use crate::{
 #[test]
 fn test_output_ends_with_terminal_reset() {
     let diff = "diff --git a/a.txt b/a.txt\nindex 1111111..2222222 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old line one\n+new line one\n";
-    let new_content = [("a.txt".to_string(), "new line one\n".to_string())]
+    let new_content = [(PathBuf::from("a.txt"), "new line one\n".to_string())]
         .into_iter()
         .collect();
-    let old_content = [("a.txt".to_string(), "old line one\n".to_string())]
+    let old_content = [(PathBuf::from("a.txt"), "old line one\n".to_string())]
         .into_iter()
         .collect();
     let out = crate::core::pipeline::run_pipeline_full(
@@ -35,10 +37,10 @@ fn test_output_ends_with_terminal_reset() {
 #[test]
 fn test_render_raw_pipeline_output() {
     let diff = "diff --git a/a.txt b/a.txt\nindex 1111111..2222222 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old line one\n+new line one\n";
-    let new_content = [("a.txt".to_string(), "new line one\n".to_string())]
+    let new_content = [(PathBuf::from("a.txt"), "new line one\n".to_string())]
         .into_iter()
         .collect();
-    let old_content = [("a.txt".to_string(), "old line one\n".to_string())]
+    let old_content = [(PathBuf::from("a.txt"), "old line one\n".to_string())]
         .into_iter()
         .collect();
     let out = crate::core::pipeline::run_pipeline_full(
@@ -86,8 +88,8 @@ fn test_render_raw_pipeline_output() {
 #[test]
 fn test_render_renamed_file_diff() {
     let file = OutputFile {
-        path: "src/new.rs".to_string(),
-        old_path: Some("src/old.rs".to_string()),
+        path: PathBuf::from("src/new.rs"),
+        old_path: Some(PathBuf::from("src/old.rs")),
         old_mode: None,
         new_mode: None,
         status: diffuse_core::FileStatus::Renamed,
@@ -124,10 +126,10 @@ fn test_render_renamed_file_diff() {
 #[test]
 fn test_zero_notes_not_rendered() {
     let diff = "diff --git a/a.txt b/a.txt\nindex 1111111..2222222 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old line one\n+new line one\n";
-    let new_content = [("a.txt".to_string(), "new line one\n".to_string())]
+    let new_content = [(PathBuf::from("a.txt"), "new line one\n".to_string())]
         .into_iter()
         .collect();
-    let old_content = [("a.txt".to_string(), "old line one\n".to_string())]
+    let old_content = [(PathBuf::from("a.txt"), "old line one\n".to_string())]
         .into_iter()
         .collect();
     let out = crate::core::pipeline::run_pipeline_full(
@@ -153,7 +155,7 @@ fn test_zero_notes_not_rendered() {
 #[test]
 fn test_nonzero_notes_still_rendered() {
     let file = OutputFile {
-        path: "src/lib.rs".to_string(),
+        path: PathBuf::from("src/lib.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -168,7 +170,7 @@ fn test_nonzero_notes_still_rendered() {
         fences: vec![],
         notes: vec![OutputNote {
             id: "n1".to_string(),
-            file: "src/lib.rs".to_string(),
+            file: PathBuf::from("src/lib.rs"),
             location: diffuse_core::notes::NoteLocation::line(
                 diffuse_core::notes::DiffCoord::new_side(1),
             ),
@@ -202,7 +204,7 @@ fn test_nonzero_notes_still_rendered() {
 #[test]
 fn test_write_file_header_bar_direct_buffer() {
     let mut file = OutputFile {
-        path: "src/lib.rs".to_string(),
+        path: PathBuf::from("src/lib.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -270,10 +272,10 @@ fn test_write_file_header_bar_direct_buffer() {
 #[test]
 fn test_render_file_diff_resets_background_at_end_of_lines() {
     let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old line\n+new line\n";
-    let new_content = [("a.txt".to_string(), "new line\n".to_string())]
+    let new_content = [(PathBuf::from("a.txt"), "new line\n".to_string())]
         .into_iter()
         .collect();
-    let old_content = [("a.txt".to_string(), "old line\n".to_string())]
+    let old_content = [(PathBuf::from("a.txt"), "old line\n".to_string())]
         .into_iter()
         .collect();
     let out = crate::core::pipeline::run_pipeline_full(
@@ -296,10 +298,10 @@ fn test_render_file_diff_resets_background_at_end_of_lines() {
 #[test]
 fn test_render_file_diff_light_theme() {
     let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old line\n+new line\n";
-    let new_content = [("a.txt".to_string(), "new line\n".to_string())]
+    let new_content = [(PathBuf::from("a.txt"), "new line\n".to_string())]
         .into_iter()
         .collect();
-    let old_content = [("a.txt".to_string(), "old line\n".to_string())]
+    let old_content = [(PathBuf::from("a.txt"), "old line\n".to_string())]
         .into_iter()
         .collect();
     let out = crate::core::pipeline::run_pipeline_full(
@@ -319,7 +321,7 @@ fn test_render_file_diff_light_theme() {
 #[test]
 fn test_status_suffix_unmodified_unadorned() {
     let file = diffuse_core::wire::OutputFile {
-        path: "src/untouched.rs".to_string(),
+        path: PathBuf::from("src/untouched.rs"),
         status: diffuse_core::FileStatus::Unmodified,
         ..Default::default()
     };
@@ -344,7 +346,7 @@ fn test_render_file_diff_renders_inline_note_callouts() {
     let line_note_hash =
         diffuse_core::notes::LineHash::of_rows(std::slice::from_ref(&anchored_add_row));
     let file = OutputFile {
-        path: "src/lib.rs".to_string(),
+        path: PathBuf::from("src/lib.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -385,7 +387,7 @@ fn test_render_file_diff_renders_inline_note_callouts() {
         notes: vec![
             OutputNote {
                 id: "banner-note".to_string(),
-                file: "src/lib.rs".to_string(),
+                file: PathBuf::from("src/lib.rs"),
                 location: diffuse_core::notes::NoteLocation::line(
                     diffuse_core::notes::DiffCoord::new_side(999),
                 ),
@@ -398,7 +400,7 @@ fn test_render_file_diff_renders_inline_note_callouts() {
             },
             OutputNote {
                 id: "line-note".to_string(),
-                file: "src/lib.rs".to_string(),
+                file: PathBuf::from("src/lib.rs"),
                 location: diffuse_core::notes::NoteLocation::line(
                     diffuse_core::notes::DiffCoord::new_side(2),
                 ),
@@ -451,7 +453,7 @@ fn test_render_file_diff_renders_inline_note_callouts() {
 #[test]
 fn test_render_file_diff_wraps_notes_at_specified_width() {
     let file = OutputFile {
-        path: "src/lib.rs".to_string(),
+        path: PathBuf::from("src/lib.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -466,7 +468,7 @@ fn test_render_file_diff_wraps_notes_at_specified_width() {
         fences: vec![],
         notes: vec![OutputNote {
             id: "wrap-note".to_string(),
-            file: "src/lib.rs".to_string(),
+            file: PathBuf::from("src/lib.rs"),
             location: diffuse_core::notes::NoteLocation::line(
                 diffuse_core::notes::DiffCoord::new_side(1),
             ),
@@ -525,7 +527,7 @@ fn test_render_file_diff_outputs_hunk_divider_between_hunks() {
     let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n ctx1\n-old1\n+new1\n ctx2\n@@ -20,3 +20,3 @@\n ctx3\n-old2\n+new2\n ctx4\n";
     let new_content = Some(
         [(
-            "a.txt".to_string(),
+            PathBuf::from("a.txt"),
             "ctx1\nnew1\nctx2\nctx3\nnew2\nctx4\n".to_string(),
         )]
         .into_iter()
@@ -533,7 +535,7 @@ fn test_render_file_diff_outputs_hunk_divider_between_hunks() {
     );
     let old_content = Some(
         [(
-            "a.txt".to_string(),
+            PathBuf::from("a.txt"),
             "ctx1\nold1\nctx2\nctx3\nold2\nctx4\n".to_string(),
         )]
         .into_iter()
@@ -598,12 +600,12 @@ fn test_render_file_diff_outputs_hunk_divider_between_hunks() {
 fn test_render_file_diff_extends_background_to_terminal_width() {
     let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n ctx1\n-old1\n+new1\n ctx2\n";
     let new_content = Some(
-        [("a.txt".to_string(), "ctx1\nnew1\nctx2\n".to_string())]
+        [(PathBuf::from("a.txt"), "ctx1\nnew1\nctx2\n".to_string())]
             .into_iter()
             .collect(),
     );
     let old_content = Some(
-        [("a.txt".to_string(), "ctx1\nold1\nctx2\n".to_string())]
+        [(PathBuf::from("a.txt"), "ctx1\nold1\nctx2\n".to_string())]
             .into_iter()
             .collect(),
     );
@@ -679,12 +681,12 @@ fn test_render_file_diff_multiline_wrapping_extends_last_line_to_width() {
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-{long_line}\n+{long_line}\n"
     );
     let new_content = Some(
-        [("a.txt".to_string(), format!("{long_line}\n"))]
+        [(PathBuf::from("a.txt"), format!("{long_line}\n"))]
             .into_iter()
             .collect(),
     );
     let old_content = Some(
-        [("a.txt".to_string(), format!("{long_line}\n"))]
+        [(PathBuf::from("a.txt"), format!("{long_line}\n"))]
             .into_iter()
             .collect(),
     );
@@ -718,7 +720,7 @@ fn test_render_file_diff_multiline_wrapping_extends_last_line_to_width() {
 #[test]
 fn test_write_file_header_bar_without_width_ends_with_a_gap() {
     let file = OutputFile {
-        path: "src/lib.rs".to_string(),
+        path: PathBuf::from("src/lib.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -757,12 +759,12 @@ fn test_render_file_diff_continuation_lines_indented_gutter_width() {
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-{long_line_old}\n+{long_line_new}\n"
     );
     let new_content = Some(
-        [("a.txt".to_string(), format!("{long_line_new}\n"))]
+        [(PathBuf::from("a.txt"), format!("{long_line_new}\n"))]
             .into_iter()
             .collect(),
     );
     let old_content = Some(
-        [("a.txt".to_string(), format!("{long_line_old}\n"))]
+        [(PathBuf::from("a.txt"), format!("{long_line_old}\n"))]
             .into_iter()
             .collect(),
     );
@@ -834,12 +836,12 @@ fn test_render_file_diff_expanded_mod_continuation_lines_extend_box_glyph() {
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-{long_line_old}\n+{long_line_new}\n"
     );
     let new_content = Some(
-        [("a.txt".to_string(), format!("{long_line_new}\n"))]
+        [(PathBuf::from("a.txt"), format!("{long_line_new}\n"))]
             .into_iter()
             .collect(),
     );
     let old_content = Some(
-        [("a.txt".to_string(), format!("{long_line_old}\n"))]
+        [(PathBuf::from("a.txt"), format!("{long_line_old}\n"))]
             .into_iter()
             .collect(),
     );
@@ -896,12 +898,12 @@ fn test_render_file_diff_expanded_mod_multi_segment_continuation_box_glyphs() {
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-{long_line_old}\n+{long_line_new}\n"
     );
     let new_content = Some(
-        [("a.txt".to_string(), format!("{long_line_new}\n"))]
+        [(PathBuf::from("a.txt"), format!("{long_line_new}\n"))]
             .into_iter()
             .collect(),
     );
     let old_content = Some(
-        [("a.txt".to_string(), format!("{long_line_old}\n"))]
+        [(PathBuf::from("a.txt"), format!("{long_line_old}\n"))]
             .into_iter()
             .collect(),
     );
@@ -971,7 +973,7 @@ fn test_render_file_diff_adjacent_expanded_mods_merged_into_unified_cluster() {
 "#;
     let new_content = Some(
         [(
-            "a.txt".to_string(),
+            PathBuf::from("a.txt"),
             "let val_one = 10;\nlet val_two = 20;\nlet val_three = 30;\n".to_string(),
         )]
         .into_iter()
@@ -979,7 +981,7 @@ fn test_render_file_diff_adjacent_expanded_mods_merged_into_unified_cluster() {
     );
     let old_content = Some(
         [(
-            "a.txt".to_string(),
+            PathBuf::from("a.txt"),
             "let val_one = 1;\nlet val_two = 2;\nlet val_three = 3;\n".to_string(),
         )]
         .into_iter()
@@ -1085,7 +1087,7 @@ fn test_render_source_rows_mirrors_grid_rendering() {
 
 fn banner_test_file() -> OutputFile {
     OutputFile {
-        path: "src/main.rs".to_string(),
+        path: PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -1166,7 +1168,7 @@ fn test_banner_spans_underline_rename_range() {
 
     let theme = DiffuseTheme::dark();
     let mut file = banner_test_file();
-    file.old_path = Some("src/old.rs".to_string());
+    file.old_path = Some(PathBuf::from("src/old.rs"));
     let banner = file_header_banner(
         &file,
         &FileHeaderSpec {
@@ -1231,7 +1233,7 @@ fn test_raw_file_header_modified_paths() {
 #[test]
 fn test_raw_file_header_added_uses_dev_null() {
     let mut file = banner_test_file();
-    file.path = "new.txt".to_string();
+    file.path = PathBuf::from("new.txt");
     file.status = diffuse_core::FileStatus::Added;
     assert_eq!(
         strip_ansi(&raw_header_rendered(&file)),
@@ -1242,7 +1244,7 @@ fn test_raw_file_header_added_uses_dev_null() {
 #[test]
 fn test_raw_file_header_deleted_uses_dev_null() {
     let mut file = banner_test_file();
-    file.path = "old.txt".to_string();
+    file.path = PathBuf::from("old.txt");
     file.status = diffuse_core::FileStatus::Deleted;
     assert_eq!(
         strip_ansi(&raw_header_rendered(&file)),
@@ -1253,8 +1255,8 @@ fn test_raw_file_header_deleted_uses_dev_null() {
 #[test]
 fn test_raw_file_header_rename_uses_old_path() {
     let mut file = banner_test_file();
-    file.path = "new.txt".to_string();
-    file.old_path = Some("old.txt".to_string());
+    file.path = PathBuf::from("new.txt");
+    file.old_path = Some(PathBuf::from("old.txt"));
     file.status = diffuse_core::FileStatus::Renamed;
     assert_eq!(
         strip_ansi(&raw_header_rendered(&file)),
@@ -1265,7 +1267,7 @@ fn test_raw_file_header_rename_uses_old_path() {
 #[test]
 fn test_raw_file_header_untracked_uses_dev_null() {
     let mut file = banner_test_file();
-    file.path = "fresh.txt".to_string();
+    file.path = PathBuf::from("fresh.txt");
     file.status = diffuse_core::FileStatus::Untracked;
     assert_eq!(
         strip_ansi(&raw_header_rendered(&file)),
@@ -1276,10 +1278,10 @@ fn test_raw_file_header_untracked_uses_dev_null() {
 #[test]
 fn test_raw_pipeline_output_opens_with_traditional_header() {
     let diff = "diff --git a/a.txt b/a.txt\nindex 1111111..2222222 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old line one\n+new line one\n";
-    let new_content = [("a.txt".to_string(), "new line one\n".to_string())]
+    let new_content = [(PathBuf::from("a.txt"), "new line one\n".to_string())]
         .into_iter()
         .collect();
-    let old_content = [("a.txt".to_string(), "old line one\n".to_string())]
+    let old_content = [(PathBuf::from("a.txt"), "old line one\n".to_string())]
         .into_iter()
         .collect();
     let out = crate::core::pipeline::run_pipeline_full(
@@ -1437,13 +1439,13 @@ fn test_render_hunk_divider_colors_change_counts() {
 fn test_render_side_by_side_diff_output() {
     let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n ctx line\n-old line\n+new line\n ctx line 2\n";
     let new_content = [(
-        "a.txt".to_string(),
+        PathBuf::from("a.txt"),
         "ctx line\nnew line\nctx line 2\n".to_string(),
     )]
     .into_iter()
     .collect();
     let old_content = [(
-        "a.txt".to_string(),
+        PathBuf::from("a.txt"),
         "ctx line\nold line\nctx line 2\n".to_string(),
     )]
     .into_iter()
@@ -1476,7 +1478,7 @@ fn test_file_header_reordered_layout() {
     use crate::FileHeaderSpec;
 
     let mut file = OutputFile {
-        path: "app.rs".to_string(),
+        path: PathBuf::from("app.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,

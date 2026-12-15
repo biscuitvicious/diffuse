@@ -1,32 +1,50 @@
 //! Fuzzy path matching, truncation, and highlighted span formatting.
 
-use std::{borrow::Cow, mem};
+use std::{borrow::Cow, mem, path::Path};
 
 use ratatui::{
     style::{Modifier, Style},
     text::Span,
 };
 
-use crate::render::UiPalette;
+use crate::{core::parse::path_display, render::UiPalette};
 
 pub(crate) fn format_path_matches_spans(
-    path: &str,
+    path: &Path,
     indices: &[usize],
     max_w: usize,
     selected: bool,
     palette: &UiPalette,
 ) -> Vec<Span<'static>> {
-    let clean = if path.contains('\t') {
-        Cow::Owned(path.replace('\t', "⇥"))
+    let display = path_display(path);
+    let (clean, adjusted_indices): (Cow<'_, str>, Cow<'_, [usize]>) = if display.contains('\t') {
+        let mut out = String::with_capacity(display.len());
+        let mut byte_map = Vec::with_capacity(display.len() + 1);
+        for ch in display.chars() {
+            let mapped = out.len();
+            let src_len = ch.len_utf8();
+            byte_map.resize(byte_map.len() + src_len, mapped);
+            if ch == '\t' {
+                out.push('⇥');
+            } else {
+                out.push(ch);
+            }
+        }
+        byte_map.push(out.len());
+        let mapped_indices: Vec<usize> = indices
+            .iter()
+            .filter_map(|&idx| byte_map.get(idx).copied())
+            .collect();
+        (Cow::Owned(out), Cow::Owned(mapped_indices))
     } else {
-        Cow::Borrowed(path)
+        (display, Cow::Borrowed(indices))
     };
     let char_count = clean.chars().count();
     if char_count <= max_w {
-        highlight_path_matches_spans(&clean, indices, selected, palette)
+        highlight_path_matches_spans(&clean, &adjusted_indices, selected, palette)
     } else if max_w <= 2 {
         let truncated: String = clean.chars().take(max_w).collect();
-        highlight_path_matches_spans(&truncated, indices, selected, palette)
+        highlight_path_matches_spans(&truncated, &adjusted_indices, selected, palette)
     } else {
         let keep_chars = max_w - 1;
         let skip_chars = char_count - keep_chars;
@@ -43,12 +61,16 @@ pub(crate) fn format_path_matches_spans(
             }
         }
 
-        let tail: String = clean.chars().skip(actual_skip).collect();
-        let shifted_indices: Vec<usize> = indices
+        let skip_byte_offset = clean
+            .char_indices()
+            .nth(actual_skip)
+            .map_or(clean.len(), |(b, _)| b);
+        let tail = &clean[skip_byte_offset..];
+        let shifted_indices: Vec<usize> = adjusted_indices
             .iter()
             .copied()
-            .filter(|&idx| idx >= actual_skip)
-            .map(|idx| idx - actual_skip)
+            .filter(|&idx| idx >= skip_byte_offset)
+            .map(|idx| idx - skip_byte_offset)
             .collect();
         let default_style = if selected {
             Style::default()
@@ -59,7 +81,7 @@ pub(crate) fn format_path_matches_spans(
         };
         let mut spans = vec![Span::styled("…", default_style)];
         spans.extend(highlight_path_matches_spans(
-            &tail,
+            tail,
             &shifted_indices,
             selected,
             palette,
@@ -111,4 +133,66 @@ pub(crate) fn highlight_path_matches_spans(
         spans.push(Span::styled(cur_text, style));
     }
     spans
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::style::Style;
+
+    use super::*;
+    use crate::{finder::score_match, render::DiffuseTheme};
+
+    fn highlighted_text(spans: &[Span<'_>], accent: Style) -> String {
+        spans
+            .iter()
+            .filter(|s| s.style.fg == accent.fg)
+            .map(|s| s.content.as_ref())
+            .collect()
+    }
+
+    #[test]
+    fn test_format_path_matches_spans_truncation_with_nfd_unicode_and_tabs() {
+        let palette = DiffuseTheme::dark().palette.ui;
+        let accent_style = Style::default().fg(crate::view::to_color(palette.accent));
+
+        // macOS APFS NFD decomposed directory name (`e` + U+0301 = 3 bytes,
+        // 2 chars) followed by a target basename; when truncated with `…`,
+        // byte-offset match indices must shift by the skipped *byte* offset,
+        // not the skipped *char* count.
+        let nfd_path = Path::new("very/long/caf\u{0065}\u{0301}/sub/target.rs");
+        let (_, indices) = score_match(nfd_path, "target").expect("match target");
+        let spans = format_path_matches_spans(nfd_path, &indices, 16, false, &palette);
+        let rendered: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(
+            rendered.starts_with('…'),
+            "expected truncation: {rendered:?}"
+        );
+        assert!(
+            rendered.ends_with("target.rs"),
+            "expected basename preserved: {rendered:?}"
+        );
+        assert_eq!(
+            highlighted_text(&spans, accent_style),
+            "target",
+            "NFD multi-byte prefix must not misalign match highlighting: {spans:?}"
+        );
+
+        // Literal tab in a path expands from 1 byte (`\t`) to 3 bytes (`⇥`),
+        // so match indices after the tab must remain aligned both untruncated
+        // and truncated.
+        let tab_path = Path::new("dir\tname/sub/target.rs");
+        let (_, tab_indices) = score_match(tab_path, "target").expect("match target");
+        let spans_full = format_path_matches_spans(tab_path, &tab_indices, 40, false, &palette);
+        assert_eq!(
+            highlighted_text(&spans_full, accent_style),
+            "target",
+            "tab replacement must not shift match highlight bytes: {spans_full:?}"
+        );
+        let spans_trunc = format_path_matches_spans(tab_path, &tab_indices, 14, false, &palette);
+        assert_eq!(
+            highlighted_text(&spans_trunc, accent_style),
+            "target",
+            "truncated tab path must keep match highlight aligned: {spans_trunc:?}"
+        );
+    }
 }

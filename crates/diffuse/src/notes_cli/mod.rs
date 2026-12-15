@@ -1,6 +1,6 @@
 //! CLI handlers for the `diffuse notes` subcommand suite.
 
-use std::{env, io, path::PathBuf, process};
+use std::{env, io, process};
 
 use diffuse::{git::is_inside_work_tree, prelude::*};
 
@@ -21,11 +21,7 @@ pub use format::{format_note_text, format_rows_with_context};
 pub(crate) use span::relocate_span;
 
 pub fn run_notes_command(notes_args: &NotesArgs, args: &Args) -> io::Result<()> {
-    let notes_path = args
-        .notes_file
-        .as_ref()
-        .map(PathBuf::from)
-        .unwrap_or_else(default_notes_path);
+    let notes_path = args.notes_file.clone().unwrap_or_else(default_notes_path);
     let mut db = load_notes(&notes_path);
 
     let current_dir = env::current_dir()?;

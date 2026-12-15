@@ -92,6 +92,16 @@ SUPPORTED_TARGETS=(
     "aarch64-linux-android"
 )
 
+# Release matrix targets built and verified in .github/workflows/dist.yml
+CI_RELEASE_TARGETS=(
+    "x86_64-unknown-linux-gnu"
+    "x86_64-unknown-linux-musl"
+    "aarch64-unknown-linux-musl"
+    "x86_64-apple-darwin"
+    "aarch64-apple-darwin"
+    "x86_64-pc-windows-msvc"
+)
+
 # Detect host target triple
 detect_host_target() {
     local host=""

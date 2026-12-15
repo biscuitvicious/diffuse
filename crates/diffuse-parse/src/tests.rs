@@ -1,5 +1,7 @@
 //! Unit tests for diff parsing and line number reconstruction.
 
+use std::path::{Path, PathBuf};
+
 use super::*;
 const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs
 index 111..222 100644
@@ -42,7 +44,7 @@ fn parse_diff_multi_file_new_deleted_rename() {
     let files = parse_diff(DIFF).unwrap();
     assert_eq!(files.len(), 4, "expected 4 files");
     let a = &files[0];
-    assert_eq!(a.path, "src/a.rs");
+    assert_eq!(a.path, Path::new("src/a.rs"));
     assert_eq!(a.status, FileStatus::Modified, "file 0 modified");
     assert_eq!(a.hunks.len(), 1, "file 0 one hunk");
     assert_eq!(
@@ -80,10 +82,10 @@ fn parse_diff_multi_file_new_deleted_rename() {
     assert_eq!(files[3].status, FileStatus::Renamed);
     assert_eq!(
         files[3].old_path.as_deref(),
-        Some("old_renamed.rs"),
+        Some(Path::new("old_renamed.rs")),
         "rename from"
     );
-    assert_eq!(files[3].path, "new_renamed.rs", "rename to");
+    assert_eq!(files[3].path, Path::new("new_renamed.rs"), "rename to");
 }
 
 #[test]
@@ -96,8 +98,8 @@ rename to src/new.rs
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].status, FileStatus::Renamed);
-    assert_eq!(files[0].old_path.as_deref(), Some("src/old.rs"));
-    assert_eq!(files[0].path, "src/new.rs");
+    assert_eq!(files[0].old_path.as_deref(), Some(Path::new("src/old.rs")));
+    assert_eq!(files[0].path, Path::new("src/new.rs"));
     assert!(files[0].hunks.is_empty());
 }
 
@@ -114,7 +116,7 @@ index 1111111..2222222 100644
 ";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "f.rs");
+    assert_eq!(files[0].path, Path::new("f.rs"));
     assert!(files[0].hunks.is_empty());
 }
 
@@ -135,7 +137,7 @@ fn test_diff_components_reverse_involution() {
             rev.reverse(),
             *f,
             "DiffFile reverse is an involution for {}",
-            f.path
+            f.path.display()
         );
         for h in &f.hunks {
             let h_rev = h.clone().reverse();
@@ -273,8 +275,8 @@ fn test_parse_diff_tab_terminated_paths() {
 ";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "plan/Ratatui Migration.md");
-    assert!(!files[0].path.ends_with('\t'));
+    assert_eq!(files[0].path, Path::new("plan/Ratatui Migration.md"));
+    assert!(!files[0].path.to_string_lossy().ends_with('\t'));
 }
 
 #[test]
@@ -294,8 +296,8 @@ diff --git \"a/file\\twith\\ttab\" \"b/file\\twith\\ttab\"
 ";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 2);
-    assert_eq!(files[0].path, "file with space ");
-    assert_eq!(files[1].path, "file\twith\ttab");
+    assert_eq!(files[0].path, Path::new("file with space "));
+    assert_eq!(files[1].path, Path::new("file\twith\ttab"));
 }
 
 #[test]
@@ -306,7 +308,7 @@ new mode 100755
 ";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "script.sh");
+    assert_eq!(files[0].path, Path::new("script.sh"));
     assert_eq!(files[0].old_mode.as_deref(), Some("100644"));
     assert_eq!(files[0].new_mode.as_deref(), Some("100755"));
     assert_eq!(files[0].status, FileStatus::ModeChanged);
@@ -324,8 +326,8 @@ rename to new.sh
 ";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "new.sh");
-    assert_eq!(files[0].old_path.as_deref(), Some("old.sh"));
+    assert_eq!(files[0].path, Path::new("new.sh"));
+    assert_eq!(files[0].old_path.as_deref(), Some(Path::new("old.sh")));
     assert_eq!(files[0].old_mode.as_deref(), Some("100644"));
     assert_eq!(files[0].new_mode.as_deref(), Some("100755"));
     assert_eq!(files[0].status, FileStatus::Renamed);
@@ -345,13 +347,13 @@ Binary files a/old.bin and b/new.bin differ
 ";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 2);
-    assert_eq!(files[0].path, "logo.png");
+    assert_eq!(files[0].path, Path::new("logo.png"));
     assert!(files[0].is_binary);
     assert_eq!(files[0].status, FileStatus::Modified);
     assert!(files[0].hunks.is_empty());
 
-    assert_eq!(files[1].path, "new.bin");
-    assert_eq!(files[1].old_path.as_deref(), Some("old.bin"));
+    assert_eq!(files[1].path, Path::new("new.bin"));
+    assert_eq!(files[1].old_path.as_deref(), Some(Path::new("old.bin")));
     assert!(files[1].is_binary);
     assert_eq!(files[1].status, FileStatus::Renamed);
     assert!(files[1].hunks.is_empty());
@@ -362,7 +364,7 @@ fn test_parse_diff_unmodified_file() {
     let diff = "diff --git a/src/untouched.rs b/src/untouched.rs\nunmodified file mode 100644\n--- a/src/untouched.rs\n+++ b/src/untouched.rs\n";
     let files = parse_diff(diff).unwrap();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "src/untouched.rs");
+    assert_eq!(files[0].path, Path::new("src/untouched.rs"));
     assert_eq!(files[0].status, FileStatus::Unmodified);
     assert!(is_valid_diff_file(&files[0]));
     assert_eq!(files[0].status.reverse(), FileStatus::Unmodified);
@@ -438,7 +440,7 @@ fn test_file_status_methods_and_string_equality() {
 fn test_over_claimed_hunk_header_is_refused() {
     let diff = "diff --git a/f.rs b/f.rs\nindex 111..222 100644\n--- a/f.rs\n+++ b/f.rs\n@@ -1,6 +1,6 @@ fn f()\n ctx\n-del\n+add\n";
     let err = parse_diff(diff).expect_err("over-claimed header must be refused");
-    assert_eq!(err.path, "f.rs");
+    assert_eq!(err.path, Path::new("f.rs"));
     assert_eq!((err.old_start, err.new_start), (1, 1));
     assert_eq!((err.declared_old, err.declared_new), (6, 6));
     assert_eq!((err.actual_old, err.actual_new), (3, 3));
@@ -459,7 +461,7 @@ fn test_over_claimed_hunk_header_is_refused() {
 fn test_under_claimed_hunk_header_is_refused() {
     let diff = "diff --git a/f.rs b/f.rs\nindex 111..222 100644\n--- a/f.rs\n+++ b/f.rs\n@@ -1,1 +1,1 @@ fn f()\n ctx\n-del\n+add\n";
     let err = parse_diff(diff).expect_err("under-claimed header must be refused");
-    assert_eq!(err.path, "f.rs");
+    assert_eq!(err.path, Path::new("f.rs"));
     assert_eq!((err.declared_old, err.declared_new), (1, 1));
     assert_eq!((err.actual_old, err.actual_new), (2, 2));
 }
@@ -496,10 +498,10 @@ fn test_first_valid_file_survives_later_corrupt_hunk() {
         .expect_err("corrupt second file must be refused");
     assert_eq!(
         yielded,
-        vec!["good.rs".to_string()],
+        vec![PathBuf::from("good.rs")],
         "valid prefix must yield"
     );
-    assert_eq!(err.path, "bad.rs");
+    assert_eq!(err.path, Path::new("bad.rs"));
     assert_eq!((err.declared_old, err.actual_old), (9, 2));
 }
 
@@ -718,4 +720,83 @@ fn test_row_display_escapes_ascii_control_chars() {
     assert_eq!(uncached.to_string(), "   3    3  ~│[-a\\tb][+a\\nb]");
     let sep = Row::Sep("\x0c".to_string());
     assert_eq!(sep.to_string(), "          S │\\f");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_unquote_git_path_octal_non_utf8_and_serde() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let diff = "diff --git \"a/dir/bad\\377file.rs\" \"b/dir/bad\\377file.rs\"\n\
+--- \"a/dir/bad\\377file.rs\"\n\
++++ \"b/dir/bad\\377file.rs\"\n\
+@@ -1,1 +1,1 @@\n\
+-old\n\
++new\n";
+    let files = parse_diff(diff).unwrap();
+    assert_eq!(files.len(), 1);
+    let expected = Path::new(OsStr::from_bytes(b"dir/bad\xfffile.rs"));
+    assert_eq!(files[0].path, expected);
+
+    // JSON serialization must succeed with U+FFFD fallback rather than
+    // erroring.
+    let json = serde_json::to_string(&files[0]).unwrap();
+    assert!(json.contains("\"path\":\"dir/bad\u{FFFD}file.rs\""));
+}
+
+#[test]
+fn test_macos_nfd_unicode_and_quoted_paths_parse_and_display() {
+    let diff = "diff --git \"a/my dir/caf\\303\\251_nfd_e\\314\\201.rs\" \"b/my dir/caf\\303\\251_nfd_e\\314\\201.rs\"\n\
+--- \"a/my dir/caf\\303\\251_nfd_e\\314\\201.rs\"\n\
++++ \"b/my dir/caf\\303\\251_nfd_e\\314\\201.rs\"\n\
+@@ -1,1 +1,1 @@\n\
+-old\n\
++new\n";
+    let files = parse_diff(diff).unwrap();
+    assert_eq!(files.len(), 1);
+    let expected = Path::new("my dir/caf\u{00e9}_nfd_e\u{0301}.rs");
+    assert_eq!(files[0].path, expected);
+    assert_eq!(
+        path_display(&files[0].path).as_ref(),
+        "my dir/caf\u{00e9}_nfd_e\u{0301}.rs"
+    );
+
+    // Git escaped tabs, quotes, and backslashes unquote losslessly.
+    let unquoted = unquote_git_path(r#""dir/a\\b\t\"c\".rs""#);
+    assert_eq!(unquoted, PathBuf::from("dir/a\\b\t\"c\".rs"));
+}
+
+#[cfg(windows)]
+#[test]
+fn test_windows_path_display_drive_relative_unc_verbatim_and_surrogates() {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+    assert_eq!(path_display(Path::new(r"C:\a\b.rs")), "C:/a/b.rs");
+    // Drive-relative paths must NOT gain a `/` right after `C:`.
+    assert_eq!(path_display(Path::new(r"C:a\b.rs")), "C:a/b.rs");
+    assert_eq!(path_display(Path::new(r".\sub\file.rs")), "./sub/file.rs");
+    assert_eq!(
+        path_display(Path::new(r"\\server\share\a\b.rs")),
+        r"\\server\share/a/b.rs"
+    );
+    assert_eq!(path_display(Path::new(r"\\?\C:\a\b.rs")), r"\\?\C:/a/b.rs");
+
+    // Lone UTF-16 surrogates (WTF-8) split cleanly on ASCII delimiters and
+    // degrade to U+FFFD at the display/JSON boundary.
+    let mut wide: Vec<u16> = r"C:\dir_".encode_utf16().collect();
+    wide.push(0xD800);
+    wide.extend(r"\file.rs:42".encode_utf16());
+    let raw = OsString::from_wide(&wide);
+    let colon_pos = raw
+        .as_encoded_bytes()
+        .iter()
+        .rposition(|&b| b == b':')
+        .unwrap();
+    let (head, tail) = os_str_split_at_ascii_byte(&raw, colon_pos);
+    assert_eq!(tail, std::ffi::OsStr::new("42"));
+    assert_eq!(path_display(Path::new(head)), "C:/dir_\u{FFFD}/file.rs");
+
+    let file = DiffFile::new(PathBuf::from(head));
+    let json = serde_json::to_string(&file).unwrap();
+    assert!(json.contains("\"path\":\"C:/dir_\u{FFFD}/file.rs\""));
 }

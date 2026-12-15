@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeSet, HashSet},
     env,
     ffi::{OsStr, OsString},
-    path::{Path, PathBuf},
+    path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf},
 };
 
 use clap::{CommandFactory as _, Parser as _};
@@ -21,9 +21,7 @@ use clap_complete::{
     engine::{ArgValueCompleter, CompletionCandidate, PathCompleter, ValueCompleter as _},
 };
 use diffuse::git::{GitCompare, Repository, RevisionCandidate, RevisionKind};
-use diffuse_git::path::{
-    BStr, BString, ByteSlice, bstr_to_os_string, normalize_os_path_token, subdir_prefix_bstring,
-};
+use diffuse_git::path::{BString, bstr_to_path_buf, canonicalize_path};
 
 use crate::cli::args::{Args, SubCommand};
 
@@ -32,9 +30,9 @@ use crate::cli::args::{Args, SubCommand};
 #[derive(Debug, Clone)]
 struct PathspecCompleteContext {
     cwd: PathBuf,
-    git_revs: Vec<String>,
+    git_revs: Vec<OsString>,
     staged: bool,
-    already_present: HashSet<BString>,
+    already_present: HashSet<PathBuf>,
     use_fs_fallback: bool,
 }
 
@@ -118,6 +116,34 @@ pub fn handle_dynamic_completion() {
     CompleteEnv::with_factory(Args::command).complete();
 }
 
+/// Canonicalize a relative path's components (stripping `.` and duplicate
+/// separators via [`Path::components`]) into an OS-native [`PathBuf`].
+fn canonical_rel_path(path: &Path) -> PathBuf {
+    path.components()
+        .filter(|c| !matches!(c, Component::CurDir))
+        .collect()
+}
+
+/// Split an in-progress CLI path token at its last OS path separator,
+/// preserving the user's typed directory prefix byte-for-byte alongside the
+/// canonical directory [`PathBuf`] for matching and the trailing leaf prefix.
+fn split_typed_dir_and_leaf(current: &OsStr) -> (OsString, PathBuf, &OsStr) {
+    let bytes = current.as_encoded_bytes();
+    let Some(pos) = bytes
+        .iter()
+        .rposition(|&b| b.is_ascii() && std::path::is_separator(char::from(b)))
+    else {
+        return (OsString::new(), PathBuf::new(), current);
+    };
+    let (before_sep, leaf) = diffuse::core::parse::os_str_split_at_ascii_byte(current, pos);
+    let mut sep_buf = [0u8; 4];
+    let sep_str = char::from(bytes[pos]).encode_utf8(&mut sep_buf);
+    let mut typed_prefix = OsString::from(before_sep);
+    typed_prefix.push(sep_str);
+    let dir_path = canonical_rel_path(Path::new(&typed_prefix));
+    (typed_prefix, dir_path, leaf)
+}
+
 fn build_pathspec_context(
     pre_double_dash: &[OsString],
     already_given: &[OsString],
@@ -127,9 +153,9 @@ fn build_pathspec_context(
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let already_present: HashSet<BString> = already_given
+    let already_present: HashSet<PathBuf> = already_given
         .iter()
-        .filter_map(|s| normalize_os_path_token(s).map(|(_, norm)| norm))
+        .map(|s| canonical_rel_path(Path::new(s)))
         .collect();
 
     if let Ok(parsed) = Args::try_parse_from(pre_double_dash) {
@@ -175,22 +201,28 @@ fn complete_revision_pathspecs(
         return PathCompleter::any().complete(current);
     };
     let repo_root = repo.work_dir().unwrap_or_else(|| repo.git_dir());
-    let compare = GitCompare::resolve(&repo, &ctx.git_revs, ctx.staged);
+    let rev_strings: Vec<String> = ctx
+        .git_revs
+        .iter()
+        .map(|r| r.to_string_lossy().into_owned())
+        .collect();
+    let compare = GitCompare::resolve(&repo, &rev_strings, ctx.staged);
     let Ok(candidates) = repo.pathspec_candidates(&compare) else {
         return PathCompleter::any().complete(current);
     };
 
-    let cwd_prefix = subdir_prefix_bstring(repo_root, &ctx.cwd).unwrap_or_default();
-    let Some((has_dot_slash, query)) = normalize_os_path_token(current) else {
-        return Vec::new();
-    };
+    let canon_root = canonicalize_path(repo_root);
+    let canon_cwd = canonicalize_path(&ctx.cwd);
+    let cwd_rel: PathBuf = canon_cwd
+        .strip_prefix(&canon_root)
+        .map(canonical_rel_path)
+        .unwrap_or_default();
 
     collect_level_candidates(
         &candidates.changed,
         &candidates.unchanged,
-        cwd_prefix.as_bstr(),
-        query.as_bstr(),
-        has_dot_slash,
+        &cwd_rel,
+        current,
         &ctx.already_present,
     )
 }
@@ -198,42 +230,32 @@ fn complete_revision_pathspecs(
 fn collect_level_candidates(
     changed: &[BString],
     unchanged: &[BString],
-    cwd_prefix: &BStr,
-    query: &BStr,
-    has_dot_slash: bool,
-    already_present: &HashSet<BString>,
+    cwd_rel: &Path,
+    current: &OsStr,
+    already_present: &HashSet<PathBuf>,
 ) -> Vec<CompletionCandidate> {
-    let dir_prefix: &BStr = match query.rfind_byte(b'/') {
-        Some(pos) => query[..=pos].as_bstr(),
-        None => BStr::new(b""),
-    };
+    let (typed_prefix, dir_path, partial_leaf) = split_typed_dir_and_leaf(current);
 
     let changed_entries =
-        project_level_entries(changed, cwd_prefix, query, dir_prefix, already_present);
+        project_level_entries(changed, cwd_rel, &dir_path, partial_leaf, already_present);
     let unchanged_entries =
-        project_level_entries(unchanged, cwd_prefix, query, dir_prefix, already_present);
+        project_level_entries(unchanged, cwd_rel, &dir_path, partial_leaf, already_present);
 
-    let format_candidate =
-        |entry: &BStr, help_label: &'static str| -> Option<CompletionCandidate> {
-            let mut value = OsString::new();
-            if has_dot_slash {
-                value.push("./");
-            }
-            value.push(bstr_to_os_string(entry)?);
-            Some(CompletionCandidate::new(value).help(Some(help_label.into())))
-        };
+    let format_candidate = |entry_name: &OsStr, is_dir: bool, help_label: &'static str| {
+        let mut value = Path::new(&typed_prefix).join(entry_name).into_os_string();
+        if is_dir {
+            value.push(MAIN_SEPARATOR_STR);
+        }
+        CompletionCandidate::new(value).help(Some(help_label.into()))
+    };
 
     let mut out = Vec::with_capacity(changed_entries.len() + unchanged_entries.len());
-    for entry in &changed_entries {
-        if let Some(cand) = format_candidate(entry.as_bstr(), "changed") {
-            out.push(cand);
-        }
+    for (entry_name, is_dir) in &changed_entries {
+        out.push(format_candidate(entry_name, *is_dir, "changed"));
     }
-    for entry in &unchanged_entries {
-        if !changed_entries.contains(entry)
-            && let Some(cand) = format_candidate(entry.as_bstr(), "unchanged")
-        {
-            out.push(cand);
+    for key @ (entry_name, is_dir) in &unchanged_entries {
+        if !changed_entries.contains(key) {
+            out.push(format_candidate(entry_name, *is_dir, "unchanged"));
         }
     }
     out
@@ -241,34 +263,43 @@ fn collect_level_candidates(
 
 fn project_level_entries(
     paths: &[BString],
-    cwd_prefix: &BStr,
-    query: &BStr,
-    dir_prefix: &BStr,
-    already_present: &HashSet<BString>,
-) -> BTreeSet<BString> {
+    cwd_rel: &Path,
+    dir_path: &Path,
+    partial_leaf: &OsStr,
+    already_present: &HashSet<PathBuf>,
+) -> BTreeSet<(OsString, bool)> {
+    let leaf_bytes = partial_leaf.as_encoded_bytes();
     let mut entries = BTreeSet::new();
     for repo_path in paths {
-        let rel: &BStr = if cwd_prefix.is_empty() {
-            repo_path.as_bstr()
+        let candidate = canonical_rel_path(&bstr_to_path_buf(repo_path.as_ref()));
+        let rel: &Path = if cwd_rel.as_os_str().is_empty() {
+            &candidate
         } else {
-            let Some(stripped) = repo_path.strip_prefix(cwd_prefix.as_bytes()) else {
+            let Ok(stripped) = candidate.strip_prefix(cwd_rel) else {
                 continue;
             };
-            stripped.as_bstr()
+            stripped
         };
-        if already_present.contains(rel) || !rel.starts_with(query.as_bytes()) {
+        if already_present.contains(rel) {
             continue;
         }
-        let rest = &rel[dir_prefix.len()..];
-        let entry = match rest.find_byte(b'/') {
-            Some(slash) => {
-                let mut dir = BString::from(dir_prefix.as_bytes());
-                dir.extend_from_slice(&rest[..=slash]);
-                dir
-            }
-            None => BString::from(rel.as_bytes()),
+        let rest: &Path = if dir_path.as_os_str().is_empty() {
+            rel
+        } else {
+            let Ok(stripped) = rel.strip_prefix(dir_path) else {
+                continue;
+            };
+            stripped
         };
-        entries.insert(entry);
+        let mut rest_comps = rest.components();
+        let Some(Component::Normal(entry_name)) = rest_comps.next() else {
+            continue;
+        };
+        if !entry_name.as_encoded_bytes().starts_with(leaf_bytes) {
+            continue;
+        }
+        let is_dir = rest_comps.next().is_some();
+        entries.insert((entry_name.to_os_string(), is_dir));
     }
     entries
 }
@@ -436,55 +467,91 @@ mod tests {
         };
 
         // Root level: changed dirs first, deduplicated across
-        // changed/unchanged.
+        // changed/unchanged, using the OS standard separator for dirs.
         let empty = HashSet::new();
         assert_eq!(
             vals(collect_level_candidates(
                 &changed,
                 &unchanged,
-                BStr::new(b""),
-                BStr::new(b""),
-                false,
+                Path::new(""),
+                OsStr::new(""),
                 &empty
             )),
             vec![
-                OsString::from("crates/"),
-                OsString::from("src/"),
+                OsString::from(format!("crates{MAIN_SEPARATOR_STR}")),
+                OsString::from(format!("src{MAIN_SEPARATOR_STR}")),
                 OsString::from("Cargo.toml"),
-                OsString::from("docs/"),
+                OsString::from(format!("docs{MAIN_SEPARATOR_STR}")),
             ]
         );
 
-        // One level inside `crates/` with `./` preserved.
+        // One level inside `./crates/` preserves the user's exact typed prefix.
         assert_eq!(
             vals(collect_level_candidates(
                 &changed,
                 &unchanged,
-                BStr::new(b""),
-                BStr::new(b"crates/"),
-                true,
+                Path::new(""),
+                OsStr::new("./crates/"),
                 &empty
             )),
             vec![
-                OsString::from("./crates/tui/"),
-                OsString::from("./crates/core/"),
+                OsString::from(format!("./crates/tui{MAIN_SEPARATOR_STR}")),
+                OsString::from(format!("./crates/core{MAIN_SEPARATOR_STR}")),
             ]
+        );
+
+        // Redundant separators in the user's typed prefix (`crates//t`) are
+        // preserved verbatim so shells never drop the completion.
+        assert_eq!(
+            vals(collect_level_candidates(
+                &changed,
+                &unchanged,
+                Path::new(""),
+                OsStr::new("crates//t"),
+                &empty
+            )),
+            vec![OsString::from(format!("crates//tui{MAIN_SEPARATOR_STR}"))]
         );
 
         // Subdirectory CWD with already-entered file skipped and prefix match.
         let mut already = HashSet::new();
-        already.insert(BString::from("alpha.rs"));
+        already.insert(PathBuf::from("alpha.rs"));
         assert_eq!(
             vals(collect_level_candidates(
                 &changed,
                 &unchanged,
-                BStr::new(b"src/"),
-                BStr::new(b"b"),
-                true,
+                Path::new("src"),
+                OsStr::new("./b"),
                 &already
             )),
             vec![OsString::from("./beta.rs")]
         );
+
+        // Windows backslash typed prefixes (`.\crates\t`, `.\b`) preserve `\`
+        // verbatim and append `\` via `MAIN_SEPARATOR_STR`.
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                vals(collect_level_candidates(
+                    &changed,
+                    &unchanged,
+                    Path::new(""),
+                    OsStr::new(r".\crates\t"),
+                    &empty
+                )),
+                vec![OsString::from(r".\crates\tui\")]
+            );
+            assert_eq!(
+                vals(collect_level_candidates(
+                    &changed,
+                    &unchanged,
+                    Path::new("src"),
+                    OsStr::new(r".\b"),
+                    &already
+                )),
+                vec![OsString::from(r".\beta.rs")]
+            );
+        }
     }
 
     #[cfg(unix)]
@@ -499,9 +566,8 @@ mod tests {
         let top = collect_level_candidates(
             &changed,
             &[],
-            BStr::new(b""),
-            BStr::new(b"dir_"),
-            false,
+            Path::new(""),
+            OsStr::from_bytes(b"dir_"),
             &empty,
         );
         assert_eq!(top.len(), 1);
@@ -512,9 +578,8 @@ mod tests {
         let nested = collect_level_candidates(
             &changed,
             &[],
-            BStr::new(b""),
-            BStr::new(b"dir_\xff/"),
-            true,
+            Path::new(""),
+            OsStr::from_bytes(b"./dir_\xff/"),
             &empty,
         );
         assert_eq!(nested.len(), 1);
@@ -540,10 +605,14 @@ mod tests {
             Some(dir),
         );
         assert_eq!(review_ctx.cwd, PathBuf::from("/tmp/repo"));
-        assert_eq!(review_ctx.git_revs, vec!["main..work"]);
+        assert_eq!(review_ctx.git_revs, vec![OsString::from("main..work")]);
         assert!(review_ctx.staged);
         assert!(!review_ctx.use_fs_fallback);
-        assert!(review_ctx.already_present.contains(BStr::new(b"src/a.rs")));
+        assert!(
+            review_ctx
+                .already_present
+                .contains(&Path::new("src").join("a.rs"))
+        );
 
         let diff_ctx = build_pathspec_context(
             &[

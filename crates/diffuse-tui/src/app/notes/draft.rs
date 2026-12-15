@@ -86,7 +86,7 @@ impl AppState {
         if let Some(id) = editing_id {
             if let Some((rev_k, file_k, note)) = find_note_in_repo(&self.notes, &repo_key, &id) {
                 let loc = note.location;
-                let file = file_k.to_string();
+                let file = file_k.to_path_buf();
                 let rev = rev_k.to_string();
                 let updated = update_note_text(&mut self.notes, &repo_key, &rev, &file, &id, text);
                 if updated {

@@ -157,7 +157,7 @@ impl FileCounts {
 /// real count onto `OutputFile::counts.notes` after attaching the file's
 /// notes, which feeds the per-file header counts and the
 /// [`crate::wire::PipelineOutput::total_counts`] aggregate.
-#[tracing::instrument(level = "trace", ret, skip(f), fields(path = %f.path))]
+#[tracing::instrument(level = "trace", ret, skip(f), fields(path = %f.path.display()))]
 pub fn file_counts(f: &DiffFile) -> FileCounts {
     let mut adds = 0usize;
     let mut dels = 0usize;

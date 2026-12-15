@@ -12,6 +12,7 @@ ORIGINAL_ARGS=("$@")
 fmt_mode=apply
 clippy_mode=apply
 no_test=false
+no_cross=false
 no_install=false
 TARGET_EXPLICIT=false
 if [ -n "${TARGET:-}" ] || [ -n "${DIFFUSE_TARGET:-}" ]; then
@@ -32,6 +33,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-test)
             no_test=true
+            shift
+            ;;
+        --no-cross)
+            no_cross=true
             shift
             ;;
         --no-install)
@@ -168,7 +173,26 @@ if [ "$no_test" != true ]; then
     fi
 fi
 
-# 5. Automatic Dev Install
+# 5. Cross-target compile check across all non-host CI release targets
+if [ "$no_cross" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
+    echo
+    echo "-----{ CROSS-CHECK: CI RELEASE TARGETS (TESTS) }-----"
+    t_start=$(date +%s%N)
+    cross_count=0
+    for cross_target in "${CI_RELEASE_TARGETS[@]}"; do
+        if [ "$cross_target" = "$HOST_TARGET" ]; then
+            continue
+        fi
+        ensure_toolchain_and_target "$cross_target" false
+        echo "Checking $cross_target..."
+        RUSTFLAGS="-D warnings" cargo check --workspace --tests --no-default-features --target "$cross_target" --quiet
+        cross_count=$((cross_count + 1))
+    done
+    t_end=$(date +%s%N)
+    echo "-----{ CROSS-CHECK: ALL CLEAR (${cross_count} targets, $(time_diff_sec "$t_start" "$t_end")s) }-----"
+fi
+
+# 6. Automatic Dev Install
 if [ "$no_install" != true ]; then
     echo
     echo "-----{ INSTALL: DEV BINARY }-----"

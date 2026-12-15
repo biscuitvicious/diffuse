@@ -591,6 +591,56 @@ mod tests {
             assert_eq!(lang_ext_for_path(non_utf8_ext), None);
             assert!(lang_profile_for_path(non_utf8_ext).is_none());
         }
+
+        // macOS APFS NFD decomposed Unicode in parent dirs and stems.
+        let nfd_lock = Path::new("dir/caf\u{0065}\u{0301}/Cargo.lock");
+        assert!(cargo_lock.matches_path(nfd_lock));
+        assert_eq!(lang_ext_for_path(nfd_lock), Some("toml"));
+        let nfd_cfg = Path::new("caf\u{0065}\u{0301}/.cargo/config");
+        assert!(cargo_cfg.matches_path(nfd_cfg));
+        assert_eq!(lang_ext_for_path(nfd_cfg), Some("toml"));
+        let nfd_rs = Path::new("caf\u{0065}\u{0301}.rs");
+        assert_eq!(lang_ext_for_path(nfd_rs), Some("rs"));
+
+        // Windows backslash paths and lone UTF-16 surrogates (WTF-8).
+        #[cfg(windows)]
+        {
+            use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+            assert_eq!(
+                lang_ext_for_path(Path::new(r"C:\Users\me\.cargo\config")),
+                Some("toml")
+            );
+            assert_eq!(
+                lang_ext_for_path(Path::new(r"crates\foo\Cargo.lock")),
+                Some("toml")
+            );
+            assert_eq!(
+                lang_ext_for_path(Path::new(r"deploy\.env.local")),
+                Some("sh")
+            );
+
+            let mut wide: Vec<u16> = r"dir_".encode_utf16().collect();
+            wide.push(0xD800);
+            let mut lock_wide = wide.clone();
+            lock_wide.extend(r"\Cargo.lock".encode_utf16());
+            let lock_path = PathBuf::from(OsString::from_wide(&lock_wide));
+            assert!(cargo_lock.matches_path(&lock_path));
+            assert_eq!(lang_ext_for_path(&lock_path), Some("toml"));
+
+            let mut cfg_wide = wide.clone();
+            cfg_wide.extend(r"\.cargo\config".encode_utf16());
+            let cfg_path = PathBuf::from(OsString::from_wide(&cfg_wide));
+            assert!(cargo_cfg.matches_path(&cfg_path));
+            assert_eq!(lang_ext_for_path(&cfg_path), Some("toml"));
+
+            let mut stem_wide = wide;
+            stem_wide.extend(r"\cfg.toml".encode_utf16());
+            let stem_path = PathBuf::from(OsString::from_wide(&stem_wide));
+            assert!(toml_ext.matches_path(&stem_path));
+            assert!(FilePattern::BasenameGlob("*.toml").matches_path(&stem_path));
+            assert_eq!(lang_ext_for_path(&stem_path), Some("toml"));
+        }
     }
 
     #[test]

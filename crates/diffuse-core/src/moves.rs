@@ -79,7 +79,7 @@ pub fn resolve_mov_pairs_by_line(f: &DiffFile, lines: &[(u32, u32)]) -> Vec<Move
 /// After marking, the source hunk gets `Row::MovSrc(del_line)` (its
 /// deletion is absorbed in the counts), while the target hunk gets
 /// `Row::MovTgt(add_line)`.
-#[tracing::instrument(level = "trace", skip(f), fields(path = %f.path, hunk_count = f.hunks.len()))]
+#[tracing::instrument(level = "trace", skip(f), fields(path = %f.path.display(), hunk_count = f.hunks.len()))]
 pub fn mark_moves(f: &mut DiffFile) {
     mark_moves_with_profile(f, None);
 }
@@ -89,7 +89,7 @@ pub fn mark_moves(f: &mut DiffFile) {
 #[tracing::instrument(
     level = "debug",
     skip(f, profile),
-    fields(path = %f.path, hunk_count = f.hunks.len())
+    fields(path = %f.path.display(), hunk_count = f.hunks.len())
 )]
 pub fn mark_moves_with_profile(
     f: &mut DiffFile,
@@ -120,7 +120,7 @@ pub fn mark_moves_with_profile(
 #[tracing::instrument(
     level = "debug",
     skip(f, profile),
-    fields(path = %f.path, hunk_count = f.hunks.len())
+    fields(path = %f.path.display(), hunk_count = f.hunks.len())
 )]
 pub fn mark_cross_cluster_moves_with_profile(
     f: &mut DiffFile,

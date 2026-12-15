@@ -2401,7 +2401,7 @@ fn load_scrollbar_grab_drag_dispatch_hunk() -> Option<Hunk> {
     let files = crate::parse::parse_diff(&patch).unwrap();
     let dispatch = files
         .iter()
-        .find(|f| f.path.contains("dispatch.rs"))
+        .find(|f| f.path.to_string_lossy().contains("dispatch.rs"))
         .expect("dispatch.rs must exist");
     Some(dispatch.hunks[1].clone())
 }

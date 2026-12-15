@@ -1,4 +1,4 @@
-use std::{collections::HashSet, path::PathBuf, time::Instant};
+use std::{collections::HashSet, ffi::OsString, path::PathBuf, time::Instant};
 
 use super::AppState;
 use crate::{
@@ -233,7 +233,7 @@ impl AppState {
     pub fn with_repo_context(
         self,
         repo_root: PathBuf,
-        git_revs: Vec<String>,
+        git_revs: Vec<OsString>,
         staged: bool,
     ) -> Self {
         let (revs, paths) = diffuse_core::parse_git_rev_and_pathspecs(Some(&repo_root), &git_revs);

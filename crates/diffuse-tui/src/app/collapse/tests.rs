@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -25,14 +26,14 @@ index 1111111..2222222 100644
  }
 "#;
     let new_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // new comment — em dash updated\n    let y = 2;\n}\n"
             .to_string(),
     )]
     .into_iter()
     .collect();
     let old_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // old comment — em dash\n}\n".to_string(),
     )]
     .into_iter()
@@ -118,27 +119,27 @@ new mode 100755
 "#;
     let new_content = [
         (
-            "pure_renamed_new.rs".to_string(),
+            PathBuf::from("pure_renamed_new.rs"),
             "fn same() {}\n".to_string(),
         ),
         (
-            "renamed_with_changes_new.rs".to_string(),
+            PathBuf::from("renamed_with_changes_new.rs"),
             "new\n".to_string(),
         ),
-        ("script.sh".to_string(), "#!/bin/sh\n".to_string()),
+        (PathBuf::from("script.sh"), "#!/bin/sh\n".to_string()),
     ]
     .into_iter()
     .collect();
     let old_content = [
         (
-            "pure_renamed_old.rs".to_string(),
+            PathBuf::from("pure_renamed_old.rs"),
             "fn same() {}\n".to_string(),
         ),
         (
-            "renamed_with_changes_old.rs".to_string(),
+            PathBuf::from("renamed_with_changes_old.rs"),
             "old\n".to_string(),
         ),
-        ("script.sh".to_string(), "#!/bin/sh\n".to_string()),
+        (PathBuf::from("script.sh"), "#!/bin/sh\n".to_string()),
     ]
     .into_iter()
     .collect();
@@ -188,7 +189,7 @@ deleted file mode 100644
 -line 3
 "#;
     let old_content = [(
-        "deleted.rs".to_string(),
+        PathBuf::from("deleted.rs"),
         "line 1\nline 2\nline 3\n".to_string(),
     )]
     .into_iter()
@@ -236,10 +237,10 @@ fn test_collapsing_file_releases_memory_and_expanding_reloads() {
 -old line
 +new line
 "#;
-    let new_content = [("file.rs".to_string(), "new line\n".to_string())]
+    let new_content = [(PathBuf::from("file.rs"), "new line\n".to_string())]
         .into_iter()
         .collect();
-    let old_content = [("file.rs".to_string(), "old line\n".to_string())]
+    let old_content = [(PathBuf::from("file.rs"), "old line\n".to_string())]
         .into_iter()
         .collect();
 
@@ -297,10 +298,10 @@ fn test_async_on_demand_expansion_sets_streaming_indicator() {
 -old
 +new
 "#;
-    let new_content = [("lazy.rs".to_string(), "new\n".to_string())]
+    let new_content = [(PathBuf::from("lazy.rs"), "new\n".to_string())]
         .into_iter()
         .collect();
-    let old_content = [("lazy.rs".to_string(), "old\n".to_string())]
+    let old_content = [(PathBuf::from("lazy.rs"), "old\n".to_string())]
         .into_iter()
         .collect();
 
@@ -374,8 +375,8 @@ fn create_multi_file_state(
             old_text.push_str(&format!("old line {r} in {name}\n"));
             new_text.push_str(&format!("new line {r} in {name}\n"));
         }
-        old_map.insert(name.clone(), old_text);
-        new_map.insert(name, new_text);
+        old_map.insert(PathBuf::from(&name), old_text);
+        new_map.insert(PathBuf::from(name), new_text);
     }
 
     let output = run_pipeline_full(
@@ -710,13 +711,13 @@ index 1111111..2222222 100644
  }
 "#;
     let new_content = [(
-        "a_very_long_path_to_some_deeply_nested_file_in_the_repository.rs".to_string(),
+        PathBuf::from("a_very_long_path_to_some_deeply_nested_file_in_the_repository.rs"),
         "fn main() {\n    let x = 2;\n}\n".to_string(),
     )]
     .into_iter()
     .collect();
     let old_content = [(
-        "a_very_long_path_to_some_deeply_nested_file_in_the_repository.rs".to_string(),
+        PathBuf::from("a_very_long_path_to_some_deeply_nested_file_in_the_repository.rs"),
         "fn main() {\n    let x = 1;\n}\n".to_string(),
     )]
     .into_iter()

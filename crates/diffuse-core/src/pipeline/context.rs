@@ -342,7 +342,7 @@ pub fn markdown_file_rows(text: &str) -> Vec<OutputRow> {
         return Vec::new();
     }
     let f = crate::parse::DiffFile {
-        path: "note.md".to_string(),
+        path: std::path::PathBuf::from("note.md"),
         old_path: None,
         old_mode: None,
         new_mode: None,

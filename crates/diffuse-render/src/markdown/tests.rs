@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use diffuse_syntax::color::TokenColor;
 
 use super::*;
@@ -22,7 +24,7 @@ fn sample_output() -> PipelineOutput {
     PipelineOutput {
         files: vec![
             OutputFile {
-                path: "src/main.rs".to_string(),
+                path: PathBuf::from("src/main.rs"),
                 old_path: None,
                 old_mode: None,
                 new_mode: None,
@@ -101,7 +103,7 @@ fn sample_output() -> PipelineOutput {
                 fences: vec![],
                 notes: vec![OutputNote {
                     id: "n1".to_string(),
-                    file: "src/main.rs".to_string(),
+                    file: PathBuf::from("src/main.rs"),
                     location: diffuse_core::notes::NoteLocation::line(
                         diffuse_core::notes::DiffCoord::new_side(2),
                     ),
@@ -120,7 +122,7 @@ fn sample_output() -> PipelineOutput {
                 raw_source: None,
             },
             OutputFile {
-                path: "README.md".to_string(),
+                path: PathBuf::from("README.md"),
                 old_path: None,
                 old_mode: None,
                 new_mode: None,
@@ -304,7 +306,7 @@ fn test_render_markdown_single_file_and_multi_line_notes_and_empty_hunks() {
     let output = PipelineOutput {
         files: vec![
             OutputFile {
-                path: "src/lib.rs".to_string(),
+                path: PathBuf::from("src/lib.rs"),
                 old_path: None,
                 old_mode: None,
                 new_mode: None,
@@ -365,7 +367,7 @@ fn test_render_markdown_single_file_and_multi_line_notes_and_empty_hunks() {
                 fences: vec![],
                 notes: vec![OutputNote {
                     id: "n2".to_string(),
-                    file: "src/lib.rs".to_string(),
+                    file: PathBuf::from("src/lib.rs"),
                     location: diffuse_core::notes::NoteLocation::range(
                         diffuse_core::notes::DiffCoord::old_side(10),
                         diffuse_core::notes::DiffCoord::old_side(15),
@@ -385,7 +387,7 @@ fn test_render_markdown_single_file_and_multi_line_notes_and_empty_hunks() {
                 raw_source: None,
             },
             OutputFile {
-                path: "empty.txt".to_string(),
+                path: PathBuf::from("empty.txt"),
                 old_path: None,
                 old_mode: None,
                 new_mode: None,
@@ -440,7 +442,7 @@ fn test_render_markdown_single_file_and_multi_line_notes_and_empty_hunks() {
 fn test_render_markdown_language_profile_syntax_highlighting() {
     let output = PipelineOutput {
         files: vec![OutputFile {
-            path: "src/algo.rs".to_string(),
+            path: PathBuf::from("src/algo.rs"),
             old_path: None,
             old_mode: None,
             new_mode: None,
@@ -518,7 +520,7 @@ fn test_render_markdown_untracked_files_collapsed_by_default() {
     let output = PipelineOutput {
         files: vec![
             OutputFile {
-                path: "tracked.rs".to_string(),
+                path: PathBuf::from("tracked.rs"),
                 old_path: None,
                 old_mode: None,
                 new_mode: None,
@@ -540,7 +542,7 @@ fn test_render_markdown_untracked_files_collapsed_by_default() {
                 raw_source: None,
             },
             OutputFile {
-                path: "untracked.rs".to_string(),
+                path: PathBuf::from("untracked.rs"),
                 old_path: None,
                 old_mode: None,
                 new_mode: None,
@@ -578,8 +580,8 @@ fn test_render_markdown_untracked_files_collapsed_by_default() {
 fn test_render_markdown_renamed_files_show_arrow_and_collapsed_by_default() {
     let output = PipelineOutput {
         files: vec![OutputFile {
-            path: "src/new.rs".to_string(),
-            old_path: Some("src/old.rs".to_string()),
+            path: PathBuf::from("src/new.rs"),
+            old_path: Some(PathBuf::from("src/old.rs")),
             old_mode: None,
             new_mode: None,
             status: diffuse_core::FileStatus::Renamed,
@@ -614,8 +616,8 @@ fn test_render_markdown_renamed_files_show_arrow_and_collapsed_by_default() {
     // Renamed file WITH content changes is open by default
     let output_with_changes = PipelineOutput {
         files: vec![OutputFile {
-            path: "src/new.rs".to_string(),
-            old_path: Some("src/old.rs".to_string()),
+            path: PathBuf::from("src/new.rs"),
+            old_path: Some(PathBuf::from("src/old.rs")),
             old_mode: None,
             new_mode: None,
             status: diffuse_core::FileStatus::Renamed,
@@ -668,7 +670,7 @@ fn test_render_markdown_renamed_files_show_arrow_and_collapsed_by_default() {
 fn test_render_markdown_fenced_code_blocks_syntax_highlighting() {
     let output = PipelineOutput {
         files: vec![OutputFile {
-            path: "README.md".to_string(),
+            path: PathBuf::from("README.md"),
             old_path: None,
             old_mode: None,
             new_mode: None,
@@ -776,7 +778,7 @@ fn test_render_markdown_fenced_code_blocks_syntax_highlighting() {
 fn test_render_markdown_diff_prefix_resets_fg_color() {
     let output = PipelineOutput {
         files: vec![OutputFile {
-            path: "plan.md".to_string(),
+            path: PathBuf::from("plan.md"),
             old_path: None,
             old_mode: None,
             new_mode: None,
@@ -836,7 +838,7 @@ fn test_render_markdown_diff_prefix_resets_fg_color() {
 fn test_render_markdown_raw_hunks_deletions_before_additions() {
     let output = PipelineOutput {
         files: vec![OutputFile {
-            path: "src/lib.rs".to_string(),
+            path: PathBuf::from("src/lib.rs"),
             old_path: None,
             old_mode: None,
             new_mode: None,
@@ -948,7 +950,7 @@ fn test_render_markdown_paths_preserve_spaces_and_indicate_tabs() {
     let output = PipelineOutput {
         files: vec![
             OutputFile {
-                path: "file with space ".to_string(),
+                path: PathBuf::from("file with space "),
                 old_path: None,
                 old_mode: None,
                 new_mode: None,
@@ -970,7 +972,7 @@ fn test_render_markdown_paths_preserve_spaces_and_indicate_tabs() {
                 raw_source: None,
             },
             OutputFile {
-                path: "file\twith\ttab".to_string(),
+                path: PathBuf::from("file\twith\ttab"),
                 old_path: None,
                 old_mode: None,
                 new_mode: None,
@@ -1009,7 +1011,7 @@ fn test_render_markdown_note_statuses() {
     output.files[0].notes = vec![
         OutputNote {
             id: "n_open".to_string(),
-            file: "src/main.rs".to_string(),
+            file: PathBuf::from("src/main.rs"),
             location: diffuse_core::notes::NoteLocation::line(
                 diffuse_core::notes::DiffCoord::new_side(2),
             ),
@@ -1022,7 +1024,7 @@ fn test_render_markdown_note_statuses() {
         },
         OutputNote {
             id: "n_in_progress".to_string(),
-            file: "src/main.rs".to_string(),
+            file: PathBuf::from("src/main.rs"),
             location: diffuse_core::notes::NoteLocation::line(
                 diffuse_core::notes::DiffCoord::new_side(5),
             ),
@@ -1035,7 +1037,7 @@ fn test_render_markdown_note_statuses() {
         },
         OutputNote {
             id: "n_resolved".to_string(),
-            file: "src/main.rs".to_string(),
+            file: PathBuf::from("src/main.rs"),
             location: diffuse_core::notes::NoteLocation::line(
                 diffuse_core::notes::DiffCoord::new_side(8),
             ),
@@ -1072,7 +1074,7 @@ fn test_render_markdown_resolved_notes_omitted_summary() {
     output.files[0].counts.resolved_notes = 2;
     output.files[0].notes = vec![OutputNote {
         id: "n_open".to_string(),
-        file: "src/main.rs".to_string(),
+        file: PathBuf::from("src/main.rs"),
         location: diffuse_core::notes::NoteLocation::line(
             diffuse_core::notes::DiffCoord::new_side(2),
         ),
@@ -1102,7 +1104,7 @@ fn test_render_markdown_multi_line_note_location() {
     let mut output = sample_output();
     output.files[0].notes = vec![OutputNote {
         id: "n_src".to_string(),
-        file: "src/main.rs".to_string(),
+        file: PathBuf::from("src/main.rs"),
         location: diffuse_core::notes::NoteLocation::range(
             diffuse_core::notes::DiffCoord::new_side(2),
             diffuse_core::notes::DiffCoord::new_side(3),
@@ -1205,7 +1207,7 @@ fn test_render_markdown_note_with_nested_source_diff_code_block() {
     let mut output = sample_output();
     output.files[0].notes = vec![OutputNote {
         id: "note-1".to_string(),
-        file: "src/main.rs".to_string(),
+        file: PathBuf::from("src/main.rs"),
         location: diffuse_core::notes::NoteLocation::line(
             diffuse_core::notes::DiffCoord::new_side(10),
         ),

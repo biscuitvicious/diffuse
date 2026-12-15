@@ -1,4 +1,6 @@
-use diffuse_parse::{DiffFile, FileStatus};
+use std::path::Path;
+
+use diffuse_parse::{DiffFile, FileStatus, path_display};
 
 use super::{
     hunk::{diff_buffers, diff_buffers_ast},
@@ -8,8 +10,8 @@ use super::{
 /// Parameters for generating a unified diff and AST for a single file.
 #[derive(Debug, Clone)]
 pub struct FileDiffParams<'a> {
-    pub path: &'a str,
-    pub old_path: Option<&'a str>,
+    pub path: &'a Path,
+    pub old_path: Option<&'a Path>,
     pub old_bytes: Option<&'a [u8]>,
     pub new_bytes: Option<&'a [u8]>,
     pub status: FileStatus,
@@ -30,8 +32,9 @@ pub struct FileDiffResult {
 /// Generate structured [`DiffFile`] AST and unified diff patch
 /// text for a single file.
 pub fn generate_file_diff(params: FileDiffParams<'_>) -> FileDiffResult {
-    let effective_old = params.old_path.unwrap_or(params.path);
-    let mut patch = format!("diff --git a/{effective_old} b/{}\n", params.path);
+    let effective_old = path_display(params.old_path.unwrap_or(params.path));
+    let new_display = path_display(params.path);
+    let mut patch = format!("diff --git a/{effective_old} b/{new_display}\n");
 
     match params.status {
         FileStatus::Deleted => {
@@ -46,28 +49,27 @@ pub fn generate_file_diff(params: FileDiffParams<'_>) -> FileDiffResult {
                 "new file mode {}\n",
                 params.new_mode.unwrap_or("100644")
             ));
-            patch.push_str(&format!("--- /dev/null\n+++ b/{}\n", params.path));
+            patch.push_str(&format!("--- /dev/null\n+++ b/{new_display}\n"));
         }
         FileStatus::Untracked => {
             patch.push_str(&format!(
                 "untracked file mode {}\n",
                 params.new_mode.unwrap_or("100644")
             ));
-            patch.push_str(&format!("--- /dev/null\n+++ b/{}\n", params.path));
+            patch.push_str(&format!("--- /dev/null\n+++ b/{new_display}\n"));
         }
         FileStatus::Renamed => {
             patch.push_str(&format!(
-                "rename from {effective_old}\nrename to {}\n",
-                params.path
+                "rename from {effective_old}\nrename to {new_display}\n"
             ));
-            patch.push_str(&format!("--- a/{effective_old}\n+++ b/{}\n", params.path));
+            patch.push_str(&format!("--- a/{effective_old}\n+++ b/{new_display}\n"));
         }
         FileStatus::Unmodified => {
             patch.push_str(&format!(
                 "unmodified file mode {}\n",
                 params.new_mode.unwrap_or("100644")
             ));
-            patch.push_str(&format!("--- a/{effective_old}\n+++ b/{}\n", params.path));
+            patch.push_str(&format!("--- a/{effective_old}\n+++ b/{new_display}\n"));
         }
         FileStatus::Modified | FileStatus::ModeChanged => {
             if let (Some(old_m), Some(new_m)) = (params.old_mode, params.new_mode)
@@ -75,17 +77,16 @@ pub fn generate_file_diff(params: FileDiffParams<'_>) -> FileDiffResult {
             {
                 patch.push_str(&format!("old mode {old_m}\nnew mode {new_m}\n"));
             }
-            patch.push_str(&format!("--- a/{effective_old}\n+++ b/{}\n", params.path));
+            patch.push_str(&format!("--- a/{effective_old}\n+++ b/{new_display}\n"));
         }
     }
 
     if params.is_binary {
         patch.push_str(&format!(
-            "Binary files a/{effective_old} and b/{} differ\n",
-            params.path
+            "Binary files a/{effective_old} and b/{new_display} differ\n"
         ));
         let mut file = DiffFile::new(params.path);
-        file.old_path = params.old_path.map(ToString::to_string);
+        file.old_path = params.old_path.map(Path::to_path_buf);
         file.status = params.status;
         file.old_mode = params.old_mode.map(ToString::to_string);
         file.new_mode = params.new_mode.map(ToString::to_string);
@@ -109,7 +110,7 @@ pub fn generate_file_diff(params: FileDiffParams<'_>) -> FileDiffResult {
     patch.push_str(&hunk_patch);
 
     let mut file = DiffFile::new(params.path);
-    file.old_path = params.old_path.map(ToString::to_string);
+    file.old_path = params.old_path.map(Path::to_path_buf);
     file.status = params.status;
     file.old_mode = params.old_mode.map(ToString::to_string);
     file.new_mode = params.new_mode.map(ToString::to_string);
@@ -137,7 +138,7 @@ pub fn generate_file_diff_ast_with_options(
     include_raw_hunks: bool,
 ) -> DiffFile {
     let mut file = DiffFile::new(params.path);
-    file.old_path = params.old_path.map(ToString::to_string);
+    file.old_path = params.old_path.map(Path::to_path_buf);
     file.status = params.status;
     file.old_mode = params.old_mode.map(ToString::to_string);
     file.new_mode = params.new_mode.map(ToString::to_string);

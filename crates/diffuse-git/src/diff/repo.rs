@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -9,7 +10,7 @@ use std::{
 };
 
 use diffuse_parse::{
-    FileStatus,
+    FileStatus, path_is_empty,
     pathspec::{
         pathspec_clean, pathspec_has_dir_suffix, pathspec_is_exclude, pathspec_is_glob,
         pathspecs_match,
@@ -21,7 +22,6 @@ use crate::{
         is_path_binary_with_platform, load_blob_bytes_by_id, load_blob_bytes_from_tree,
         load_index_blob_bytes, peel_to_tree,
     },
-    path::rel_path_to_bstring,
     status::{GitFileStatus, is_binary_buf},
 };
 
@@ -35,10 +35,10 @@ use super::{
 pub struct RepoDiffResult {
     pub diff: String,
     pub files: Vec<diffuse_parse::DiffFile>,
-    pub new_content: HashMap<String, String>,
-    pub old_content: HashMap<String, String>,
+    pub new_content: HashMap<PathBuf, String>,
+    pub old_content: HashMap<PathBuf, String>,
     pub branch: Option<String>,
-    pub untracked_skipped: Vec<String>,
+    pub untracked_skipped: Vec<PathBuf>,
 }
 
 /// A single streamed file diff produced by [`stream_repository_diffs`].
@@ -54,13 +54,13 @@ pub struct StreamedFileDiff {
 #[derive(Debug, Clone, Default)]
 pub struct StreamedRepoSummary {
     pub branch: Option<String>,
-    pub untracked_skipped: Vec<String>,
+    pub untracked_skipped: Vec<PathBuf>,
 }
 
 struct WorkerDiffItem {
     file: diffuse_parse::DiffFile,
     patch: String,
-    old_lookup: String,
+    old_lookup: PathBuf,
     old_content: Option<String>,
     new_content: Option<String>,
 }
@@ -178,7 +178,7 @@ fn diff_single_status(
     Some(WorkerDiffItem {
         file,
         patch,
-        old_lookup: old_lookup.to_string(),
+        old_lookup: old_lookup.to_path_buf(),
         old_content,
         new_content,
     })
@@ -188,7 +188,7 @@ fn diff_single_status(
 fn run_repository_diff_stream<F>(
     repo: &crate::Repository,
     compare: &crate::GitCompare,
-    pathspecs: &[String],
+    pathspecs: &[OsString],
     context: u32,
     mode: WhitespaceMode,
     include_patch: bool,
@@ -337,21 +337,21 @@ where
                 Ok(b) => b,
                 Err(_) => continue,
             };
-            let rel = rel_path_to_bstring(&rel_buf)
-                .map(|b| String::from_utf8_lossy(b.as_ref()).into_owned())
-                .unwrap_or_else(|| rel_buf.to_string_lossy().into_owned());
 
             if is_binary_buf(&content_bytes) || std::str::from_utf8(&content_bytes).is_err() {
-                untracked_skipped.push(rel);
+                untracked_skipped.push(rel_buf);
                 continue;
             }
 
-            let is_binary =
-                is_path_binary_with_platform(platform.as_mut(), repo.raw(), &rel, &content_bytes)
-                    || content_bytes.contains(&0);
+            let is_binary = is_path_binary_with_platform(
+                platform.as_mut(),
+                repo.raw(),
+                &rel_buf,
+                &content_bytes,
+            ) || content_bytes.contains(&0);
 
             let params = FileDiffParams {
-                path: &rel,
+                path: &rel_buf,
                 old_path: None,
                 old_bytes: None,
                 new_bytes: Some(&content_bytes),
@@ -382,7 +382,7 @@ where
             on_item(WorkerDiffItem {
                 file,
                 patch,
-                old_lookup: rel,
+                old_lookup: rel_buf,
                 old_content: None,
                 new_content,
             });
@@ -401,7 +401,7 @@ where
 pub fn stream_repository_diffs<F>(
     repo: &crate::Repository,
     compare: &crate::GitCompare,
-    pathspecs: &[String],
+    pathspecs: &[OsString],
     context: u32,
     mode: WhitespaceMode,
     on_file: F,
@@ -418,7 +418,7 @@ where
 pub fn stream_repository_diffs_with_options<F>(
     repo: &crate::Repository,
     compare: &crate::GitCompare,
-    pathspecs: &[String],
+    pathspecs: &[OsString],
     context: u32,
     mode: WhitespaceMode,
     include_raw_hunks: bool,
@@ -450,7 +450,7 @@ where
 pub fn diff_repository(
     repo: &crate::Repository,
     compare: &crate::GitCompare,
-    pathspecs: &[String],
+    pathspecs: &[OsString],
     context: u32,
     mode: WhitespaceMode,
 ) -> Result<RepoDiffResult, crate::GitError> {
@@ -511,7 +511,7 @@ pub fn diff_paths(
 pub fn diff_paths_with_pathspecs(
     old_path: &Path,
     new_path: &Path,
-    pathspecs: &[String],
+    pathspecs: &[OsString],
     context: u32,
     mode: WhitespaceMode,
 ) -> std::io::Result<RepoDiffResult> {
@@ -529,11 +529,9 @@ pub fn diff_paths_with_pathspecs(
     }
 
     if old_path.is_file() && new_path.is_file() {
-        let new_utf8 = new_path.to_str();
-        let old_utf8 = old_path.to_str();
         if !pathspecs.is_empty()
-            && !new_utf8.is_some_and(|s| pathspecs_match(s, pathspecs))
-            && !old_utf8.is_some_and(|s| pathspecs_match(s, pathspecs))
+            && !pathspecs_match(new_path, pathspecs)
+            && !pathspecs_match(old_path, pathspecs)
         {
             return Ok(RepoDiffResult {
                 diff: String::new(),
@@ -544,8 +542,6 @@ pub fn diff_paths_with_pathspecs(
                 untracked_skipped: Vec::new(),
             });
         }
-        let path_str = new_path.to_string_lossy();
-        let old_path_str = old_path.to_string_lossy();
         let old_bytes = fs::read(old_path)?;
         let new_bytes = fs::read(new_path)?;
         let is_binary = old_bytes.contains(&0) || new_bytes.contains(&0);
@@ -556,8 +552,8 @@ pub fn diff_paths_with_pathspecs(
         };
 
         let res = generate_file_diff(FileDiffParams {
-            path: &path_str,
-            old_path: Some(&old_path_str),
+            path: new_path,
+            old_path: Some(old_path),
             old_bytes: Some(&old_bytes),
             new_bytes: Some(&new_bytes),
             status,
@@ -572,10 +568,10 @@ pub fn diff_paths_with_pathspecs(
         let mut old_content_map = HashMap::new();
         if !is_binary {
             if let Ok(text) = String::from_utf8(new_bytes) {
-                new_content_map.insert(path_str.to_string(), text);
+                new_content_map.insert(new_path.to_path_buf(), text);
             }
             if let Ok(text) = String::from_utf8(old_bytes) {
-                old_content_map.insert(old_path_str.to_string(), text);
+                old_content_map.insert(old_path.to_path_buf(), text);
             }
         }
 
@@ -622,13 +618,13 @@ pub fn diff_paths_with_pathspecs(
         all_paths.extend(old_files);
         all_paths.extend(new_files);
 
-        let explicit_exact_files: HashSet<String> = pathspecs
+        let explicit_exact_files: HashSet<PathBuf> = pathspecs
             .iter()
             .filter(|ps| {
                 !pathspec_is_exclude(ps) && !pathspec_is_glob(ps) && !pathspec_has_dir_suffix(ps)
             })
-            .map(|ps| pathspec_clean(ps))
-            .filter(|clean| !clean.is_empty() && clean != ".")
+            .map(pathspec_clean)
+            .filter(|clean| !path_is_empty(clean) && clean != Path::new("."))
             .collect();
 
         let mut files = Vec::new();
@@ -637,16 +633,10 @@ pub fn diff_paths_with_pathspecs(
         let mut old_content_map = HashMap::new();
 
         for rel in all_paths {
-            let Some(rel_bstr) = rel_path_to_bstring(&rel) else {
-                continue;
-            };
-            let rel_utf8 = std::str::from_utf8(rel_bstr.as_ref()).ok();
-            if !pathspecs.is_empty() && !rel_utf8.is_some_and(|s| pathspecs_match(s, pathspecs)) {
+            let clean_rel = pathspec_clean(&rel);
+            if !pathspecs.is_empty() && !pathspecs_match(&clean_rel, pathspecs) {
                 continue;
             }
-            let rel_str = rel_utf8
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| String::from_utf8_lossy(rel_bstr.as_ref()).into_owned());
             let p_old = old_path.join(&rel);
             let p_new = new_path.join(&rel);
 
@@ -668,7 +658,7 @@ pub fn diff_paths_with_pathspecs(
                 (Some(o), Some(n)) => {
                     let bin = o.contains(&0) || n.contains(&0);
                     if o == n {
-                        if explicit_exact_files.contains(&rel_str) {
+                        if explicit_exact_files.contains(&clean_rel) {
                             (FileStatus::Unmodified, bin)
                         } else {
                             continue;
@@ -683,7 +673,7 @@ pub fn diff_paths_with_pathspecs(
             };
 
             let res = generate_file_diff(FileDiffParams {
-                path: &rel_str,
+                path: &clean_rel,
                 old_path: None,
                 old_bytes: old_bytes.as_deref(),
                 new_bytes: new_bytes.as_deref(),
@@ -704,12 +694,12 @@ pub fn diff_paths_with_pathspecs(
                 if let Some(nb) = new_bytes
                     && let Ok(text) = String::from_utf8(nb)
                 {
-                    new_content_map.insert(rel_str.clone(), text);
+                    new_content_map.insert(clean_rel.clone(), text);
                 }
                 if let Some(ob) = old_bytes
                     && let Ok(text) = String::from_utf8(ob)
                 {
-                    old_content_map.insert(rel_str, text);
+                    old_content_map.insert(clean_rel, text);
                 }
             }
 

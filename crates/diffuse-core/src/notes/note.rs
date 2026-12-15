@@ -1,10 +1,11 @@
 //! Review note domain model, location, and lifecycle status.
 
-use std::{borrow::Cow, num::NonZeroU32};
+use std::{borrow::Cow, num::NonZeroU32, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use super::anchor::{DiffCoord, LineHash};
+use crate::parse::serde_path;
 
 /// Line number, 1-indexed, optional.
 pub type LineNum = Option<std::num::NonZeroU32>;
@@ -159,7 +160,8 @@ impl NoteStatus {
 #[serde(rename_all = "camelCase")]
 pub struct ReviewNote {
     pub id: String,
-    pub file: String,
+    #[serde(with = "serde_path")]
+    pub file: PathBuf,
     pub location: NoteLocation,
     pub text: String,
     pub created_at: u64,
@@ -179,7 +181,7 @@ impl Default for ReviewNote {
     fn default() -> Self {
         Self {
             id: String::new(),
-            file: String::new(),
+            file: PathBuf::new(),
             location: NoteLocation::default(),
             text: String::new(),
             created_at: 0,

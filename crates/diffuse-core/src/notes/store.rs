@@ -1,11 +1,59 @@
 //! Notes database persistence, query engine, and in-memory mutation operations.
 
-use std::{collections::HashMap, fs, io, path::Path};
+use std::{
+    collections::HashMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use serde::Serialize;
 
 use super::note::{NoteLocation, NoteStatus, ReviewNote, reply_to_note_text};
+use crate::parse::path_display;
 
 /// The notes database: repo_key -> rev_key -> file_path -> list of notes.
-pub type NotesDB = HashMap<String, HashMap<String, HashMap<String, Vec<ReviewNote>>>>;
+pub type NotesDB = HashMap<String, HashMap<String, HashMap<PathBuf, Vec<ReviewNote>>>>;
+
+/// Lossy-safe serializer for the innermost `PathBuf -> Vec<ReviewNote>` map so
+/// non-UTF-8 file keys degrade cleanly instead of failing JSON serialization.
+struct SerializableFileMap<'a>(&'a HashMap<PathBuf, Vec<ReviewNote>>);
+
+impl Serialize for SerializableFileMap<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (path, notes) in self.0 {
+            map.serialize_entry(path_display(path).as_ref(), notes)?;
+        }
+        map.end()
+    }
+}
+
+struct SerializableRevMap<'a>(&'a HashMap<String, HashMap<PathBuf, Vec<ReviewNote>>>);
+
+impl Serialize for SerializableRevMap<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (rev, files) in self.0 {
+            map.serialize_entry(rev, &SerializableFileMap(files))?;
+        }
+        map.end()
+    }
+}
+
+struct SerializableNotesDB<'a>(&'a NotesDB);
+
+impl Serialize for SerializableNotesDB<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (repo, revs) in self.0 {
+            map.serialize_entry(repo, &SerializableRevMap(revs))?;
+        }
+        map.end()
+    }
+}
 
 /// Load notes from disk. Returns an empty DB if the file does not exist or
 /// fails to parse.
@@ -21,7 +69,7 @@ pub fn save_notes(path: &Path, db: &NotesDB) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let raw = serde_json::to_string_pretty(db)?;
+    let raw = serde_json::to_string_pretty(&SerializableNotesDB(db))?;
     fs::write(path, raw)
 }
 
@@ -55,8 +103,9 @@ pub fn notes_for_file<'a>(
     db: &'a NotesDB,
     repo_key: &str,
     rev_key: &str,
-    file: &str,
+    file: impl AsRef<Path>,
 ) -> impl Iterator<Item = &'a ReviewNote> {
+    let file = file.as_ref();
     db.get(repo_key)
         .and_then(|rev_map| rev_map.get(rev_key))
         .and_then(|file_map| file_map.get(file))
@@ -75,8 +124,9 @@ pub fn query_notes_for_file<'a>(
     db: &'a NotesDB,
     repo_key: Option<&str>,
     rev_key: Option<&str>,
-    file: &str,
+    file: impl AsRef<Path>,
 ) -> Vec<&'a ReviewNote> {
+    let file = file.as_ref();
     let Some(repo_k) = repo_key else {
         return Vec::new();
     };
@@ -91,7 +141,7 @@ pub fn query_notes_for_file<'a>(
         {
             return notes.iter().collect();
         }
-        let mut matched: Vec<(&String, &HashMap<String, Vec<ReviewNote>>)> = rev_map
+        let mut matched: Vec<(&String, &HashMap<PathBuf, Vec<ReviewNote>>)> = rev_map
             .iter()
             .filter(|(k, _)| commit_spec_matches(target_rev, k))
             .collect();
@@ -126,7 +176,7 @@ pub fn note_files_for_repo(
     db: &NotesDB,
     repo_key: Option<&str>,
     rev_key: Option<&str>,
-) -> Vec<String> {
+) -> Vec<PathBuf> {
     let Some(repo_k) = repo_key else {
         return Vec::new();
     };
@@ -162,7 +212,7 @@ pub fn note_files_for_repo(
         }
     }
 
-    let mut sorted: Vec<String> = files.into_iter().collect();
+    let mut sorted: Vec<PathBuf> = files.into_iter().collect();
     sorted.sort();
     sorted
 }
@@ -215,10 +265,11 @@ pub fn remove_notes_in_range(
     db: &mut NotesDB,
     repo_key: &str,
     rev_key: &str,
-    file: &str,
+    file: impl AsRef<Path>,
     start: u32,
     end: u32,
 ) -> usize {
+    let file = file.as_ref();
     let Some(rev_map) = db.get_mut(repo_key) else {
         return 0;
     };
@@ -263,7 +314,13 @@ pub fn remove_notes_in_range(
 
 /// Remove all file-level notes for a file (notes whose location is
 /// [`NoteLocation::File`]). Returns the number of removed notes.
-pub fn remove_file_notes(db: &mut NotesDB, repo_key: &str, rev_key: &str, file: &str) -> usize {
+pub fn remove_file_notes(
+    db: &mut NotesDB,
+    repo_key: &str,
+    rev_key: &str,
+    file: impl AsRef<Path>,
+) -> usize {
+    let file = file.as_ref();
     let Some(rev_map) = db.get_mut(repo_key) else {
         return 0;
     };
@@ -291,9 +348,10 @@ pub fn remove_note_by_id(
     db: &mut NotesDB,
     repo_key: &str,
     rev_key: &str,
-    file: &str,
+    file: impl AsRef<Path>,
     note_id: &str,
 ) -> bool {
+    let file = file.as_ref();
     let Some(rev_map) = db.get_mut(repo_key) else {
         return false;
     };
@@ -322,10 +380,11 @@ pub fn update_note_text(
     db: &mut NotesDB,
     repo_key: &str,
     rev_key: &str,
-    file: &str,
+    file: impl AsRef<Path>,
     note_id: &str,
     new_text: String,
 ) -> bool {
+    let file = file.as_ref();
     let Some(rev_map) = db.get_mut(repo_key) else {
         return false;
     };
@@ -349,10 +408,11 @@ pub fn set_note_status_by_id(
     db: &mut NotesDB,
     repo_key: &str,
     rev_key: &str,
-    file: &str,
+    file: impl AsRef<Path>,
     note_id: &str,
     status: NoteStatus,
 ) -> bool {
+    let file = file.as_ref();
     let Some(rev_map) = db.get_mut(repo_key) else {
         return false;
     };
@@ -376,7 +436,7 @@ pub fn resolve_note_by_id(
     db: &mut NotesDB,
     repo_key: &str,
     rev_key: &str,
-    file: &str,
+    file: impl AsRef<Path>,
     note_id: &str,
 ) -> bool {
     set_note_status_by_id(db, repo_key, rev_key, file, note_id, NoteStatus::Resolved)
@@ -388,7 +448,7 @@ pub fn reopen_note_by_id(
     db: &mut NotesDB,
     repo_key: &str,
     rev_key: &str,
-    file: &str,
+    file: impl AsRef<Path>,
     note_id: &str,
 ) -> bool {
     set_note_status_by_id(db, repo_key, rev_key, file, note_id, NoteStatus::Open)
@@ -400,7 +460,7 @@ pub fn open_note_by_id(
     db: &mut NotesDB,
     repo_key: &str,
     rev_key: &str,
-    file: &str,
+    file: impl AsRef<Path>,
     note_id: &str,
 ) -> bool {
     reopen_note_by_id(db, repo_key, rev_key, file, note_id)
@@ -412,11 +472,12 @@ pub fn reply_to_note_by_id(
     db: &mut NotesDB,
     repo_key: &str,
     rev_key: &str,
-    file: &str,
+    file: impl AsRef<Path>,
     note_id: &str,
     reply: &str,
     status: Option<NoteStatus>,
 ) -> bool {
+    let file = file.as_ref();
     let Some(rev_map) = db.get_mut(repo_key) else {
         return false;
     };
@@ -442,12 +503,12 @@ pub fn find_note_by_id<'a>(
     db: &'a NotesDB,
     repo_key: &str,
     note_id: &str,
-) -> Option<(&'a str, &'a str, &'a ReviewNote)> {
+) -> Option<(&'a str, &'a Path, &'a ReviewNote)> {
     let rev_map = db.get(repo_key)?;
     for (rev, file_map) in rev_map {
         for (file, notes) in file_map {
             if let Some(note) = notes.iter().find(|n| n.id == note_id) {
-                return Some((rev.as_str(), file.as_str(), note));
+                return Some((rev.as_str(), file.as_path(), note));
             }
         }
     }
@@ -484,14 +545,14 @@ pub fn find_note_in_repo<'a>(
     db: &'a NotesDB,
     repo_key: &str,
     id_or_prefix: &str,
-) -> Option<(&'a str, &'a str, &'a ReviewNote)> {
+) -> Option<(&'a str, &'a Path, &'a ReviewNote)> {
     let rev_map = db.get(repo_key)?;
 
     // 1. Exact ID match pass
     for (rev, file_map) in rev_map {
         for (file, notes) in file_map {
             if let Some(note) = notes.iter().find(|n| n.id == id_or_prefix) {
-                return Some((rev.as_str(), file.as_str(), note));
+                return Some((rev.as_str(), file.as_path(), note));
             }
         }
     }
@@ -500,7 +561,7 @@ pub fn find_note_in_repo<'a>(
     for (rev, file_map) in rev_map {
         for (file, notes) in file_map {
             if let Some(note) = notes.iter().find(|n| n.id.starts_with(id_or_prefix)) {
-                return Some((rev.as_str(), file.as_str(), note));
+                return Some((rev.as_str(), file.as_path(), note));
             }
         }
     }
@@ -519,7 +580,7 @@ where
     F: FnMut(&mut ReviewNote),
 {
     let found = find_note_in_repo(db, repo_key, id_or_prefix)
-        .map(|(rev, file, note)| (rev.to_string(), file.to_string(), note.id.clone()));
+        .map(|(rev, file, note)| (rev.to_string(), file.to_path_buf(), note.id.clone()));
 
     if let Some((rev, file, note_id)) = found
         && let Some(rev_map) = db.get_mut(repo_key)
@@ -536,7 +597,7 @@ where
 /// Delete a note by ID (or prefix) strictly within `repo_key`.
 pub fn delete_note_in_repo(db: &mut NotesDB, repo_key: &str, id_or_prefix: &str) -> bool {
     let found = find_note_in_repo(db, repo_key, id_or_prefix)
-        .map(|(rev, file, note)| (rev.to_string(), file.to_string(), note.id.clone()));
+        .map(|(rev, file, note)| (rev.to_string(), file.to_path_buf(), note.id.clone()));
 
     if let Some((rev, file, note_id)) = found
         && let Some(rev_map) = db.get_mut(repo_key)

@@ -1,6 +1,6 @@
 //! Line span parsing, bounds checking, and coordinate relocation algorithms.
 
-use std::process;
+use std::{path::Path, process};
 
 use diffuse::{notes::DiffCoord, prelude::*};
 
@@ -126,19 +126,23 @@ pub(crate) fn relocate_span(
 }
 
 /// Exit when a file is not present in the reviewed content snapshots.
-pub fn missing_file_exit(path: &str) -> ! {
-    eprintln!("diffuse: file '{path}' is not part of the current diff");
+pub fn missing_file_exit(path: &Path) -> ! {
+    eprintln!(
+        "diffuse: file '{}' is not part of the current diff",
+        path.display()
+    );
     process::exit(1);
 }
 
 /// Reject spans running past the tracked content lines.
-pub fn check_span_bounds(sp: (u32, u32), lines: &[&str], path: &str) {
+pub fn check_span_bounds(sp: (u32, u32), lines: &[&str], path: &Path) {
     if sp.0 as usize > lines.len() || sp.1 as usize > lines.len() {
         eprintln!(
-            "diffuse: target range {}-{} exceeds the {} lines of '{path}'",
+            "diffuse: target range {}-{} exceeds the {} lines of '{}'",
             sp.0,
             sp.1,
-            lines.len()
+            lines.len(),
+            path.display()
         );
         process::exit(1);
     }

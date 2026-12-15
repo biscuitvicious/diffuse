@@ -1,18 +1,22 @@
 //! Unified diff parser for streaming and batch changesets.
 
+use std::path::Path;
+
 use crate::{
     error::{HunkCountMismatch, check_hunk},
     file::{
         DiffFile, FileStatus, hunk_path, is_valid_diff_file, parse_diff_git_paths, unquote_git_path,
     },
     hunk::{Hunk, parse_hunk_header},
+    path::{path_display, path_is_empty},
     row::{AddLine, CtxLine, DelLine, Row},
 };
 
 /// The bare zero-hunk content section a suppressed path carries: complete
 /// `---`/`+++` file headers, no hunks.
-pub fn zero_hunk_section(path: &str) -> String {
-    format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n")
+pub fn zero_hunk_section(path: impl AsRef<Path>) -> String {
+    let display = path_display(path.as_ref());
+    format!("diff --git a/{display} b/{display}\n--- a/{display}\n+++ b/{display}\n")
 }
 
 /// Controls which auxiliary fields are materialized while parsing a unified
@@ -198,7 +202,7 @@ impl DiffLineParser {
             } else if let (Some(c), Some(p)) = (self.cur.as_mut(), p) {
                 // Deleted files have `+++ /dev/null` (no new path) — the old
                 // path is the only path; renames carry it via `rename to`.
-                if c.path.is_empty() {
+                if path_is_empty(&c.path) {
                     c.path = p;
                 }
             }

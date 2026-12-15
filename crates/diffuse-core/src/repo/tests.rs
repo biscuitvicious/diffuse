@@ -222,7 +222,8 @@ fn test_review_spec_revisions_and_pathspecs() {
     let notes_path = dir.join("notes.json");
 
     let build_from_args = |raw: Vec<String>| {
-        let (revs, paths) = parse_git_rev_and_pathspecs(Some(dir), &raw);
+        let raw_os: Vec<std::ffi::OsString> = raw.into_iter().map(Into::into).collect();
+        let (revs, paths) = parse_git_rev_and_pathspecs(Some(dir), &raw_os);
         let compare = GitCompare::resolve(&git_repo, &revs, false);
         let subject = ReviewSubject::Git {
             root: dir.canonicalize().unwrap(),

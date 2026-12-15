@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use crate::{
     app::{AppState, temp_notes_path},
     core::{PipelineOptions, pipeline::run_pipeline_full, wire::PipelineOutput},
@@ -16,14 +18,14 @@ index 1111111..2222222 100644
  }
 "#;
     let new_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // new comment — em dash updated\n    let y = 2;\n}\n"
             .to_string(),
     )]
     .into_iter()
     .collect();
     let old_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // old comment — em dash\n}\n".to_string(),
     )]
     .into_iter()
@@ -192,7 +194,10 @@ fn test_selection_loc_label_formatting() {
         start: DiffCoord::both(1615, 1617),
         end: DiffCoord::both(1616, 1618),
     };
-    assert_eq!(sel_mod.loc_label("src/wire.rs"), "src/wire.rs:1617-1618");
+    assert_eq!(
+        sel_mod.loc_label(Path::new("src/wire.rs")),
+        "src/wire.rs:1617-1618"
+    );
 
     let sel_mixed = Selection {
         file_idx: 0,
@@ -200,7 +205,7 @@ fn test_selection_loc_label_formatting() {
         end: DiffCoord::old_side(10),
     };
     assert_eq!(
-        sel_mixed.loc_label("src/types.rs"),
+        sel_mixed.loc_label(Path::new("src/types.rs")),
         "src/types.rs:12-old 10"
     );
 
@@ -209,7 +214,10 @@ fn test_selection_loc_label_formatting() {
         start: DiffCoord::both(8, 12),
         end: DiffCoord::both(8, 12),
     };
-    assert_eq!(sel_single.loc_label("src/types.rs"), "src/types.rs:12");
+    assert_eq!(
+        sel_single.loc_label(Path::new("src/types.rs")),
+        "src/types.rs:12"
+    );
 
     let sel_old_only = Selection {
         file_idx: 0,
@@ -217,7 +225,7 @@ fn test_selection_loc_label_formatting() {
         end: DiffCoord::old_side(10),
     };
     assert_eq!(
-        sel_old_only.loc_label("src/lib.rs"),
+        sel_old_only.loc_label(Path::new("src/lib.rs")),
         "src/lib.rs:old 5-old 10"
     );
 }

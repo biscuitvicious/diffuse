@@ -1,6 +1,6 @@
 //! Command-line argument parsing and exclusion pathspec mapping for harvest.
 
-use std::path::PathBuf;
+use std::{ffi::OsString, path::PathBuf};
 
 use clap::Parser;
 
@@ -84,7 +84,7 @@ pub struct Args {
         help_heading = "Diff Options",
         help = "Pathspec patterns to exclude from harvested diff"
     )]
-    pub exclude: Vec<String>,
+    pub exclude: Vec<OsString>,
 
     /// Path to review-notes database (defaults to
     /// ~/.local/state/diffuse/notes.json)
@@ -99,9 +99,13 @@ pub struct Args {
 }
 
 /// Maps exclusion patterns to git exclude-pathspecs.
-pub fn exclude_pathspecs(patterns: &[String]) -> Vec<String> {
+pub fn exclude_pathspecs(patterns: &[OsString]) -> Vec<OsString> {
     patterns
         .iter()
-        .map(|pattern| format!(":(exclude){pattern}"))
+        .map(|pattern| {
+            let mut spec = OsString::from(":(exclude)");
+            spec.push(pattern);
+            spec
+        })
         .collect()
 }

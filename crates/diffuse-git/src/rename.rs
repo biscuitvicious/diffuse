@@ -7,16 +7,19 @@
 //! byte-length ratio bound and a linear-time sorted line-multiset overlap
 //! bound — before running `gix` Myers in parallel on surviving candidate pairs.
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, ffi::OsString};
 
 use gix::{
-    bstr::BString,
+    bstr::{BString, ByteSlice},
     diff::blob::{Algorithm, Diff, InternedInput, sources::byte_lines},
     object::tree::{EntryKind, EntryMode, diff::ChangeDetached},
 };
 use rayon::prelude::*;
 
-use crate::status::{GitFileStatus, is_binary_buf, pathspecs_match};
+use crate::{
+    path::bstr_to_path_buf,
+    status::{GitFileStatus, is_binary_buf, pathspecs_match},
+};
 
 /// Resolve raw tree-to-tree changes into [`GitFileStatus`] entries using
 /// parallel, exact-pruned rename matching when `rewrites` is enabled.
@@ -24,7 +27,7 @@ pub(crate) fn resolve_tree_changes_with_renames(
     repo: &gix::Repository,
     raw_changes: Vec<ChangeDetached>,
     rewrites: Option<gix::diff::Rewrites>,
-    pathspecs: &[String],
+    pathspecs: &[OsString],
 ) -> Vec<GitFileStatus> {
     let mut statuses = Vec::new();
     let mut items = Vec::new();
@@ -41,7 +44,7 @@ pub(crate) fn resolve_tree_changes_with_renames(
                 if entry_mode.is_tree() || previous_entry_mode.is_tree() {
                     continue;
                 }
-                let path = location.to_string();
+                let path = bstr_to_path_buf(location.as_bstr());
                 if pathspecs_match(&path, pathspecs) {
                     let st = if previous_id == id && previous_entry_mode != entry_mode {
                         diffuse_parse::FileStatus::ModeChanged
@@ -135,7 +138,7 @@ pub(crate) fn resolve_tree_changes_with_renames(
     }
 
     for item in items.into_iter().filter(|i| !i.emitted) {
-        let path = item.location.to_string();
+        let path = bstr_to_path_buf(item.location.as_bstr());
         if pathspecs_match(&path, pathspecs) {
             let (status, old_mode, new_mode, old_id, new_id) = if item.is_addition {
                 (
@@ -189,7 +192,7 @@ struct BlobSignature {
 fn match_exact_oid_renames(
     items: &mut [PendingItem],
     track_empty: bool,
-    pathspecs: &[String],
+    pathspecs: &[OsString],
     statuses: &mut Vec<GitFileStatus>,
 ) {
     let del_indices: Vec<usize> = items
@@ -240,7 +243,7 @@ fn match_fuzzy_blob_renames(
     percentage: f32,
     limit: usize,
     track_empty: bool,
-    pathspecs: &[String],
+    pathspecs: &[OsString],
     statuses: &mut Vec<GitFileStatus>,
 ) {
     let (num_src, num_dst) =
@@ -385,11 +388,11 @@ fn load_blob_signatures(
 fn emit_rename(
     src: &PendingItem,
     dst: &PendingItem,
-    pathspecs: &[String],
+    pathspecs: &[OsString],
     statuses: &mut Vec<GitFileStatus>,
 ) {
-    let path = dst.location.to_string();
-    let old_path = Some(src.location.to_string());
+    let path = bstr_to_path_buf(dst.location.as_bstr());
+    let old_path = Some(bstr_to_path_buf(src.location.as_bstr()));
     if pathspecs_match(&path, pathspecs)
         || old_path
             .as_ref()

@@ -1,10 +1,10 @@
 //! Dynamic terminal mode and background luminance detection subsystem.
 
+use std::{env, str, time::Duration};
+#[cfg(unix)]
 use std::{
-    env,
     io::{self, IsTerminal, Write},
-    str,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 /// OSC 11 query requesting the terminal's default background color.

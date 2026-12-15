@@ -42,7 +42,7 @@ impl AppState {
         let Some(file) = self.output.files.get(item.file_idx) else {
             return format!("flat row {i} (unknown file {})", item.file_idx);
         };
-        format!("{} flat row {i}", file.path)
+        format!("{} flat row {i}", file.path.display())
     }
 
     /// Calculate sticky file and hunk header metadata for the current scroll

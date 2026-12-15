@@ -1,5 +1,8 @@
 #[cfg(test)]
-use crate::core::wire::OutputFile;
+use std::path::Path;
+
+#[cfg(test)]
+use crate::core::{parse::path_display, wire::OutputFile};
 use crate::render::{
     slice_by_visual_width,
     width::{display_width, grapheme_width},
@@ -97,21 +100,18 @@ pub fn truncate_status_path(path: &str, budget: usize) -> Option<String> {
 /// Current file path stripped of the shared directory prefix, rendering
 /// renames as `old -> new`.
 #[cfg(test)]
-pub(crate) fn stripped_file_path(file: &OutputFile, common_prefix: Option<&str>) -> String {
+pub(crate) fn stripped_file_path(file: &OutputFile, common_prefix: Option<&Path>) -> String {
     let stripped_old = file.old_path.as_deref().map(|old| {
         if let Some(pfx) = common_prefix {
-            old.strip_prefix(pfx).unwrap_or(old).to_string()
+            path_display(old.strip_prefix(pfx).unwrap_or(old)).into_owned()
         } else {
-            old.to_string()
+            path_display(old).into_owned()
         }
     });
     let stripped_path = if let Some(pfx) = common_prefix {
-        file.path
-            .strip_prefix(pfx)
-            .unwrap_or(&file.path)
-            .to_string()
+        path_display(file.path.strip_prefix(pfx).unwrap_or(&file.path)).into_owned()
     } else {
-        file.path.clone()
+        path_display(&file.path).into_owned()
     };
     if let Some(old) = stripped_old
         && old != stripped_path

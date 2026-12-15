@@ -1,6 +1,6 @@
 //! Terminal theme resolution and color mode initialization.
 
-use std::env;
+use std::{env, ffi::OsStr};
 
 use diffuse::{
     TuiTheme,
@@ -17,9 +17,11 @@ use diffuse::{
 /// [`TuiTheme::AutoDetect`], instructing the TUI to send OSC 11 inside its own
 /// uninterrupted raw-mode session.
 #[must_use]
-pub fn resolve_tui_theme(cli_theme: Option<&str>) -> TuiTheme {
+pub fn resolve_tui_theme(cli_theme: Option<&OsStr>) -> TuiTheme {
     if let Some(spec) = cli_theme
-        && !spec.trim().eq_ignore_ascii_case("auto")
+        && !spec
+            .to_str()
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("auto"))
     {
         match load_theme(spec) {
             Ok(theme) => return TuiTheme::Resolved(theme),
@@ -65,9 +67,12 @@ pub enum ThemeTarget {
 /// may additionally ask the terminal for its background while its output is
 /// attached to the terminal. Interactive TUI sessions use
 /// [`resolve_tui_theme`] so OSC 11 runs inside their own raw-mode lifecycle.
-pub fn resolve_theme(cli_theme: Option<&str>, target: ThemeTarget) -> DiffuseTheme {
+pub fn resolve_theme(cli_theme: Option<&OsStr>, target: ThemeTarget) -> DiffuseTheme {
     if let Some(spec) = cli_theme {
-        if spec.trim().eq_ignore_ascii_case("auto") {
+        if spec
+            .to_str()
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("auto"))
+        {
             return match target {
                 ThemeTarget::Pager => DiffuseTheme::auto_detect_pager(),
                 ThemeTarget::Batch => DiffuseTheme::auto_detect(),

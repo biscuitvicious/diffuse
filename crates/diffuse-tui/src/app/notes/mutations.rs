@@ -71,7 +71,7 @@ impl AppState {
             };
             if let Some((_, note_id)) = note_info {
                 if let Some((rev_k, f_k, _)) = find_note_in_repo(&self.notes, &repo_key, &note_id) {
-                    let file = f_k.to_string();
+                    let file = f_k.to_path_buf();
                     let rev = rev_k.to_string();
                     let removed =
                         remove_note_by_id(&mut self.notes, &repo_key, &rev, &file, &note_id);
@@ -179,7 +179,7 @@ impl AppState {
         };
         let next_status = existing.status.cycle();
         let rev_k = rev_k.to_string();
-        let file_path = f_path.to_string();
+        let file_path = f_path.to_path_buf();
 
         let updated = crate::core::notes::set_note_status_by_id(
             &mut self.notes,

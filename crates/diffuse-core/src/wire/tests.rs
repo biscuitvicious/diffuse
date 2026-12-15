@@ -736,7 +736,7 @@ fn test_output_hunk_reflow_violations() {
 #[test]
 fn test_output_file_counts_and_fence_invariants() {
     let mut file = OutputFile {
-        path: "src/main.rs".to_string(),
+        path: std::path::PathBuf::from("src/main.rs"),
         counts: FileCounts {
             adds: 1,
             dels: 0,
@@ -799,7 +799,7 @@ fn test_output_file_counts_and_fence_invariants() {
 #[test]
 fn test_output_file_untracked_reverse_involution() {
     let file = OutputFile {
-        path: "src/untracked.rs".to_string(),
+        path: std::path::PathBuf::from("src/untracked.rs"),
         status: FileStatus::Untracked,
         new_bytes: Some(42),
         old_bytes: None,
@@ -859,7 +859,7 @@ fn test_output_file_untracked_reverse_involution() {
 #[test]
 fn test_output_file_moved_character_conservation() {
     let mut file = OutputFile {
-        path: "src/test.rs".to_string(),
+        path: std::path::PathBuf::from("src/test.rs"),
         status: FileStatus::Modified,
         new_line_count: 2,
         old_line_count: 2,

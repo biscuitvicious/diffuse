@@ -20,7 +20,7 @@
 //! 4. Fence syntax region detection & classification (`src/syntax/`)
 //! 5. Wire contract projection & streaming (`src/wire/`, `src/streaming.rs`)
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use crate::{
     notes::NotesDB,
@@ -191,8 +191,8 @@ impl PipelineOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PipelineInput {
     pub diff: String,
-    pub new_content: Option<HashMap<String, String>>,
-    pub old_content: Option<HashMap<String, String>>,
+    pub new_content: Option<HashMap<PathBuf, String>>,
+    pub old_content: Option<HashMap<PathBuf, String>>,
     pub options: PipelineOptions,
 }
 
@@ -206,12 +206,12 @@ impl PipelineInput {
         }
     }
 
-    pub fn with_new_content(mut self, new_content: HashMap<String, String>) -> Self {
+    pub fn with_new_content(mut self, new_content: HashMap<PathBuf, String>) -> Self {
         self.new_content = Some(new_content);
         self
     }
 
-    pub fn with_old_content(mut self, old_content: HashMap<String, String>) -> Self {
+    pub fn with_old_content(mut self, old_content: HashMap<PathBuf, String>) -> Self {
         self.old_content = Some(old_content);
         self
     }
@@ -253,7 +253,7 @@ impl PipelineInput {
 /// wire-contract output.
 pub fn run_pipeline(
     diff: impl Into<String>,
-    new_content: Option<HashMap<String, String>>,
+    new_content: Option<HashMap<PathBuf, String>>,
 ) -> PipelineOutput {
     run_pipeline_with_notes(diff, new_content, None, None, None)
 }
@@ -268,7 +268,7 @@ pub fn run_pipeline_diff(diff: impl Into<String>) -> PipelineOutput {
 /// produce the wire-contract output.
 pub fn run_pipeline_with_notes(
     diff: impl Into<String>,
-    new_content: Option<HashMap<String, String>>,
+    new_content: Option<HashMap<PathBuf, String>>,
     notes_db: Option<NotesDB>,
     repo_key: Option<String>,
     rev_key: Option<String>,
@@ -285,8 +285,8 @@ pub fn run_pipeline_with_notes(
 #[tracing::instrument(level = "trace", ret, skip(diff, new_content, old_content, opts), fields(diff_bytes = diff.len(), new_file_count = new_content.as_ref().map(|m| m.len()), old_file_count = old_content.as_ref().map(|m| m.len()), visual_context = opts.visual_context, expand_lines = opts.expand_lines))]
 pub fn run_pipeline_arc(
     diff: Arc<String>,
-    new_content: Option<HashMap<String, Arc<String>>>,
-    old_content: Option<HashMap<String, Arc<String>>>,
+    new_content: Option<HashMap<PathBuf, Arc<String>>>,
+    old_content: Option<HashMap<PathBuf, Arc<String>>>,
     opts: PipelineOptions,
 ) -> PipelineOutput {
     let out_files =
@@ -305,8 +305,8 @@ pub fn run_pipeline_arc(
 #[tracing::instrument(level = "trace", ret, skip(diff, new_content, old_content, opts), fields(new_file_count = new_content.as_ref().map(|m| m.len()), old_file_count = old_content.as_ref().map(|m| m.len()), visual_context = opts.visual_context, expand_lines = opts.expand_lines))]
 pub fn run_pipeline_full(
     diff: impl Into<String>,
-    new_content: Option<HashMap<String, String>>,
-    old_content: Option<HashMap<String, String>>,
+    new_content: Option<HashMap<PathBuf, String>>,
+    old_content: Option<HashMap<PathBuf, String>>,
     opts: PipelineOptions,
 ) -> PipelineOutput {
     crate::lcs::set_token_product_cap(opts.token_product_cap);

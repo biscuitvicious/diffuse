@@ -1,6 +1,10 @@
 //! Unit tests for diffuse-git repository operations and types.
 
-use std::{fs, path::Path};
+use std::{
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     GitBlob, GitCompare, GitDiffOptions, RefPair, Repo, Repository, RevisionRange,
@@ -177,16 +181,22 @@ fn test_parse_git_rev_and_pathspecs_native() {
     // Explicit separator --
     let (revs, paths) = parse_git_rev_and_pathspecs(
         Some(dir),
-        &["HEAD".to_string(), "--".to_string(), "file.txt".to_string()],
+        &[
+            OsString::from("HEAD"),
+            OsString::from("--"),
+            OsString::from("file.txt"),
+        ],
     );
     assert_eq!(revs, vec!["HEAD"]);
-    assert_eq!(paths, vec!["file.txt"]);
+    assert_eq!(paths, vec![OsString::from("file.txt")]);
 
     // Disambiguation: commit hash vs file
-    let (revs2, paths2) =
-        parse_git_rev_and_pathspecs(Some(dir), &[c1.clone(), "file.txt".to_string()]);
+    let (revs2, paths2) = parse_git_rev_and_pathspecs(
+        Some(dir),
+        &[OsString::from(&c1), OsString::from("file.txt")],
+    );
     assert_eq!(revs2, vec![c1]);
-    assert_eq!(paths2, vec!["file.txt"]);
+    assert_eq!(paths2, vec![OsString::from("file.txt")]);
 }
 
 #[test]
@@ -409,12 +419,15 @@ fn test_repository_untracked_files() {
     // 2. Untracked DiffFiles with binary detection & skipping
     let out = repo.untracked_files(&[]).unwrap();
     assert_eq!(out.files.len(), 2);
-    assert_eq!(out.skipped_binary, vec!["untracked_binary.bin".to_string()]);
+    assert_eq!(
+        out.skipped_binary,
+        vec![PathBuf::from("untracked_binary.bin")]
+    );
 
     let f1 = out
         .files
         .iter()
-        .find(|f| f.path == "untracked.txt")
+        .find(|f| f.path == Path::new("untracked.txt"))
         .unwrap();
     assert_eq!(f1.status, diffuse_parse::FileStatus::Untracked);
     assert_eq!(f1.hunks.len(), 1);
@@ -423,16 +436,16 @@ fn test_repository_untracked_files() {
     let f2 = out
         .files
         .iter()
-        .find(|f| f.path == "nested/deep/file.txt")
+        .find(|f| f.path == Path::new("nested/deep/file.txt"))
         .unwrap();
     assert_eq!(f2.status, diffuse_parse::FileStatus::Untracked);
     assert_eq!(f2.hunks.len(), 1);
     assert_eq!(f2.hunks[0].rows.len(), 1);
 
     // 3. Pathspec filter
-    let filtered = repo.untracked_files(&["nested/".to_string()]).unwrap();
+    let filtered = repo.untracked_files(&[OsString::from("nested/")]).unwrap();
     assert_eq!(filtered.files.len(), 1);
-    assert_eq!(filtered.files[0].path, "nested/deep/file.txt");
+    assert_eq!(filtered.files[0].path, Path::new("nested/deep/file.txt"));
     assert!(filtered.skipped_binary.is_empty());
 }
 
@@ -462,13 +475,13 @@ fn test_repository_file_statuses_unstaged_staged_and_range() {
     let statuses = repo.file_statuses(&GitCompare::Worktree, &[]).unwrap();
     let f1 = statuses
         .iter()
-        .find(|s| s.path == "file1.txt")
+        .find(|s| s.path == Path::new("file1.txt"))
         .expect("file1.txt status");
     assert_eq!(f1.status, diffuse_parse::FileStatus::Modified);
 
     let f2 = statuses
         .iter()
-        .find(|s| s.path == "file2.txt")
+        .find(|s| s.path == Path::new("file2.txt"))
         .expect("file2.txt status");
     assert_eq!(f2.status, diffuse_parse::FileStatus::Deleted);
 
@@ -487,22 +500,22 @@ fn test_repository_file_statuses_unstaged_staged_and_range() {
 
     let sf1 = staged_statuses
         .iter()
-        .find(|s| s.path == "file1.txt")
+        .find(|s| s.path == Path::new("file1.txt"))
         .expect("file1.txt staged");
     assert_eq!(sf1.status, diffuse_parse::FileStatus::Modified);
 
     let s_add = staged_statuses
         .iter()
-        .find(|s| s.path == "added.txt")
+        .find(|s| s.path == Path::new("added.txt"))
         .expect("added.txt staged");
     assert_eq!(s_add.status, diffuse_parse::FileStatus::Added);
 
     let s_ren = staged_statuses
         .iter()
-        .find(|s| s.path == "renamed3.txt")
+        .find(|s| s.path == Path::new("renamed3.txt"))
         .expect("renamed3.txt staged");
     assert_eq!(s_ren.status, diffuse_parse::FileStatus::Renamed);
-    assert_eq!(s_ren.old_path.as_deref(), Some("file3.txt"));
+    assert_eq!(s_ren.old_path.as_deref(), Some(Path::new("file3.txt")));
 
     // 3. Commit staged changes to c2 and test commit range
     let c2 = crate::testing::commit_index(&repo, "commit c2")
@@ -515,19 +528,17 @@ fn test_repository_file_statuses_unstaged_staged_and_range() {
     };
     let range_statuses = repo.file_statuses(&range_cmp, &[]).unwrap();
     assert_eq!(range_statuses.len(), 3);
-    assert!(
-        range_statuses
-            .iter()
-            .any(|s| s.path == "file1.txt" && s.status == diffuse_parse::FileStatus::Modified)
-    );
-    assert!(
-        range_statuses
-            .iter()
-            .any(|s| s.path == "added.txt" && s.status == diffuse_parse::FileStatus::Added)
-    );
-    assert!(range_statuses.iter().any(|s| s.path == "renamed3.txt"
-        && s.status == diffuse_parse::FileStatus::Renamed
-        && s.old_path.as_deref() == Some("file3.txt")));
+    assert!(range_statuses.iter().any(|s| {
+        s.path == Path::new("file1.txt") && s.status == diffuse_parse::FileStatus::Modified
+    }));
+    assert!(range_statuses.iter().any(|s| {
+        s.path == Path::new("added.txt") && s.status == diffuse_parse::FileStatus::Added
+    }));
+    assert!(range_statuses.iter().any(|s| {
+        s.path == Path::new("renamed3.txt")
+            && s.status == diffuse_parse::FileStatus::Renamed
+            && s.old_path.as_deref() == Some(Path::new("file3.txt"))
+    }));
 }
 
 /// Moving files between directories must report the file renames only: the
@@ -574,7 +585,15 @@ fn test_range_status_omits_directory_rewrites() {
 
     let mut summary: Vec<(String, Option<String>, diffuse_parse::FileStatus)> = statuses
         .iter()
-        .map(|s| (s.path.clone(), s.old_path.clone(), s.status))
+        .map(|s| {
+            (
+                s.path.to_string_lossy().into_owned(),
+                s.old_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
+                s.status,
+            )
+        })
         .collect();
     summary.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
@@ -782,7 +801,15 @@ fn test_range_status_rename_exact_and_fuzzy_parity_with_gix() {
         .collect();
     let actual: Vec<(String, Option<String>, diffuse_parse::FileStatus)> = statuses
         .iter()
-        .map(|s| (s.path.clone(), s.old_path.clone(), s.status))
+        .map(|s| {
+            (
+                s.path.to_string_lossy().into_owned(),
+                s.old_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
+                s.status,
+            )
+        })
         .collect();
     assert_eq!(
         actual, expected,
@@ -834,11 +861,14 @@ fn test_range_status_rename_exact_and_fuzzy_parity_with_gix() {
 
     // Pathspec filtering still matches either old_path or path on renames
     let filtered = repo
-        .status_commit_range(&c1, &c2, &["fuzzy/src.rs".to_string()])
+        .status_commit_range(&c1, &c2, &[OsString::from("fuzzy/src.rs")])
         .unwrap();
     assert_eq!(filtered.len(), 1);
-    assert_eq!(filtered[0].path, "fuzzy/dst.rs");
-    assert_eq!(filtered[0].old_path.as_deref(), Some("fuzzy/src.rs"));
+    assert_eq!(filtered[0].path, Path::new("fuzzy/dst.rs"));
+    assert_eq!(
+        filtered[0].old_path.as_deref(),
+        Some(Path::new("fuzzy/src.rs"))
+    );
 }
 
 #[test]
@@ -907,12 +937,12 @@ fn test_range_status_respects_diff_renames_config_and_limit() {
     .unwrap();
     let repo_limited = Repository::open(dir).unwrap();
     let st_limited = repo_limited.status_commit_range(&c1, &c2, &[]).unwrap();
-    let renamed: Vec<&str> = st_limited
+    let renamed: Vec<&Path> = st_limited
         .iter()
         .filter(|s| s.status == diffuse_parse::FileStatus::Renamed)
-        .map(|s| s.path.as_str())
+        .map(|s| s.path.as_path())
         .collect();
-    assert_eq!(renamed, vec!["exact_new.rs"]);
+    assert_eq!(renamed, vec![Path::new("exact_new.rs")]);
 
     // 3. diff.renames = copies delegates to gix copy tracking cleanly
     fs::write(
@@ -922,11 +952,9 @@ fn test_range_status_respects_diff_renames_config_and_limit() {
     .unwrap();
     let repo_copies = Repository::open(dir).unwrap();
     let st_copies = repo_copies.status_commit_range(&c1, &c2, &[]).unwrap();
-    assert!(
-        st_copies
-            .iter()
-            .any(|s| s.path == "exact_new.rs" && s.status == diffuse_parse::FileStatus::Renamed)
-    );
+    assert!(st_copies.iter().any(|s| {
+        s.path == Path::new("exact_new.rs") && s.status == diffuse_parse::FileStatus::Renamed
+    }));
 }
 
 #[test]
@@ -1014,7 +1042,7 @@ fn test_generate_file_diff_scenarios() {
 
     // 1. Added text file
     let added = generate_file_diff(FileDiffParams {
-        path: "added.rs",
+        path: Path::new("added.rs"),
         old_path: None,
         old_bytes: None,
         new_bytes: Some(b"fn new_func() {}\n"),
@@ -1036,7 +1064,7 @@ fn test_generate_file_diff_scenarios() {
 
     // 2. Deleted text file
     let deleted = generate_file_diff(FileDiffParams {
-        path: "deleted.rs",
+        path: Path::new("deleted.rs"),
         old_path: None,
         old_bytes: Some(b"fn old_func() {}\n"),
         new_bytes: None,
@@ -1058,8 +1086,8 @@ fn test_generate_file_diff_scenarios() {
 
     // 3. Renamed file
     let renamed = generate_file_diff(FileDiffParams {
-        path: "new_name.rs",
-        old_path: Some("old_name.rs"),
+        path: Path::new("new_name.rs"),
+        old_path: Some(Path::new("old_name.rs")),
         old_bytes: Some(b"same content\n"),
         new_bytes: Some(b"same content\n"),
         status: FileStatus::Renamed,
@@ -1070,7 +1098,10 @@ fn test_generate_file_diff_scenarios() {
         mode: WhitespaceMode::TrimEquality,
     });
     assert_eq!(renamed.file.status, FileStatus::Renamed);
-    assert_eq!(renamed.file.old_path.as_deref(), Some("old_name.rs"));
+    assert_eq!(
+        renamed.file.old_path.as_deref(),
+        Some(Path::new("old_name.rs"))
+    );
     assert!(renamed.file.hunks.is_empty());
     assert!(
         renamed
@@ -1080,7 +1111,7 @@ fn test_generate_file_diff_scenarios() {
 
     // 4. Binary file
     let binary = generate_file_diff(FileDiffParams {
-        path: "image.png",
+        path: Path::new("image.png"),
         old_path: None,
         old_bytes: Some(b"\0\0PNG"),
         new_bytes: Some(b"\0\0PNG2"),
@@ -1137,15 +1168,21 @@ fn test_diff_repository_unstaged_staged_and_range() {
             .contains("untracked file mode 100644\n--- /dev/null\n+++ b/untracked.txt\n")
     );
     assert_eq!(
-        res.old_content.get("file1.txt").map(String::as_str),
+        res.old_content
+            .get(Path::new("file1.txt"))
+            .map(String::as_str),
         Some("line1\nline2\nline3\n")
     );
     assert_eq!(
-        res.new_content.get("file1.txt").map(String::as_str),
+        res.new_content
+            .get(Path::new("file1.txt"))
+            .map(String::as_str),
         Some("line1\nline2_mod\nline3\n")
     );
     assert_eq!(
-        res.new_content.get("untracked.txt").map(String::as_str),
+        res.new_content
+            .get(Path::new("untracked.txt"))
+            .map(String::as_str),
         Some("new content\n")
     );
 }
@@ -1167,7 +1204,11 @@ fn test_diff_repository_on_cli_setup_repo() {
     )
     .unwrap();
     assert_eq!(res.files.len(), 2);
-    let a_file = res.files.iter().find(|f| f.path == "a.txt").unwrap();
+    let a_file = res
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("a.txt"))
+        .unwrap();
     assert!(!a_file.hunks.is_empty(), "a.txt must have hunks");
 }
 
@@ -1226,7 +1267,7 @@ fn test_submodule_gitlink_diff() {
     .unwrap();
     assert_eq!(res.files.len(), 1);
     let sub_file = &res.files[0];
-    assert_eq!(sub_file.path, "my_sub");
+    assert_eq!(sub_file.path, Path::new("my_sub"));
     assert!(!sub_file.hunks.is_empty());
     assert!(!sub_file.raw_hunks.is_empty());
     assert!(res.diff.contains("Subproject commit"));
@@ -1434,7 +1475,11 @@ fn test_testing_fixtures_builder() {
     let res = crate::diff::diff_repository(&repo, &cmp, &[], 3, crate::diff::WhitespaceMode::Exact)
         .expect("diff succeeds");
     assert_eq!(res.files.len(), 2);
-    let a_file = res.files.iter().find(|f| f.path == "a.txt").unwrap();
+    let a_file = res
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("a.txt"))
+        .unwrap();
     assert_eq!(a_file.status, diffuse_parse::FileStatus::Modified);
 }
 
@@ -1592,7 +1637,7 @@ fn test_repository_create_tag() {
     let res = crate::diff::diff_repository(&repo, &cmp, &[], 3, crate::diff::WhitespaceMode::Exact)
         .expect("diff with tag^!");
     assert_eq!(res.files.len(), 1);
-    assert_eq!(res.files[0].path, "a.txt");
+    assert_eq!(res.files[0].path, Path::new("a.txt"));
 
     // Invalid target fails
     assert!(repo.create_tag("invalid", "no-such-ref").is_err());
@@ -1603,7 +1648,7 @@ fn test_pathspecs_match_with_excludes() {
     use crate::status::pathspecs_match;
 
     // Empty pathspecs matches everything
-    assert!(pathspecs_match("src/lib.rs", &[]));
+    assert!(pathspecs_match("src/lib.rs", &[] as &[&str]));
 
     // Plain inclusion pattern
     let inc = vec!["src/".to_string()];
@@ -1964,13 +2009,13 @@ fn test_diff_paths_with_pathspecs_and_unmodified() {
     let exact = crate::diff_paths_with_pathspecs(
         &old_dir,
         &new_dir,
-        &["sub/same.rs".to_string()],
+        &[OsString::from("sub/same.rs")],
         3,
         crate::WhitespaceMode::Exact,
     )
     .unwrap();
     assert_eq!(exact.files.len(), 1);
-    assert_eq!(exact.files[0].path, "sub/same.rs");
+    assert_eq!(exact.files[0].path, Path::new("sub/same.rs"));
     assert_eq!(exact.files[0].status, diffuse_parse::FileStatus::Unmodified);
     assert!(exact.diff.contains("unmodified file mode"));
 
@@ -1978,13 +2023,13 @@ fn test_diff_paths_with_pathspecs_and_unmodified() {
     let dir_only = crate::diff_paths_with_pathspecs(
         &old_dir,
         &new_dir,
-        &["sub/".to_string()],
+        &[OsString::from("sub/")],
         3,
         crate::WhitespaceMode::Exact,
     )
     .unwrap();
     assert_eq!(dir_only.files.len(), 1);
-    assert_eq!(dir_only.files[0].path, "sub/mod.rs");
+    assert_eq!(dir_only.files[0].path, Path::new("sub/mod.rs"));
     assert_eq!(
         dir_only.files[0].status,
         diffuse_parse::FileStatus::Modified
@@ -1994,13 +2039,13 @@ fn test_diff_paths_with_pathspecs_and_unmodified() {
     let excl = crate::diff_paths_with_pathspecs(
         &old_dir,
         &new_dir,
-        &[":!sub/".to_string()],
+        &[OsString::from(":!sub/")],
         3,
         crate::WhitespaceMode::Exact,
     )
     .unwrap();
     assert_eq!(excl.files.len(), 1);
-    assert_eq!(excl.files[0].path, "other.rs");
+    assert_eq!(excl.files[0].path, Path::new("other.rs"));
 
     // Identical file-to-file pair -> Unmodified
     let ident_files = crate::diff_paths_with_pathspecs(
@@ -2044,18 +2089,18 @@ fn test_git_worktree_untracked_and_range_glob_pathspecs() {
     fs::write(dir.join("corpus-c/expect/structure.txt"), "c new\n").unwrap();
     fs::write(dir.join("corpus-c/expect/wire.jsonl"), "c wire\n").unwrap();
 
-    let glob = vec!["**/structure.txt".to_string()];
+    let glob = vec![OsString::from("**/structure.txt")];
 
     // 1. Worktree unstaged with `**/structure.txt` matches root + nested
     let unstaged = repo.status_unstaged(&glob).unwrap();
-    let mut unstaged_paths: Vec<&str> = unstaged.iter().map(|s| s.path.as_str()).collect();
+    let mut unstaged_paths: Vec<&Path> = unstaged.iter().map(|s| s.path.as_path()).collect();
     unstaged_paths.sort_unstable();
     assert_eq!(
         unstaged_paths,
         vec![
-            "corpus-a/expect/structure.txt",
-            "corpus-b/expect/structure.txt",
-            "structure.txt",
+            Path::new("corpus-a/expect/structure.txt"),
+            Path::new("corpus-b/expect/structure.txt"),
+            Path::new("structure.txt"),
         ]
     );
 
@@ -2066,13 +2111,19 @@ fn test_git_worktree_untracked_and_range_glob_pathspecs() {
         vec![std::path::PathBuf::from("corpus-c/expect/structure.txt")]
     );
 
-    let caret_excl = vec!["**/structure.txt".to_string(), "^corpus-b/".to_string()];
+    let caret_excl = vec![
+        OsString::from("**/structure.txt"),
+        OsString::from("^corpus-b/"),
+    ];
     let unstaged_excl = repo.status_unstaged(&caret_excl).unwrap();
-    let mut excl_paths: Vec<&str> = unstaged_excl.iter().map(|s| s.path.as_str()).collect();
+    let mut excl_paths: Vec<&Path> = unstaged_excl.iter().map(|s| s.path.as_path()).collect();
     excl_paths.sort_unstable();
     assert_eq!(
         excl_paths,
-        vec!["corpus-a/expect/structure.txt", "structure.txt"]
+        vec![
+            Path::new("corpus-a/expect/structure.txt"),
+            Path::new("structure.txt"),
+        ]
     );
 
     // 3. Staged with glob + glob exclusion
@@ -2086,16 +2137,19 @@ fn test_git_worktree_untracked_and_range_glob_pathspecs() {
         crate::stage_file(&repo, p).unwrap();
     }
     let staged = repo
-        .status_staged(&["**/structure.txt".to_string(), ":!corpus-a/**".to_string()])
+        .status_staged(&[
+            OsString::from("**/structure.txt"),
+            OsString::from(":!corpus-a/**"),
+        ])
         .unwrap();
-    let mut staged_paths: Vec<&str> = staged.iter().map(|s| s.path.as_str()).collect();
+    let mut staged_paths: Vec<&Path> = staged.iter().map(|s| s.path.as_path()).collect();
     staged_paths.sort_unstable();
     assert_eq!(
         staged_paths,
         vec![
-            "corpus-b/expect/structure.txt",
-            "corpus-c/expect/structure.txt",
-            "structure.txt",
+            Path::new("corpus-b/expect/structure.txt"),
+            Path::new("corpus-c/expect/structure.txt"),
+            Path::new("structure.txt"),
         ]
     );
 }
@@ -2170,7 +2224,7 @@ fn test_worktree_submodule_dirty_and_pointer_bump() {
         1,
         "dirty submodule at same commit must appear in worktree diff"
     );
-    assert_eq!(dirty_same.files[0].path, "my_sub");
+    assert_eq!(dirty_same.files[0].path, Path::new("my_sub"));
     assert!(
         dirty_same
             .diff
@@ -2207,7 +2261,7 @@ fn test_worktree_submodule_dirty_and_pointer_bump() {
         1,
         "committed submodule pointer bump must appear in worktree diff"
     );
-    assert_eq!(bumped_clean.files[0].path, "my_sub");
+    assert_eq!(bumped_clean.files[0].path, Path::new("my_sub"));
     assert!(
         bumped_clean
             .diff
@@ -2235,7 +2289,7 @@ fn test_worktree_submodule_dirty_and_pointer_bump() {
     )
     .unwrap();
     assert_eq!(bumped_dirty.files.len(), 1);
-    assert_eq!(bumped_dirty.files[0].path, "my_sub");
+    assert_eq!(bumped_dirty.files[0].path, Path::new("my_sub"));
     assert!(
         bumped_dirty
             .diff
@@ -2275,6 +2329,37 @@ fn test_non_utf8_untracked_file_reads_and_completes_losslessly() {
         1,
         "untracked non-UTF-8 filename must be read and diffed rather than dropped with ENOENT"
     );
+    assert_eq!(out.files[0].path, Path::new(raw_name));
+
+    // `stage_file`, `status_staged`, `diff_repository`, and `discard_file`
+    // operate losslessly on non-UTF-8 paths.
+    crate::mutation::stage_file(&repo, Path::new(raw_name)).unwrap();
+    let staged = repo.status_staged(&[raw_name.to_os_string()]).unwrap();
+    assert_eq!(staged.len(), 1);
+    assert_eq!(staged[0].path, Path::new(raw_name));
+
+    fs::write(&raw_path, "modified raw bytes\n").unwrap();
+    let wt_diff = crate::diff::diff_repository(
+        &repo,
+        &GitCompare::Worktree,
+        &[raw_name.to_os_string()],
+        3,
+        crate::diff::WhitespaceMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(wt_diff.files.len(), 1);
+    assert_eq!(wt_diff.files[0].path, Path::new(raw_name));
+    assert_eq!(
+        wt_diff
+            .new_content
+            .get(Path::new(raw_name))
+            .map(String::as_str),
+        Some("modified raw bytes\n")
+    );
+
+    crate::mutation::discard_file(&repo, Path::new(raw_name)).unwrap();
+    assert_eq!(fs::read_to_string(&raw_path).unwrap(), "hello raw bytes\n");
+    crate::mutation::unstage_file(&repo, Path::new(raw_name)).unwrap();
 
     // `pathspec_candidates` preserves raw bytes losslessly for shell
     // completion.
@@ -2287,15 +2372,40 @@ fn test_non_utf8_untracked_file_reads_and_completes_losslessly() {
         "expected raw non-UTF-8 byte path in candidates: {:?}",
         candidates.changed
     );
-
-    // `normalize_os_path_token` + `bstr_to_os_string` round-trip raw bytes.
-    let (has_dot_slash, norm) =
-        crate::path::normalize_os_path_token(OsStr::from_bytes(b"./dir_\xff/sub/")).unwrap();
-    assert!(has_dot_slash);
-    assert_eq!(norm.as_slice(), b"dir_\xff/sub/");
     assert_eq!(
-        crate::path::bstr_to_os_string(norm.as_ref()).as_deref(),
+        crate::path::bstr_to_os_string(gix::bstr::BStr::new(b"dir_\xff/sub/")).as_deref(),
         Some(OsStr::from_bytes(b"dir_\xff/sub/"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_symlinked_repo_root_canonicalization_matches_macos_var_symlink() {
+    use std::os::unix::fs::symlink;
+
+    // Simulates macOS `/var/folders/...` -> `/private/var/folders/...` where
+    // the repo root and current working directory arrive via different sides
+    // of a directory symlink.
+    let tmp = tempfile::tempdir().unwrap();
+    let real_root = tmp.path().join("private_root");
+    let link_root = tmp.path().join("var_link");
+    fs::create_dir_all(real_root.join("crates/pkg")).unwrap();
+    let _repo = crate::testing::init_repo(&real_root).unwrap();
+    symlink(&real_root, &link_root).unwrap();
+
+    assert_eq!(
+        crate::path::subdir_prefix_bstring(&link_root, &real_root.join("crates/pkg")),
+        Some(gix::bstr::BString::from("crates/pkg/"))
+    );
+    assert_eq!(
+        crate::path::subdir_prefix_bstring(&real_root, &link_root.join("crates/pkg")),
+        Some(gix::bstr::BString::from("crates/pkg/"))
+    );
+
+    let discovered = Repo::discover(&link_root.join("crates/pkg")).expect("discover via symlink");
+    assert_eq!(
+        discovered.root().map(crate::path::canonicalize_path),
+        Some(crate::path::canonicalize_path(&real_root))
     );
 }
 
@@ -2456,7 +2566,7 @@ fn two() {
     let wt_new = crate::diff::diff_repository(
         &repo,
         &GitCompare::Worktree,
-        &["new.rs".to_string()],
+        &[OsString::from("new.rs")],
         0,
         crate::diff::WhitespaceMode::Exact,
     )
@@ -2479,7 +2589,7 @@ fn two() {
     let wt_new_after_unstage = crate::diff::diff_repository(
         &repo,
         &GitCompare::Worktree,
-        &["new.rs".to_string()],
+        &[OsString::from("new.rs")],
         0,
         crate::diff::WhitespaceMode::Exact,
     )

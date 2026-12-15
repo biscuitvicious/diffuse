@@ -224,8 +224,13 @@ where
         let meta = event.metadata();
 
         if let Some(file) = meta.file() {
-            let parts: Vec<&str> = file.rsplit('/').take(2).collect();
-            let display = parts.iter().rev().copied().collect::<Vec<_>>().join("/");
+            let parts: Vec<String> = Path::new(file)
+                .components()
+                .rev()
+                .take(2)
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            let display = parts.into_iter().rev().collect::<Vec<_>>().join("/");
             write!(writer, "{}", display)?;
             if let Some(line) = meta.line() {
                 write!(writer, ":{}", line)?;

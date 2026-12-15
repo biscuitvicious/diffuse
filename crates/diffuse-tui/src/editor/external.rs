@@ -10,7 +10,7 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditorRequest {
-    pub file: String,
+    pub file: PathBuf,
     pub line: u32,
     pub range: Option<(u32, u32)>,
 }
@@ -117,6 +117,16 @@ fn expand_editor_token(
     out
 }
 
+fn match_editor_pattern(path: &Path) -> Option<&'static EditorPattern> {
+    let lower = path.file_name()?.to_str()?.to_lowercase();
+    let stem = lower
+        .strip_suffix(".exe")
+        .or_else(|| lower.strip_suffix(".cmd"))
+        .or_else(|| lower.strip_suffix(".bat"))
+        .unwrap_or(&lower);
+    EDITOR_PATTERNS.iter().find(|p| p.names.contains(&stem))
+}
+
 /// Resolve editor command-line arguments losslessly as [`OsString`]s.
 pub fn resolve_editor_args<B, F>(
     bin: B,
@@ -130,16 +140,15 @@ where
 {
     let bin = bin.as_ref();
     let file = file.as_ref();
-    let base_bin = bin
-        .to_str()
-        .and_then(|s| s.split_whitespace().next())
-        .and_then(|first| Path::new(first).file_name())
-        .and_then(OsStr::to_str)
-        .map(str::to_lowercase);
-
-    let pattern = base_bin
-        .as_deref()
-        .and_then(|name| EDITOR_PATTERNS.iter().find(|p| p.names.contains(&name)));
+    // Match the full path's filename first so paths containing spaces (such as
+    // macOS `.app` bundles or Windows `Program Files` paths) resolve without
+    // splitting on spaces; fall back to the first whitespace-delimited token
+    // for command strings with embedded flags (e.g. `code --wait`).
+    let pattern = match_editor_pattern(Path::new(bin)).or_else(|| {
+        bin.to_str()
+            .and_then(|s| s.split_whitespace().next())
+            .and_then(|first| match_editor_pattern(Path::new(first)))
+    });
 
     let line_str = line.max(1).to_string();
     let (start_str, end_str, count_str) = match range {
@@ -172,14 +181,14 @@ where
 
 /// Open a file in the configured editor at the specified line or range.
 pub fn open_editor(
-    file: &str,
+    file: &Path,
     line: u32,
     range: Option<(u32, u32)>,
     repo_root: &Path,
 ) -> io::Result<bool> {
     let bin = editor_binary();
-    let abs_path: PathBuf = if Path::new(file).is_absolute() {
-        PathBuf::from(file)
+    let abs_path: PathBuf = if file.is_absolute() {
+        file.to_path_buf()
     } else {
         repo_root.join(file)
     };

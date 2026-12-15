@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
 use crate::{
     app::{AppState, temp_notes_path},
@@ -25,14 +25,14 @@ index 1111111..2222222 100644
  }
 "#;
     let new_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // new comment — em dash updated\n    let y = 2;\n}\n"
             .to_string(),
     )]
     .into_iter()
     .collect();
     let old_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // old comment — em dash\n}\n".to_string(),
     )]
     .into_iter()
@@ -71,10 +71,10 @@ fn sample_output_two_hunks() -> PipelineOutput {
     new_lines.push("    let y = 2;".to_string());
     new_lines.push("    return 2;".to_string());
     new_lines.push("}".to_string());
-    let new_content = [("foo.rs".to_string(), new_lines.join("\n") + "\n")]
+    let new_content = [(PathBuf::from("foo.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_content = [("foo.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_content = [(PathBuf::from("foo.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     run_pipeline_full(
@@ -143,8 +143,8 @@ index 1111111..2222222 100644
 -short
 +very long line with extensive description that spans well beyond typical width boundaries and needs multiple visual wraps to fit comfortably
 "#;
-    let new_content: HashMap<String, String> = [(
-            "long.rs".to_string(),
+    let new_content: HashMap<PathBuf, String> = [(
+            PathBuf::from("long.rs"),
             "very long line with extensive description that spans well beyond typical width boundaries and needs multiple visual wraps to fit comfortably\n".to_string(),
         )]
         .into_iter()
@@ -287,7 +287,8 @@ fn test_current_line_highlight_covers_gutter() {
 #[test]
 fn test_file_header_wrapping_seg_count() {
     let mut out = sample_output();
-    out.files[0].path = "crates/diffuse-core/src/very/long/nested/path/to/my_file.rs".to_string();
+    out.files[0].path =
+        PathBuf::from("crates/diffuse-core/src/very/long/nested/path/to/my_file.rs");
     let state = AppState::new(
         out,
         "test_repo".into(),
@@ -561,10 +562,10 @@ fn test_wrapped_line_never_overflows_scrollbar_gutter() {
     let old_line = "{48;5;22}{38;5;151}4316 {38;5;120}+{39}{23}{48;5;22}\t\t{48;5;22}{48;5;22}{38;5;150}// the tokens stay in one coordinate space. Wholesale mods yield the{39}{48;5;22}{48;5;22}{0}\n";
     let new_line = "{48;5;22}{38;5;151}3320 {38;5;120}+{39}{23}{48;5;22}\t\t{48;5;22}{48;5;22}{38;5;150}// the tokens stay in one coordinate space. Wholesale mods yield the{39}{48;5;22}{48;5;22}{0}\n";
 
-    let old_content = [("render.txt".to_string(), old_line.to_string())]
+    let old_content = [(PathBuf::from("render.txt"), old_line.to_string())]
         .into_iter()
         .collect();
-    let new_content = [("render.txt".to_string(), new_line.to_string())]
+    let new_content = [(PathBuf::from("render.txt"), new_line.to_string())]
         .into_iter()
         .collect();
 

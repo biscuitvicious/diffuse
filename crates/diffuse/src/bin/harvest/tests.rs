@@ -1,6 +1,6 @@
 //! Acceptance and regression unit tests for the golden harvest tool.
 
-use std::path::Path;
+use std::{ffi::OsString, path::Path};
 
 use clap::CommandFactory;
 use diffuse_git::testing::{commit_files, init_repo};
@@ -99,8 +99,11 @@ fn resolves_revision_ranges_to_fixed_commit_ids() {
 fn exclude_patterns_map_to_git_exclude_pathspecs() {
     assert!(exclude_pathspecs(&[]).is_empty(), "no patterns, no specs");
     assert_eq!(
-        exclude_pathspecs(&["tests/golden".to_string(), "dist".to_string()]),
-        vec![":(exclude)tests/golden", ":(exclude)dist"],
+        exclude_pathspecs(&[OsString::from("tests/golden"), OsString::from("dist")]),
+        vec![
+            OsString::from(":(exclude)tests/golden"),
+            OsString::from(":(exclude)dist")
+        ],
         "each pattern becomes a git exclude pathspec"
     );
 }

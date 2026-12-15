@@ -2,9 +2,11 @@
 //! path diffing, and streaming diff modes.
 
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     io::{self, IsTerminal, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process,
     sync::mpsc::Receiver,
 };
@@ -53,7 +55,10 @@ fn check_stream_parse_outcome(outcome: Receiver<StreamParseOutcome>) {
         had_error = true;
     }
     for missing in &outcome.unmatched_pathspecs {
-        eprintln!("diffuse: warning: pathspec '{missing}' did not match any file(s)");
+        eprintln!(
+            "diffuse: warning: pathspec '{}' did not match any file(s)",
+            missing.to_string_lossy()
+        );
         had_error = true;
     }
     if had_error {
@@ -61,9 +66,12 @@ fn check_stream_parse_outcome(outcome: Receiver<StreamParseOutcome>) {
     }
 }
 
-fn report_missing_pathspecs_and_exit(missing: &[String]) -> ! {
+fn report_missing_pathspecs_and_exit(missing: &[OsString]) -> ! {
     for ps in missing {
-        eprintln!("diffuse: pathspec '{ps}' did not match any file(s)");
+        eprintln!(
+            "diffuse: pathspec '{}' did not match any file(s)",
+            ps.to_string_lossy()
+        );
     }
     process::exit(2);
 }
@@ -71,8 +79,8 @@ fn report_missing_pathspecs_and_exit(missing: &[String]) -> ! {
 /// Decide whether an invocation routes to non-interactive diff stream parsing
 /// (`true`) or to the git review/direct reviewer (`false`).
 pub fn route_mode(
-    diff_opt: Option<&str>,
-    git_revs: &[String],
+    diff_opt: Option<&Path>,
+    git_revs: &[OsString],
     stdin_tty: bool,
     has_piped_stdin: bool,
 ) -> bool {
@@ -286,7 +294,7 @@ fn dispatch_path_diff(
     args: &Args,
     p1: &Path,
     p2: &Path,
-    pathspecs: &[String],
+    pathspecs: &[OsString],
     is_json: bool,
     is_jsonl: bool,
     is_markdown: bool,
@@ -310,10 +318,7 @@ fn dispatch_path_diff(
         diffuse::git::WhitespaceMode::TrimEquality,
     )?;
 
-    let explicit_notes_path = args.notes_file.as_ref();
-    let notes_path = explicit_notes_path
-        .map(PathBuf::from)
-        .unwrap_or_else(default_notes_path);
+    let notes_path = args.notes_file.clone().unwrap_or_else(default_notes_path);
     let loaded_db = load_notes(&notes_path);
 
     let subject = ReviewSubject::Paths {
@@ -415,8 +420,8 @@ fn dispatch_path_diff(
 fn dispatch_diff_stream(
     args: &Args,
     reader: Option<Box<dyn io::BufRead + Send + 'static>>,
-    diff_opt: Option<&str>,
-    pathspecs: &[String],
+    diff_opt: Option<&Path>,
+    pathspecs: &[OsString],
     is_json: bool,
     is_jsonl: bool,
     is_markdown: bool,
@@ -428,14 +433,11 @@ fn dispatch_diff_stream(
     stdout_tty: bool,
     colorize: bool,
 ) -> io::Result<()> {
-    let explicit_notes_path = args.notes_file.as_ref();
-    let notes_path = explicit_notes_path
-        .map(PathBuf::from)
-        .unwrap_or_else(default_notes_path);
+    let notes_path = args.notes_file.clone().unwrap_or_else(default_notes_path);
     let loaded_db = load_notes(&notes_path);
 
     let subject = match diff_opt {
-        Some(path) => ReviewSubject::PatchFile(PathBuf::from(path)),
+        Some(path) => ReviewSubject::PatchFile(path.to_path_buf()),
         None => ReviewSubject::DiffStream {
             label: "<stdin>".to_string(),
         },
@@ -585,8 +587,8 @@ fn dispatch_diff_stream(
 #[allow(clippy::too_many_arguments)]
 fn dispatch_git_review(
     args: &Args,
-    git_revs: &[String],
-    pathspecs: &[String],
+    git_revs: &[OsString],
+    pathspecs: &[OsString],
     is_json: bool,
     is_jsonl: bool,
     is_markdown: bool,
@@ -606,10 +608,14 @@ fn dispatch_git_review(
         );
         process::exit(2);
     }
+    let rev_strings: Vec<String> = git_revs
+        .iter()
+        .map(|r| r.to_string_lossy().into_owned())
+        .collect();
     let git_repo = Repository::open(&repo_root).or_else(|_| Repository::discover(&repo_root));
     let compare = match &git_repo {
-        Ok(r) => GitCompare::resolve(r, git_revs, args.staged),
-        Err(_) => GitCompare::from_args(git_revs, args.staged),
+        Ok(r) => GitCompare::resolve(r, &rev_strings, args.staged),
+        Err(_) => GitCompare::from_args(&rev_strings, args.staged),
     };
     if !pathspecs.is_empty()
         && let Ok(ref r) = git_repo
@@ -617,17 +623,10 @@ fn dispatch_git_review(
     {
         report_missing_pathspecs_and_exit(&missing);
     }
-    let notes_path = args
-        .notes_file
-        .as_ref()
-        .map(Path::new)
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(default_notes_path);
+    let notes_path = args.notes_file.clone().unwrap_or_else(default_notes_path);
     let loaded_db = load_notes(&notes_path);
 
-    let canonical_root = repo_root
-        .canonicalize()
-        .unwrap_or_else(|_| repo_root.clone());
+    let canonical_root = diffuse_git::path::canonicalize_path(&repo_root);
     let subject = ReviewSubject::Git {
         root: canonical_root,
         compare: compare.clone(),

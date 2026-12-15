@@ -3,7 +3,7 @@ use crate::core::counts::FileCounts;
 
 fn sample_file(path: &str) -> OutputFile {
     OutputFile {
-        path: path.to_string(),
+        path: PathBuf::from(path),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -58,8 +58,8 @@ fn test_file_finder_basename_prefix_ranks_highest() {
 
     assert_eq!(finder.matches.len(), 3);
     // "src/tui/app.rs" and "src/application.rs" have basename prefix "app"
-    assert_eq!(finder.matches[0].path, "src/application.rs");
-    assert_eq!(finder.matches[1].path, "src/tui/app.rs");
+    assert_eq!(finder.matches[0].path, Path::new("src/application.rs"));
+    assert_eq!(finder.matches[1].path, Path::new("src/tui/app.rs"));
 }
 
 #[test]

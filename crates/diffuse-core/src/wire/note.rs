@@ -3,10 +3,15 @@
 //! Structured review notes and fenced syntax blocks serialized within
 //! the wire contract.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use super::{OutputRow, OutputRun};
-use crate::notes::{LineHash, NoteStatus};
+use crate::{
+    notes::{LineHash, NoteStatus},
+    parse::serde_path,
+};
 
 /// A review note attached to a file location (see
 /// [`crate::notes::NoteLocation`]).
@@ -14,7 +19,8 @@ use crate::notes::{LineHash, NoteStatus};
 #[serde(rename_all = "camelCase")]
 pub struct OutputNote {
     pub id: String,
-    pub file: String,
+    #[serde(with = "serde_path")]
+    pub file: PathBuf,
     pub location: crate::notes::NoteLocation,
     pub text: String,
     pub created_at: u64,

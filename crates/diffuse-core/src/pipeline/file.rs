@@ -71,7 +71,7 @@ pub static T_RENDER_ROWS: AtomicU64 = AtomicU64::new(0);
     level = "debug",
     skip(f, new_content, old_content, diff_fallback, opts),
     fields(
-        path = %f.path,
+        path = %f.path.display(),
         status = ?f.status,
         hunks = f.hunks.len(),
         new_bytes = new_content.map(|s| s.len()),
@@ -94,7 +94,7 @@ pub fn process_single_diff_file(
         crate::invariant!(
             false,
             "DiffFile '{}' carries a corrupt hunk: {mismatch}",
-            f.path
+            f.path.display()
         );
     }
     // The reload source must always be populated: collapsing a file releases
@@ -739,7 +739,7 @@ pub fn process_single_diff_file(
     );
 
     tracing::debug!(
-        path = %f.path,
+        path = %f.path.display(),
         hunk_count = hunks_out.len(),
         row_count = rows.len(),
         "Finished processing diff file"
@@ -816,7 +816,10 @@ pub fn process_single_diff_file(
         atomic::Ordering::Relaxed,
     );
 
-    crate::ensure!(!res.path.is_empty(), "OutputFile path must not be empty");
+    crate::ensure!(
+        !crate::parse::path_is_empty(&res.path),
+        "OutputFile path must not be empty"
+    );
     crate::ensure!(
         !opts.include_raw_hunks
             || !res.raw_hunks.is_empty()
@@ -827,7 +830,7 @@ pub fn process_single_diff_file(
             || res.status == "unmodified"
             || res.is_binary,
         "OutputFile must contain raw hunks or be renamed/untracked/deleted/mode changed/unmodified/binary: path='{}', status='{}', is_binary={}",
-        res.path,
+        res.path.display(),
         res.status,
         res.is_binary
     );
@@ -842,7 +845,7 @@ pub fn process_single_diff_file(
     crate::ensure!(
         res.validate_invariants().is_ok(),
         "OutputFile invariants violated for {}: {:?}",
-        res.path,
+        res.path.display(),
         res.validate_invariants().err()
     );
 

@@ -1,55 +1,78 @@
 //! Pure pathspec parsing and matching shared across all review subjects (git
 //! repositories, filesystem directory pairs, patch files, and diff streams).
 
+use std::{
+    ffi::OsStr,
+    path::{Component, Path, PathBuf},
+};
+
+use crate::path::{os_str_slice_from_ascii_offset, os_str_strip_ascii_prefix};
+
 /// Parsed representation of a raw pathspec, preserving magic modifiers
 /// (`exclude`, `glob`) alongside the inner pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ParsedPathspec<'a> {
     is_exclude: bool,
     force_root_glob: bool,
-    inner: &'a str,
+    inner: &'a OsStr,
+}
+
+#[inline]
+fn bytes_contain_glob(bytes: &[u8]) -> bool {
+    bytes.iter().any(|&b| matches!(b, b'*' | b'?' | b'['))
+}
+
+#[inline]
+fn byte_is_separator(b: u8) -> bool {
+    b.is_ascii() && std::path::is_separator(char::from(b))
 }
 
 /// Parse git-style pathspec prefixes (`:!pat`, `^pat`, `:(exclude)pat`,
 /// `:(glob)pat`, `:(exclude,glob)pat`, `:(glob,exclude)pat`).
-fn parse_pathspec(raw: &str) -> ParsedPathspec<'_> {
-    if let Some(rest) = raw.strip_prefix(":!") {
+fn parse_pathspec(raw: &OsStr) -> ParsedPathspec<'_> {
+    if let Some(rest) = os_str_strip_ascii_prefix(raw, ":!") {
         return ParsedPathspec {
             is_exclude: true,
             force_root_glob: false,
             inner: rest,
         };
     }
-    if let Some(rest) = raw.strip_prefix('^') {
+    if let Some(rest) = os_str_strip_ascii_prefix(raw, "^") {
         return ParsedPathspec {
             is_exclude: true,
             force_root_glob: false,
             inner: rest,
         };
     }
-    if let Some(after_open) = raw.strip_prefix(":(")
-        && let Some((attrs, rest)) = after_open.split_once(')')
-        && !attrs.is_empty()
-    {
-        let mut is_exclude = false;
-        let mut force_root_glob = false;
-        let mut all_known = true;
-        for attr in attrs.split(',') {
-            match attr {
-                "exclude" | "!" => is_exclude = true,
-                "glob" => force_root_glob = true,
-                _ => {
-                    all_known = false;
-                    break;
+    if let Some(after_open) = os_str_strip_ascii_prefix(raw, ":(") {
+        let after_bytes = after_open.as_encoded_bytes();
+        if let Some(close_pos) = after_bytes.iter().position(|&b| b == b')')
+            && close_pos > 0
+            && let Ok(attrs) = std::str::from_utf8(&after_bytes[..close_pos])
+        {
+            let mut is_exclude = false;
+            let mut force_root_glob = false;
+            let mut all_known = true;
+            for attr in attrs.split(',') {
+                match attr {
+                    "exclude" | "!" => is_exclude = true,
+                    "glob" => force_root_glob = true,
+                    _ => {
+                        all_known = false;
+                        break;
+                    }
                 }
             }
-        }
-        if all_known {
-            return ParsedPathspec {
-                is_exclude,
-                force_root_glob,
-                inner: rest,
-            };
+            if all_known {
+                // `after_bytes[..=close_pos]` is pure ASCII (`attrs` matched
+                // known ASCII tokens followed by `')'`).
+                let rest = os_str_slice_from_ascii_offset(after_open, close_pos + 1);
+                return ParsedPathspec {
+                    is_exclude,
+                    force_root_glob,
+                    inner: rest,
+                };
+            }
         }
     }
     ParsedPathspec {
@@ -62,43 +85,46 @@ fn parse_pathspec(raw: &str) -> ParsedPathspec<'_> {
 /// Return whether a raw pathspec is an exclusion pattern (`:!pat`,
 /// `:(exclude)pat`, `:(exclude,glob)pat`, or `^pat`).
 #[must_use]
-pub fn pathspec_is_exclude(raw: &str) -> bool {
-    parse_pathspec(raw).is_exclude
+pub fn pathspec_is_exclude(raw: impl AsRef<OsStr>) -> bool {
+    parse_pathspec(raw.as_ref()).is_exclude
 }
 
 /// Strip an exclusion prefix if present, returning `Some(inner)` for excluded
 /// pathspecs and `None` for positive pathspecs.
 #[must_use]
-pub fn pathspec_strip_exclude(raw: &str) -> Option<&str> {
-    let parsed = parse_pathspec(raw);
+pub fn pathspec_strip_exclude<S: AsRef<OsStr> + ?Sized>(raw: &S) -> Option<&OsStr> {
+    let parsed = parse_pathspec(raw.as_ref());
     parsed.is_exclude.then_some(parsed.inner)
 }
 
 /// Return whether a raw pathspec contains glob metacharacters (`*`, `?`, `[`).
 #[must_use]
-pub fn pathspec_is_glob(raw: &str) -> bool {
-    parse_pathspec(raw).inner.contains(['*', '?', '['])
+pub fn pathspec_is_glob(raw: impl AsRef<OsStr>) -> bool {
+    bytes_contain_glob(parse_pathspec(raw.as_ref()).inner.as_encoded_bytes())
 }
 
 /// Return whether a raw pathspec explicitly names a directory via a trailing
 /// platform path separator (`std::path::is_separator`).
 #[must_use]
-pub fn pathspec_has_dir_suffix(raw: &str) -> bool {
-    parse_pathspec(raw).inner.ends_with(std::path::is_separator)
+pub fn pathspec_has_dir_suffix(raw: impl AsRef<OsStr>) -> bool {
+    parse_pathspec(raw.as_ref())
+        .inner
+        .as_encoded_bytes()
+        .last()
+        .copied()
+        .is_some_and(byte_is_separator)
 }
 
-/// Normalize a raw pathspec or relative path into `/`-separated form without
-/// leading `./` or trailing separators by iterating
-/// [`std::path::Path::components`].
+/// Normalize a raw pathspec or relative path into a clean [`PathBuf`] without
+/// leading `./` or trailing separators by iterating [`Path::components`].
 #[must_use]
-pub fn pathspec_clean(raw: &str) -> String {
-    use std::path::{Component, Path};
-
+pub fn pathspec_clean(raw: impl AsRef<OsStr>) -> PathBuf {
+    let raw = raw.as_ref();
     if raw.is_empty() {
-        return String::new();
+        return PathBuf::new();
     }
 
-    let mut out = String::with_capacity(raw.len());
+    let mut out = PathBuf::new();
     let mut had_cur_dir = false;
     let mut seen_non_cur = false;
     for comp in Path::new(raw).components() {
@@ -109,31 +135,25 @@ pub fn pathspec_clean(raw: &str) -> String {
             Component::CurDir => {}
             Component::Prefix(prefix) => {
                 seen_non_cur = true;
-                out.push_str(prefix.as_os_str().to_str().unwrap_or_default());
+                out.push(prefix.as_os_str());
             }
             Component::RootDir => {
                 seen_non_cur = true;
-                out.push('/');
+                out.push(Component::RootDir.as_os_str());
             }
             Component::ParentDir => {
                 seen_non_cur = true;
-                if !out.is_empty() && !out.ends_with('/') {
-                    out.push('/');
-                }
-                out.push_str("..");
+                out.push(Component::ParentDir.as_os_str());
             }
             Component::Normal(part) => {
                 seen_non_cur = true;
-                if !out.is_empty() && !out.ends_with('/') {
-                    out.push('/');
-                }
-                out.push_str(part.to_str().unwrap_or_default());
+                out.push(part);
             }
         }
     }
 
-    if out.is_empty() && had_cur_dir {
-        ".".to_string()
+    if out.as_os_str().is_empty() && had_cur_dir {
+        PathBuf::from(".")
     } else {
         out
     }
@@ -141,70 +161,97 @@ pub fn pathspec_clean(raw: &str) -> String {
 
 /// Extract the longest leading literal (non-glob) directory prefix of a
 /// pathspec, useful as a sound directory-pruning hint before exact matching.
-/// Returns an empty string when the pattern can match at arbitrary top-level
-/// directories (e.g. `**/structure.txt`, `*.rs`, `.`).
+/// Returns an empty [`PathBuf`] when the pattern can match at arbitrary
+/// top-level directories (e.g. `**/structure.txt`, `*.rs`, `.`).
 #[must_use]
-pub fn pathspec_literal_prefix(raw: &str) -> String {
-    let parsed = parse_pathspec(raw);
+pub fn pathspec_literal_prefix(raw: impl AsRef<OsStr>) -> PathBuf {
+    let parsed = parse_pathspec(raw.as_ref());
     let clean = pathspec_clean(parsed.inner);
-    if clean.is_empty() || clean == "." {
-        return String::new();
+    if clean.as_os_str().is_empty() || clean == Path::new(".") {
+        return PathBuf::new();
     }
-    if !pathspec_is_glob(&clean) {
+    if !bytes_contain_glob(clean.as_os_str().as_encoded_bytes()) {
         return clean;
     }
-    let anchored = parsed.force_root_glob || parsed.inner.contains(std::path::is_separator);
+    let anchored = parsed.force_root_glob
+        || parsed
+            .inner
+            .as_encoded_bytes()
+            .iter()
+            .copied()
+            .any(byte_is_separator);
     if !anchored {
-        return String::new();
+        return PathBuf::new();
     }
-    let literal_segs: Vec<&str> = clean
-        .split('/')
-        .take_while(|seg| !seg.contains(['*', '?', '[']))
-        .collect();
-    literal_segs.join("/")
+    let mut out = PathBuf::new();
+    for comp in clean.components() {
+        if bytes_contain_glob(comp.as_os_str().as_encoded_bytes()) {
+            break;
+        }
+        out.push(comp.as_os_str());
+    }
+    out
 }
 
 /// Return whether a normalized relative `path` matches a single positive
 /// pathspec `pattern` (exact file match, directory prefix match, or glob
 /// pattern supporting `*`, `**`, `?`, and `[...]` character classes).
 #[must_use]
-pub fn pathspec_matches_single(path: &str, pattern: &str) -> bool {
-    let parsed = parse_pathspec(pattern);
-    pathspec_matches_parsed(path, parsed.inner, parsed.force_root_glob)
+pub fn pathspec_matches_single(path: impl AsRef<Path>, pattern: impl AsRef<OsStr>) -> bool {
+    let parsed = parse_pathspec(pattern.as_ref());
+    pathspec_matches_parsed(path.as_ref(), parsed.inner, parsed.force_root_glob)
 }
 
-fn pathspec_matches_parsed(path: &str, raw_pattern: &str, force_root_glob: bool) -> bool {
-    let file_clean = pathspec_clean(path);
+fn clean_components(path: &Path) -> Vec<&OsStr> {
+    path.components()
+        .filter_map(|comp| match comp {
+            Component::CurDir => None,
+            Component::Prefix(p) => Some(p.as_os_str()),
+            Component::RootDir => Some(Component::RootDir.as_os_str()),
+            Component::ParentDir => Some(Component::ParentDir.as_os_str()),
+            Component::Normal(part) => Some(part),
+        })
+        .collect()
+}
+
+fn pathspec_matches_parsed(path: &Path, raw_pattern: &OsStr, force_root_glob: bool) -> bool {
     let pat_clean = pathspec_clean(raw_pattern);
-    if pat_clean.is_empty() || pat_clean == "." {
+    if pat_clean.as_os_str().is_empty() || pat_clean == Path::new(".") {
         return true;
     }
-    if !pat_clean.contains(['*', '?', '[']) {
-        return file_clean == pat_clean || file_clean.starts_with(&format!("{pat_clean}/"));
+
+    let file_clean = pathspec_clean(path.as_os_str());
+    let file_segs = clean_components(&file_clean);
+    let pat_clean_segs = clean_components(&pat_clean);
+
+    if !bytes_contain_glob(pat_clean.as_os_str().as_encoded_bytes()) {
+        return file_segs.starts_with(&pat_clean_segs);
     }
 
-    let dir_only = raw_pattern.ends_with('/') || raw_pattern.ends_with('\\');
-    let anchored = force_root_glob || raw_pattern.contains('/') || raw_pattern.contains('\\');
-    let path_segs: Vec<&str> = file_clean.split('/').collect();
-    let mut pat_segs: Vec<&str> = Vec::new();
+    let raw_bytes = raw_pattern.as_encoded_bytes();
+    let dir_only = raw_bytes.last().copied().is_some_and(byte_is_separator);
+    let anchored = force_root_glob || raw_bytes.iter().copied().any(byte_is_separator);
+
+    let mut pat_segs: Vec<&OsStr> = Vec::with_capacity(pat_clean_segs.len() + 1);
     if !anchored {
-        pat_segs.push("**");
+        pat_segs.push(OsStr::new("**"));
     }
-    pat_segs.extend(pat_clean.split('/'));
-    segments_match(&path_segs, &pat_segs, dir_only)
+    pat_segs.extend(pat_clean_segs);
+    segments_match(&file_segs, &pat_segs, dir_only)
 }
 
 /// Iterative two-pointer segment matcher supporting `**` (zero or more path
 /// segments) and per-segment wildcards (`*`, `?`, `[...]`).
-fn segments_match(path_segs: &[&str], pat_segs: &[&str], dir_only: bool) -> bool {
+fn segments_match(path_segs: &[&OsStr], pat_segs: &[&OsStr], dir_only: bool) -> bool {
+    let double_star = OsStr::new("**");
     let mut pi = 0usize;
     let mut si = 0usize;
     let mut star_pi: Option<usize> = None;
     let mut star_si = 0usize;
 
     loop {
-        if pi < pat_segs.len() && pat_segs[pi] == "**" {
-            while pi < pat_segs.len() && pat_segs[pi] == "**" {
+        if pi < pat_segs.len() && pat_segs[pi] == double_star {
+            while pi < pat_segs.len() && pat_segs[pi] == double_star {
                 pi += 1;
             }
             if pi == pat_segs.len() {
@@ -235,7 +282,15 @@ fn segments_match(path_segs: &[&str], pat_segs: &[&str], dir_only: bool) -> bool
 /// Iterative two-pointer single-segment glob matcher supporting `*`, `?`, and
 /// `[...]` character classes (with ranges `a-z`, negation `[!...]` / `[^...]`,
 /// leading `]`, and literal fallback for unclosed `[`).
-fn segment_matches(text: &str, pat: &str) -> bool {
+fn segment_matches(text: &OsStr, pat: &OsStr) -> bool {
+    if let (Some(t), Some(p)) = (text.to_str(), pat.to_str()) {
+        segment_matches_chars(t, p)
+    } else {
+        segment_matches_bytes(text.as_encoded_bytes(), pat.as_encoded_bytes())
+    }
+}
+
+fn segment_matches_chars(text: &str, pat: &str) -> bool {
     let t: Vec<char> = text.chars().collect();
     let p: Vec<char> = pat.chars().collect();
     let mut ti = 0usize;
@@ -285,6 +340,54 @@ fn segment_matches(text: &str, pat: &str) -> bool {
     pi == p.len()
 }
 
+fn segment_matches_bytes(t: &[u8], p: &[u8]) -> bool {
+    let mut ti = 0usize;
+    let mut pi = 0usize;
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+
+    while ti < t.len() {
+        if pi < p.len() && p[pi] == b'*' {
+            while pi < p.len() && p[pi] == b'*' {
+                pi += 1;
+            }
+            star_pi = Some(pi);
+            star_ti = ti;
+        } else if pi < p.len() && p[pi] == b'?' {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len()
+            && p[pi] == b'['
+            && let Some((matched, next_pi)) = match_byte_class(p, pi, t[ti])
+        {
+            if matched {
+                pi = next_pi;
+                ti += 1;
+            } else if let Some(sp) = star_pi {
+                star_ti += 1;
+                ti = star_ti;
+                pi = sp;
+            } else {
+                return false;
+            }
+        } else if pi < p.len() && p[pi] == t[ti] {
+            pi += 1;
+            ti += 1;
+        } else if let Some(sp) = star_pi {
+            star_ti += 1;
+            ti = star_ti;
+            pi = sp;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < p.len() && p[pi] == b'*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
 /// Match a `[...]` character class starting at `open_idx`. Returns `None` if no
 /// closing `]` exists (in which case `[` is matched literally).
 fn match_char_class(pat: &[char], open_idx: usize, ch: char) -> Option<(bool, usize)> {
@@ -317,6 +420,36 @@ fn match_char_class(pat: &[char], open_idx: usize, ch: char) -> Option<(bool, us
     None
 }
 
+fn match_byte_class(pat: &[u8], open_idx: usize, b: u8) -> Option<(bool, usize)> {
+    let mut i = open_idx + 1;
+    if i >= pat.len() {
+        return None;
+    }
+    let negate = pat[i] == b'!' || pat[i] == b'^';
+    if negate {
+        i += 1;
+    }
+    let first_item = i;
+    let mut matched = false;
+    while i < pat.len() {
+        if pat[i] == b']' && i > first_item {
+            return Some((matched ^ negate, i + 1));
+        }
+        if i + 2 < pat.len() && pat[i + 1] == b'-' && pat[i + 2] != b']' {
+            if b >= pat[i] && b <= pat[i + 2] {
+                matched = true;
+            }
+            i += 3;
+        } else {
+            if b == pat[i] {
+                matched = true;
+            }
+            i += 1;
+        }
+    }
+    None
+}
+
 /// Test whether a relative `path` matches a slice of command-line pathspecs,
 /// honoring exclusion patterns (`:(exclude)<pat>`, `:!<pat>`, `^<pat>`,
 /// `:(exclude,glob)<pat>`).
@@ -328,16 +461,17 @@ fn match_char_class(pat: &[char], open_idx: usize, ch: char) -> Option<(bool, us
 ///   least one of them; if only exclusions are present, all non-excluded paths
 ///   match.
 #[must_use]
-pub fn pathspecs_match(path: &str, pathspecs: &[String]) -> bool {
+pub fn pathspecs_match<P: AsRef<Path>, S: AsRef<OsStr>>(path: P, pathspecs: &[S]) -> bool {
     if pathspecs.is_empty() {
         return true;
     }
 
+    let path = path.as_ref();
     let mut has_includes = false;
     let mut matched_include = false;
 
     for ps in pathspecs {
-        let parsed = parse_pathspec(ps);
+        let parsed = parse_pathspec(ps.as_ref());
         if parsed.is_exclude {
             if pathspec_matches_parsed(path, parsed.inner, parsed.force_root_glob) {
                 return false;
@@ -366,9 +500,12 @@ mod tests {
         assert!(pathspec_is_exclude("^foo"));
         assert!(!pathspec_is_exclude("foo"));
 
-        assert_eq!(pathspec_strip_exclude(":!foo"), Some("foo"));
-        assert_eq!(pathspec_strip_exclude(":(exclude)bar/"), Some("bar/"));
-        assert_eq!(pathspec_strip_exclude("^baz"), Some("baz"));
+        assert_eq!(pathspec_strip_exclude(":!foo"), Some(OsStr::new("foo")));
+        assert_eq!(
+            pathspec_strip_exclude(":(exclude)bar/"),
+            Some(OsStr::new("bar/"))
+        );
+        assert_eq!(pathspec_strip_exclude("^baz"), Some(OsStr::new("baz")));
         assert_eq!(pathspec_strip_exclude("src/lib.rs"), None);
 
         assert!(pathspec_is_glob("src/*.rs"));
@@ -380,16 +517,16 @@ mod tests {
         assert_eq!(pathspec_has_dir_suffix("src\\"), cfg!(windows));
         assert!(!pathspec_has_dir_suffix("src"));
 
-        assert_eq!(pathspec_clean("././src/sub/"), "src/sub");
+        assert_eq!(pathspec_clean("././src/sub/"), PathBuf::from("src/sub"));
         if cfg!(windows) {
-            assert_eq!(pathspec_clean("././src\\sub/"), "src/sub");
+            assert_eq!(pathspec_clean("././src\\sub/"), PathBuf::from("src/sub"));
         } else {
             // On Unix, backslash is a valid literal filename character.
-            assert_eq!(pathspec_clean("././src\\sub/"), "src\\sub");
+            assert_eq!(pathspec_clean("././src\\sub/"), PathBuf::from("src\\sub"));
         }
-        assert_eq!(pathspec_clean("."), ".");
-        assert_eq!(pathspec_clean("./"), ".");
-        assert_eq!(pathspec_clean(""), "");
+        assert_eq!(pathspec_clean("."), PathBuf::from("."));
+        assert_eq!(pathspec_clean("./"), PathBuf::from("."));
+        assert_eq!(pathspec_clean(""), PathBuf::from(""));
     }
 
     #[test]
@@ -400,14 +537,14 @@ mod tests {
         assert!(pathspec_matches_single("src/lib.rs", "src/lib.rs"));
         assert!(!pathspec_matches_single("src_extra/lib.rs", "src"));
 
-        assert!(pathspecs_match("any/file.rs", &[]));
+        assert!(pathspecs_match("any/file.rs", &[] as &[&str]));
 
-        let inc_exc = vec!["crates/".to_string(), ":!crates/ignored".to_string()];
+        let inc_exc = vec!["crates/", ":!crates/ignored"];
         assert!(pathspecs_match("crates/core/src/lib.rs", &inc_exc));
         assert!(!pathspecs_match("crates/ignored/src/lib.rs", &inc_exc));
         assert!(!pathspecs_match("docs/README.md", &inc_exc));
 
-        let exc_only = vec![":(exclude)tests/golden".to_string(), "^dist/".to_string()];
+        let exc_only = vec![":(exclude)tests/golden", "^dist/"];
         assert!(pathspecs_match("src/main.rs", &exc_only));
         assert!(!pathspecs_match("tests/golden/a.diff", &exc_only));
         assert!(!pathspecs_match("dist/out.js", &exc_only));
@@ -516,10 +653,10 @@ mod tests {
 
         // Exclusions with globs and `:(exclude,glob)` / `:(glob,exclude)`
         let glob_exc = vec![
-            "**/*.txt".to_string(),
-            ":!**/ignored/**".to_string(),
-            ":(exclude,glob)**/skip.txt".to_string(),
-            ":(glob,exclude)root_only*.txt".to_string(),
+            "**/*.txt",
+            ":!**/ignored/**",
+            ":(exclude,glob)**/skip.txt",
+            ":(glob,exclude)root_only*.txt",
         ];
         assert!(pathspecs_match("a/expect/structure.txt", &glob_exc));
         assert!(!pathspecs_match("a/ignored/structure.txt", &glob_exc));
@@ -537,16 +674,150 @@ mod tests {
         assert!(!pathspec_matches_single(&long_seg, "a*a*a*a*a*a*a*c"));
 
         // Literal prefix extraction for directory pruning
-        assert_eq!(pathspec_literal_prefix("**/structure.txt"), "");
-        assert_eq!(pathspec_literal_prefix("*.rs"), "");
-        assert_eq!(pathspec_literal_prefix("./*.rs"), "");
-        assert_eq!(pathspec_literal_prefix("crates/*/src/*.rs"), "crates");
+        assert_eq!(pathspec_literal_prefix("**/structure.txt"), PathBuf::new());
+        assert_eq!(pathspec_literal_prefix("*.rs"), PathBuf::new());
+        assert_eq!(pathspec_literal_prefix("./*.rs"), PathBuf::new());
+        assert_eq!(
+            pathspec_literal_prefix("crates/*/src/*.rs"),
+            PathBuf::from("crates")
+        );
         assert_eq!(
             pathspec_literal_prefix("tests/golden/**/structure.txt"),
-            "tests/golden"
+            PathBuf::from("tests/golden")
         );
-        assert_eq!(pathspec_literal_prefix("src/lib.rs"), "src/lib.rs");
-        assert_eq!(pathspec_literal_prefix("."), "");
-        assert_eq!(pathspec_literal_prefix(":(unknown)foo"), ":(unknown)foo");
+        assert_eq!(
+            pathspec_literal_prefix("src/lib.rs"),
+            PathBuf::from("src/lib.rs")
+        );
+        assert_eq!(pathspec_literal_prefix("."), PathBuf::new());
+        assert_eq!(
+            pathspec_literal_prefix(":(unknown)foo"),
+            PathBuf::from(":(unknown)foo")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_non_utf8_pathspec_matching_and_clean() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir_and_file = Path::new(OsStr::from_bytes(b"dir\xff/sub/file\xfe.rs"));
+        let exact = OsStr::from_bytes(b"dir\xff/sub/file\xfe.rs");
+        let dir_prefix = OsStr::from_bytes(b"./dir\xff/");
+        let glob_pat = OsStr::from_bytes(b"dir\xff/*/file?.rs");
+        let excl_pat = OsStr::from_bytes(b":!dir\xff/sub/*");
+
+        assert_eq!(
+            pathspec_clean(dir_prefix),
+            PathBuf::from(OsStr::from_bytes(b"dir\xff"))
+        );
+        assert_eq!(
+            pathspec_literal_prefix(glob_pat),
+            PathBuf::from(OsStr::from_bytes(b"dir\xff"))
+        );
+        assert!(pathspec_matches_single(dir_and_file, exact));
+        assert!(pathspec_matches_single(dir_and_file, dir_prefix));
+        assert!(pathspec_matches_single(dir_and_file, glob_pat));
+        assert!(!pathspecs_match(dir_and_file, &[excl_pat]));
+        assert_eq!(
+            pathspec_strip_exclude(excl_pat),
+            Some(OsStr::from_bytes(b"dir\xff/sub/*"))
+        );
+    }
+
+    #[test]
+    fn test_macos_nfd_unicode_and_special_chars_pathspecs() {
+        // macOS APFS/HFS+ NFD decomposed Unicode (`e` + U+0301), spaces, and
+        // literal colons/quotes in filenames.
+        let nfd_file = Path::new("my dir/caf\u{0065}\u{0301}.rs");
+        assert!(pathspec_matches_single(nfd_file, "my dir/"));
+        assert!(pathspec_matches_single(
+            nfd_file,
+            "my dir/caf\u{0065}\u{0301}.rs"
+        ));
+        assert!(pathspec_matches_single(nfd_file, "my dir/*.rs"));
+        assert_eq!(
+            pathspec_literal_prefix("my dir/caf\u{0065}\u{0301}/*.rs"),
+            PathBuf::from("my dir/caf\u{0065}\u{0301}")
+        );
+        assert_eq!(
+            pathspec_clean("./my dir/caf\u{0065}\u{0301}/"),
+            PathBuf::from("my dir/caf\u{0065}\u{0301}")
+        );
+
+        // Literal colons (valid in macOS/POSIX filenames, shown as `/` in
+        // Finder) must not be confused with pathspec magic unless prefixed
+        // with `:` magic syntax.
+        let colon_file = Path::new("dir/foo:bar.rs");
+        assert!(pathspec_matches_single(colon_file, "dir/foo:bar.rs"));
+        assert!(pathspec_matches_single(colon_file, "dir/*:*.rs"));
+        assert!(!pathspec_is_exclude("dir/foo:bar.rs"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_unix_literal_backslash_filename_is_not_a_separator() {
+        // On macOS and Linux, `\` is a valid literal filename character, never
+        // a directory separator.
+        let path = Path::new(r"dir\literal.rs");
+        assert!(!pathspec_has_dir_suffix(r"dir\"));
+        assert_eq!(
+            pathspec_clean(r"dir\literal.rs"),
+            PathBuf::from(r"dir\literal.rs")
+        );
+        assert!(pathspec_matches_single(path, r"dir\literal.rs"));
+        assert!(!pathspec_matches_single(
+            Path::new("dir/literal.rs"),
+            r"dir\literal.rs"
+        ));
+        assert!(!pathspec_matches_single(path, "dir/"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_windows_backslash_and_lone_surrogate_pathspecs() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+        // Windows backslash pathspecs match git's forward-slash paths.
+        let git_path = Path::new("crates/diffuse-core/src/lib.rs");
+        assert!(pathspec_has_dir_suffix(r"crates\diffuse-core\"));
+        assert!(pathspec_matches_single(git_path, r"crates\diffuse-core\"));
+        assert!(pathspec_matches_single(
+            git_path,
+            r".\crates\diffuse-core\src\lib.rs"
+        ));
+        assert!(pathspec_matches_single(git_path, r"crates\**\*.rs"));
+        assert!(!pathspecs_match(
+            git_path,
+            &[r"crates\", r":(exclude)crates\diffuse-core\"]
+        ));
+        assert_eq!(
+            pathspec_literal_prefix(r"crates\*\src\*.rs"),
+            PathBuf::from("crates")
+        );
+
+        // Lone UTF-16 surrogates (WTF-8) survive pathspec parsing and matching
+        // without lossy UTF-8 conversion.
+        let mut dir_units: Vec<u16> = "dir_".encode_utf16().collect();
+        dir_units.push(0xD800);
+        let dir_os = OsString::from_wide(&dir_units);
+
+        let mut path_os = dir_os.clone();
+        path_os.push(r"\sub\file.rs");
+        let path = PathBuf::from(&path_os);
+
+        let mut clean_in = OsString::from(r".\");
+        clean_in.push(&dir_os);
+        clean_in.push(r"\");
+        assert_eq!(pathspec_clean(&clean_in), PathBuf::from(&dir_os));
+
+        let mut excl = OsString::from(":!");
+        excl.push(&dir_os);
+        excl.push(r"\sub\*");
+        assert!(pathspec_matches_single(&path, &clean_in));
+        assert!(!pathspecs_match(&path, &[&excl]));
+        let mut expected = dir_os.clone();
+        expected.push(r"\sub\*");
+        assert_eq!(pathspec_strip_exclude(&excl), Some(expected.as_os_str()));
     }
 }

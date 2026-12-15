@@ -1,6 +1,6 @@
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -151,7 +151,7 @@ fn test_fs_watcher_live_notification_and_reload() {
     while Instant::now() < deadline {
         if let Ok(change) = rx.recv_timeout(Duration::from_millis(100))
             && let FsChange::File(ref path) = change
-            && path.contains("file1.txt")
+            && path.to_string_lossy().contains("file1.txt")
         {
             saw_file1 = true;
             break;
@@ -160,7 +160,7 @@ fn test_fs_watcher_live_notification_and_reload() {
     assert!(saw_file1, "watcher should report file1.txt change");
 
     // Execute reload_specific_files
-    let count = reload_specific_files(&mut state, &["file1.txt".to_string()]).unwrap();
+    let count = reload_specific_files(&mut state, &[PathBuf::from("file1.txt")]).unwrap();
     assert_eq!(count, 1);
 
     let updated_text = state.output.files[0].hunks[0]
@@ -206,7 +206,7 @@ fn test_force_reload_state_transition() {
 
     // Verify snapshot capture
     let snapshot = state.capture_cursor_snapshot();
-    assert_eq!(snapshot.file_path, "file1.txt");
+    assert_eq!(snapshot.file_path, Path::new("file1.txt"));
 
     // In-place replacement preserves content and flat rows without blanking
     let updated_file = state.output.files[0].clone();
@@ -338,7 +338,7 @@ fn test_fs_watcher_submodule_live_reload_worktree_and_commit() {
         while Instant::now() < deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
             match rx.recv_timeout(remaining.min(Duration::from_millis(100))) {
-                Ok(FsChange::File(path)) if path == "my_sub" => return,
+                Ok(FsChange::File(path)) if path == Path::new("my_sub") => return,
                 Ok(other) => seen.push(other),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -351,9 +351,9 @@ fn test_fs_watcher_submodule_live_reload_worktree_and_commit() {
     fs::write(sub_dir.join("nested/sub_file.txt"), "hello sub dirty\n").unwrap();
     wait_for_submodule(&rx, "submodule worktree file edit");
 
-    reload_specific_files(&mut state, &["my_sub".to_string()]).unwrap();
+    reload_specific_files(&mut state, &[PathBuf::from("my_sub")]).unwrap();
     assert_eq!(state.output.files.len(), 1);
-    assert_eq!(state.output.files[0].path, "my_sub");
+    assert_eq!(state.output.files[0].path, Path::new("my_sub"));
     let dirty_text: String = state.output.files[0].hunks[0]
         .rows
         .iter()
@@ -372,7 +372,7 @@ fn test_fs_watcher_submodule_live_reload_worktree_and_commit() {
     // submodule entry.
     fs::write(sub_dir.join("nested/sub_file.txt"), "hello sub\n").unwrap();
     wait_for_submodule(&rx, "submodule worktree revert");
-    reload_specific_files(&mut state, &["my_sub".to_string()]).unwrap();
+    reload_specific_files(&mut state, &[PathBuf::from("my_sub")]).unwrap();
     assert!(
         state.output.files.is_empty(),
         "reverted submodule must disappear after targeted reload"
@@ -390,9 +390,9 @@ fn test_fs_watcher_submodule_live_reload_worktree_and_commit() {
     let sub_c2 = commit_index(&sub_repo, "sub commit 2").unwrap();
     wait_for_submodule(&rx, "submodule git metadata commit");
 
-    reload_specific_files(&mut state, &["my_sub".to_string()]).unwrap();
+    reload_specific_files(&mut state, &[PathBuf::from("my_sub")]).unwrap();
     assert_eq!(state.output.files.len(), 1);
-    assert_eq!(state.output.files[0].path, "my_sub");
+    assert_eq!(state.output.files[0].path, Path::new("my_sub"));
     let clean_bumped_text: String = state.output.files[0].hunks[0]
         .rows
         .iter()

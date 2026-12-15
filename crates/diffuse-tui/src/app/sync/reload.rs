@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, path::PathBuf};
 
 use crate::{
     app::AppState,
@@ -142,12 +142,13 @@ impl AppState {
 
     pub fn reload(&mut self, mut output: PipelineOutput) {
         let snapshot = self.capture_cursor_snapshot();
-        let old_collapsed_paths: HashSet<String> = self
+        let old_collapsed_paths: HashSet<PathBuf> = self
             .collapsed_files
             .iter()
             .filter_map(|&fi| self.output.files.get(fi).map(|f| f.path.clone()))
             .collect();
-        let old_paths: HashSet<String> = self.output.files.iter().map(|f| f.path.clone()).collect();
+        let old_paths: HashSet<PathBuf> =
+            self.output.files.iter().map(|f| f.path.clone()).collect();
 
         output
             .files
@@ -187,7 +188,7 @@ impl AppState {
 
     /// Update or remove specific files in `self.output.files` without reloading
     /// unaffected files across the entire repository.
-    pub fn reload_files(&mut self, mut updated_files: Vec<OutputFile>, checked_paths: &[String]) {
+    pub fn reload_files(&mut self, mut updated_files: Vec<OutputFile>, checked_paths: &[PathBuf]) {
         let snapshot = self.capture_cursor_snapshot();
 
         for path in checked_paths {
@@ -259,7 +260,7 @@ impl AppState {
     /// tracking sets synchronized and restoring the cursor at `snapshot`.
     pub fn retain_files_preserving_snapshot(
         &mut self,
-        seen: &HashSet<String>,
+        seen: &HashSet<PathBuf>,
         snapshot: &CursorSnapshot,
     ) {
         let mut idx = self.output.files.len();

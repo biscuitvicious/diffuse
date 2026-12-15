@@ -8,7 +8,7 @@ fn test_file_sequencer_in_order_reassembly() {
     let mut seq = FileSequencer::new();
 
     let make_file = |name: &str| OutputFile {
-        path: name.to_string(),
+        path: PathBuf::from(name),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -49,15 +49,15 @@ fn test_file_sequencer_in_order_reassembly() {
         file: make_file("f0"),
     });
     assert_eq!(r0.len(), 1, "emits 0 immediately");
-    assert_eq!(r0[0].path, "f0");
+    assert_eq!(r0[0].path, Path::new("f0"));
 
     let r1 = seq.push(ProcessedFile {
         idx: 1,
         file: make_file("f1"),
     });
     assert_eq!(r1.len(), 2, "emits 1 and buffered 2");
-    assert_eq!(r1[0].path, "f1");
-    assert_eq!(r1[1].path, "f2");
+    assert_eq!(r1[0].path, Path::new("f1"));
+    assert_eq!(r1[1].path, Path::new("f2"));
 
     let r4 = seq.push(ProcessedFile {
         idx: 4,
@@ -70,8 +70,8 @@ fn test_file_sequencer_in_order_reassembly() {
         file: make_file("f3"),
     });
     assert_eq!(r3.len(), 2, "emits 3 and buffered 4");
-    assert_eq!(r3[0].path, "f3");
-    assert_eq!(r3[1].path, "f4");
+    assert_eq!(r3[0].path, Path::new("f3"));
+    assert_eq!(r3[1].path, Path::new("f4"));
     assert!(seq.is_empty());
 }
 
@@ -82,7 +82,7 @@ fn test_priority_job_queue_order() {
     let make_job = |idx: usize| FileJob {
         idx,
         file: DiffFile {
-            path: format!("file_{idx}.rs"),
+            path: PathBuf::from(format!("file_{idx}.rs")),
             old_path: None,
             old_mode: None,
             new_mode: None,
@@ -144,10 +144,10 @@ index 444..555 100644
 +fn c_mod() {}
 "#;
     let files = parse_diff(diff).unwrap();
-    let new_content: HashMap<String, String> = [
-        ("a.rs".to_string(), "fn a_mod() {}\n".to_string()),
-        ("b.rs".to_string(), "fn b_mod() {}\n".to_string()),
-        ("c.rs".to_string(), "fn c_mod() {}\n".to_string()),
+    let new_content: HashMap<PathBuf, String> = [
+        (PathBuf::from("a.rs"), "fn a_mod() {}\n".to_string()),
+        (PathBuf::from("b.rs"), "fn b_mod() {}\n".to_string()),
+        (PathBuf::from("c.rs"), "fn c_mod() {}\n".to_string()),
     ]
     .into_iter()
     .collect();
@@ -177,9 +177,9 @@ index 444..555 100644
 
     let streamed_files: Vec<OutputFile> = consumer.collect();
     assert_eq!(streamed_files.len(), 3);
-    assert_eq!(streamed_files[0].path, "a.rs");
-    assert_eq!(streamed_files[1].path, "b.rs");
-    assert_eq!(streamed_files[2].path, "c.rs");
+    assert_eq!(streamed_files[0].path, Path::new("a.rs"));
+    assert_eq!(streamed_files[1].path, Path::new("b.rs"));
+    assert_eq!(streamed_files[2].path, Path::new("c.rs"));
 
     let streamed_out = PipelineOutput {
         files: streamed_files,
@@ -199,7 +199,7 @@ index 444..555 100644
 fn test_stream_diff_pipeline_helper() {
     let diff = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1,1 +1,1 @@\n-const X: i32 = 1;\n+const X: i32 = 2;\n";
     let mut new_content = HashMap::new();
-    new_content.insert("x.rs".to_string(), "const X: i32 = 2;\n".to_string());
+    new_content.insert(PathBuf::from("x.rs"), "const X: i32 = 2;\n".to_string());
 
     let consumer = stream_diff_pipeline(
         diff,
@@ -210,7 +210,7 @@ fn test_stream_diff_pipeline_helper() {
     );
     let files: Vec<OutputFile> = consumer.collect();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "x.rs");
+    assert_eq!(files[0].path, Path::new("x.rs"));
     assert_eq!(files[0].counts.mods, 1);
 }
 
@@ -253,14 +253,14 @@ diff --git a/c.rs b/c.rs
         None,
         |idx, file| (idx, file.path, file.counts.mods),
     );
-    let items: Vec<(usize, String, usize)> = consumer.collect();
+    let items: Vec<(usize, PathBuf, usize)> = consumer.collect();
     parse_outcome.recv().unwrap().unwrap();
     assert_eq!(
         items,
         vec![
-            (0, "a.rs".to_string(), 1),
-            (1, "b.rs".to_string(), 1),
-            (2, "c.rs".to_string(), 1),
+            (0, PathBuf::from("a.rs"), 1),
+            (1, PathBuf::from("b.rs"), 1),
+            (2, PathBuf::from("c.rs"), 1),
         ]
     );
 }
@@ -277,10 +277,10 @@ fn test_stream_diff_reader_populates_raw_diff_source_and_no_content() {
         .expect("reader thread must report its terminal parse outcome")
         .expect("valid test diff must parse");
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, "x.rs");
+    assert_eq!(files[0].path, Path::new("x.rs"));
     match files[0].raw_source.as_ref() {
         Some(crate::wire::RawFileSource::Raw { path, diff: d, .. }) => {
-            assert_eq!(path, "x.rs");
+            assert_eq!(path, Path::new("x.rs"));
             assert_eq!(d.as_str(), diff);
         }
         other => panic!("expected RawFileSource::Raw, got: {other:?}"),
@@ -343,11 +343,15 @@ fn test_stream_diff_reader_batch_mapped_matches_streaming_including_empty_added_
         let actual: Vec<(usize, OutputFile)> = c_batch.collect();
         err_batch.recv().unwrap().unwrap();
         assert_eq!(actual, expected, "batch mismatch at jobs={jobs}");
-        let indices: Vec<(usize, &str)> =
-            actual.iter().map(|(i, f)| (*i, f.path.as_str())).collect();
+        let indices: Vec<(usize, &Path)> =
+            actual.iter().map(|(i, f)| (*i, f.path.as_path())).collect();
         assert_eq!(
             indices,
-            vec![(0, "a.rs"), (1, "big.rs"), (2, "new_name.rs")],
+            vec![
+                (0, Path::new("a.rs")),
+                (1, Path::new("big.rs")),
+                (2, Path::new("new_name.rs")),
+            ],
             "empty added chunk must not shift subsequent file indices"
         );
     }
@@ -394,7 +398,7 @@ fn test_stream_diff_reader_batch_mapped_fallbacks_and_corrupt_hunk_refusal() {
     );
     assert_eq!(
         c_single.collect::<Vec<_>>(),
-        vec![(0, "only.rs".to_string())]
+        vec![(0, PathBuf::from("only.rs"))]
     );
     err_single.recv().unwrap().unwrap();
 
@@ -427,9 +431,9 @@ fn test_stream_diff_reader_batch_mapped_fallbacks_and_corrupt_hunk_refusal() {
     assert_eq!(
         c_pre.collect::<Vec<_>>(),
         vec![
-            (0, "p1.rs".to_string()),
-            (1, "p2.rs".to_string()),
-            (2, "bin.dat".to_string()),
+            (0, PathBuf::from("p1.rs")),
+            (1, PathBuf::from("p2.rs")),
+            (2, PathBuf::from("bin.dat")),
         ]
     );
     err_pre.recv().unwrap().unwrap();
@@ -473,9 +477,9 @@ fn test_stream_diff_reader_batch_mapped_fallbacks_and_corrupt_hunk_refusal() {
     assert_eq!(
         c_sp.collect::<Vec<_>>(),
         vec![
-            (0, "docs/Data Structures.md".to_string()),
-            (1, "docs/Deleted File.md".to_string()),
-            (2, "ok.rs".to_string()),
+            (0, PathBuf::from("docs/Data Structures.md")),
+            (1, PathBuf::from("docs/Deleted File.md")),
+            (2, PathBuf::from("ok.rs")),
         ]
     );
     err_sp.recv().unwrap().unwrap();
@@ -510,8 +514,8 @@ fn test_stream_diff_reader_batch_mapped_fallbacks_and_corrupt_hunk_refusal() {
         None,
         |idx, f| (idx, f.path),
     );
-    let emitted: Vec<(usize, String)> = c_bad.collect();
-    assert_eq!(emitted, vec![(0, "good0.rs".to_string())]);
+    let emitted: Vec<(usize, PathBuf)> = c_bad.collect();
+    assert_eq!(emitted, vec![(0, PathBuf::from("good0.rs"))]);
     assert!(
         err_bad.recv().unwrap().is_err(),
         "corrupt hunk must surface HunkCountMismatch"
@@ -586,8 +590,8 @@ fn test_stream_diff_reader_with_paths_sequential_rename_and_all_filtered() {
         None,
         None,
     );
-    let seq_files: Vec<String> = seq_c.map(|f| f.path).collect();
-    assert_eq!(seq_files, vec!["new.rs"]);
+    let seq_files: Vec<PathBuf> = seq_c.map(|f| f.path).collect();
+    assert_eq!(seq_files, vec![PathBuf::from("new.rs")]);
     let outcome = seq_out.recv().unwrap();
     assert!(outcome.parse_result.is_ok());
     assert_eq!(outcome.unmatched_pathspecs, vec!["nope.rs"]);

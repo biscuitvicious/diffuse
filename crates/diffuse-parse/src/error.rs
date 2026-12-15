@@ -7,6 +7,8 @@
 //! truncated stream, a hand edit, or a buggy generator) and rendering it
 //! would silently anchor content to wrong line numbers.
 
+use std::path::{Path, PathBuf};
+
 use super::file::DiffFile;
 
 /// A hunk whose header counts disagree with its parsed rows.
@@ -18,11 +20,12 @@ use super::file::DiffFile;
 /// and consumes one line on each side exactly like any other context row.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "diff hunk header claims {declared_old} old / {declared_new} new lines but the body carries {actual_old} old / {actual_new} new lines in '{path}' at @@ -{old_start} +{new_start} @@"
+    "diff hunk header claims {declared_old} old / {declared_new} new lines but the body carries {actual_old} old / {actual_new} new lines in '{}' at @@ -{old_start} +{new_start} @@",
+    crate::path::path_display(path)
 )]
 pub struct HunkCountMismatch {
     /// Repository-relative path of the file carrying the corrupt hunk.
-    pub path: String,
+    pub path: PathBuf,
     /// Old-side start line of the corrupt hunk header.
     pub old_start: u32,
     /// New-side start line of the corrupt hunk header.
@@ -43,7 +46,7 @@ pub struct HunkCountMismatch {
 /// counts an old-side row, presence of `new_line` a new-side row), so the
 /// check holds for any row representation, pre- or post-collapse.
 pub fn check_hunk(
-    path: &str,
+    path: impl AsRef<Path>,
     old_start: u32,
     new_start: u32,
     declared_old: u32,
@@ -55,7 +58,7 @@ pub fn check_hunk(
         Ok(())
     } else {
         Err(HunkCountMismatch {
-            path: path.to_string(),
+            path: path.as_ref().to_path_buf(),
             old_start,
             new_start,
             declared_old,

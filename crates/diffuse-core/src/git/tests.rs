@@ -57,7 +57,8 @@ fn test_fixed_commit_range_excludes_untracked_files() {
         "fixed commit range must not include untracked files in diff"
     );
     assert!(
-        !res.new_content.contains_key("bogus_untracked.txt"),
+        !res.new_content
+            .contains_key(Path::new("bogus_untracked.txt")),
         "fixed commit range must not include untracked files in new_content"
     );
 
@@ -81,7 +82,9 @@ fn test_fixed_commit_range_excludes_untracked_files() {
     );
     let files: Vec<_> = consumer.collect();
     assert!(
-        files.iter().all(|f| f.path != "bogus_untracked.txt"),
+        files
+            .iter()
+            .all(|f| f.path != Path::new("bogus_untracked.txt")),
         "streaming: fixed commit range must not include untracked files"
     );
 
@@ -106,7 +109,7 @@ fn test_load_git_repo_includes_untracked_files_with_synthetic_diff() {
         "diff must contain synthetic diff for untracked.rs"
     );
     assert!(
-        res.new_content.contains_key("untracked.rs"),
+        res.new_content.contains_key(Path::new("untracked.rs")),
         "new_content must contain untracked.rs"
     );
 
@@ -119,7 +122,7 @@ fn test_load_git_repo_includes_untracked_files_with_synthetic_diff() {
     let untracked_file = out
         .files
         .iter()
-        .find(|f| f.path == "untracked.rs")
+        .find(|f| f.path == Path::new("untracked.rs"))
         .expect("untracked.rs must be in pipeline output");
     assert_eq!(untracked_file.status, "untracked");
     assert!(!untracked_file.hunks.is_empty());
@@ -217,10 +220,13 @@ fn test_git_diff_additions_only_still_fetches_old_size() {
     // 1. Test load_git_repo
     let res = load_git_repo(dir, &[], &[], false, 4).unwrap();
     assert!(
-        res.old_content.contains_key("doc.md"),
+        res.old_content.contains_key(Path::new("doc.md")),
         "old_content must be fetched even when diff has 0 deletions"
     );
-    assert_eq!(res.old_content.get("doc.md").unwrap(), initial_content);
+    assert_eq!(
+        res.old_content.get(Path::new("doc.md")).unwrap(),
+        initial_content
+    );
 
     // 2. Test stream_git_repo_to_producer
     let (producer, consumer) = crate::streaming::spawn_streaming_pipeline(
@@ -332,7 +338,9 @@ fn test_load_git_repo_staged_excludes_untracked_files() {
         "staged diff must NOT contain untracked.rs"
     );
     assert!(
-        !res_staged.new_content.contains_key("untracked.rs"),
+        !res_staged
+            .new_content
+            .contains_key(Path::new("untracked.rs")),
         "staged new_content must NOT contain untracked.rs"
     );
     assert!(
@@ -347,7 +355,9 @@ fn test_load_git_repo_staged_excludes_untracked_files() {
         "unstaged diff must contain untracked.rs"
     );
     assert!(
-        res_unstaged.new_content.contains_key("untracked.rs"),
+        res_unstaged
+            .new_content
+            .contains_key(Path::new("untracked.rs")),
         "unstaged new_content must contain untracked.rs"
     );
 }
@@ -404,7 +414,7 @@ fn test_load_git_repo_unmodified_files_with_notes() {
         "diff must contain unmodified untouched.rs"
     );
     assert!(
-        !res.new_content.contains_key("untouched.rs"),
+        !res.new_content.contains_key(Path::new("untouched.rs")),
         "unanchored note must not load untouched.rs content"
     );
 
@@ -422,7 +432,7 @@ fn test_load_git_repo_unmodified_files_with_notes() {
     let untouched = out
         .files
         .iter()
-        .find(|f| f.path == "untouched.rs")
+        .find(|f| f.path == Path::new("untouched.rs"))
         .expect("untouched.rs present");
     assert_eq!(untouched.status, "unmodified");
     assert_eq!(untouched.counts.adds, 0);
@@ -456,8 +466,14 @@ fn ws_only_changed_file_stays_visible_and_paired() {
         res.diff.contains("+++ b/f.rs"),
         "a whitespace-only change must stay visible in the loaded diff"
     );
-    assert!(res.old_content.contains_key("f.rs"), "old snapshot loaded");
-    assert!(res.new_content.contains_key("f.rs"), "new snapshot loaded");
+    assert!(
+        res.old_content.contains_key(Path::new("f.rs")),
+        "old snapshot loaded"
+    );
+    assert!(
+        res.new_content.contains_key(Path::new("f.rs")),
+        "new snapshot loaded"
+    );
 
     let out = crate::pipeline::run_pipeline_full(
         res.diff,
@@ -468,7 +484,7 @@ fn ws_only_changed_file_stays_visible_and_paired() {
     let rows: Vec<&crate::wire::OutputRow> = out
         .files
         .iter()
-        .filter(|f| f.path == "f.rs")
+        .filter(|f| f.path == Path::new("f.rs"))
         .flat_map(|f| f.hunks.iter())
         .flat_map(|h| h.rows.iter())
         .collect();
@@ -491,7 +507,7 @@ fn ws_only_changed_file_pairs_through_single_file_diff() {
     let rendered = load_single_file_diff(
         dir,
         &[],
-        "f.rs",
+        Path::new("f.rs"),
         None,
         "modified",
         6,
@@ -548,26 +564,41 @@ fn test_load_explicit_unchanged_file_edge_branches() {
         "does_not_exist.rs",
     ] {
         assert!(
-            load_explicit_unchanged_file(dir, &git_repo, &refs, false, pat, &[], &seen).is_none(),
+            load_explicit_unchanged_file(dir, &git_repo, &refs, false, OsStr::new(pat), &[], &seen)
+                .is_none(),
             "pattern `{pat}` must not resolve as an explicit unmodified file"
         );
     }
 
     // Binary file resolves with `is_binary = true` and `content = None`.
-    let bin =
-        load_explicit_unchanged_file(dir, &git_repo, &refs, false, "./sub/data.bin", &[], &seen)
-            .expect("binary file must resolve");
-    assert_eq!(bin.path, "sub/data.bin");
+    let bin = load_explicit_unchanged_file(
+        dir,
+        &git_repo,
+        &refs,
+        false,
+        OsStr::new("./sub/data.bin"),
+        &[],
+        &seen,
+    )
+    .expect("binary file must resolve");
+    assert_eq!(bin.path, Path::new("sub/data.bin"));
     assert!(bin.is_binary);
     assert!(bin.content.is_none());
     assert_eq!(bin.byte_len, 6);
 
     // Subdirectory CWD resolves repo-relative path automatically.
     let sub_cwd = dir.join("sub");
-    let from_sub =
-        load_explicit_unchanged_file(&sub_cwd, &git_repo, &refs, false, "text.rs", &[], &seen)
-            .expect("file relative to subdir CWD must resolve");
-    assert_eq!(from_sub.path, "sub/text.rs");
+    let from_sub = load_explicit_unchanged_file(
+        &sub_cwd,
+        &git_repo,
+        &refs,
+        false,
+        OsStr::new("text.rs"),
+        &[],
+        &seen,
+    )
+    .expect("file relative to subdir CWD must resolve");
+    assert_eq!(from_sub.path, Path::new("sub/text.rs"));
     assert!(!from_sub.is_binary);
     assert_eq!(from_sub.content.as_deref(), Some("fn hi() {}\n"));
 }

@@ -1,4 +1,10 @@
-use std::{collections::HashSet, fs, path::Path, sync::Arc};
+use std::{
+    collections::HashSet,
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use super::{
     GitFileItem, LoadGitResult, blob::load_git_blob, get_current_branch, is_inside_work_tree,
@@ -23,7 +29,7 @@ use super::{
 pub fn load_git_repo_with_notes(
     repo_root: &Path,
     base_args: &[String],
-    paths: &[String],
+    paths: &[OsString],
     staged: bool,
     context: usize,
     notes_db: Option<&crate::notes::NotesDB>,
@@ -43,8 +49,8 @@ pub fn load_git_repo_with_notes(
 pub fn load_git_repo_subset_with_notes(
     repo_root: &Path,
     base_args: &[String],
-    paths: &[String],
-    explicit_pathspecs: &[String],
+    paths: &[OsString],
+    explicit_pathspecs: &[OsString],
     staged: bool,
     context: usize,
     notes_db: Option<&crate::notes::NotesDB>,
@@ -70,7 +76,7 @@ pub fn load_git_repo_subset_with_notes(
 pub fn load_git_compare_with_notes(
     repo_root: &Path,
     compare: &diffuse_git::GitCompare,
-    paths: &[String],
+    paths: &[OsString],
     context: usize,
     notes_db: Option<&crate::notes::NotesDB>,
     repo_key: Option<&str>,
@@ -89,8 +95,8 @@ pub fn load_git_compare_with_notes(
 pub fn load_git_compare_subset_with_notes(
     repo_root: &Path,
     compare: &diffuse_git::GitCompare,
-    paths: &[String],
-    explicit_pathspecs: &[String],
+    paths: &[OsString],
+    explicit_pathspecs: &[OsString],
     context: usize,
     notes_db: Option<&crate::notes::NotesDB>,
     repo_key: Option<&str>,
@@ -144,7 +150,7 @@ pub fn load_git_compare_subset_with_notes(
         });
     }
 
-    let mut seen_paths: HashSet<String> = HashSet::with_capacity(files.len());
+    let mut seen_paths: HashSet<PathBuf> = HashSet::with_capacity(files.len());
     for f in &files {
         seen_paths.insert(f.path.clone());
         if let Some(ref old) = f.old_path {
@@ -247,7 +253,7 @@ pub fn load_git_compare_subset_with_notes(
 pub fn load_git_repo(
     repo_root: &Path,
     base_args: &[String],
-    paths: &[String],
+    paths: &[OsString],
     staged: bool,
     context: usize,
 ) -> Result<LoadGitResult, String> {
@@ -260,13 +266,13 @@ pub fn load_git_repo(
 #[tracing::instrument(
     level = "debug",
     skip(repo_root, base_args, opts),
-    fields(path, status)
+    fields(path = %path.display(), status)
 )]
 pub fn load_single_file_diff(
     repo_root: &Path,
     base_args: &[String],
-    path: &str,
-    old_path: Option<&str>,
+    path: &Path,
+    old_path: Option<&Path>,
     status: &str,
     context: usize,
     opts: &crate::pipeline::PipelineOptions,
@@ -274,30 +280,28 @@ pub fn load_single_file_diff(
     if status == "untracked" {
         let abs = repo_root.join(path);
         let content = fs::read_to_string(&abs).ok()?;
-        let line_count = content.lines().count();
-        let mut synthetic_diff = format!(
-            "diff --git a/{path} b/{path}\nuntracked file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{line_count} @@\n"
-        );
-        for line in content.lines() {
-            synthetic_diff.push('+');
-            synthetic_diff.push_str(line);
-            synthetic_diff.push('\n');
-        }
-        let mut parsed = crate::parse::parse_diff(&synthetic_diff)
-            .expect("synthetic untracked diff is hunk-count exact by construction");
-        let mut f = parsed.pop()?;
-        f.status = crate::parse::FileStatus::Untracked;
-        f.new_bytes = Some(content.len());
+        let res = diffuse_git::generate_file_diff(diffuse_git::FileDiffParams {
+            path,
+            old_path: None,
+            old_bytes: None,
+            new_bytes: Some(content.as_bytes()),
+            status: crate::parse::FileStatus::Untracked,
+            old_mode: None,
+            new_mode: Some("100644"),
+            is_binary: false,
+            context: context as u32,
+            mode: diffuse_git::WhitespaceMode::Exact,
+        });
         let mut rendered = crate::pipeline::process_single_diff_file(
-            f,
+            res.file,
             Some(&content),
             None,
-            Some(Arc::new(synthetic_diff)),
+            Some(Arc::new(res.patch)),
             opts,
         );
         rendered.raw_source = Some(crate::wire::RawFileSource::Git {
-            path: path.to_string(),
-            old_path: old_path.map(String::from),
+            path: path.to_path_buf(),
+            old_path: old_path.map(Path::to_path_buf),
             status: status.to_string(),
         });
         return Some(rendered);
@@ -378,8 +382,8 @@ pub fn load_single_file_diff(
         opts,
     );
     rendered.raw_source = Some(crate::wire::RawFileSource::Git {
-        path: path.to_string(),
-        old_path: old_path.map(String::from),
+        path: path.to_path_buf(),
+        old_path: old_path.map(Path::to_path_buf),
         status: status.to_string(),
     });
     Some(rendered)

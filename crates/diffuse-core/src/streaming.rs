@@ -7,6 +7,7 @@
 use std::{
     cmp,
     collections::{BTreeMap, BinaryHeap, HashMap},
+    ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
     sync::{
@@ -19,7 +20,7 @@ use std::{
 
 use diffuse_parse::{
     FileStatus, ParseDiffOptions, hunk_path, parse_diff_git_paths, parse_diff_lines_with_options,
-    parse_hunk_header, unquote_git_path,
+    parse_hunk_header, path_is_empty, unquote_git_path,
 };
 
 use crate::{
@@ -429,8 +430,8 @@ pub fn spawn_streaming_pipeline(
 #[tracing::instrument(level = "trace", skip(diff, new_content, old_content, opts), fields(diff_bytes = diff.len(), visual_context = opts.visual_context, expand_lines = opts.expand_lines))]
 pub fn stream_diff_pipeline_arc(
     diff: Arc<String>,
-    mut new_content: Option<HashMap<String, Arc<String>>>,
-    mut old_content: Option<HashMap<String, Arc<String>>>,
+    mut new_content: Option<HashMap<PathBuf, Arc<String>>>,
+    mut old_content: Option<HashMap<PathBuf, Arc<String>>>,
     opts: PipelineOptions,
     worker_count: Option<usize>,
 ) -> StreamingConsumer {
@@ -462,8 +463,8 @@ pub fn stream_diff_pipeline_arc(
 /// pipeline.
 pub fn stream_diff_pipeline(
     diff: impl Into<String>,
-    new_content: Option<HashMap<String, String>>,
-    old_content: Option<HashMap<String, String>>,
+    new_content: Option<HashMap<PathBuf, String>>,
+    old_content: Option<HashMap<PathBuf, String>>,
     opts: PipelineOptions,
     worker_count: Option<usize>,
 ) -> StreamingConsumer {
@@ -490,14 +491,14 @@ pub struct StreamParseOutcome {
     pub parse_result: Result<(), HunkCountMismatch>,
     /// Positive pathspecs supplied by the caller that matched zero files in
     /// the diff stream (in input order). Exclusions never appear here.
-    pub unmatched_pathspecs: Vec<String>,
+    pub unmatched_pathspecs: Vec<OsString>,
 }
 
 /// Extract `(old_path, new_path)` from the header lines of a single
 /// `diff --git` chunk without parsing its hunks.
-fn extract_git_chunk_paths(chunk: &str) -> (Option<String>, Option<String>) {
-    let mut old_path: Option<String> = None;
-    let mut new_path: Option<String> = None;
+fn extract_git_chunk_paths(chunk: &str) -> (Option<PathBuf>, Option<PathBuf>) {
+    let mut old_path: Option<PathBuf> = None;
+    let mut new_path: Option<PathBuf> = None;
     for line in chunk.lines() {
         if let Some(rest) = line.strip_prefix("diff --git ") {
             let (a, b) = diffuse_parse::parse_diff_git_paths(rest);
@@ -520,9 +521,9 @@ fn extract_git_chunk_paths(chunk: &str) -> (Option<String>, Option<String>) {
 }
 
 fn record_positive_pathspec_matches(
-    file_path: &str,
-    old_path: Option<&str>,
-    positive_specs: &[String],
+    file_path: &Path,
+    old_path: Option<&Path>,
+    positive_specs: &[OsString],
     matched: &mut [bool],
 ) {
     for (idx, ps) in positive_specs.iter().enumerate() {
@@ -537,7 +538,11 @@ fn record_positive_pathspec_matches(
     }
 }
 
-fn diff_file_matches_pathspecs(file_path: &str, old_path: Option<&str>, paths: &[String]) -> bool {
+fn diff_file_matches_pathspecs(
+    file_path: &Path,
+    old_path: Option<&Path>,
+    paths: &[OsString],
+) -> bool {
     if paths.is_empty() {
         return true;
     }
@@ -545,7 +550,7 @@ fn diff_file_matches_pathspecs(file_path: &str, old_path: Option<&str>, paths: &
         || old_path.is_some_and(|op| diffuse_parse::pathspec::pathspecs_match(op, paths))
 }
 
-fn collect_unmatched_pathspecs(positive_specs: &[String], matched: &[bool]) -> Vec<String> {
+fn collect_unmatched_pathspecs(positive_specs: &[OsString], matched: &[bool]) -> Vec<OsString> {
     positive_specs
         .iter()
         .zip(matched.iter())
@@ -581,7 +586,7 @@ pub fn stream_diff_reader<R: std::io::BufRead + Send + 'static>(
 /// pass and returning unmatched positive pathspecs in [`StreamParseOutcome`].
 pub fn stream_diff_reader_with_paths<R: std::io::BufRead + Send + 'static>(
     reader: R,
-    paths: Vec<String>,
+    paths: Vec<OsString>,
     opts: PipelineOptions,
     worker_count: Option<usize>,
     old_dir: Option<PathBuf>,
@@ -638,7 +643,7 @@ where
 /// positive pathspec tracking.
 pub fn stream_diff_reader_mapped_with_paths<R, T, F>(
     reader: R,
-    paths: Vec<String>,
+    paths: Vec<OsString>,
     opts: PipelineOptions,
     worker_count: Option<usize>,
     old_dir: Option<PathBuf>,
@@ -658,7 +663,7 @@ where
     let (outcome_tx, outcome_rx) = channel();
 
     std::thread::spawn(move || {
-        let positive_specs: Vec<String> = paths
+        let positive_specs: Vec<OsString> = paths
             .iter()
             .filter(|p| !diffuse_parse::pathspec::pathspec_is_exclude(p))
             .cloned()
@@ -769,7 +774,7 @@ where
 /// positive pathspecs in [`StreamParseOutcome`].
 pub fn stream_diff_reader_batch_mapped_with_paths<R, T, F>(
     mut reader: R,
-    paths: Vec<String>,
+    paths: Vec<OsString>,
     opts: PipelineOptions,
     worker_count: Option<usize>,
     old_dir: Option<PathBuf>,
@@ -794,7 +799,7 @@ where
     let map_arc: FileMapFn<T> = Arc::new(map_fn);
 
     let handle = spawn(move || {
-        let positive_specs: Vec<String> = paths
+        let positive_specs: Vec<OsString> = paths
             .iter()
             .filter(|p| !diffuse_parse::pathspec::pathspec_is_exclude(p))
             .cloned()
@@ -858,7 +863,10 @@ where
                 .into_iter()
                 .filter(|&(s, e)| {
                     let (old_p, new_p) = extract_git_chunk_paths(&raw[s..e]);
-                    let primary = new_p.as_deref().or(old_p.as_deref()).unwrap_or("");
+                    let primary = new_p
+                        .as_deref()
+                        .or(old_p.as_deref())
+                        .unwrap_or_else(|| Path::new(""));
                     record_positive_pathspec_matches(
                         primary,
                         old_p.as_deref(),
@@ -1061,7 +1069,7 @@ fn is_valid_git_chunk(chunk: &str) -> bool {
         return false;
     };
     let (_p_a, p_b) = parse_diff_git_paths(rest);
-    let mut has_path = p_b.is_some_and(|p| !p.is_empty());
+    let mut has_path = p_b.is_some_and(|p| !path_is_empty(&p));
     let mut status = FileStatus::Modified;
     let mut has_file_headers = false;
     let mut is_binary = false;
@@ -1073,12 +1081,12 @@ fn is_valid_git_chunk(chunk: &str) -> bool {
             }
         } else if line.starts_with("+++ ") {
             if let Some(p) = hunk_path("+++", line) {
-                has_path = !p.is_empty();
+                has_path = !path_is_empty(&p);
             }
             has_file_headers = true;
         } else if line.starts_with("--- ") {
             if !has_path && let Some(p) = hunk_path("---", line) {
-                has_path = !p.is_empty();
+                has_path = !path_is_empty(&p);
             }
             has_file_headers = true;
         } else if line.starts_with("old mode ")
@@ -1097,7 +1105,7 @@ fn is_valid_git_chunk(chunk: &str) -> bool {
         } else if line.starts_with("unmodified file mode") || line == "unmodified file" {
             status = FileStatus::Unmodified;
         } else if let Some(to) = line.strip_prefix("rename to ") {
-            has_path = !unquote_git_path(to).is_empty();
+            has_path = !path_is_empty(&unquote_git_path(to));
             status = FileStatus::Renamed;
         } else if line.starts_with("rename from ") {
             status = FileStatus::Renamed;
@@ -1125,8 +1133,8 @@ fn is_valid_git_chunk(chunk: &str) -> bool {
 /// path diffing).
 pub fn stream_parsed_files(
     files: Vec<crate::parse::DiffFile>,
-    new_content: Option<HashMap<String, String>>,
-    old_content: Option<HashMap<String, String>>,
+    new_content: Option<HashMap<PathBuf, String>>,
+    old_content: Option<HashMap<PathBuf, String>>,
     opts: PipelineOptions,
     worker_count: Option<usize>,
 ) -> StreamingConsumer<OutputFile> {
@@ -1144,8 +1152,8 @@ pub fn stream_parsed_files(
 /// directly on the worker thread before in-order reassembly.
 pub fn stream_parsed_files_mapped<T, F>(
     files: Vec<crate::parse::DiffFile>,
-    new_content: Option<HashMap<String, String>>,
-    old_content: Option<HashMap<String, String>>,
+    new_content: Option<HashMap<PathBuf, String>>,
+    old_content: Option<HashMap<PathBuf, String>>,
     opts: PipelineOptions,
     worker_count: Option<usize>,
     map_fn: F,
@@ -1155,9 +1163,9 @@ where
     F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
 {
     let (producer, consumer) = spawn_streaming_pipeline_mapped(worker_count, opts, map_fn);
-    let mut new_arc: Option<HashMap<String, Arc<String>>> =
+    let mut new_arc: Option<HashMap<PathBuf, Arc<String>>> =
         new_content.map(|m| m.into_iter().map(|(k, v)| (k, Arc::new(v))).collect());
-    let mut old_arc: Option<HashMap<String, Arc<String>>> =
+    let mut old_arc: Option<HashMap<PathBuf, Arc<String>>> =
         old_content.map(|m| m.into_iter().map(|(k, v)| (k, Arc::new(v))).collect());
 
     for (idx, f) in files.into_iter().enumerate() {
@@ -1183,7 +1191,7 @@ where
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GitRepoMeta {
     pub branch: String,
-    pub untracked_skipped: Vec<String>,
+    pub untracked_skipped: Vec<PathBuf>,
     pub commit_range: Option<String>,
 }
 
@@ -1197,7 +1205,7 @@ pub struct GitRepoMeta {
 pub fn spawn_git_stream_pipeline(
     repo_root: PathBuf,
     base_args: Vec<String>,
-    paths: Vec<String>,
+    paths: Vec<OsString>,
     staged: bool,
     context: usize,
     opts: PipelineOptions,
@@ -1225,7 +1233,7 @@ pub fn spawn_git_stream_pipeline(
 pub fn spawn_git_stream_pipeline_mapped<T, F>(
     repo_root: PathBuf,
     base_args: Vec<String>,
-    paths: Vec<String>,
+    paths: Vec<OsString>,
     staged: bool,
     context: usize,
     opts: PipelineOptions,
@@ -1265,7 +1273,7 @@ where
 pub fn spawn_git_compare_stream_pipeline(
     repo_root: PathBuf,
     compare: diffuse_git::GitCompare,
-    paths: Vec<String>,
+    paths: Vec<OsString>,
     context: usize,
     opts: PipelineOptions,
     worker_count: Option<usize>,
@@ -1290,7 +1298,7 @@ pub fn spawn_git_compare_stream_pipeline(
 pub fn spawn_git_compare_stream_pipeline_mapped<T, F>(
     repo_root: PathBuf,
     compare: diffuse_git::GitCompare,
-    paths: Vec<String>,
+    paths: Vec<OsString>,
     context: usize,
     opts: PipelineOptions,
     worker_count: Option<usize>,

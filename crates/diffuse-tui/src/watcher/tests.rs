@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::is_relevant_repo_path;
 
@@ -322,7 +322,7 @@ fn test_change_collector_debouncing_and_global_upgrade() {
     match collector.take_debounced(t1 + Duration::from_millis(160), window) {
         Some(FsEvent::Paths(mut paths)) => {
             paths.sort();
-            assert_eq!(paths, vec!["a.txt".to_string(), "b.txt".to_string()]);
+            assert_eq!(paths, vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")]);
         }
         other => panic!("expected FsEvent::Paths, got {other:?}"),
     }
@@ -457,8 +457,6 @@ fn test_collector_notes_and_mixed_events() {
 
 #[test]
 fn test_classify_repo_path_with_submodules_edge_cases() {
-    use std::path::PathBuf;
-
     use super::{
         FsChange, GitDirWatch, SubmoduleWatch, classify_created_dir,
         classify_repo_path_with_submodules,
@@ -832,11 +830,16 @@ fn test_non_utf8_paths_preserve_raw_bytes_for_gitignore_and_classification() {
     let ignored_log = root.join(OsStr::from_bytes(b"bad_\xff.log"));
     assert!(!is_relevant_repo_path(&ignored_log, root));
 
-    // Non-ignored non-UTF-8 file stays relevant and escalates to Global because
-    // it cannot be represented losslessly as a UTF-8 targeted pathspec.
+    // Non-ignored non-UTF-8 file stays relevant and preserves raw bytes
+    // losslessly in `FsChange::File(PathBuf)`.
     let kept = root.join(OsStr::from_bytes(b"kept_\xff.txt"));
     assert!(is_relevant_repo_path(&kept, root));
-    assert_eq!(classify_repo_path(&kept, root), Some(FsChange::Global));
+    assert_eq!(
+        classify_repo_path(&kept, root),
+        Some(FsChange::File(PathBuf::from(OsStr::from_bytes(
+            b"kept_\xff.txt"
+        ))))
+    );
 
     // Component-based `.git` check does not misclassify `.github/...` as
     // Global.

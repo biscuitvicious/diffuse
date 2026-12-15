@@ -1,4 +1,7 @@
-use std::str;
+use std::{
+    path::{Path, PathBuf},
+    str,
+};
 
 use super::*;
 use crate::{
@@ -10,7 +13,7 @@ use crate::{
 
 fn sample_output_file() -> OutputFile {
     OutputFile {
-        path: "src/sample.rs".to_string(),
+        path: PathBuf::from("src/sample.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -146,8 +149,8 @@ fn test_jsonl_roundtrip_empty_hunks() {
 #[test]
 fn test_jsonl_roundtrip_renamed_file() {
     let mut file = sample_output_file();
-    file.path = "src/new.rs".to_string();
-    file.old_path = Some("src/old.rs".to_string());
+    file.path = PathBuf::from("src/new.rs");
+    file.old_path = Some(PathBuf::from("src/old.rs"));
     file.status = FileStatus::Renamed;
     let mut buffer = Vec::new();
     emit_file_jsonl(&file, &mut buffer).expect("emit jsonl");
@@ -155,8 +158,11 @@ fn test_jsonl_roundtrip_renamed_file() {
     let text = str::from_utf8(&buffer).expect("valid utf8");
     let decoded = decode_jsonl_str(text).expect("decode jsonl");
     assert_eq!(decoded.len(), 1);
-    assert_eq!(decoded[0].path, "src/new.rs");
-    assert_eq!(decoded[0].old_path.as_deref(), Some("src/old.rs"));
+    assert_eq!(decoded[0].path, Path::new("src/new.rs"));
+    assert_eq!(
+        decoded[0].old_path.as_deref(),
+        Some(Path::new("src/old.rs"))
+    );
     assert_eq!(decoded[0].status, "renamed");
 }
 
@@ -208,8 +214,8 @@ fn test_format_rename_path_and_styling() {
 #[test]
 fn test_common_directory_prefix_and_display() {
     let file1 = OutputFile {
-        path: "crates/diffuse-core/src/algo.rs".to_string(),
-        old_path: Some("crates/diffuse-core/src/algo/mod.rs".to_string()),
+        path: PathBuf::from("crates/diffuse-core/src/algo.rs"),
+        old_path: Some(PathBuf::from("crates/diffuse-core/src/algo/mod.rs")),
         old_mode: None,
         new_mode: None,
         status: FileStatus::Renamed,
@@ -230,7 +236,7 @@ fn test_common_directory_prefix_and_display() {
         raw_source: None,
     };
     let file2 = OutputFile {
-        path: "crates/diffuse-core/src/apply.rs".to_string(),
+        path: PathBuf::from("crates/diffuse-core/src/apply.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -259,7 +265,14 @@ fn test_common_directory_prefix_and_display() {
     };
 
     let prefix = output.common_directory_prefix();
-    assert_eq!(prefix.as_deref(), Some("crates/diffuse-core/src/"));
+    assert_eq!(
+        prefix.as_deref(),
+        Some(Path::new("crates/diffuse-core/src"))
+    );
+    assert_eq!(
+        prefix.as_deref().map(crate::wire::format_directory_prefix),
+        Some("crates/diffuse-core/src/".to_string())
+    );
 
     assert_eq!(
         file1.display_path_with_prefix(prefix.as_deref()),
@@ -273,7 +286,7 @@ fn test_common_directory_prefix_and_display() {
     // If change edits files in the root, common prefix is None and paths are
     // not abbreviated
     let root_file = OutputFile {
-        path: "Cargo.toml".to_string(),
+        path: PathBuf::from("Cargo.toml"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -324,8 +337,8 @@ fn test_common_directory_prefix_and_display() {
     // Edge cases: partial directory name overlap, file-vs-dir name clash,
     // leading slash, and rename spanning distinct roots.
     let make_file = |path: &str, old_path: Option<&str>| OutputFile {
-        path: path.to_string(),
-        old_path: old_path.map(ToString::to_string),
+        path: PathBuf::from(path),
+        old_path: old_path.map(PathBuf::from),
         ..file1.clone()
     };
     let partial_dir = PipelineOutput {
@@ -335,7 +348,7 @@ fn test_common_directory_prefix_and_display() {
     };
     assert_eq!(
         partial_dir.common_directory_prefix(),
-        Some("a/".to_string())
+        Some(PathBuf::from("a"))
     );
 
     let file_vs_dir = PipelineOutput {
@@ -345,7 +358,7 @@ fn test_common_directory_prefix_and_display() {
     };
     assert_eq!(
         file_vs_dir.common_directory_prefix(),
-        Some("a/".to_string())
+        Some(PathBuf::from("a"))
     );
 
     let leading_slash = PipelineOutput {
@@ -355,8 +368,9 @@ fn test_common_directory_prefix_and_display() {
     };
     assert_eq!(
         leading_slash.common_directory_prefix(),
-        Some("/".to_string())
+        Some(PathBuf::from("/"))
     );
+    assert_eq!(crate::wire::format_directory_prefix(Path::new("/")), "/");
 
     let disjoint_rename = PipelineOutput {
         files: vec![
@@ -372,7 +386,7 @@ fn test_common_directory_prefix_and_display() {
 #[test]
 fn test_display_status_mode_change_and_renames() {
     let mut file = OutputFile {
-        path: "script.sh".to_string(),
+        path: PathBuf::from("script.sh"),
         old_path: None,
         old_mode: Some("100644".to_string()),
         new_mode: Some("100755".to_string()),
@@ -396,7 +410,7 @@ fn test_display_status_mode_change_and_renames() {
     assert_eq!(file.display_status(), "mode 100644 ➞ 100755, 1kB");
 
     // Renamed + mode change
-    file.old_path = Some("old_script.sh".to_string());
+    file.old_path = Some(PathBuf::from("old_script.sh"));
     file.status = FileStatus::Renamed;
     assert_eq!(file.display_status(), "renamed, mode 100644 ➞ 100755, 1kB");
 
@@ -586,7 +600,7 @@ fn test_output_file_release_rendered_memory() {
     // Necessary metadata preserved
     assert_eq!(file.counts.adds, 5);
     assert_eq!(file.counts.dels, 2);
-    assert_eq!(file.path, "src/sample.rs");
+    assert_eq!(file.path, Path::new("src/sample.rs"));
     assert_eq!(file.status, "modified");
 }
 
@@ -1091,8 +1105,8 @@ fn test_emit_file_jsonl_borrowed_matches_owned_wire_records() {
     use crate::wire::jsonl::{FileFooter, FileHeader, HunkHeader};
 
     let file = OutputFile {
-        path: "src/new.rs".to_string(),
-        old_path: Some("src/old.rs".to_string()),
+        path: PathBuf::from("src/new.rs"),
+        old_path: Some(PathBuf::from("src/old.rs")),
         old_mode: Some("100644".to_string()),
         new_mode: Some("100755".to_string()),
         status: FileStatus::Renamed,
@@ -1176,4 +1190,193 @@ fn test_emit_file_jsonl_borrowed_matches_owned_wire_records() {
     expected.push(b'\n');
 
     assert_eq!(emitted_str, String::from_utf8(expected).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_non_utf8_paths_wire_jsonl_common_prefix_and_notes_save() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::PathBuf};
+
+    let dir = PathBuf::from(OsStr::from_bytes(b"dir_\xff"));
+    let p_a = PathBuf::from(OsStr::from_bytes(b"dir_\xff/a_\xfe.rs"));
+    let p_b = PathBuf::from(OsStr::from_bytes(b"dir_\xff/b_\xfd.rs"));
+
+    let mut f1 = sample_output_file();
+    f1.path = p_a.clone();
+    f1.old_path = Some(PathBuf::from(OsStr::from_bytes(b"dir_\xff/old_\xfe.rs")));
+    let mut f2 = sample_output_file();
+    f2.path = p_b.clone();
+
+    let output = PipelineOutput {
+        files: vec![f1.clone(), f2],
+        branch: "main".to_string(),
+        untracked_skipped: vec![p_b.clone()],
+    };
+    assert_eq!(output.common_directory_prefix(), Some(dir.clone()));
+    assert_eq!(
+        f1.display_path_with_prefix(Some(&dir)),
+        "old_\u{FFFD}.rs -> a_\u{FFFD}.rs"
+    );
+
+    // JSON and JSONL serialization degrade non-UTF-8 paths lossily instead of
+    // failing.
+    let json = serde_json::to_string(&output).expect("serialize OutputFile with non-UTF-8 path");
+    assert!(json.contains("a_\u{FFFD}.rs"));
+    let mut jsonl = Vec::new();
+    emit_file_jsonl(&f1, &mut jsonl).expect("emit JSONL with non-UTF-8 path");
+    let jsonl_str = String::from_utf8(jsonl).expect("valid UTF-8 JSONL");
+    assert!(jsonl_str.contains("a_\u{FFFD}.rs"));
+
+    // NotesDB with a non-UTF-8 PathBuf key saves cleanly.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let notes_path = tmp.path().join("notes.json");
+    let mut db = crate::notes::NotesDB::new();
+    crate::notes::add_note(
+        &mut db,
+        "repo",
+        "",
+        crate::notes::ReviewNote {
+            id: "n1".to_string(),
+            file: p_a.clone(),
+            location: crate::notes::NoteLocation::File,
+            text: "non-utf8 path note".to_string(),
+            ..Default::default()
+        },
+    );
+    crate::notes::save_notes(&notes_path, &db).expect("save notes DB with non-UTF-8 file key");
+    let raw = std::fs::read_to_string(&notes_path).expect("read saved notes");
+    assert!(raw.contains("a_\u{FFFD}.rs"));
+}
+
+#[test]
+fn test_macos_nfd_spaces_colons_and_unix_backslash_wire_paths() {
+    use crate::wire::{format_directory_prefix, format_rename_path};
+
+    // macOS APFS NFD decomposed directory and filenames with spaces/colons.
+    let mut f1 = sample_output_file();
+    f1.path = PathBuf::from("my dir/caf\u{0065}\u{0301}/a:1.rs");
+    f1.old_path = Some(PathBuf::from("my dir/caf\u{0065}\u{0301}/old:1.rs"));
+    let mut f2 = sample_output_file();
+    f2.path = PathBuf::from("my dir/caf\u{0065}\u{0301}/b.rs");
+
+    let output = PipelineOutput {
+        files: vec![f1.clone(), f2],
+        branch: "main".to_string(),
+        untracked_skipped: vec![],
+    };
+    let expected_prefix = PathBuf::from("my dir/caf\u{0065}\u{0301}");
+    assert_eq!(
+        output.common_directory_prefix(),
+        Some(expected_prefix.clone())
+    );
+    assert_eq!(
+        format_directory_prefix(&expected_prefix),
+        "my dir/caf\u{0065}\u{0301}/"
+    );
+    assert_eq!(
+        f1.display_path_with_prefix(Some(&expected_prefix)),
+        "old:1.rs -> a:1.rs"
+    );
+    assert_eq!(
+        format_rename_path(
+            "my dir/caf\u{0065}\u{0301}/old:1.rs",
+            "my dir/caf\u{0065}\u{0301}/a:1.rs"
+        ),
+        "my dir/caf\u{0065}\u{0301}/old:1.rs -> a:1.rs"
+    );
+
+    // JSON/JSONL round-trip preserves NFD bytes verbatim.
+    let mut jsonl = Vec::new();
+    emit_file_jsonl(&f1, &mut jsonl).expect("emit JSONL with NFD path");
+    let jsonl_str = String::from_utf8(jsonl).expect("valid UTF-8");
+    assert!(jsonl_str.contains("my dir/caf\u{0065}\u{0301}/a:1.rs"));
+
+    // On Unix/macOS, literal backslashes in filenames do NOT split into a
+    // synthetic directory prefix.
+    #[cfg(unix)]
+    {
+        let mut b1 = sample_output_file();
+        b1.path = PathBuf::from(r"dir\a.rs");
+        let mut b2 = sample_output_file();
+        b2.path = PathBuf::from(r"dir\b.rs");
+        let backslash_out = PipelineOutput {
+            files: vec![b1, b2],
+            branch: String::new(),
+            untracked_skipped: vec![],
+        };
+        assert_eq!(backslash_out.common_directory_prefix(), None);
+        assert_eq!(
+            format_rename_path(r"dir\a.rs", r"dir\b.rs"),
+            r"dir\a.rs -> dir\b.rs"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn test_windows_backslash_drive_prefix_and_lone_surrogate_wire_paths() {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+    use crate::wire::{format_directory_prefix, format_rename_path};
+
+    // Windows absolute paths with backslashes share a component prefix and
+    // format cleanly with `/` separators.
+    let mut f1 = sample_output_file();
+    f1.path = PathBuf::from(r"C:\repo\src\a.rs");
+    f1.old_path = Some(PathBuf::from(r"C:\repo\src\old.rs"));
+    let mut f2 = sample_output_file();
+    f2.path = PathBuf::from(r"C:\repo\src\b.rs");
+
+    let output = PipelineOutput {
+        files: vec![f1.clone(), f2],
+        branch: "main".to_string(),
+        untracked_skipped: vec![],
+    };
+    let expected_prefix = PathBuf::from(r"C:\repo\src");
+    assert_eq!(
+        output.common_directory_prefix(),
+        Some(expected_prefix.clone())
+    );
+    assert_eq!(format_directory_prefix(&expected_prefix), "C:/repo/src/");
+    assert_eq!(
+        f1.display_path_with_prefix(Some(&expected_prefix)),
+        "old.rs -> a.rs"
+    );
+
+    // Drive-relative Windows rename keeps `C:src/` without inserting an extra
+    // slash right after `C:`.
+    assert_eq!(
+        format_rename_path(r"C:src\old.rs", r"C:src\new.rs"),
+        "C:src/old.rs -> new.rs"
+    );
+
+    // Lone UTF-16 surrogates degrade cleanly in JSON, JSONL, and NotesDB.
+    let mut wide: Vec<u16> = r"dir_".encode_utf16().collect();
+    wide.push(0xD800);
+    wide.extend(r"\file.rs".encode_utf16());
+    let sur_path = PathBuf::from(OsString::from_wide(&wide));
+
+    let mut sf = sample_output_file();
+    sf.path = sur_path.clone();
+    let json = serde_json::to_string(&sf).expect("serialize Windows surrogate path");
+    assert!(json.contains("dir_\u{FFFD}/file.rs"));
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let notes_path = tmp.path().join("notes.json");
+    let mut db = crate::notes::NotesDB::new();
+    crate::notes::add_note(
+        &mut db,
+        "repo",
+        "",
+        crate::notes::ReviewNote {
+            id: "n1".to_string(),
+            file: sur_path,
+            location: crate::notes::NoteLocation::File,
+            text: "windows surrogate note".to_string(),
+            ..Default::default()
+        },
+    );
+    crate::notes::save_notes(&notes_path, &db).expect("save notes DB with surrogate file key");
+    let raw = std::fs::read_to_string(&notes_path).expect("read saved notes");
+    assert!(raw.contains("dir_\u{FFFD}/file.rs"));
 }

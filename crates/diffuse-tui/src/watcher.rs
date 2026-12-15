@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use diffuse_git::path::rel_path_to_bstring;
+use diffuse_git::path::{bstr_to_path_buf, canonicalize_path, rel_path_to_bstring};
 use gix::bstr::{BString, ByteSlice};
 use notify::{
     Config, Event, RecommendedWatcher, RecursiveMode, Watcher,
@@ -186,7 +186,7 @@ pub fn is_notes_path(path: &Path, notes_path: &Path) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FsChange {
     /// Working tree file mutation (path relative to repo root).
-    File(String),
+    File(PathBuf),
     /// Repository-level metadata change (.git/index, .git/HEAD, refs).
     Global,
     /// Review notes database file mutation.
@@ -204,10 +204,8 @@ pub fn classify_repo_path(path: &Path, repo_root: &Path) -> Option<FsChange> {
     if matches!(rel.components().next(), Some(Component::Normal(first)) if first == ".git") {
         return Some(FsChange::Global);
     }
-    // Non-UTF-8 paths cannot be represented losslessly as UTF-8 pathspecs, so
-    // escalate to a repository-level reload rather than dropping them.
-    let rel_str = rel_path_to_bstring(rel).and_then(|bytes| String::from_utf8(bytes.into()).ok());
-    Some(match rel_str {
+    let rel_path = rel_path_to_bstring(rel).map(|bytes| bstr_to_path_buf(bytes.as_bstr()));
+    Some(match rel_path {
         Some(path) => FsChange::File(path),
         None => FsChange::Global,
     })
@@ -232,10 +230,8 @@ impl GitDirWatch {
     /// Resolve `git_dir` and (when distinct) `common_dir` from a `gix`
     /// repository.
     fn from_repo(repo: &gix::Repository) -> Self {
-        let raw_git_dir = repo.git_dir().to_path_buf();
-        let git_dir = raw_git_dir.canonicalize().unwrap_or(raw_git_dir);
-        let raw_common = repo.common_dir().to_path_buf();
-        let common = raw_common.canonicalize().unwrap_or(raw_common);
+        let git_dir = canonicalize_path(repo.git_dir());
+        let common = canonicalize_path(repo.common_dir());
         let common_dir = (common != git_dir).then_some(common);
         Self {
             git_dir,
@@ -274,7 +270,7 @@ impl GitDirWatch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SubmoduleWatch {
     /// Normalized repository-relative gitlink path (e.g. `tests/golden`).
-    pub(crate) rela_path: String,
+    pub(crate) rela_path: PathBuf,
     /// Absolute path to the submodule's working tree under `repo_root`.
     pub(crate) work_dir: PathBuf,
     /// Resolved git metadata directories for the submodule, when initialized.
@@ -300,7 +296,7 @@ fn discover_repo_layout(repo_root: &Path) -> (Option<GitDirWatch>, Vec<Submodule
             continue;
         };
         let Some(rela_path) =
-            rel_path_to_bstring(&rel_path).and_then(|bytes| String::from_utf8(bytes.into()).ok())
+            rel_path_to_bstring(&rel_path).map(|bytes| bstr_to_path_buf(bytes.as_bstr()))
         else {
             continue;
         };
@@ -324,10 +320,10 @@ enum SubmoduleHit {
     /// Path falls inside a submodule's git metadata directory;
     /// `Some(rela_path)` when the entry can affect diff state, `None` when
     /// irrelevant (objects, logs, etc.).
-    GitDir(Option<String>),
+    GitDir(Option<PathBuf>),
     /// Path falls inside a submodule's working tree; `Some(rela_path)` when
     /// relevant, `None` for the submodule root, `.git`, or gitignored entries.
-    WorkDir(Option<String>),
+    WorkDir(Option<PathBuf>),
 }
 
 /// Match `path` against discovered submodules, checking git metadata
@@ -428,7 +424,7 @@ pub(crate) fn classify_created_dir(
 pub enum FsDiffEvent {
     /// Changes localized to specific working tree source paths (relative to
     /// repo root).
-    Paths(Vec<String>),
+    Paths(Vec<PathBuf>),
     /// Repository-level metadata change requiring global reload (.git/index,
     /// .git/HEAD, refs).
     Global,
@@ -439,7 +435,7 @@ pub enum FsDiffEvent {
 pub enum FsEvent {
     /// Changes localized to specific working tree source paths (relative to
     /// repo root).
-    Paths(Vec<String>),
+    Paths(Vec<PathBuf>),
     /// Repository-level metadata change requiring global reload (.git/index,
     /// .git/HEAD, refs).
     Global,
@@ -453,7 +449,7 @@ pub enum FsEvent {
 /// quiet window.
 #[derive(Debug, Default)]
 pub struct FsChangeCollector {
-    pub pending_files: HashSet<String>,
+    pub pending_files: HashSet<PathBuf>,
     pub pending_global: bool,
     pub pending_notes: bool,
     pub last_activity: Option<Instant>,

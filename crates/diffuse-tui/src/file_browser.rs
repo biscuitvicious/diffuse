@@ -1,6 +1,11 @@
 //! File browser tree model, single-child directory flattening, and pane layout.
 
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{
+    cmp::Ordering,
+    collections::BTreeMap,
+    ffi::OsString,
+    path::{Component, Path},
+};
 
 use crate::{
     core::{parse::FileStatus, wire::OutputFile},
@@ -75,8 +80,15 @@ pub struct FileBrowserLayout {
 
 #[derive(Default)]
 struct DirNode {
-    dirs: BTreeMap<String, DirNode>,
-    files: Vec<(String, usize)>,
+    dirs: BTreeMap<OsString, DirNode>,
+    files: Vec<(OsString, usize)>,
+}
+
+fn path_tree_components(path: &Path) -> impl Iterator<Item = &std::ffi::OsStr> {
+    path.components().filter_map(|c| match c {
+        Component::RootDir | Component::CurDir => None,
+        other => Some(other.as_os_str()),
+    })
 }
 
 /// Compare two file paths in files-first tree order so that sorting files by
@@ -85,9 +97,9 @@ struct DirNode {
 /// alphabetically before subdirectories, and subdirectories sort alphabetically
 /// by component name.
 #[must_use]
-pub fn cmp_tree_path(a: &str, b: &str) -> Ordering {
-    let mut a_it = a.split('/').filter(|s| !s.is_empty()).peekable();
-    let mut b_it = b.split('/').filter(|s| !s.is_empty()).peekable();
+pub fn cmp_tree_path(a: &Path, b: &Path) -> Ordering {
+    let mut a_it = path_tree_components(a).peekable();
+    let mut b_it = path_tree_components(b).peekable();
 
     loop {
         match (a_it.next(), b_it.next()) {
@@ -103,7 +115,7 @@ pub fn cmp_tree_path(a: &str, b: &str) -> Ordering {
                     },
                 }
             }
-            (None, None) => return a.cmp(b),
+            (None, None) => return a.as_os_str().cmp(b.as_os_str()),
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
         }
@@ -118,14 +130,16 @@ pub fn cmp_tree_path(a: &str, b: &str) -> Ordering {
 pub fn build_file_tree(files: &[OutputFile]) -> Vec<FileTreeRow> {
     let mut root = DirNode::default();
     for (file_idx, file) in files.iter().enumerate() {
-        let mut parts: Vec<&str> = file.path.split('/').filter(|s| !s.is_empty()).collect();
+        let mut parts: Vec<OsString> = path_tree_components(&file.path)
+            .map(OsString::from)
+            .collect();
         let filename = match parts.pop() {
-            Some(name) => name.to_string(),
-            None => file.path.clone(),
+            Some(name) => name,
+            None => file.path.as_os_str().to_os_string(),
         };
         let mut node = &mut root;
         for dir in parts {
-            node = node.dirs.entry(dir.to_string()).or_default();
+            node = node.dirs.entry(dir).or_default();
         }
         node.files.push((filename, file_idx));
     }
@@ -141,17 +155,20 @@ fn emit_node(node: &mut DirNode, depth: usize, out: &mut Vec<FileTreeRow>) {
     for (name, file_idx) in std::mem::take(&mut node.files) {
         out.push(FileTreeRow {
             depth,
-            kind: FileTreeRowKind::File { file_idx, name },
+            kind: FileTreeRowKind::File {
+                file_idx,
+                name: name.to_string_lossy().into_owned(),
+            },
         });
     }
 
     let dirs = std::mem::take(&mut node.dirs);
     for (dir_name, mut child) in dirs {
-        let mut label = dir_name;
+        let mut label = dir_name.to_string_lossy().into_owned();
         while child.files.is_empty() && child.dirs.len() == 1 {
             let (next_name, next_node) = child.dirs.pop_first().expect("checked len == 1");
             label.push('/');
-            label.push_str(&next_name);
+            label.push_str(&next_name.to_string_lossy());
             child = next_node;
         }
         out.push(FileTreeRow {
@@ -330,7 +347,7 @@ mod tests {
 
     fn dummy_file(path: &str) -> OutputFile {
         OutputFile {
-            path: path.to_string(),
+            path: std::path::PathBuf::from(path),
             status: FileStatus::Modified,
             ..OutputFile::default()
         }
@@ -626,14 +643,17 @@ mod tests {
         // Strict weak ordering invariants: reflexivity, antisymmetry,
         // transitivity.
         for &x in &paths {
-            assert_eq!(cmp_tree_path(x, x), Ordering::Equal);
+            let px = Path::new(x);
+            assert_eq!(cmp_tree_path(px, px), Ordering::Equal);
             for &y in &paths {
-                assert_eq!(cmp_tree_path(x, y), cmp_tree_path(y, x).reverse());
+                let py = Path::new(y);
+                assert_eq!(cmp_tree_path(px, py), cmp_tree_path(py, px).reverse());
                 for &z in &paths {
-                    if cmp_tree_path(x, y) == Ordering::Less
-                        && cmp_tree_path(y, z) == Ordering::Less
+                    let pz = Path::new(z);
+                    if cmp_tree_path(px, py) == Ordering::Less
+                        && cmp_tree_path(py, pz) == Ordering::Less
                     {
-                        assert_eq!(cmp_tree_path(x, z), Ordering::Less);
+                        assert_eq!(cmp_tree_path(px, pz), Ordering::Less);
                     }
                 }
             }
@@ -695,5 +715,249 @@ mod tests {
         assert_eq!(resolve_tree_file_row(&rows, 3), Some(3));
         assert_eq!(resolve_tree_file_row(&rows, 4), Some(4));
         assert_eq!(resolve_tree_file_row(&rows, 5), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_non_utf8_paths_in_file_tree_finder_and_tui_render() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::PathBuf};
+
+        let p1 = PathBuf::from(OsStr::from_bytes(b"dir_\xff/a_\xfe.rs"));
+        let p2 = PathBuf::from(OsStr::from_bytes(b"dir_\xff/b_\xfd.rs"));
+        assert_eq!(cmp_tree_path(&p1, &p2), Ordering::Less);
+
+        let f1 = OutputFile {
+            path: p1.clone(),
+            status: FileStatus::Modified,
+            ..OutputFile::default()
+        };
+        let f2 = OutputFile {
+            path: p2.clone(),
+            status: FileStatus::Added,
+            ..OutputFile::default()
+        };
+        let tree = build_file_tree(&[f1.clone(), f2.clone()]);
+        assert_eq!(
+            tree,
+            vec![
+                FileTreeRow {
+                    depth: 0,
+                    kind: FileTreeRowKind::Dir {
+                        name: "dir_\u{FFFD}".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 1,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 0,
+                        name: "a_\u{FFFD}.rs".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 1,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 1,
+                        name: "b_\u{FFFD}.rs".to_string(),
+                    },
+                },
+            ]
+        );
+
+        let scored = crate::finder::score_match(&p1, "a_");
+        assert!(scored.is_some());
+
+        let out = crate::core::wire::PipelineOutput {
+            files: vec![f1, f2],
+            branch: "main".to_string(),
+            untracked_skipped: Vec::new(),
+        };
+        let mut state = crate::AppState::new(
+            out,
+            "repo".to_string(),
+            crate::app::temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        let buf = state.render_to_buffer(120, 20);
+        let screen: String = (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(screen.contains("dir_\u{FFFD}/"));
+        assert!(screen.contains("a_\u{FFFD}.rs"));
+    }
+
+    #[test]
+    fn test_macos_nfd_spaces_colons_and_unix_backslash_in_file_tree_and_render() {
+        use std::path::PathBuf;
+
+        let p1 = PathBuf::from("my dir/caf\u{0065}\u{0301}/a:1.rs");
+        let p2 = PathBuf::from("my dir/caf\u{0065}\u{0301}/b.rs");
+        assert_eq!(cmp_tree_path(&p1, &p2), Ordering::Less);
+
+        let f1 = OutputFile {
+            path: p1.clone(),
+            status: FileStatus::Modified,
+            ..OutputFile::default()
+        };
+        let f2 = OutputFile {
+            path: p2,
+            status: FileStatus::Added,
+            ..OutputFile::default()
+        };
+        let tree = build_file_tree(&[f1.clone(), f2.clone()]);
+        assert_eq!(
+            tree,
+            vec![
+                FileTreeRow {
+                    depth: 0,
+                    kind: FileTreeRowKind::Dir {
+                        name: "my dir/caf\u{0065}\u{0301}".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 1,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 0,
+                        name: "a:1.rs".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 1,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 1,
+                        name: "b.rs".to_string(),
+                    },
+                },
+            ]
+        );
+        assert!(crate::finder::score_match(&p1, "a:1").is_some());
+
+        // Rendering NFD combining marks and colons into the TUI buffer must
+        // not panic or mis-render the file browser pane.
+        let out = crate::core::wire::PipelineOutput {
+            files: vec![f1, f2],
+            branch: "main".to_string(),
+            untracked_skipped: Vec::new(),
+        };
+        let mut state = crate::AppState::new(
+            out,
+            "repo".to_string(),
+            crate::app::temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        let buf = state.render_to_buffer(120, 20);
+        let screen: String = (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(screen.contains("a:1.rs"));
+        assert!(screen.contains("b.rs"));
+
+        // On Unix/macOS, a literal backslash in a filename stays a single leaf
+        // file at depth 0 rather than splitting into a directory + child.
+        #[cfg(unix)]
+        {
+            let bs = OutputFile {
+                path: PathBuf::from(r"dir\leaf.rs"),
+                status: FileStatus::Modified,
+                ..OutputFile::default()
+            };
+            assert_eq!(
+                build_file_tree(&[bs]),
+                vec![FileTreeRow {
+                    depth: 0,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 0,
+                        name: r"dir\leaf.rs".to_string(),
+                    },
+                }]
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_windows_backslash_and_lone_surrogate_paths_in_file_tree_and_render() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
+
+        let mut dir_wide: Vec<u16> = r"dir_".encode_utf16().collect();
+        dir_wide.push(0xD800);
+        let mut p1_wide = dir_wide.clone();
+        p1_wide.extend(r"\a.rs".encode_utf16());
+        let mut p2_wide = dir_wide;
+        p2_wide.extend(r"\b.rs".encode_utf16());
+
+        let p1 = PathBuf::from(OsString::from_wide(&p1_wide));
+        let p2 = PathBuf::from(OsString::from_wide(&p2_wide));
+        assert_eq!(cmp_tree_path(&p1, &p2), Ordering::Less);
+
+        let f1 = OutputFile {
+            path: p1.clone(),
+            status: FileStatus::Modified,
+            ..OutputFile::default()
+        };
+        let f2 = OutputFile {
+            path: p2,
+            status: FileStatus::Added,
+            ..OutputFile::default()
+        };
+        let tree = build_file_tree(&[f1.clone(), f2.clone()]);
+        assert_eq!(
+            tree,
+            vec![
+                FileTreeRow {
+                    depth: 0,
+                    kind: FileTreeRowKind::Dir {
+                        name: "dir_\u{FFFD}".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 1,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 0,
+                        name: "a.rs".to_string(),
+                    },
+                },
+                FileTreeRow {
+                    depth: 1,
+                    kind: FileTreeRowKind::File {
+                        file_idx: 1,
+                        name: "b.rs".to_string(),
+                    },
+                },
+            ]
+        );
+        assert!(crate::finder::score_match(&p1, "a.rs").is_some());
+
+        let out = crate::core::wire::PipelineOutput {
+            files: vec![f1, f2],
+            branch: "main".to_string(),
+            untracked_skipped: Vec::new(),
+        };
+        let mut state = crate::AppState::new(
+            out,
+            "repo".to_string(),
+            crate::app::temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        let buf = state.render_to_buffer(120, 20);
+        let screen: String = (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(screen.contains("dir_\u{FFFD}/"));
+        assert!(screen.contains("a.rs"));
     }
 }

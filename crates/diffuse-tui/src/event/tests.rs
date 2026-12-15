@@ -35,14 +35,14 @@ index 1111111..2222222 100644
  }
 "#;
     let new_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // new comment — em dash updated\n    let y = 2;\n}\n"
             .to_string(),
     )]
     .into_iter()
     .collect();
     let old_content = [(
-        "filesystem.rs".to_string(),
+        PathBuf::from("filesystem.rs"),
         "fn test() {\n    let x = 1;\n    // old comment — em dash\n}\n".to_string(),
     )]
     .into_iter()
@@ -575,11 +575,11 @@ index 3333333..4444444 100644
 "#;
     let new_content = [
         (
-            "apple.rs".to_string(),
+            PathBuf::from("apple.rs"),
             "fn apple() {}\nfn apple_extra() {}\n".to_string(),
         ),
         (
-            "banana.rs".to_string(),
+            PathBuf::from("banana.rs"),
             "fn banana() {}\nfn banana_extra() {}\n".to_string(),
         ),
     ]
@@ -614,7 +614,7 @@ index 3333333..4444444 100644
     let finder = s.file_finder.as_ref().unwrap();
     assert_eq!(finder.query, "ban");
     assert_eq!(finder.matches.len(), 1);
-    assert_eq!(finder.matches[0].path, "banana.rs");
+    assert_eq!(finder.matches[0].path, PathBuf::from("banana.rs"));
     assert_eq!(
         s.current_file_idx(),
         0,
@@ -1436,7 +1436,7 @@ fn test_mouse_wheel_scroll_moves_viewport() {
     let diff = format!(
         "diff --git a/a.rs b/a.rs\nindex 000..111 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,50 @@\n{diff_lines}"
     );
-    let new_content = [("a.rs".to_string(), lines)].into_iter().collect();
+    let new_content = [(PathBuf::from("a.rs"), lines)].into_iter().collect();
     let mut s = AppState::new(
         run_pipeline_full(&diff, Some(new_content), None, PipelineOptions::default()),
         "test".into(),

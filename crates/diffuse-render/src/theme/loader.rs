@@ -14,7 +14,11 @@
 //! [`DiffuseTheme::palette`] contract without introducing a runtime
 //! allocation path in the renderer.
 
-use std::{fs, io, path::PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use thiserror::Error;
 
@@ -29,25 +33,25 @@ use super::toml::model::Mode;
 #[derive(Debug, Error)]
 pub enum ThemeLoadError {
     /// No file, builtin, or XDG theme matched the supplied name.
-    #[error("theme not found: '{name}'")]
+    #[error("theme not found: '{}'", name.to_string_lossy())]
     NotFound {
         /// The unresolved name or path.
-        name: String,
+        name: OsString,
     },
     /// The theme file was found but its TOML or schema is invalid.
-    #[error("theme parse error in '{path}': {source}")]
+    #[error("theme parse error in '{}': {source}", path.display())]
     Parse {
         /// The file path that failed to parse.
-        path: String,
+        path: PathBuf,
         /// The underlying parse error.
         #[source]
         source: ThemeParseError,
     },
     /// An I/O error prevented reading the theme file.
-    #[error("theme I/O error reading '{path}': {source}")]
+    #[error("theme I/O error reading '{}': {source}", path.display())]
     Io {
         /// The file path that could not be read.
-        path: String,
+        path: PathBuf,
         /// The underlying I/O error.
         #[source]
         source: io::Error,
@@ -69,15 +73,18 @@ pub enum ThemeLoadError {
 ///
 /// Returns [`ThemeLoadError`] when no matching theme is found, the TOML/schema
 /// is invalid, or an I/O error prevents reading a candidate file.
-pub fn load_theme(name_or_path: &str) -> Result<DiffuseTheme, ThemeLoadError> {
+pub fn load_theme(name_or_path: impl AsRef<OsStr>) -> Result<DiffuseTheme, ThemeLoadError> {
+    let name_or_path = name_or_path.as_ref();
     // Tier 1: explicit file path.
-    let path = std::path::Path::new(name_or_path);
+    let path = Path::new(name_or_path);
     if path.exists() {
         return load_from_path(path);
     }
 
     // Tier 2: builtin name (also handles "auto").
-    if let Some(theme) = DiffuseTheme::from_name(name_or_path) {
+    if let Some(name) = name_or_path.to_str()
+        && let Some(theme) = DiffuseTheme::from_name(name)
+    {
         return Ok(theme);
     }
 
@@ -89,7 +96,7 @@ pub fn load_theme(name_or_path: &str) -> Result<DiffuseTheme, ThemeLoadError> {
     }
 
     Err(ThemeLoadError::NotFound {
-        name: name_or_path.to_owned(),
+        name: name_or_path.to_os_string(),
     })
 }
 
@@ -101,14 +108,13 @@ pub fn load_theme(name_or_path: &str) -> Result<DiffuseTheme, ThemeLoadError> {
 /// `'static` reference so that the returned [`DiffuseTheme`] satisfies its
 /// `palette: &'static ThemePalette` contract without retaining a borrow into
 /// a local `ParsedTheme`.
-fn load_from_path(path: &std::path::Path) -> Result<DiffuseTheme, ThemeLoadError> {
-    let path_str = path.display().to_string();
+fn load_from_path(path: &Path) -> Result<DiffuseTheme, ThemeLoadError> {
     let source = fs::read_to_string(path).map_err(|source| ThemeLoadError::Io {
-        path: path_str.clone(),
+        path: path.to_path_buf(),
         source,
     })?;
     let parsed = parse_theme_str(&source).map_err(|source| ThemeLoadError::Parse {
-        path: path_str,
+        path: path.to_path_buf(),
         source,
     })?;
     Ok(materialize(parsed))
@@ -131,8 +137,9 @@ fn materialize(parsed: super::toml::ParsedTheme) -> DiffuseTheme {
 ///
 /// 1. `$XDG_CONFIG_HOME/diffuse/themes/<name>.toml`
 /// 2. `~/.config/diffuse/themes/<name>.toml`
-fn xdg_theme_candidates(name: &str) -> Vec<PathBuf> {
-    let file_name = format!("{name}.toml");
+fn xdg_theme_candidates(name: &OsStr) -> Vec<PathBuf> {
+    let mut file_name = name.to_os_string();
+    file_name.push(".toml");
     let mut candidates = Vec::with_capacity(2);
 
     if let Some(xdg_home) = std::env::var_os("XDG_CONFIG_HOME") {
@@ -194,7 +201,7 @@ mod tests {
     fn test_load_theme_from_file_dark_base() {
         let mut tmp = tempfile::NamedTempFile::new().unwrap();
         tmp.write_all(MINIMAL_DARK_TOML.as_bytes()).unwrap();
-        let theme = load_theme(tmp.path().to_str().unwrap()).unwrap();
+        let theme = load_theme(tmp.path()).unwrap();
         assert_eq!(theme.name, "test-custom");
         assert_eq!(theme.mode, Mode::Dark);
     }
@@ -203,7 +210,7 @@ mod tests {
     fn test_load_theme_from_file_light_base() {
         let mut tmp = tempfile::NamedTempFile::new().unwrap();
         tmp.write_all(MINIMAL_LIGHT_TOML.as_bytes()).unwrap();
-        let theme = load_theme(tmp.path().to_str().unwrap()).unwrap();
+        let theme = load_theme(tmp.path()).unwrap();
         assert_eq!(theme.name, "test-custom-light");
         assert_eq!(theme.mode, Mode::Light);
     }
@@ -212,7 +219,7 @@ mod tests {
     fn test_load_theme_malformed_toml_returns_parse_error() {
         let mut tmp = tempfile::NamedTempFile::new().unwrap();
         tmp.write_all(MALFORMED_TOML.as_bytes()).unwrap();
-        let err = load_theme(tmp.path().to_str().unwrap()).unwrap_err();
+        let err = load_theme(tmp.path()).unwrap_err();
         assert!(
             matches!(err, ThemeLoadError::Parse { .. }),
             "expected Parse error, got: {err}"
@@ -312,8 +319,21 @@ mod tests {
     #[test]
     fn test_theme_load_error_not_found_message() {
         let err = ThemeLoadError::NotFound {
-            name: "solarized".to_string(),
+            name: OsString::from("solarized"),
         };
         assert_eq!(err.to_string(), "theme not found: 'solarized'");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_load_theme_from_non_utf8_path() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let theme_path = dir.path().join(OsStr::from_bytes(b"custom_\xff.toml"));
+        std::fs::write(&theme_path, MINIMAL_DARK_TOML).unwrap();
+        let theme = load_theme(&theme_path).unwrap();
+        assert_eq!(theme.name, "test-custom");
+        assert_eq!(theme.mode, Mode::Dark);
     }
 }

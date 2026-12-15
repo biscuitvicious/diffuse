@@ -7,13 +7,14 @@
 use std::{
     io::{self, BufRead, Write},
     ops,
+    path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     counts::FileCounts,
-    parse::FileStatus,
+    parse::{FileStatus, serde_opt_path, serde_opt_path_ref, serde_path, serde_path_ref},
     wire::{OutputFence, OutputFile, OutputHunk, OutputNote, OutputRow},
 };
 
@@ -85,9 +86,14 @@ impl<'de> Deserialize<'de> for WireRecord {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileHeader {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub old_path: Option<String>,
+    #[serde(with = "serde_path")]
+    pub path: PathBuf,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "serde_opt_path"
+    )]
+    pub old_path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,7 +129,8 @@ pub struct HunkHeader {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileFooter {
-    pub path: String,
+    #[serde(with = "serde_path")]
+    pub path: PathBuf,
     pub counts: FileCounts,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fences: Vec<OutputFence>,
@@ -134,9 +141,10 @@ pub struct FileFooter {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FileHeaderRef<'a> {
-    path: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    old_path: Option<&'a str>,
+    #[serde(with = "serde_path_ref")]
+    path: &'a Path,
+    #[serde(skip_serializing_if = "Option::is_none", with = "serde_opt_path_ref")]
+    old_path: Option<&'a Path>,
     #[serde(skip_serializing_if = "Option::is_none")]
     old_mode: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -166,7 +174,8 @@ struct HunkHeaderRef {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FileFooterRef<'a> {
-    path: &'a str,
+    #[serde(with = "serde_path_ref")]
+    path: &'a Path,
     counts: FileCounts,
     #[serde(skip_serializing_if = "slice_is_empty")]
     fences: &'a [OutputFence],

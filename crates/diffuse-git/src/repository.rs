@@ -391,17 +391,21 @@ impl Repository {
     }
 
     /// Load a single blob from the index by path.
-    pub fn load_index_blob(&self, path: &str) -> Option<crate::types::GitBlob> {
+    pub fn load_index_blob(&self, path: impl AsRef<Path>) -> Option<crate::types::GitBlob> {
         crate::objects::load_index_blob(&self.inner, path)
     }
 
     /// Check if a path is considered binary by gitattributes or content.
-    pub fn is_path_binary(&self, path: &str, data: &[u8]) -> bool {
+    pub fn is_path_binary(&self, path: impl AsRef<Path>, data: &[u8]) -> bool {
         crate::objects::is_path_binary(&self.inner, path, data)
     }
 
     /// Load a single blob by reference and path.
-    pub fn load_blob(&self, ref_str: &str, path: &str) -> Option<crate::types::GitBlob> {
+    pub fn load_blob(
+        &self,
+        ref_str: &str,
+        path: impl AsRef<Path>,
+    ) -> Option<crate::types::GitBlob> {
         crate::objects::load_blob(&self.inner, ref_str, path)
     }
 

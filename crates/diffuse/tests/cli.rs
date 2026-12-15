@@ -2,8 +2,10 @@
 //! fall into the extension JSON contract, and non-interactive output must
 //! never try to open the interactive TUI.
 
+#[cfg(unix)]
+use std::fs::File;
 use std::{
-    fs::{self, File},
+    fs,
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -177,7 +179,7 @@ fn jsonl_streaming_emits_valid_json_lines() {
                 assert!(!l.text().is_empty());
             }
             diffuse::core::wire::jsonl::WireRecord::FileFooter(f) => {
-                assert!(!f.path.is_empty());
+                assert!(!diffuse::core::parse::path_is_empty(&f.path));
             }
         }
     }
@@ -185,8 +187,8 @@ fn jsonl_streaming_emits_valid_json_lines() {
     let decoded =
         diffuse::core::wire::jsonl::decode_jsonl_str(&stdout).expect("valid JSONL stream");
     assert_eq!(decoded.len(), 2, "must decode exactly two files");
-    assert_eq!(decoded[0].path, "a.txt");
-    assert_eq!(decoded[1].path, "b.txt");
+    assert_eq!(decoded[0].path, Path::new("a.txt"));
+    assert_eq!(decoded[1].path, Path::new("b.txt"));
 }
 
 #[test]
@@ -484,7 +486,7 @@ index 0000000..1111111 100644
     );
     let decoded = diffuse::core::wire::jsonl::decode_jsonl_str(&stdout).expect("decode jsonl");
     assert_eq!(decoded.len(), 1, "must decode 1 file");
-    assert_eq!(decoded[0].path, "hello.rs");
+    assert_eq!(decoded[0].path, Path::new("hello.rs"));
 }
 
 /// `diffuse parse --diff <file>` should read diff from file and emit JSON.
@@ -1188,7 +1190,7 @@ fn test_cli_notes_subcommand_suite() {
         .unwrap()
         .get("")
         .unwrap()
-        .get("src/lib.rs")
+        .get(Path::new("src/lib.rs"))
         .unwrap()
         .iter()
         .find(|n| n.id == "note-open")
@@ -1215,7 +1217,7 @@ fn test_cli_notes_subcommand_suite() {
         .unwrap()
         .get("")
         .unwrap()
-        .get("src/lib.rs")
+        .get(Path::new("src/lib.rs"))
         .unwrap()
         .iter()
         .find(|n| n.id == "note-open")
@@ -1241,7 +1243,7 @@ fn test_cli_notes_subcommand_suite() {
         .unwrap()
         .get("")
         .unwrap()
-        .get("src/lib.rs")
+        .get(Path::new("src/lib.rs"))
         .unwrap()
         .iter()
         .find(|n| n.id == "note-open")
@@ -1268,7 +1270,7 @@ fn test_cli_notes_subcommand_suite() {
         .unwrap()
         .get("")
         .unwrap()
-        .get("src/lib.rs")
+        .get(Path::new("src/lib.rs"))
         .unwrap()
         .iter()
         .find(|n| n.id == "note-open")
@@ -1326,10 +1328,10 @@ fn test_cli_notes_add_subcommand() {
     let db = load_notes(&notes_path);
     let repo_map = db.get("test-repo").unwrap();
     let rev_map = repo_map.values().next().unwrap();
-    let notes = rev_map.get("foo.rs").unwrap();
+    let notes = rev_map.get(Path::new("foo.rs")).unwrap();
     assert_eq!(notes.len(), 1);
     let n1 = &notes[0];
-    assert_eq!(n1.file, "foo.rs");
+    assert_eq!(n1.file, Path::new("foo.rs"));
     assert_eq!(n1.start(), 1);
     assert_eq!(n1.end(), 2);
     assert_eq!(n1.status, NoteStatus::Open);
@@ -1369,7 +1371,7 @@ fn test_cli_notes_add_subcommand() {
     let db = load_notes(&notes_path);
     let repo_map = db.get("test-repo").unwrap();
     let rev_map = repo_map.values().next().unwrap();
-    let notes = rev_map.get("foo.rs").unwrap();
+    let notes = rev_map.get(Path::new("foo.rs")).unwrap();
     assert_eq!(notes.len(), 2);
     let n2 = &notes[1];
     assert_eq!(n2.start(), 3);
@@ -1406,7 +1408,7 @@ fn test_cli_notes_add_subcommand() {
     let db = load_notes(&notes_path);
     let repo_map = db.get("test-repo").unwrap();
     let rev_map = repo_map.values().next().unwrap();
-    let notes = rev_map.get("foo.rs").unwrap();
+    let notes = rev_map.get(Path::new("foo.rs")).unwrap();
     assert_eq!(notes.len(), 3);
     let n3 = &notes[2];
     assert_eq!(n3.start(), 3);
@@ -2309,7 +2311,7 @@ fn test_explicit_unmodified_file_pathspec_vs_directory_pathspec() {
     //    Unmodified, with its content synthesized as common context.
     let single_unmod = run_json(&["--json", "v1..v2", "--", "docs/guide.md"]);
     assert_eq!(single_unmod.files.len(), 1);
-    assert_eq!(single_unmod.files[0].path, "docs/guide.md");
+    assert_eq!(single_unmod.files[0].path, Path::new("docs/guide.md"));
     assert_eq!(
         single_unmod.files[0].status,
         diffuse::core::FileStatus::Unmodified
@@ -2340,20 +2342,23 @@ fn test_explicit_unmodified_file_pathspec_vs_directory_pathspec() {
     // 3. Directory pathspec containing mixed changed & unchanged files -> ONLY
     //    changed files in that directory.
     let dir_mixed = run_json(&["--json", "v1..v2", "--", "src/"]);
-    let mut dir_paths: Vec<&str> = dir_mixed.files.iter().map(|f| f.path.as_str()).collect();
+    let mut dir_paths: Vec<&Path> = dir_mixed.files.iter().map(|f| f.path.as_path()).collect();
     dir_paths.sort_unstable();
-    assert_eq!(dir_paths, vec!["src/added.rs", "src/changed.rs"]);
+    assert_eq!(
+        dir_paths,
+        vec![Path::new("src/added.rs"), Path::new("src/changed.rs")]
+    );
 
     // 4. Combined changed + unchanged exact file pathspecs -> both shown,
     //    nothing else.
     let combined = run_json(&["--json", "v1..v2", "--", "src/changed.rs", "docs/guide.md"]);
     assert_eq!(combined.files.len(), 2);
-    assert_eq!(combined.files[0].path, "src/changed.rs");
+    assert_eq!(combined.files[0].path, Path::new("src/changed.rs"));
     assert_eq!(
         combined.files[0].status,
         diffuse::core::FileStatus::Modified
     );
-    assert_eq!(combined.files[1].path, "docs/guide.md");
+    assert_eq!(combined.files[1].path, Path::new("docs/guide.md"));
     assert_eq!(
         combined.files[1].status,
         diffuse::core::FileStatus::Unmodified
@@ -2362,7 +2367,7 @@ fn test_explicit_unmodified_file_pathspec_vs_directory_pathspec() {
     // 5. Working-tree exact unchanged file -> ONLY that file, Unmodified.
     let wt_unmod = run_json(&["--json", "--", "docs/guide.md"]);
     assert_eq!(wt_unmod.files.len(), 1);
-    assert_eq!(wt_unmod.files[0].path, "docs/guide.md");
+    assert_eq!(wt_unmod.files[0].path, Path::new("docs/guide.md"));
     assert_eq!(
         wt_unmod.files[0].status,
         diffuse::core::FileStatus::Unmodified
@@ -2371,7 +2376,7 @@ fn test_explicit_unmodified_file_pathspec_vs_directory_pathspec() {
     // 6. Staged exact unchanged file -> ONLY that file, Unmodified.
     let staged_unmod = run_json(&["--json", "--staged", "--", "docs/guide.md"]);
     assert_eq!(staged_unmod.files.len(), 1);
-    assert_eq!(staged_unmod.files[0].path, "docs/guide.md");
+    assert_eq!(staged_unmod.files[0].path, Path::new("docs/guide.md"));
     assert_eq!(
         staged_unmod.files[0].status,
         diffuse::core::FileStatus::Unmodified
@@ -2459,7 +2464,7 @@ fn test_paths_diff_pathspec_filtering_unmodified_and_fail_fast() {
     let parsed_same: diffuse::core::wire::PipelineOutput =
         serde_json::from_slice(&out_same.stdout).unwrap();
     assert_eq!(parsed_same.files.len(), 1);
-    assert_eq!(parsed_same.files[0].path, "sub/same.rs");
+    assert_eq!(parsed_same.files[0].path, Path::new("sub/same.rs"));
     assert_eq!(
         parsed_same.files[0].status,
         diffuse::core::FileStatus::Unmodified
@@ -2472,7 +2477,7 @@ fn test_paths_diff_pathspec_filtering_unmodified_and_fail_fast() {
     let parsed_dir: diffuse::core::wire::PipelineOutput =
         serde_json::from_slice(&out_dir.stdout).unwrap();
     assert_eq!(parsed_dir.files.len(), 1);
-    assert_eq!(parsed_dir.files[0].path, "sub/mod.rs");
+    assert_eq!(parsed_dir.files[0].path, Path::new("sub/mod.rs"));
 
     // Exclusion pathspec -> other.rs only.
     let out_excl = run(&[":!sub/"]);
@@ -2480,7 +2485,7 @@ fn test_paths_diff_pathspec_filtering_unmodified_and_fail_fast() {
     let parsed_excl: diffuse::core::wire::PipelineOutput =
         serde_json::from_slice(&out_excl.stdout).unwrap();
     assert_eq!(parsed_excl.files.len(), 1);
-    assert_eq!(parsed_excl.files[0].path, "other.rs");
+    assert_eq!(parsed_excl.files[0].path, Path::new("other.rs"));
 
     // Nonexistent pathspec -> fail fast with exit 2.
     let out_missing = run(&["missing.rs"]);
@@ -2529,7 +2534,7 @@ diff --git a/sub/c.rs b/sub/c.rs
     let ok_parsed: diffuse::core::wire::PipelineOutput =
         serde_json::from_slice(&ok_out.stdout).unwrap();
     assert_eq!(ok_parsed.files.len(), 1);
-    assert_eq!(ok_parsed.files[0].path, "a.rs");
+    assert_eq!(ok_parsed.files[0].path, Path::new("a.rs"));
 
     // 2. Exclusion on --diff -> exit 0, b.rs + sub/c.rs.
     let excl_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
@@ -2541,8 +2546,8 @@ diff --git a/sub/c.rs b/sub/c.rs
     assert_eq!(excl_out.status.code(), Some(0));
     let excl_parsed: diffuse::core::wire::PipelineOutput =
         serde_json::from_slice(&excl_out.stdout).unwrap();
-    let excl_paths: Vec<&str> = excl_parsed.files.iter().map(|f| f.path.as_str()).collect();
-    assert_eq!(excl_paths, vec!["b.rs", "sub/c.rs"]);
+    let excl_paths: Vec<&Path> = excl_parsed.files.iter().map(|f| f.path.as_path()).collect();
+    assert_eq!(excl_paths, vec![Path::new("b.rs"), Path::new("sub/c.rs")]);
 
     // 3. Partial match on --diff -> emits matching a.rs, warns on missing.rs,
     //    exits 2.
@@ -2556,7 +2561,7 @@ diff --git a/sub/c.rs b/sub/c.rs
     let warn_parsed: diffuse::core::wire::PipelineOutput =
         serde_json::from_slice(&warn_out.stdout).unwrap();
     assert_eq!(warn_parsed.files.len(), 1);
-    assert_eq!(warn_parsed.files[0].path, "a.rs");
+    assert_eq!(warn_parsed.files[0].path, Path::new("a.rs"));
     let warn_err = String::from_utf8_lossy(&warn_out.stderr);
     assert!(
         warn_err.contains("missing.rs"),
@@ -2578,7 +2583,7 @@ diff --git a/sub/c.rs b/sub/c.rs
     let stdin_parsed: diffuse::core::wire::PipelineOutput =
         serde_json::from_slice(&stdin_out.stdout).unwrap();
     assert_eq!(stdin_parsed.files.len(), 1);
-    assert_eq!(stdin_parsed.files[0].path, "a.rs");
+    assert_eq!(stdin_parsed.files[0].path, Path::new("a.rs"));
     assert!(String::from_utf8_lossy(&stdin_out.stderr).contains("missing_stdin.rs"));
 
     // 5. Pager badge index stays dense (1, not 3) when earlier chunks are
@@ -2628,11 +2633,14 @@ fn test_glob_pathspecs_across_git_paths_patch_and_stream() {
     assert_eq!(wt_out.status.code(), Some(0));
     let wt_parsed: diffuse::core::wire::PipelineOutput =
         serde_json::from_slice(&wt_out.stdout).unwrap();
-    let mut wt_paths: Vec<&str> = wt_parsed.files.iter().map(|f| f.path.as_str()).collect();
+    let mut wt_paths: Vec<&Path> = wt_parsed.files.iter().map(|f| f.path.as_path()).collect();
     wt_paths.sort_unstable();
     assert_eq!(
         wt_paths,
-        vec!["alpha/expect/structure.txt", "beta/expect/structure.txt"]
+        vec![
+            Path::new("alpha/expect/structure.txt"),
+            Path::new("beta/expect/structure.txt")
+        ]
     );
 
     // 2. Git commit range with glob include + glob exclude
@@ -2662,7 +2670,10 @@ fn test_glob_pathspecs_across_git_paths_patch_and_stream() {
     let range_parsed: diffuse::core::wire::PipelineOutput =
         serde_json::from_slice(&range_out.stdout).unwrap();
     assert_eq!(range_parsed.files.len(), 1);
-    assert_eq!(range_parsed.files[0].path, "alpha/expect/structure.txt");
+    assert_eq!(
+        range_parsed.files[0].path,
+        Path::new("alpha/expect/structure.txt")
+    );
 
     // 3. Directory-pair (`Paths`) diff with glob pathspec
     let d1 = tmp.path().join("d1");
@@ -2684,7 +2695,7 @@ fn test_glob_pathspecs_across_git_paths_patch_and_stream() {
     let dir_parsed: diffuse::core::wire::PipelineOutput =
         serde_json::from_slice(&dir_out.stdout).unwrap();
     assert_eq!(dir_parsed.files.len(), 1);
-    assert_eq!(dir_parsed.files[0].path, "sub/structure.txt");
+    assert_eq!(dir_parsed.files[0].path, Path::new("sub/structure.txt"));
 
     // 4. Patch file (`--diff`) with matching glob (exit 0) and unmatched glob
     //    (warning + exit 2)
@@ -2714,7 +2725,10 @@ diff --git a/a/expect/wire.jsonl b/a/expect/wire.jsonl
     let patch_parsed: diffuse::core::wire::PipelineOutput =
         serde_json::from_slice(&patch_ok.stdout).unwrap();
     assert_eq!(patch_parsed.files.len(), 1);
-    assert_eq!(patch_parsed.files[0].path, "a/expect/structure.txt");
+    assert_eq!(
+        patch_parsed.files[0].path,
+        Path::new("a/expect/structure.txt")
+    );
 
     let patch_miss = Command::new(env!("CARGO_BIN_EXE_diffuse"))
         .args(["--json", "--diff"])
@@ -2741,13 +2755,13 @@ diff --git a/a/expect/wire.jsonl b/a/expect/wire.jsonl
         assert_eq!(g_out.status.code(), Some(0));
         let g_parsed: diffuse::core::wire::PipelineOutput =
             serde_json::from_slice(&g_out.stdout).unwrap();
-        let mut g_paths: Vec<&str> = g_parsed.files.iter().map(|f| f.path.as_str()).collect();
+        let mut g_paths: Vec<&Path> = g_parsed.files.iter().map(|f| f.path.as_path()).collect();
         g_paths.sort_unstable();
         assert_eq!(
             g_paths,
             vec![
-                "crates/diffuse-tui/src/app/geometry/tests.rs",
-                "crates/diffuse-tui/src/app/navigation/tests.rs",
+                Path::new("crates/diffuse-tui/src/app/geometry/tests.rs"),
+                Path::new("crates/diffuse-tui/src/app/navigation/tests.rs"),
             ]
         );
     }
@@ -2876,7 +2890,7 @@ fn piped_diff_into_diffuse_with_pty_stdout_enters_tui_and_quits() {
     unsafe {
         cmd.pre_exec(move || {
             libc::setsid();
-            libc::ioctl(1, libc::TIOCSCTTY, 0);
+            libc::ioctl(1, libc::TIOCSCTTY as _, 0);
             Ok(())
         });
     }
@@ -2944,268 +2958,277 @@ fn piped_diff_into_diffuse_with_pty_stdout_enters_tui_and_quits() {
     );
 }
 
-/// Budget for the TUI to take over the terminal, measured from spawn. Generous
-/// enough to absorb dev-binary startup under parallel test load while still
-/// catching any blocking capability probe.
-const TAKEOVER_BUDGET: Duration = Duration::from_millis(200);
-
-/// Budget for the first diff frame to render, measured from spawn.
-const FIRST_FRAME_BUDGET: Duration = Duration::from_millis(400);
-
-/// What a light terminal replies to the OSC 11 background query.
-const OSC11_LIGHT_REPLY: &[u8] = b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\";
-
-/// The light palette's base background, as emitted by the crossterm backend.
-const LIGHT_PALETTE_BG: &[u8] = b"48;2;250;250;250";
-
-/// The dark palette's base background, as emitted by the crossterm backend.
-const DARK_PALETTE_BG: &[u8] = b"48;5;233";
-
 /// Add-row tint of the bundled light theme, as the pager paints it.
 const LIGHT_ADD_TINT: &[u8] = b"48;2;230;246;236";
 
 /// Add-row tint of the bundled dark theme, as the pager paints it.
 const DARK_ADD_TINT: &[u8] = b"48;2;28;50;30";
 
-/// A running interactive review attached to a pty, with the terminal on both
-/// stdin and stdout: the only configuration that reaches the TUI.
-struct PtyReview {
-    child: std::process::Child,
-    master: File,
-    _repo: tempfile::TempDir,
-}
+#[cfg(unix)]
+mod pty_tests {
+    use super::*;
 
-impl Drop for PtyReview {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
+    /// Budget for the TUI to take over the terminal, measured from spawn.
+    /// Generous enough to absorb dev-binary startup under parallel test load
+    /// while still catching any blocking capability probe.
+    const TAKEOVER_BUDGET: Duration = Duration::from_millis(200);
 
-/// Spawn the interactive review on an 80×24 pty, optionally pinning the theme.
-/// The pty answers no query, so any startup path that waits for a terminal
-/// reply shows up as a stall.
-fn spawn_review_on_pty(theme: Option<&str>) -> PtyReview {
-    spawn_on_pty(&[], theme, None)
-}
+    /// Budget for the first diff frame to render, measured from spawn.
+    const FIRST_FRAME_BUDGET: Duration = Duration::from_millis(400);
 
-/// Spawn the interactive review on an 80×24 pty with an explicit
-/// `DIFFUSE_BACKEND`.
-fn spawn_review_on_pty_with_backend(theme: Option<&str>, backend: &str) -> PtyReview {
-    spawn_on_pty(&[], theme, Some(backend))
-}
+    /// What a light terminal replies to the OSC 11 background query.
+    const OSC11_LIGHT_REPLY: &[u8] = b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\";
 
-/// Spawn the one-shot pager on an 80×24 pty, optionally pinning the theme.
-fn spawn_pager_on_pty(theme: Option<&str>) -> PtyReview {
-    spawn_on_pty(&["-p"], theme, None)
-}
+    /// The light palette's base background, as emitted by the crossterm
+    /// backend.
+    const LIGHT_PALETTE_BG: &[u8] = b"48;2;250;250;250";
 
-/// Spawn `diffuse` with the terminal on both stdin and stdout, the only
-/// configuration in which background detection can reach the terminal.
-fn spawn_on_pty(extra_args: &[&str], theme: Option<&str>, backend: Option<&str>) -> PtyReview {
-    use std::os::{fd::AsRawFd, unix::process::CommandExt};
+    /// The dark palette's base background, as emitted by the crossterm backend.
+    const DARK_PALETTE_BG: &[u8] = b"48;5;233";
 
-    let winsize = nix::pty::Winsize {
-        ws_row: 24,
-        ws_col: 80,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    let pty = nix::pty::openpty(Some(&winsize), None).expect("openpty failed");
-    let master = File::from(pty.master);
-    let slave = File::from(pty.slave);
-
-    let repo = setup_repo();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
-    cmd.args(extra_args);
-    if let Some(theme) = theme {
-        cmd.arg("--theme").arg(theme);
-    }
-    cmd.current_dir(repo.path())
-        .stdin(slave.try_clone().unwrap())
-        .stdout(slave)
-        .stderr(Stdio::piped())
-        // Detection must rest on the terminal's answer, never on the ambient
-        // environment of the machine running the tests.
-        .env("TERM", "xterm")
-        .env_remove("DIFFUSE_THEME")
-        .env_remove("DIFFUSE_BACKEND")
-        .env_remove("COLORFGBG")
-        .env_remove("TERM_BACKGROUND");
-    if let Some(backend) = backend {
-        cmd.env("DIFFUSE_BACKEND", backend);
+    /// A running interactive review attached to a pty, with the terminal on
+    /// both stdin and stdout: the only configuration that reaches the TUI.
+    struct PtyReview {
+        child: std::process::Child,
+        master: File,
+        _repo: tempfile::TempDir,
     }
 
-    unsafe {
-        cmd.pre_exec(move || {
-            libc::setsid();
-            libc::ioctl(1, libc::TIOCSCTTY, 0);
-            Ok(())
-        });
-    }
-
-    let child = cmd.spawn().unwrap();
-    drop(cmd);
-
-    // Non-blocking reads keep the waits honest: a child that writes nothing at
-    // all cannot hold the reader past its budget.
-    let raw = master.as_raw_fd();
-    let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
-    assert!(flags >= 0, "fcntl(F_GETFL) failed on the pty master");
-    let set = unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) };
-    assert_eq!(set, 0, "fcntl(F_SETFL) failed on the pty master");
-
-    PtyReview {
-        child,
-        master,
-        _repo: repo,
-    }
-}
-
-/// Wait until `needle` appears in the terminal output. Returns how long it
-/// took, or everything the terminal received when it never appeared.
-fn wait_for_output(
-    pty: &mut PtyReview,
-    needle: &[u8],
-    budget: Duration,
-) -> Result<Duration, Vec<u8>> {
-    use io::Read;
-
-    let started = Instant::now();
-    let mut seen = Vec::new();
-    let mut chunk = [0u8; 4096];
-    while started.elapsed() < budget {
-        match pty.master.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => seen.extend_from_slice(&chunk[..n]),
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-            Err(_) => break,
+    impl Drop for PtyReview {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
-        if seen.windows(needle.len()).any(|window| window == needle) {
-            return Ok(started.elapsed());
-        }
-        std::thread::sleep(Duration::from_millis(1));
     }
-    Err(seen)
-}
 
-/// Wait until `needle` appears, answering the OSC 11 background query the way
-/// a light terminal would. Returns how long it took, or everything the
-/// terminal received when it never appeared.
-fn wait_for_output_as_light_terminal(
-    pty: &mut PtyReview,
-    needle: &[u8],
-    budget: Duration,
-) -> Result<Duration, Vec<u8>> {
-    use io::{Read, Write};
+    /// Spawn the interactive review on an 80×24 pty, optionally pinning the
+    /// theme. The pty answers no query, so any startup path that waits for a
+    /// terminal reply shows up as a stall.
+    fn spawn_review_on_pty(theme: Option<&str>) -> PtyReview {
+        spawn_on_pty(&[], theme, None)
+    }
 
-    let started = Instant::now();
-    let mut seen = Vec::new();
-    let mut answered = false;
-    let mut chunk = [0u8; 4096];
-    while started.elapsed() < budget {
-        match pty.master.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                seen.extend_from_slice(&chunk[..n]);
-                if !answered && seen.windows(6).any(|window| window == b"\x1b]11;?") {
-                    answered = true;
-                    pty.master
-                        .write_all(OSC11_LIGHT_REPLY)
-                        .expect("failed to answer the OSC 11 query");
-                }
+    /// Spawn the interactive review on an 80×24 pty with an explicit
+    /// `DIFFUSE_BACKEND`.
+    fn spawn_review_on_pty_with_backend(theme: Option<&str>, backend: &str) -> PtyReview {
+        spawn_on_pty(&[], theme, Some(backend))
+    }
+
+    /// Spawn the one-shot pager on an 80×24 pty, optionally pinning the theme.
+    fn spawn_pager_on_pty(theme: Option<&str>) -> PtyReview {
+        spawn_on_pty(&["-p"], theme, None)
+    }
+
+    /// Spawn `diffuse` with the terminal on both stdin and stdout, the only
+    /// configuration in which background detection can reach the terminal.
+    fn spawn_on_pty(extra_args: &[&str], theme: Option<&str>, backend: Option<&str>) -> PtyReview {
+        use std::os::{fd::AsRawFd, unix::process::CommandExt};
+
+        let winsize = nix::pty::Winsize {
+            ws_row: 24,
+            ws_col: 80,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let pty = nix::pty::openpty(Some(&winsize), None).expect("openpty failed");
+        let master = File::from(pty.master);
+        let slave = File::from(pty.slave);
+
+        let repo = setup_repo();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
+        cmd.args(extra_args);
+        if let Some(theme) = theme {
+            cmd.arg("--theme").arg(theme);
+        }
+        cmd.current_dir(repo.path())
+            .stdin(slave.try_clone().unwrap())
+            .stdout(slave)
+            .stderr(Stdio::piped())
+            // Detection must rest on the terminal's answer, never on the ambient
+            // environment of the machine running the tests.
+            .env("TERM", "xterm")
+            .env_remove("DIFFUSE_THEME")
+            .env_remove("DIFFUSE_BACKEND")
+            .env_remove("COLORFGBG")
+            .env_remove("TERM_BACKGROUND");
+        if let Some(backend) = backend {
+            cmd.env("DIFFUSE_BACKEND", backend);
+        }
+
+        unsafe {
+            cmd.pre_exec(move || {
+                libc::setsid();
+                libc::ioctl(1, libc::TIOCSCTTY as _, 0);
+                Ok(())
+            });
+        }
+
+        let child = cmd.spawn().unwrap();
+        drop(cmd);
+
+        // Non-blocking reads keep the waits honest: a child that writes nothing
+        // at all cannot hold the reader past its budget.
+        let raw = master.as_raw_fd();
+        let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
+        assert!(flags >= 0, "fcntl(F_GETFL) failed on the pty master");
+        let set = unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+        assert_eq!(set, 0, "fcntl(F_SETFL) failed on the pty master");
+
+        PtyReview {
+            child,
+            master,
+            _repo: repo,
+        }
+    }
+
+    /// Wait until `needle` appears in the terminal output. Returns how long it
+    /// took, or everything the terminal received when it never appeared.
+    fn wait_for_output(
+        pty: &mut PtyReview,
+        needle: &[u8],
+        budget: Duration,
+    ) -> Result<Duration, Vec<u8>> {
+        use io::Read;
+
+        let started = Instant::now();
+        let mut seen = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while started.elapsed() < budget {
+            match pty.master.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => seen.extend_from_slice(&chunk[..n]),
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => break,
             }
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-            Err(_) => break,
-        }
-        if seen.windows(needle.len()).any(|window| window == needle) {
-            return Ok(started.elapsed());
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    Err(seen)
-}
-
-/// Wait until `needle` appears, answering the OSC 11 query as a light
-/// terminal after `delay`. Terminal emulators are not instant, and a reply the
-/// pager stops waiting for is echoed by the shell as typed text.
-fn wait_for_output_as_slow_light_terminal(
-    pty: &mut PtyReview,
-    needle: &[u8],
-    budget: Duration,
-    delay: Duration,
-) -> Result<Duration, Vec<u8>> {
-    use io::{Read, Write};
-
-    let started = Instant::now();
-    let mut seen = Vec::new();
-    let mut answered = false;
-    let mut chunk = [0u8; 4096];
-    while started.elapsed() < budget {
-        match pty.master.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                seen.extend_from_slice(&chunk[..n]);
-                if !answered && seen.windows(6).any(|window| window == b"\x1b]11;?") {
-                    answered = true;
-                    std::thread::sleep(delay);
-                    // The child may already have exited; the write only fails
-                    // when it has, which is exactly the failure under test.
-                    let _ = pty.master.write_all(OSC11_LIGHT_REPLY);
-                }
+            if seen.windows(needle.len()).any(|window| window == needle) {
+                return Ok(started.elapsed());
             }
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-            Err(_) => break,
+            std::thread::sleep(Duration::from_millis(1));
         }
-        if seen.windows(needle.len()).any(|window| window == needle) {
-            return Ok(started.elapsed());
-        }
-        std::thread::sleep(Duration::from_millis(1));
+        Err(seen)
     }
-    Err(seen)
-}
 
-/// The TUI must take over the terminal promptly. Startup may not block on a
-/// terminal capability probe: a terminal that never answers one still has to
-/// see the interface immediately.
-#[test]
-fn tui_takes_over_the_terminal_promptly() {
-    let mut pty = spawn_review_on_pty(Some("dark"));
-    let elapsed = wait_for_output(&mut pty, b"?1049", Duration::from_secs(5))
-        .unwrap_or_else(|seen| panic!("TUI never entered the alternate screen, pty saw: {seen:?}"));
+    /// Wait until `needle` appears, answering the OSC 11 background query the
+    /// way a light terminal would. Returns how long it took, or everything the
+    /// terminal received when it never appeared.
+    fn wait_for_output_as_light_terminal(
+        pty: &mut PtyReview,
+        needle: &[u8],
+        budget: Duration,
+    ) -> Result<Duration, Vec<u8>> {
+        use io::{Read, Write};
 
-    assert!(
-        elapsed < TAKEOVER_BUDGET,
-        "TUI took {elapsed:?} to take over the terminal, budget is {TAKEOVER_BUDGET:?}"
-    );
-}
+        let started = Instant::now();
+        let mut seen = Vec::new();
+        let mut answered = false;
+        let mut chunk = [0u8; 4096];
+        while started.elapsed() < budget {
+            match pty.master.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    seen.extend_from_slice(&chunk[..n]);
+                    if !answered && seen.windows(6).any(|window| window == b"\x1b]11;?") {
+                        answered = true;
+                        pty.master
+                            .write_all(OSC11_LIGHT_REPLY)
+                            .expect("failed to answer the OSC 11 query");
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => break,
+            }
+            if seen.windows(needle.len()).any(|window| window == needle) {
+                return Ok(started.elapsed());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err(seen)
+    }
 
-/// A terminal that answers no query must still get the interface. No startup
-/// path may wait for a reply, least of all one whose absence is fatal.
-#[test]
-fn tui_renders_when_the_terminal_answers_no_query() {
-    let mut pty = spawn_review_on_pty(Some("dark"));
-    let rendered = wait_for_output(&mut pty, b"a.txt", FIRST_FRAME_BUDGET).unwrap_or_else(|seen| {
+    /// Wait until `needle` appears, answering the OSC 11 query as a light
+    /// terminal after `delay`. Terminal emulators are not instant, and a reply
+    /// the pager stops waiting for is echoed by the shell as typed text.
+    fn wait_for_output_as_slow_light_terminal(
+        pty: &mut PtyReview,
+        needle: &[u8],
+        budget: Duration,
+        delay: Duration,
+    ) -> Result<Duration, Vec<u8>> {
+        use io::{Read, Write};
+
+        let started = Instant::now();
+        let mut seen = Vec::new();
+        let mut answered = false;
+        let mut chunk = [0u8; 4096];
+        while started.elapsed() < budget {
+            match pty.master.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    seen.extend_from_slice(&chunk[..n]);
+                    if !answered && seen.windows(6).any(|window| window == b"\x1b]11;?") {
+                        answered = true;
+                        std::thread::sleep(delay);
+                        // The child may already have exited; the write only
+                        // fails when it has, which is exactly the failure under
+                        // test.
+                        let _ = pty.master.write_all(OSC11_LIGHT_REPLY);
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => break,
+            }
+            if seen.windows(needle.len()).any(|window| window == needle) {
+                return Ok(started.elapsed());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err(seen)
+    }
+
+    /// The TUI must take over the terminal promptly. Startup may not block on a
+    /// terminal capability probe: a terminal that never answers one still has
+    /// to see the interface immediately.
+    #[test]
+    fn tui_takes_over_the_terminal_promptly() {
+        let mut pty = spawn_review_on_pty(Some("dark"));
+        let elapsed =
+            wait_for_output(&mut pty, b"?1049", Duration::from_secs(5)).unwrap_or_else(|seen| {
+                panic!("TUI never entered the alternate screen, pty saw: {seen:?}")
+            });
+
+        assert!(
+            elapsed < TAKEOVER_BUDGET,
+            "TUI took {elapsed:?} to take over the terminal, budget is {TAKEOVER_BUDGET:?}"
+        );
+    }
+
+    /// A terminal that answers no query must still get the interface. No
+    /// startup path may wait for a reply, least of all one whose absence is
+    /// fatal.
+    #[test]
+    fn tui_renders_when_the_terminal_answers_no_query() {
+        let mut pty = spawn_review_on_pty(Some("dark"));
+        let rendered = wait_for_output(&mut pty, b"a.txt", FIRST_FRAME_BUDGET).unwrap_or_else(|seen| {
         panic!("the review never rendered on a terminal that answers no query, pty saw: {seen:?}")
     });
 
-    assert!(
-        rendered < FIRST_FRAME_BUDGET,
-        "the first frame took {rendered:?}, budget is {FIRST_FRAME_BUDGET:?}"
-    );
-    assert_eq!(
-        pty.child.try_wait().unwrap(),
-        None,
-        "the review exited after rendering its first frame"
-    );
-}
+        assert!(
+            rendered < FIRST_FRAME_BUDGET,
+            "the first frame took {rendered:?}, budget is {FIRST_FRAME_BUDGET:?}"
+        );
+        assert_eq!(
+            pty.child.try_wait().unwrap(),
+            None,
+            "the review exited after rendering its first frame"
+        );
+    }
 
-/// The theme must follow the background the terminal reports: an `auto` run in
-/// a light terminal renders the light palette, never the dark fallback.
-#[test]
-fn tui_uses_the_background_the_terminal_reports() {
-    let mut pty = spawn_review_on_pty(None);
-    let _ = wait_for_output_as_light_terminal(
+    /// The theme must follow the background the terminal reports: an `auto` run
+    /// in a light terminal renders the light palette, never the dark fallback.
+    #[test]
+    fn tui_uses_the_background_the_terminal_reports() {
+        let mut pty = spawn_review_on_pty(None);
+        let _ = wait_for_output_as_light_terminal(
         &mut pty,
         LIGHT_PALETTE_BG,
         FIRST_FRAME_BUDGET,
@@ -3223,14 +3246,14 @@ fn tui_uses_the_background_the_terminal_reports() {
             "the terminal reported a light background but the review {painted}, pty saw: {seen:?}"
         )
     });
-}
+    }
 
-/// The pager must follow the background the terminal reports: `diffuse -p` in
-/// a light terminal renders the light palette, never the dark fallback.
-#[test]
-fn pager_uses_the_background_the_terminal_reports() {
-    let mut pty = spawn_pager_on_pty(None);
-    let _ = wait_for_output_as_light_terminal(
+    /// The pager must follow the background the terminal reports: `diffuse -p`
+    /// in a light terminal renders the light palette, never the dark fallback.
+    #[test]
+    fn pager_uses_the_background_the_terminal_reports() {
+        let mut pty = spawn_pager_on_pty(None);
+        let _ = wait_for_output_as_light_terminal(
         &mut pty,
         LIGHT_ADD_TINT,
         Duration::from_secs(5),
@@ -3248,159 +3271,161 @@ fn pager_uses_the_background_the_terminal_reports() {
             "the terminal reported a light background but the pager {painted}, pty saw: {seen:?}"
         )
     });
-}
+    }
 
-/// A terminal that answers the background query with a little latency still
-/// decides the pager's theme: the reply may not be treated as absent, because
-/// the shell then reads it as typed text.
-#[test]
-fn pager_waits_for_a_slow_terminal_answer() {
-    let mut pty = spawn_pager_on_pty(None);
-    let _ = wait_for_output_as_slow_light_terminal(
-        &mut pty,
-        LIGHT_ADD_TINT,
-        Duration::from_secs(5),
-        Duration::from_millis(80),
-    )
-    .unwrap_or_else(|seen| {
-        panic!(
-            "a delayed light answer must still select the light palette, pty saw: {:?}",
-            String::from_utf8_lossy(&seen)
+    /// A terminal that answers the background query with a little latency still
+    /// decides the pager's theme: the reply may not be treated as absent,
+    /// because the shell then reads it as typed text.
+    #[test]
+    fn pager_waits_for_a_slow_terminal_answer() {
+        let mut pty = spawn_pager_on_pty(None);
+        let _ = wait_for_output_as_slow_light_terminal(
+            &mut pty,
+            LIGHT_ADD_TINT,
+            Duration::from_secs(5),
+            Duration::from_millis(80),
         )
-    });
-}
-
-/// A high-latency terminal (e.g. Tailscale + SSH + Zellij, RTT > 30 ms)
-/// answering OSC 11 after the initial frame must never echo `11;rgb:...` onto
-/// the terminal and must still switch the `termina` TUI live to the reported
-/// light palette once the reply arrives.
-#[test]
-fn tui_late_osc11_reply_never_echoes_and_updates_theme_on_termina() {
-    use io::{Read, Write};
-
-    let mut pty = spawn_review_on_pty_with_backend(None, "termina");
-    let started = Instant::now();
-    let mut seen = Vec::new();
-    let mut query_seen_at: Option<Instant> = None;
-    let mut answered_at: Option<Instant> = None;
-    let mut alt_screen_seen_at: Option<Instant> = None;
-    let mut chunk = [0u8; 4096];
-    let delay = Duration::from_millis(75);
-    let budget = Duration::from_secs(2);
-
-    while started.elapsed() < budget {
-        match pty.master.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                seen.extend_from_slice(&chunk[..n]);
-                if alt_screen_seen_at.is_none() && seen.windows(5).any(|w| w == b"?1049") {
-                    alt_screen_seen_at = Some(Instant::now());
-                }
-                if query_seen_at.is_none() && seen.windows(6).any(|w| w == b"\x1b]11;?") {
-                    query_seen_at = Some(Instant::now());
-                }
-            }
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-            Err(_) => break,
-        }
-        if answered_at.is_none()
-            && let Some(t) = query_seen_at
-            && t.elapsed() >= delay
-        {
-            answered_at = Some(Instant::now());
-            pty.master
-                .write_all(OSC11_LIGHT_REPLY)
-                .expect("failed to answer delayed OSC 11 query");
-        }
-        if answered_at.is_some()
-            && seen
-                .windows(LIGHT_PALETTE_BG.len())
-                .any(|w| w == LIGHT_PALETTE_BG)
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
+        .unwrap_or_else(|seen| {
+            panic!(
+                "a delayed light answer must still select the light palette, pty saw: {:?}",
+                String::from_utf8_lossy(&seen)
+            )
+        });
     }
 
-    assert!(
-        alt_screen_seen_at
-            .zip(answered_at)
-            .is_some_and(|(alt, ans)| alt < ans),
-        "TUI must enter alternate screen before the delayed 75ms OSC 11 reply is sent, alt_screen={:?}, answered={:?}",
-        alt_screen_seen_at.map(|t| t.duration_since(started)),
-        answered_at.map(|t| t.duration_since(started)),
-    );
-    assert!(
-        !seen.windows(7).any(|w| w == b"11;rgb:"),
-        "delayed OSC 11 reply must never be echoed onto the terminal, pty saw: {:?}",
-        String::from_utf8_lossy(&seen)
-    );
-    assert!(
-        seen.windows(LIGHT_PALETTE_BG.len())
-            .any(|w| w == LIGHT_PALETTE_BG),
-        "termina TUI must adopt the light palette when a delayed OSC 11 reply arrives, pty saw: {:?}",
-        String::from_utf8_lossy(&seen)
-    );
-}
+    /// A high-latency terminal (e.g. Tailscale + SSH + Zellij, RTT > 30 ms)
+    /// answering OSC 11 after the initial frame must never echo `11;rgb:...`
+    /// onto the terminal and must still switch the `termina` TUI live to the
+    /// reported light palette once the reply arrives.
+    #[test]
+    fn tui_late_osc11_reply_never_echoes_and_updates_theme_on_termina() {
+        use io::{Read, Write};
 
-/// On the default `crossterm` backend, a delayed OSC 11 reply (60 ms RTT,
-/// exceeding the old 30 ms pre-TUI raw-mode window) must never echo
-/// `11;rgb:...` onto the main screen and must still select the light palette.
-#[test]
-fn tui_slow_osc11_reply_never_echoes_on_crossterm() {
-    use io::{Read, Write};
+        let mut pty = spawn_review_on_pty_with_backend(None, "termina");
+        let started = Instant::now();
+        let mut seen = Vec::new();
+        let mut query_seen_at: Option<Instant> = None;
+        let mut answered_at: Option<Instant> = None;
+        let mut alt_screen_seen_at: Option<Instant> = None;
+        let mut chunk = [0u8; 4096];
+        let delay = Duration::from_millis(75);
+        let budget = Duration::from_secs(2);
 
-    let mut pty = spawn_review_on_pty_with_backend(None, "crossterm");
-    let started = Instant::now();
-    let mut seen = Vec::new();
-    let mut query_seen_at: Option<Instant> = None;
-    let mut answered = false;
-    let mut chunk = [0u8; 4096];
-    let delay = Duration::from_millis(60);
-    let budget = Duration::from_secs(2);
-
-    while started.elapsed() < budget {
-        match pty.master.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                seen.extend_from_slice(&chunk[..n]);
-                if query_seen_at.is_none() && seen.windows(6).any(|w| w == b"\x1b]11;?") {
-                    query_seen_at = Some(Instant::now());
+        while started.elapsed() < budget {
+            match pty.master.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    seen.extend_from_slice(&chunk[..n]);
+                    if alt_screen_seen_at.is_none() && seen.windows(5).any(|w| w == b"?1049") {
+                        alt_screen_seen_at = Some(Instant::now());
+                    }
+                    if query_seen_at.is_none() && seen.windows(6).any(|w| w == b"\x1b]11;?") {
+                        query_seen_at = Some(Instant::now());
+                    }
                 }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => break,
             }
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-            Err(_) => break,
+            if answered_at.is_none()
+                && let Some(t) = query_seen_at
+                && t.elapsed() >= delay
+            {
+                answered_at = Some(Instant::now());
+                pty.master
+                    .write_all(OSC11_LIGHT_REPLY)
+                    .expect("failed to answer delayed OSC 11 query");
+            }
+            if answered_at.is_some()
+                && seen
+                    .windows(LIGHT_PALETTE_BG.len())
+                    .any(|w| w == LIGHT_PALETTE_BG)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
         }
-        if !answered
-            && let Some(t) = query_seen_at
-            && t.elapsed() >= delay
-        {
-            answered = true;
-            pty.master
-                .write_all(OSC11_LIGHT_REPLY)
-                .expect("failed to answer delayed OSC 11 query");
-        }
-        if answered
-            && seen
-                .windows(LIGHT_PALETTE_BG.len())
-                .any(|w| w == LIGHT_PALETTE_BG)
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
+
+        assert!(
+            alt_screen_seen_at
+                .zip(answered_at)
+                .is_some_and(|(alt, ans)| alt < ans),
+            "TUI must enter alternate screen before the delayed 75ms OSC 11 reply is sent, alt_screen={:?}, answered={:?}",
+            alt_screen_seen_at.map(|t| t.duration_since(started)),
+            answered_at.map(|t| t.duration_since(started)),
+        );
+        assert!(
+            !seen.windows(7).any(|w| w == b"11;rgb:"),
+            "delayed OSC 11 reply must never be echoed onto the terminal, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+        assert!(
+            seen.windows(LIGHT_PALETTE_BG.len())
+                .any(|w| w == LIGHT_PALETTE_BG),
+            "termina TUI must adopt the light palette when a delayed OSC 11 reply arrives, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
     }
 
-    assert!(
-        !seen.windows(7).any(|w| w == b"11;rgb:"),
-        "delayed OSC 11 reply must never be echoed onto the terminal, pty saw: {:?}",
-        String::from_utf8_lossy(&seen)
-    );
-    assert!(
-        seen.windows(LIGHT_PALETTE_BG.len())
-            .any(|w| w == LIGHT_PALETTE_BG),
-        "crossterm TUI must adopt the light palette when a 60ms OSC 11 reply arrives, pty saw: {:?}",
-        String::from_utf8_lossy(&seen)
-    );
+    /// On the default `crossterm` backend, a delayed OSC 11 reply (60 ms RTT,
+    /// exceeding the old 30 ms pre-TUI raw-mode window) must never echo
+    /// `11;rgb:...` onto the main screen and must still select the light
+    /// palette.
+    #[test]
+    fn tui_slow_osc11_reply_never_echoes_on_crossterm() {
+        use io::{Read, Write};
+
+        let mut pty = spawn_review_on_pty_with_backend(None, "crossterm");
+        let started = Instant::now();
+        let mut seen = Vec::new();
+        let mut query_seen_at: Option<Instant> = None;
+        let mut answered = false;
+        let mut chunk = [0u8; 4096];
+        let delay = Duration::from_millis(60);
+        let budget = Duration::from_secs(2);
+
+        while started.elapsed() < budget {
+            match pty.master.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    seen.extend_from_slice(&chunk[..n]);
+                    if query_seen_at.is_none() && seen.windows(6).any(|w| w == b"\x1b]11;?") {
+                        query_seen_at = Some(Instant::now());
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => break,
+            }
+            if !answered
+                && let Some(t) = query_seen_at
+                && t.elapsed() >= delay
+            {
+                answered = true;
+                pty.master
+                    .write_all(OSC11_LIGHT_REPLY)
+                    .expect("failed to answer delayed OSC 11 query");
+            }
+            if answered
+                && seen
+                    .windows(LIGHT_PALETTE_BG.len())
+                    .any(|w| w == LIGHT_PALETTE_BG)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        assert!(
+            !seen.windows(7).any(|w| w == b"11;rgb:"),
+            "delayed OSC 11 reply must never be echoed onto the terminal, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+        assert!(
+            seen.windows(LIGHT_PALETTE_BG.len())
+                .any(|w| w == LIGHT_PALETTE_BG),
+            "crossterm TUI must adopt the light palette when a 60ms OSC 11 reply arrives, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -3442,7 +3467,7 @@ fn piped_large_multi_file_diff_into_diffuse_with_pty_stdout_never_panics() {
     unsafe {
         cmd.pre_exec(move || {
             libc::setsid();
-            libc::ioctl(1, libc::TIOCSCTTY, 0);
+            libc::ioctl(1, libc::TIOCSCTTY as _, 0);
             Ok(())
         });
     }
@@ -3537,7 +3562,7 @@ fn piped_diff_in_git_repo_does_not_synthesize_lines_from_matching_local_git_repo
     let wire: diffuse_core::wire::PipelineOutput = serde_json::from_str(&stdout).unwrap();
     assert_eq!(wire.files.len(), 1);
     let f = &wire.files[0];
-    assert_eq!(f.path, "file.rs");
+    assert_eq!(f.path, Path::new("file.rs"));
     assert_eq!(f.counts.mods, 1);
     assert_eq!(f.counts.adds, 0);
     assert_eq!(f.counts.dels, 0);
@@ -3801,7 +3826,7 @@ fn notes_add_honours_explicit_diff_and_snapshot_dirs_outside_repo() {
         .expect("repo key present")
         .values()
         .next()
-        .expect("rev key present")["foo.rs"];
+        .expect("rev key present")[Path::new("foo.rs")];
     assert_eq!(notes.len(), 2);
 
     let renamed = notes
@@ -3923,4 +3948,302 @@ fn test_render_with_expand_mods_options() {
         !stripped_expanded.contains("    1 ~"),
         "expanded mode must not keep collapsed '~' row:\n{stripped_expanded}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_cli_non_utf8_paths_direct_diff_pathspec_theme_and_notes() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let old_dir = tmp.path().join(OsStr::from_bytes(b"old_\xfe"));
+    let new_dir = tmp.path().join(OsStr::from_bytes(b"new_\xff"));
+    fs::create_dir_all(&old_dir).unwrap();
+    fs::create_dir_all(&new_dir).unwrap();
+
+    let rel_name = OsStr::from_bytes(b"mod_\xfd.rs");
+    let old_file = old_dir.join(rel_name);
+    let new_file = new_dir.join(rel_name);
+    fs::write(&old_file, "fn old_fn() {}\n").unwrap();
+    fs::write(&new_file, "fn new_fn() {}\n").unwrap();
+
+    // 1. Direct 2-file comparison via free CLI args with non-UTF-8 paths.
+    let out_files = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .arg("--json")
+        .arg(&old_file)
+        .arg(&new_file)
+        .output()
+        .unwrap();
+    assert!(
+        out_files.status.success(),
+        "direct non-UTF-8 file diff failed: {}",
+        String::from_utf8_lossy(&out_files.stderr)
+    );
+    let wire_files: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&out_files.stdout).expect("valid JSON");
+    assert_eq!(wire_files.files.len(), 1);
+
+    // 2. Directory comparison with explicit non-UTF-8 pathspec after `--`.
+    let out_dirs = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .arg("--json")
+        .arg(&old_dir)
+        .arg(&new_dir)
+        .arg("--")
+        .arg(rel_name)
+        .output()
+        .unwrap();
+    assert!(
+        out_dirs.status.success(),
+        "directory non-UTF-8 pathspec diff failed: {}",
+        String::from_utf8_lossy(&out_dirs.stderr)
+    );
+    let wire_dirs: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&out_dirs.stdout).expect("valid JSON");
+    assert_eq!(wire_dirs.files.len(), 1);
+    assert!(wire_dirs.files[0].path.to_string_lossy().contains("mod_"));
+
+    // 3. Custom theme at non-UTF-8 path + non-UTF-8 --diff and --notes-file.
+    let theme_path = tmp.path().join(OsStr::from_bytes(b"theme_\xfc.toml"));
+    fs::write(&theme_path, "inherits = \"dark\"\nname = \"non-utf8\"\n").unwrap();
+    let patch_path = tmp.path().join(OsStr::from_bytes(b"change_\xfb.patch"));
+    fs::write(
+        &patch_path,
+        "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\n",
+    )
+    .unwrap();
+    let notes_path = tmp.path().join(OsStr::from_bytes(b"notes_\xfa.json"));
+    let out_patch = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .arg("-p")
+        .arg("--theme")
+        .arg(&theme_path)
+        .arg("--diff")
+        .arg(&patch_path)
+        .arg("--notes-file")
+        .arg(&notes_path)
+        .output()
+        .unwrap();
+    assert!(
+        out_patch.status.success(),
+        "non-UTF-8 --theme/--diff/--notes-file failed: {}",
+        String::from_utf8_lossy(&out_patch.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_patch.stderr).is_empty(),
+        "theme at non-UTF-8 path must load without fallback warning, got: {}",
+        String::from_utf8_lossy(&out_patch.stderr)
+    );
+
+    // 4. `diffuse notes add <non-utf8-path>:1` inside a temp dir with non-UTF-8
+    //    notes DB path.
+    let mut target = rel_name.to_os_string();
+    target.push(":1");
+    let out_note = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .current_dir(&new_dir)
+        .arg("--notes-file")
+        .arg(&notes_path)
+        .arg("--repo-key")
+        .arg("non-utf8-repo")
+        .arg("notes")
+        .arg("add")
+        .arg(&target)
+        .arg("-m")
+        .arg("check non-utf8 file")
+        .output()
+        .unwrap();
+    assert!(
+        out_note.status.success(),
+        "notes add on non-UTF-8 target failed: {}",
+        String::from_utf8_lossy(&out_note.stderr)
+    );
+    assert!(notes_path.is_file());
+}
+
+#[test]
+fn test_cli_macos_nfd_spaces_colons_and_symlinked_cwd() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old_dir = tmp.path().join("old dir");
+    let new_dir = tmp.path().join("new dir");
+    fs::create_dir_all(&old_dir).unwrap();
+    fs::create_dir_all(&new_dir).unwrap();
+
+    // macOS APFS NFD decomposed filename with spaces
+    let nfd_rel = "caf\u{0065}\u{0301} file.rs";
+    fs::write(old_dir.join(nfd_rel), "fn old() {}\n").unwrap();
+    fs::write(new_dir.join(nfd_rel), "fn new() {}\n").unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .arg("--json")
+        .arg(&old_dir)
+        .arg(&new_dir)
+        .arg("--")
+        .arg(nfd_rel)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "NFD/space directory diff failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let wire: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&out.stdout).expect("valid JSON");
+    assert_eq!(wire.files.len(), 1);
+    assert_eq!(wire.files[0].path, Path::new(nfd_rel));
+
+    // Unix/macOS: filename containing a literal `:` works with both
+    // `<file>:<line>` and `<file> --new <line>`, and running inside a
+    // symlinked repo working directory (simulating macOS `/var` ->
+    // `/private/var`) resolves subdirectory scoping cleanly.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let colon_name = "foo:bar.rs";
+        fs::write(new_dir.join(colon_name), "line 1\nline 2\n").unwrap();
+        let notes_path = tmp.path().join("colon_notes.json");
+        let add_with_flag = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .current_dir(&new_dir)
+            .arg("--notes-file")
+            .arg(&notes_path)
+            .arg("--repo-key")
+            .arg("colon-repo")
+            .arg("notes")
+            .arg("add")
+            .arg(colon_name)
+            .arg("--new")
+            .arg("1")
+            .arg("-m")
+            .arg("colon filename with explicit --new")
+            .output()
+            .unwrap();
+        assert!(
+            add_with_flag.status.success(),
+            "notes add on colon filename with --new failed: {}",
+            String::from_utf8_lossy(&add_with_flag.stderr)
+        );
+
+        // Even a file literally named `foo:42` works both with `--new 1`
+        // (unsplit) and with `foo:42:2` (trailing `:line`).
+        let num_colon_name = "foo:42";
+        fs::write(new_dir.join(num_colon_name), "line 1\nline 2\n").unwrap();
+        let add_num_colon_flag = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .current_dir(&new_dir)
+            .arg("--notes-file")
+            .arg(&notes_path)
+            .arg("--repo-key")
+            .arg("colon-repo")
+            .arg("notes")
+            .arg("add")
+            .arg(num_colon_name)
+            .arg("--new")
+            .arg("1")
+            .arg("-m")
+            .arg("numeric colon filename with --new")
+            .output()
+            .unwrap();
+        assert!(
+            add_num_colon_flag.status.success(),
+            "notes add on `foo:42` with --new failed: {}",
+            String::from_utf8_lossy(&add_num_colon_flag.stderr)
+        );
+        let add_num_colon_suffix = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .current_dir(&new_dir)
+            .arg("--notes-file")
+            .arg(&notes_path)
+            .arg("--repo-key")
+            .arg("colon-repo")
+            .arg("notes")
+            .arg("add")
+            .arg("foo:42:2")
+            .arg("-m")
+            .arg("numeric colon filename with :2")
+            .output()
+            .unwrap();
+        assert!(
+            add_num_colon_suffix.status.success(),
+            "notes add on `foo:42:2` failed: {}",
+            String::from_utf8_lossy(&add_num_colon_suffix.stderr)
+        );
+
+        let real_repo = tmp.path().join("private_repo");
+        let link_repo = tmp.path().join("var_repo");
+        fs::create_dir_all(real_repo.join("sub")).unwrap();
+        let repo = init_repo(&real_repo).unwrap();
+        commit_files(&repo, "init", &[("root.rs", "a\n"), ("sub/mod.rs", "b\n")]).unwrap();
+        fs::write(real_repo.join("root.rs"), "a2\n").unwrap();
+        fs::write(real_repo.join("sub/mod.rs"), "b2\n").unwrap();
+        symlink(&real_repo, &link_repo).unwrap();
+
+        let scoped = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .current_dir(link_repo.join("sub"))
+            .arg("--json")
+            .arg("--")
+            .arg("sub/mod.rs")
+            .output()
+            .unwrap();
+        assert!(
+            scoped.status.success(),
+            "symlinked cwd subdir diff failed: {}",
+            String::from_utf8_lossy(&scoped.stderr)
+        );
+        let wire_sub: diffuse::core::wire::PipelineOutput =
+            serde_json::from_slice(&scoped.stdout).expect("valid JSON");
+        assert_eq!(wire_sub.files.len(), 1);
+        assert_eq!(wire_sub.files[0].path, Path::new("sub/mod.rs"));
+
+        // Dynamic pathspec completion inside the symlinked subdir must strip
+        // `sub/` via canonicalized `subdir_prefix_bstring`, offering `mod.rs`
+        // rather than `sub/mod.rs` or `root.rs`.
+        let comp = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .arg("--")
+            .arg("diffuse")
+            .arg("--")
+            .arg("m")
+            .current_dir(link_repo.join("sub"))
+            .env("COMPLETE", "bash")
+            .env("_CLAP_COMPLETE_INDEX", "2")
+            .output()
+            .unwrap();
+        assert!(
+            comp.status.success(),
+            "symlinked cwd completion failed: {}",
+            String::from_utf8_lossy(&comp.stderr)
+        );
+        let comp_out = String::from_utf8_lossy(&comp.stdout);
+        assert!(
+            comp_out.contains("mod.rs") && !comp_out.contains("root.rs"),
+            "expected subdir-relative completion `mod.rs`, got: {comp_out:?}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn test_cli_windows_backslash_pathspec() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old_dir = tmp.path().join("old");
+    let new_dir = tmp.path().join("new");
+    fs::create_dir_all(old_dir.join("sub")).unwrap();
+    fs::create_dir_all(new_dir.join("sub")).unwrap();
+    fs::write(old_dir.join("root.rs"), "a\n").unwrap();
+    fs::write(new_dir.join("root.rs"), "a2\n").unwrap();
+    fs::write(old_dir.join(r"sub\mod.rs"), "b\n").unwrap();
+    fs::write(new_dir.join(r"sub\mod.rs"), "b2\n").unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .arg("--json")
+        .arg(&old_dir)
+        .arg(&new_dir)
+        .arg("--")
+        .arg(r"sub\mod.rs")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "Windows backslash pathspec diff failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let wire: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&out.stdout).expect("valid JSON");
+    assert_eq!(wire.files.len(), 1);
+    assert_eq!(wire.files[0].path, Path::new("sub/mod.rs"));
 }

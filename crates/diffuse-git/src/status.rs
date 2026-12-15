@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeSet,
+    ffi::{OsStr, OsString},
     fs,
     ops::ControlFlow,
     path::{Path, PathBuf},
@@ -10,12 +11,18 @@ use std::{
 };
 
 pub use diffuse_parse::pathspec::pathspecs_match;
-use diffuse_parse::pathspec::{
-    pathspec_clean, pathspec_is_glob, pathspec_literal_prefix, pathspec_strip_exclude,
+use diffuse_parse::{
+    path_is_empty,
+    pathspec::{pathspec_clean, pathspec_is_glob, pathspec_literal_prefix, pathspec_strip_exclude},
 };
 use gix::bstr::{BString, ByteSlice};
 
-use crate::{GitCompare, GitError, Repository, objects::peel_to_tree, path::rel_path_to_bstring};
+use crate::{
+    GitCompare, GitError, Repository,
+    diff::{FileDiffParams, WhitespaceMode, generate_file_diff_ast},
+    objects::peel_to_tree,
+    path::{bstr_to_path_buf, path_to_bstring, rel_path_to_bstring},
+};
 
 /// Canonical 8,000-byte null-byte binary check matching Git and Gitoxide.
 pub fn is_binary_buf(buf: &[u8]) -> bool {
@@ -45,16 +52,16 @@ pub struct UntrackedOutput {
     pub files: Vec<diffuse_parse::DiffFile>,
     /// Repository-relative paths of untracked files skipped due to binary
     /// content.
-    pub skipped_binary: Vec<String>,
+    pub skipped_binary: Vec<PathBuf>,
 }
 
 /// Status of a file relative to index, worktree, or commit tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitFileStatus {
     /// Repository-relative path of the file (new path for additions/renames).
-    pub path: String,
+    pub path: PathBuf,
     /// Previous path if renamed.
-    pub old_path: Option<String>,
+    pub old_path: Option<PathBuf>,
     /// High-level file status.
     pub status: diffuse_parse::FileStatus,
     /// Whether the file is classified as binary.
@@ -98,7 +105,7 @@ impl Repository {
     ///
     /// Respects `.gitignore` rules hierarchically, `.git/info/exclude`, and
     /// global gitignore.
-    pub fn untracked_paths(&self, pathspecs: &[String]) -> Result<Vec<PathBuf>, GitError> {
+    pub fn untracked_paths(&self, pathspecs: &[OsString]) -> Result<Vec<PathBuf>, GitError> {
         let index = self.inner.index_or_empty()?;
         let should_interrupt = AtomicBool::new(false);
         let options = self
@@ -121,12 +128,7 @@ impl Repository {
                 let Ok(rel_path) = gix::path::from_bstr(entry.rela_path.as_bstr()) else {
                     continue;
                 };
-                let matches = pathspecs.is_empty()
-                    || entry
-                        .rela_path
-                        .to_str()
-                        .is_ok_and(|rel| pathspecs_match(rel, pathspecs));
-                if matches {
+                if pathspecs.is_empty() || pathspecs_match(rel_path.as_ref(), pathspecs) {
                     untracked.push(rel_path.into_owned());
                 }
             }
@@ -137,7 +139,7 @@ impl Repository {
     /// Discover untracked files and synthesize [`diffuse_parse::DiffFile`]
     /// records for text files, separating binary files into
     /// `skipped_binary`.
-    pub fn untracked_files(&self, pathspecs: &[String]) -> Result<UntrackedOutput, GitError> {
+    pub fn untracked_files(&self, pathspecs: &[OsString]) -> Result<UntrackedOutput, GitError> {
         let paths = self.untracked_paths(pathspecs)?;
         let workdir = self.root_path()?;
         let mut files = Vec::new();
@@ -145,9 +147,6 @@ impl Repository {
 
         for rel_buf in paths {
             let abs_path = workdir.join(&rel_buf);
-            let rel_str = rel_path_to_bstring(&rel_buf)
-                .map(|b| String::from_utf8_lossy(b.as_ref()).into_owned())
-                .unwrap_or_else(|| rel_buf.to_string_lossy().into_owned());
 
             let bytes = match fs::read(&abs_path) {
                 Ok(b) => b,
@@ -156,38 +155,31 @@ impl Repository {
 
             // Detect binary via 8,000-byte null check
             if is_binary_buf(&bytes) {
-                skipped_binary.push(rel_str);
+                skipped_binary.push(rel_buf);
                 continue;
             }
 
             let text = match String::from_utf8(bytes) {
                 Ok(t) => t,
                 Err(_) => {
-                    skipped_binary.push(rel_str);
+                    skipped_binary.push(rel_buf);
                     continue;
                 }
             };
 
-            let line_count = text.lines().count();
-            let mut synthetic_diff = format!(
-                "diff --git a/{rel_str} b/{rel_str}\nuntracked file mode 100644\n--- /dev/null\n+++ b/{rel_str}\n"
-            );
-            if line_count > 0 {
-                synthetic_diff.push_str(&format!("@@ -0,0 +1,{line_count} @@\n"));
-                for line in text.lines() {
-                    synthetic_diff.push('+');
-                    synthetic_diff.push_str(line);
-                    synthetic_diff.push('\n');
-                }
-            }
-
-            let mut parsed = diffuse_parse::parse_diff(&synthetic_diff)
-                .expect("synthetic untracked diff is hunk-count exact by construction");
-            for f in &mut parsed {
-                f.status = diffuse_parse::FileStatus::Untracked;
-                f.new_bytes = Some(text.len());
-            }
-            files.extend(parsed);
+            let file = generate_file_diff_ast(FileDiffParams {
+                path: &rel_buf,
+                old_path: None,
+                old_bytes: None,
+                new_bytes: Some(text.as_bytes()),
+                status: diffuse_parse::FileStatus::Untracked,
+                old_mode: None,
+                new_mode: Some("100644"),
+                is_binary: false,
+                context: 3,
+                mode: WhitespaceMode::default(),
+            });
+            files.push(file);
         }
 
         Ok(UntrackedOutput {
@@ -201,7 +193,7 @@ impl Repository {
     pub fn file_statuses(
         &self,
         compare: &GitCompare,
-        pathspecs: &[String],
+        pathspecs: &[OsString],
     ) -> Result<Vec<GitFileStatus>, GitError> {
         match compare {
             GitCompare::Range { range, .. } => {
@@ -218,11 +210,12 @@ impl Repository {
     /// the active `compare` target (endpoint tree(s), staged index, or working
     /// tree).
     #[must_use]
-    pub fn pathspec_exists(&self, compare: &GitCompare, raw_pathspec: &str) -> bool {
-        let clean = pathspec_clean(raw_pathspec);
-        if clean.is_empty() || clean == "." {
+    pub fn pathspec_exists(&self, compare: &GitCompare, raw_pathspec: impl AsRef<OsStr>) -> bool {
+        let clean = pathspec_clean(raw_pathspec.as_ref());
+        if path_is_empty(&clean) || clean == Path::new(".") {
             return true;
         }
+        let clean_bstr = path_to_bstring(&clean);
         let tree_has_path = |rev: &str| -> bool {
             let Ok(oid) = self.inner.rev_parse_single(rev.trim()) else {
                 return false;
@@ -236,12 +229,13 @@ impl Repository {
             let Ok(index) = self.inner.index_or_empty() else {
                 return false;
             };
-            let clean_bytes = clean.as_bytes();
-            let dir_prefix = format!("{clean}/");
-            let dir_prefix_bytes = dir_prefix.as_bytes();
+            let clean_bytes = clean_bstr.as_slice();
+            let mut dir_prefix_bytes = Vec::with_capacity(clean_bytes.len() + 1);
+            dir_prefix_bytes.extend_from_slice(clean_bytes);
+            dir_prefix_bytes.push(b'/');
             index.entries().iter().any(|entry| {
                 let p = entry.path(&index).as_bytes();
-                p == clean_bytes || p.starts_with(dir_prefix_bytes)
+                p == clean_bytes || p.starts_with(&dir_prefix_bytes)
             })
         };
 
@@ -294,9 +288,9 @@ impl Repository {
             }
             GitCompare::Staged => {
                 for st in self.status_staged(&[])? {
-                    changed.insert(BString::from(st.path));
+                    changed.insert(path_to_bstring(&st.path));
                     if let Some(old) = st.old_path {
-                        changed.insert(BString::from(old));
+                        changed.insert(path_to_bstring(&old));
                     }
                 }
                 if let Ok(head_id) = self.inner.head_tree_id()
@@ -324,9 +318,9 @@ impl Repository {
                     }
                     if let Ok(staged) = self.status_staged(&[]) {
                         for st in staged {
-                            changed.insert(BString::from(st.path));
+                            changed.insert(path_to_bstring(&st.path));
                             if let Some(old) = st.old_path {
-                                changed.insert(BString::from(old));
+                                changed.insert(path_to_bstring(&old));
                             }
                         }
                     }
@@ -337,9 +331,9 @@ impl Repository {
                 }
 
                 for st in self.status_unstaged(&[])? {
-                    changed.insert(BString::from(st.path));
+                    changed.insert(path_to_bstring(&st.path));
                     if let Some(old) = st.old_path {
-                        changed.insert(BString::from(old));
+                        changed.insert(path_to_bstring(&old));
                     }
                 }
                 if let Ok(untracked) = self.untracked_paths(&[]) {
@@ -366,7 +360,7 @@ impl Repository {
         &self,
         old_rev: &str,
         new_rev: &str,
-        pathspecs: &[String],
+        pathspecs: &[OsString],
     ) -> Result<Vec<GitFileStatus>, GitError> {
         let old_id = self.inner.rev_parse_single(old_rev.trim())?.detach();
         let new_id = self.inner.rev_parse_single(new_rev.trim())?.detach();
@@ -428,7 +422,7 @@ impl Repository {
     }
 
     /// Query staged changes comparing `HEAD^{tree}` to the current index.
-    pub fn status_staged(&self, pathspecs: &[String]) -> Result<Vec<GitFileStatus>, GitError> {
+    pub fn status_staged(&self, pathspecs: &[OsString]) -> Result<Vec<GitFileStatus>, GitError> {
         let head_tree_id = self
             .inner
             .head_tree_id_or_empty()
@@ -449,7 +443,7 @@ impl Repository {
                         id,
                         ..
                     } => (
-                        location.to_string(),
+                        bstr_to_path_buf(location.as_bstr()),
                         None,
                         diffuse_parse::FileStatus::Added,
                         None,
@@ -463,7 +457,7 @@ impl Repository {
                         id,
                         ..
                     } => (
-                        location.to_string(),
+                        bstr_to_path_buf(location.as_bstr()),
                         None,
                         diffuse_parse::FileStatus::Deleted,
                         Some(format!("{:o}", entry_mode.bits())),
@@ -485,7 +479,7 @@ impl Repository {
                             diffuse_parse::FileStatus::Modified
                         };
                         (
-                            location.to_string(),
+                            bstr_to_path_buf(location.as_bstr()),
                             None,
                             st,
                             Some(format!("{:o}", previous_entry_mode.bits())),
@@ -502,8 +496,8 @@ impl Repository {
                         id,
                         ..
                     } => (
-                        location.to_string(),
-                        Some(source_location.to_string()),
+                        bstr_to_path_buf(location.as_bstr()),
+                        Some(bstr_to_path_buf(source_location.as_bstr())),
                         diffuse_parse::FileStatus::Renamed,
                         None,
                         Some(format!("{:o}", entry_mode.bits())),
@@ -539,7 +533,7 @@ impl Repository {
 
     /// Query unstaged changes comparing the current index to the active working
     /// tree.
-    pub fn status_unstaged(&self, pathspecs: &[String]) -> Result<Vec<GitFileStatus>, GitError> {
+    pub fn status_unstaged(&self, pathspecs: &[OsString]) -> Result<Vec<GitFileStatus>, GitError> {
         let index = self.open_fresh_index()?;
         let platform = self
             .inner
@@ -561,7 +555,7 @@ impl Repository {
                 None => continue,
             };
 
-            let path = item.rela_path().to_string();
+            let path = bstr_to_path_buf(item.rela_path().as_bstr());
             let mut old_path = None;
             let mut old_mode = None;
             let new_mode = match &item {
@@ -595,7 +589,7 @@ impl Repository {
                 gix::status::plumbing::index_as_worktree_with_renames::Summary::Renamed
                 | gix::status::plumbing::index_as_worktree_with_renames::Summary::Copied => {
                     if let gix::status::index_worktree::Item::Rewrite { source, .. } = &item {
-                        old_path = Some(source.rela_path().to_string());
+                        old_path = Some(bstr_to_path_buf(source.rela_path().as_bstr()));
                     }
                     diffuse_parse::FileStatus::Renamed
                 }
@@ -649,7 +643,7 @@ impl Repository {
 /// Build a sound directory-pruning pathspec list for `gix` (`dirwalk` and
 /// `into_index_worktree_iter`) whose matched set is always a superset of
 /// [`pathspecs_match`].
-fn gix_prefilter_pathspecs(pathspecs: &[String]) -> Vec<BString> {
+fn gix_prefilter_pathspecs(pathspecs: &[OsString]) -> Vec<BString> {
     if pathspecs.is_empty() {
         return Vec::new();
     }
@@ -661,16 +655,18 @@ fn gix_prefilter_pathspecs(pathspecs: &[String]) -> Vec<BString> {
         if let Some(inner) = pathspec_strip_exclude(ps) {
             if !pathspec_is_glob(ps) {
                 let clean = pathspec_clean(inner);
-                if !clean.is_empty() && clean != "." {
-                    excludes.push(BString::from(format!(":(exclude){clean}")));
+                if !path_is_empty(&clean) && clean != Path::new(".") {
+                    let mut excl = BString::from(":(exclude)");
+                    excl.extend_from_slice(path_to_bstring(&clean).as_slice());
+                    excludes.push(excl);
                 }
             }
         } else {
             let prefix = pathspec_literal_prefix(ps);
-            if prefix.is_empty() {
+            if path_is_empty(&prefix) {
                 any_unbounded_include = true;
             } else {
-                includes.push(BString::from(prefix));
+                includes.push(path_to_bstring(&prefix));
             }
         }
     }
@@ -759,7 +755,7 @@ fn collect_index_file_paths(repo: &gix::Repository, out: &mut BTreeSet<BString>)
 /// skipping tree-mode records (including directory-level `Rewrite`s).
 fn collect_tree_changes(
     changes: Vec<gix::object::tree::diff::ChangeDetached>,
-    pathspecs: &[String],
+    pathspecs: &[OsString],
 ) -> Vec<GitFileStatus> {
     let mut statuses = Vec::new();
     for change in changes {
@@ -774,7 +770,7 @@ fn collect_tree_changes(
                     continue;
                 }
                 (
-                    location.to_string(),
+                    bstr_to_path_buf(location.as_bstr()),
                     None,
                     diffuse_parse::FileStatus::Added,
                     None,
@@ -793,7 +789,7 @@ fn collect_tree_changes(
                     continue;
                 }
                 (
-                    location.to_string(),
+                    bstr_to_path_buf(location.as_bstr()),
                     None,
                     diffuse_parse::FileStatus::Deleted,
                     Some(format!("{:o}", entry_mode.value())),
@@ -818,7 +814,7 @@ fn collect_tree_changes(
                     diffuse_parse::FileStatus::Modified
                 };
                 (
-                    location.to_string(),
+                    bstr_to_path_buf(location.as_bstr()),
                     None,
                     st,
                     Some(format!("{:o}", previous_entry_mode.value())),
@@ -839,8 +835,8 @@ fn collect_tree_changes(
                     continue;
                 }
                 (
-                    location.to_string(),
-                    Some(source_location.to_string()),
+                    bstr_to_path_buf(location.as_bstr()),
+                    Some(bstr_to_path_buf(source_location.as_bstr())),
                     diffuse_parse::FileStatus::Renamed,
                     None,
                     Some(format!("{:o}", entry_mode.value())),

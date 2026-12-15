@@ -1,4 +1,8 @@
-use std::{collections::HashMap, fs, path::Path};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     app::{AppState, temp_notes_path},
@@ -42,10 +46,10 @@ fn sample_output_two_hunks() -> PipelineOutput {
     new_lines.push("    return 2;".to_string());
     new_lines.push("}".to_string());
 
-    let new_content = [("foo.rs".to_string(), new_lines.join("\n") + "\n")]
+    let new_content = [(PathBuf::from("foo.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_content = [("foo.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_content = [(PathBuf::from("foo.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     run_pipeline_full(
@@ -93,11 +97,11 @@ index 1111111..2222222 100644
 "#;
     let new_content = [
         (
-            "tracked.rs".to_string(),
+            PathBuf::from("tracked.rs"),
             "fn main() {}\nfn extra() {}\n".to_string(),
         ),
         (
-            "untracked.rs".to_string(),
+            PathBuf::from("untracked.rs"),
             "fn new_untracked() {}\n".to_string(),
         ),
     ]
@@ -107,7 +111,7 @@ index 1111111..2222222 100644
     let mut out = run_pipeline_full(diff, Some(new_content), None, PipelineOptions::default());
     // Add an untracked file to output
     out.files.push(OutputFile {
-        path: "untracked.rs".to_string(),
+        path: PathBuf::from("untracked.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -212,14 +216,17 @@ rename to src/new.rs
 "#;
     let mut new_content = HashMap::new();
     new_content.insert(
-        "src/new.rs".to_string(),
+        PathBuf::from("src/new.rs"),
         "fn alpha() {\n    println!(\"hello\");\n}\n".to_string(),
     );
     let out = run_pipeline_full(diff, Some(new_content), None, PipelineOptions::default());
     assert_eq!(out.files.len(), 1);
     assert_eq!(out.files[0].status, "renamed");
-    assert_eq!(out.files[0].old_path.as_deref(), Some("src/old.rs"));
-    assert_eq!(out.files[0].path, "src/new.rs");
+    assert_eq!(
+        out.files[0].old_path.as_deref(),
+        Some(Path::new("src/old.rs"))
+    );
+    assert_eq!(out.files[0].path, Path::new("src/new.rs"));
     assert_eq!(out.files[0].rows.len(), 3);
 
     let mut state = AppState::new(
@@ -370,10 +377,10 @@ index 1111111..2222222 100644
     new_lines.push("    return 2;".to_string());
     new_lines.push("}".to_string());
 
-    let new_content = [("cache.rs".to_string(), new_lines.join("\n") + "\n")]
+    let new_content = [(PathBuf::from("cache.rs"), new_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
-    let old_content = [("cache.rs".to_string(), old_lines.join("\n") + "\n")]
+    let old_content = [(PathBuf::from("cache.rs"), old_lines.join("\n") + "\n")]
         .into_iter()
         .collect();
     let output = run_pipeline_full(
@@ -453,7 +460,7 @@ fn test_diffuse_golden_plan_md_hunk_divider() {
         .output
         .files
         .iter()
-        .position(|f| f.path.contains("PLAN.md"))
+        .position(|f| f.path.to_string_lossy().contains("PLAN.md"))
         .expect("PLAN.md must exist");
 
     // Jump to PLAN.md

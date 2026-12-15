@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   check:
-    name: Check & Test
+    name: Format, Clippy & Cross-Check
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -31,6 +31,7 @@ jobs:
         with:
           toolchain: 1.100.0
           components: clippy
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,x86_64-apple-darwin,aarch64-apple-darwin,x86_64-pc-windows-msvc
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
@@ -41,11 +42,85 @@ jobs:
       - name: Check clippy
         run: cargo clippy --no-deps --workspace --all-targets -- -D warnings
 
-      - name: Build all workspace targets
-        run: cargo test --no-run --workspace --all-targets
+      - name: Cross-check all non-host release targets (tests)
+        shell: bash
+        run: |
+          for t in \
+            x86_64-unknown-linux-musl \
+            aarch64-unknown-linux-musl \
+            x86_64-apple-darwin \
+            aarch64-apple-darwin \
+            x86_64-pc-windows-msvc; do
+            echo "Checking $t..."
+            RUSTFLAGS="-D warnings" cargo check --workspace --tests --no-default-features --target "$t" --quiet
+          done
+
+  test:
+    name: Test (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            musl: false
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            musl: true
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            musl: true
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+            musl: false
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            musl: false
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            musl: false
+    steps:
+      - name: Preserve LF line endings on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: ${{ matrix.target }}
+
+      - name: Install musl-tools
+        if: matrix.musl
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y musl-tools
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: test-${{ matrix.target }}
+
+      - name: Build all workspace test targets
+        shell: bash
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo test --no-run --workspace --all-targets --target ${{ matrix.target }}
 
       - name: Run workspace tests (including doctests)
-        run: cargo test --workspace
+        shell: bash
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo test --workspace --target ${{ matrix.target }}
 
   prune:
     name: Prune Stale Artifacts
@@ -63,7 +138,7 @@ jobs:
 
   release-build:
     name: Build Release (${{ matrix.target }})
-    needs: [check, prune]
+    needs: [check, test, prune]
     if: github.ref == 'refs/heads/release' && github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     strategy:

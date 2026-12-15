@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use gix::{bstr::ByteSlice, objs::Commit, prelude::Write};
+use gix::{objs::Commit, prelude::Write};
 
 use crate::Repository;
 
@@ -76,9 +76,8 @@ pub fn create_stash_checkpoint(repo: &Repository) -> Option<String> {
 
     let index = open_or_create_index(repo.raw()).ok()?;
     for entry in index.entries() {
-        let path_str = entry.path(&index).to_str().ok()?;
         let kind = index_mode_to_entry_kind(entry.mode);
-        let _ = editor.upsert(path_str, kind, entry.id);
+        let _ = editor.upsert(entry.path(&index), kind, entry.id);
     }
 
     let tree_id = editor.write().ok()?;

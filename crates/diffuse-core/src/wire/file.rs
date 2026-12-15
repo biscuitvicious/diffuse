@@ -3,7 +3,11 @@
 //! Encodes the primary per-file diff metadata, hunks, pre-classified context
 //! runs, and display formatting for paths, modes, and sizes.
 
-use std::{ops::Not, sync::Arc};
+use std::{
+    ops::Not,
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +15,9 @@ use super::{MovSide, OutputFence, OutputHunk, OutputNote, OutputRow, OutputRun, 
 use crate::{
     counts::FileCounts,
     merge::RunKind,
-    parse::{DiffFile, FileStatus, RowKind},
+    parse::{
+        DiffFile, FileStatus, RowKind, path_display, path_is_empty, serde_opt_path, serde_path,
+    },
 };
 
 pub const NON_EXISTENT_SYMBOL: &str = "×";
@@ -23,9 +29,14 @@ pub const ARROW_SYMBOL: &str = "➞";
 #[serde(rename_all = "camelCase")]
 #[derive(Default)]
 pub struct OutputFile {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub old_path: Option<String>,
+    #[serde(with = "serde_path")]
+    pub path: PathBuf,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "serde_opt_path"
+    )]
+    pub old_path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,16 +83,22 @@ pub struct OutputFile {
 pub enum RawFileSource {
     /// Can be re-loaded directly from git repository on demand.
     Git {
-        path: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        old_path: Option<String>,
+        #[serde(with = "serde_path")]
+        path: PathBuf,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "serde_opt_path"
+        )]
+        old_path: Option<PathBuf>,
         status: String,
     },
     /// In-memory diff fallback for non-git diffs (piped diffs, synthetic diffs,
     /// unit tests). The diff is shared (`Arc`) — never cloned per file — so
     /// retaining it for on-demand reload costs one pointer per file.
     Raw {
-        path: String,
+        #[serde(with = "serde_path")]
+        path: PathBuf,
         diff: Arc<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         new_content: Option<String>,
@@ -338,74 +355,37 @@ impl OutputFile {
 
     /// Format the file's path for display, using rename syntax
     /// `old -> new` when renamed. If `common_prefix` is supplied (e.g.
-    /// `"crates/diffuse-core/src/"`), that prefix is stripped and replaced with
-    /// `"…/"`.
-    pub fn display_path_with_prefix(&self, common_prefix: Option<&str>) -> String {
-        let (old, new) = match (self.old_path.as_deref(), common_prefix) {
-            (Some(old), Some(prefix)) if old != self.path => {
-                let stripped_old = if let Some(stripped) = old.strip_prefix(prefix) {
-                    stripped.to_string()
-                } else {
-                    old.to_string()
-                };
-                let stripped_new = if let Some(stripped) = self.path.strip_prefix(prefix) {
-                    stripped.to_string()
-                } else {
-                    self.path.clone()
-                };
-                (Some(stripped_old), stripped_new)
-            }
-            (Some(old), None) if old != self.path => (Some(old.to_string()), self.path.clone()),
-            (None | Some(_), Some(prefix)) => {
-                let stripped_new = if let Some(stripped) = self.path.strip_prefix(prefix) {
-                    stripped.to_string()
-                } else {
-                    self.path.clone()
-                };
-                (None, stripped_new)
-            }
-            _ => (None, self.path.clone()),
-        };
-
-        if let Some(ref old_p) = old {
-            format_rename_path(old_p, &new)
+    /// `"crates/diffuse-core/src"`), that directory prefix is stripped.
+    pub fn display_path_with_prefix(&self, common_prefix: Option<&Path>) -> String {
+        let (old, new) = self.stripped_paths(common_prefix);
+        if let Some(old_p) = old {
+            format_rename_path(old_p, new)
         } else {
-            new
+            path_display(new).into_owned()
         }
     }
 
     /// Format the file's path for display in ANSI styled banners.
-    pub fn display_path_styled(&self, common_prefix: Option<&str>, fg_code: &str) -> String {
-        let (old, new) = match (self.old_path.as_deref(), common_prefix) {
-            (Some(old), Some(prefix)) if old != self.path => {
-                let stripped_old = if let Some(stripped) = old.strip_prefix(prefix) {
-                    stripped.to_string()
-                } else {
-                    old.to_string()
-                };
-                let stripped_new = if let Some(stripped) = self.path.strip_prefix(prefix) {
-                    stripped.to_string()
-                } else {
-                    self.path.clone()
-                };
-                (Some(stripped_old), stripped_new)
-            }
-            (Some(old), None) if old != self.path => (Some(old.to_string()), self.path.clone()),
-            (None | Some(_), Some(prefix)) => {
-                let stripped_new = if let Some(stripped) = self.path.strip_prefix(prefix) {
-                    stripped.to_string()
-                } else {
-                    self.path.clone()
-                };
-                (None, stripped_new)
-            }
-            _ => (None, self.path.clone()),
-        };
-
-        if let Some(ref old_p) = old {
-            format_rename_path_styled(old_p, &new, fg_code)
+    pub fn display_path_styled(&self, common_prefix: Option<&Path>, fg_code: &str) -> String {
+        let (old, new) = self.stripped_paths(common_prefix);
+        if let Some(old_p) = old {
+            format_rename_path_styled(old_p, new, fg_code)
         } else {
-            new
+            path_display(new).into_owned()
+        }
+    }
+
+    fn stripped_paths<'a>(&'a self, common_prefix: Option<&Path>) -> (Option<&'a Path>, &'a Path) {
+        let strip = |p: &'a Path| -> &'a Path {
+            match common_prefix {
+                Some(prefix) => p.strip_prefix(prefix).unwrap_or(p),
+                None => p,
+            }
+        };
+        let new = strip(&self.path);
+        match self.old_path.as_deref() {
+            Some(old) if old != self.path => (Some(strip(old)), new),
+            _ => (None, new),
         }
     }
 
@@ -416,7 +396,7 @@ impl OutputFile {
         {
             format_rename_path_markdown(old, &self.path)
         } else {
-            self.path.clone()
+            path_display(&self.path).into_owned()
         }
     }
 
@@ -430,24 +410,24 @@ impl OutputFile {
     /// conservation, fence bounds & disjointness, and internal hunk
     /// invariants.
     pub fn validate_invariants(&self) -> Result<(), String> {
-        if self.path.is_empty() {
+        if path_is_empty(&self.path) {
             return Err("OutputFile path must not be empty".to_string());
         }
+        let path_disp = path_display(&self.path);
         if self.status == "renamed" && self.old_path.is_none() {
-            return Err(format!("{}: renamed file must have old_path", self.path));
+            return Err(format!("{path_disp}: renamed file must have old_path"));
         }
 
         for (i, fence) in self.fences.iter().enumerate() {
             if fence.start > fence.end || fence.end > self.new_line_count as u32 {
                 return Err(format!(
-                    "{}: fence {i} out of bounds [{}..={}] (new_line_count={})",
-                    self.path, fence.start, fence.end, self.new_line_count
+                    "{path_disp}: fence {i} out of bounds [{}..={}] (new_line_count={})",
+                    fence.start, fence.end, self.new_line_count
                 ));
             }
             if i > 0 && self.fences[i - 1].end + 1 >= fence.start {
                 return Err(format!(
-                    "{}: fences overlap or touch: fence {} ends at {}, next starts at {}",
-                    self.path,
+                    "{path_disp}: fences overlap or touch: fence {} ends at {}, next starts at {}",
                     i - 1,
                     self.fences[i - 1].end,
                     fence.start
@@ -481,8 +461,8 @@ impl OutputFile {
                 || self.counts.movs != movs
             {
                 return Err(format!(
-                    "{}: counts mismatch (counts: {:?}, walked: +{adds} -{dels} ~{mods} ^{movs})",
-                    self.path, self.counts
+                    "{path_disp}: counts mismatch (counts: {:?}, walked: +{adds} -{dels} ~{mods} ^{movs})",
+                    self.counts
                 ));
             }
 
@@ -495,8 +475,8 @@ impl OutputFile {
                     || hc.movs > self.counts.movs
                 {
                     return Err(format!(
-                        "{}: hunk {h_idx} counts ({hc:?}) exceed file counts ({:?})",
-                        self.path, self.counts
+                        "{path_disp}: hunk {h_idx} counts ({hc:?}) exceed file counts ({:?})",
+                        self.counts
                     ));
                 }
                 sum_hunk_counts.adds += hc.adds;
@@ -510,8 +490,8 @@ impl OutputFile {
                 || sum_hunk_counts.movs != self.counts.movs
             {
                 return Err(format!(
-                    "{}: hunk counts sum ({sum_hunk_counts:?}) does not match file counts ({:?})",
-                    self.path, self.counts
+                    "{path_disp}: hunk counts sum ({sum_hunk_counts:?}) does not match file counts ({:?})",
+                    self.counts
                 ));
             }
 
@@ -543,20 +523,20 @@ impl OutputFile {
             file_moved_tgt.sort_unstable();
             if file_moved_src != file_moved_tgt {
                 return Err(format!(
-                    "{}: file-level moved character conservation mismatch (∑ MovedSrc ≢ ∑ MovedTgt):\n  MovedSrc: {:?}\n  MovedTgt: {:?}",
-                    self.path, file_moved_src, file_moved_tgt
+                    "{path_disp}: file-level moved character conservation mismatch (∑ MovedSrc ≢ ∑ MovedTgt):\n  MovedSrc: {:?}\n  MovedTgt: {:?}",
+                    file_moved_src, file_moved_tgt
                 ));
             }
 
             for (h_idx, h) in self.hunks.iter().enumerate() {
                 if let Err(e) = h.validate_invariants_with_profile(profile) {
-                    return Err(format!("{}: hunk {h_idx}: {e}", self.path));
+                    return Err(format!("{path_disp}: hunk {h_idx}: {e}"));
                 }
             }
 
             for (h_idx, h) in self.raw_hunks.iter().enumerate() {
                 if let Err(e) = h.validate_invariants_with_profile(profile) {
-                    return Err(format!("{}: raw_hunk {h_idx}: {e}", self.path));
+                    return Err(format!("{path_disp}: raw_hunk {h_idx}: {e}"));
                 }
             }
         }
@@ -565,15 +545,48 @@ impl OutputFile {
     }
 }
 
-/// Formats a rename from `old_path` to `new_path`.
-/// The shared directory prefix on the `to` path does not render.
-pub fn format_rename_path(old_path: &str, new_path: &str) -> String {
-    if old_path == new_path {
-        return new_path.to_string();
+fn join_components(parts: &[Component<'_>]) -> String {
+    let mut out = String::new();
+    let mut prev_was_prefix = false;
+    for comp in parts {
+        match comp {
+            Component::Prefix(p) => {
+                out.push_str(&p.as_os_str().to_string_lossy());
+                prev_was_prefix = true;
+            }
+            Component::RootDir => {
+                out.push('/');
+                prev_was_prefix = false;
+            }
+            Component::CurDir => {
+                if !out.is_empty() && !out.ends_with('/') && !prev_was_prefix {
+                    out.push('/');
+                }
+                out.push('.');
+                prev_was_prefix = false;
+            }
+            Component::ParentDir => {
+                if !out.is_empty() && !out.ends_with('/') && !prev_was_prefix {
+                    out.push('/');
+                }
+                out.push_str("..");
+                prev_was_prefix = false;
+            }
+            Component::Normal(part) => {
+                if !out.is_empty() && !out.ends_with('/') && !prev_was_prefix {
+                    out.push('/');
+                }
+                out.push_str(&part.to_string_lossy());
+                prev_was_prefix = false;
+            }
+        }
     }
+    out
+}
 
-    let old_parts: Vec<&str> = old_path.split('/').collect();
-    let new_parts: Vec<&str> = new_path.split('/').collect();
+fn split_rename_parts(old_path: &Path, new_path: &Path) -> Option<(String, String, String)> {
+    let old_parts: Vec<Component<'_>> = old_path.components().collect();
+    let new_parts: Vec<Component<'_>> = new_path.components().collect();
 
     let mut common_len = 0;
     while common_len + 1 < old_parts.len()
@@ -583,11 +596,32 @@ pub fn format_rename_path(old_path: &str, new_path: &str) -> String {
         common_len += 1;
     }
 
-    if common_len > 0 {
-        let new_rem = new_parts[common_len..].join("/");
-        format!("{old_path} -> {new_rem}")
+    if common_len == 0 {
+        return None;
+    }
+
+    let mut prefix = join_components(&old_parts[..common_len]);
+    if !prefix.ends_with('/') {
+        prefix.push('/');
+    }
+    let old_rem = join_components(&old_parts[common_len..]);
+    let new_rem = join_components(&new_parts[common_len..]);
+    Some((prefix, old_rem, new_rem))
+}
+
+/// Formats a rename from `old_path` to `new_path`.
+/// The shared directory prefix on the `to` path does not render.
+pub fn format_rename_path(old_path: impl AsRef<Path>, new_path: impl AsRef<Path>) -> String {
+    let old_path = old_path.as_ref();
+    let new_path = new_path.as_ref();
+    if old_path == new_path {
+        return path_display(new_path).into_owned();
+    }
+
+    if let Some((prefix, old_rem, new_rem)) = split_rename_parts(old_path, new_path) {
+        format!("{prefix}{old_rem} -> {new_rem}")
     } else {
-        format!("{old_path} -> {new_path}")
+        format!("{} -> {}", path_display(old_path), path_display(new_path))
     }
 }
 
@@ -595,29 +629,21 @@ pub fn format_rename_path(old_path: &str, new_path: &str) -> String {
 /// - The shared directory path and trailing slash on the *from* path are
 ///   underlined and muted with a hint of desaturated purple.
 /// - The shared directory path on the *to* path does not render.
-pub fn format_rename_path_styled(old_path: &str, new_path: &str, fg_code: &str) -> String {
+pub fn format_rename_path_styled(
+    old_path: impl AsRef<Path>,
+    new_path: impl AsRef<Path>,
+    fg_code: &str,
+) -> String {
+    let old_path = old_path.as_ref();
+    let new_path = new_path.as_ref();
     if old_path == new_path {
-        return new_path.to_string();
+        return path_display(new_path).into_owned();
     }
 
-    let old_parts: Vec<&str> = old_path.split('/').collect();
-    let new_parts: Vec<&str> = new_path.split('/').collect();
-
-    let mut common_len = 0;
-    while common_len + 1 < old_parts.len()
-        && common_len + 1 < new_parts.len()
-        && old_parts[common_len] == new_parts[common_len]
-    {
-        common_len += 1;
-    }
-
-    if common_len > 0 {
-        let prefix = old_parts[..common_len].join("/");
-        let old_rem = old_parts[common_len..].join("/");
-        let new_rem = new_parts[common_len..].join("/");
-        format!("\x1b[4m\x1b[38;5;139m{prefix}/\x1b[24m{fg_code}{old_rem} -> {new_rem}")
+    if let Some((prefix, old_rem, new_rem)) = split_rename_parts(old_path, new_path) {
+        format!("\x1b[4m\x1b[38;5;139m{prefix}\x1b[24m{fg_code}{old_rem} -> {new_rem}")
     } else {
-        format!("{old_path} -> {new_path}")
+        format!("{} -> {}", path_display(old_path), path_display(new_path))
     }
 }
 
@@ -625,28 +651,19 @@ pub fn format_rename_path_styled(old_path: &str, new_path: &str, fg_code: &str) 
 /// - The shared directory path and trailing slash on the *from* path are
 ///   underlined (`<u>.../</u>`).
 /// - The shared directory path on the *to* path does not render.
-pub fn format_rename_path_markdown(old_path: &str, new_path: &str) -> String {
+pub fn format_rename_path_markdown(
+    old_path: impl AsRef<Path>,
+    new_path: impl AsRef<Path>,
+) -> String {
+    let old_path = old_path.as_ref();
+    let new_path = new_path.as_ref();
     if old_path == new_path {
-        return new_path.to_string();
+        return path_display(new_path).into_owned();
     }
 
-    let old_parts: Vec<&str> = old_path.split('/').collect();
-    let new_parts: Vec<&str> = new_path.split('/').collect();
-
-    let mut common_len = 0;
-    while common_len + 1 < old_parts.len()
-        && common_len + 1 < new_parts.len()
-        && old_parts[common_len] == new_parts[common_len]
-    {
-        common_len += 1;
-    }
-
-    if common_len > 0 {
-        let prefix = old_parts[..common_len].join("/");
-        let old_rem = old_parts[common_len..].join("/");
-        let new_rem = new_parts[common_len..].join("/");
-        format!("<u>{prefix}/</u>{old_rem} -> {new_rem}")
+    if let Some((prefix, old_rem, new_rem)) = split_rename_parts(old_path, new_path) {
+        format!("<u>{prefix}</u>{old_rem} -> {new_rem}")
     } else {
-        format!("{old_path} -> {new_path}")
+        format!("{} -> {}", path_display(old_path), path_display(new_path))
     }
 }

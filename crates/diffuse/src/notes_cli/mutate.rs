@@ -40,7 +40,8 @@ pub fn handle_show(
     if markdown {
         let glyph = note.status.glyph();
         let lines = note.location.label();
-        println!("### {glyph} `{file}:{lines}` (`{}`)\n", note.id);
+        let file_display = diffuse::core::parse::path_display(file);
+        println!("### {glyph} `{file_display}:{lines}` (`{}`)\n", note.id);
         println!("- **Status**: {glyph} {:?}", note.status);
         println!("- **Location**: {}", note.location.label());
         println!("- **Created**: {}", note.created_at);
@@ -55,10 +56,11 @@ pub fn handle_show(
     }
 
     let lines = note.location.label();
+    let file_display = diffuse::core::parse::path_display(file);
     let use_color = init_color_mode(&args.color, args.no_color);
     println!("Note:     {}", note.id);
     println!("Status:   {} {:?}", note.status.glyph(), note.status);
-    println!("File:     {file}:{lines}");
+    println!("File:     {file_display}:{lines}");
     println!("Created:  {}", note.created_at);
     if show_source && !note.original_source_rows.is_empty() {
         println!("Source:");

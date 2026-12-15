@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use crate::{
     core::{counts::FileCounts, wire::OutputFile},
     render::width::display_width,
@@ -20,7 +22,7 @@ pub struct StatusBarContext<'a> {
     pub expanded_diff: bool,
     pub col_offset: usize,
     pub num_buffer: &'a str,
-    pub common_prefix: Option<&'a str>,
+    pub common_prefix: Option<&'a Path>,
     pub width: usize,
     pub is_streaming: bool,
     pub streaming_dot: &'a str,

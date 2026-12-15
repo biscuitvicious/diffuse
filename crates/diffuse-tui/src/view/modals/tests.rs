@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use super::*;
 use crate::{
     core::{
@@ -192,7 +194,7 @@ fn dummy_row(kind: RowKind, line: u32, text: &str) -> OutputRow {
 fn sample_finder_output() -> PipelineOutput {
     use crate::core::{counts::FileCounts, wire::OutputFile};
     let file1 = OutputFile {
-        path: "TODO.md".to_string(),
+        path: PathBuf::from("TODO.md"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -224,7 +226,7 @@ fn sample_finder_output() -> PipelineOutput {
         raw_source: None,
     };
     let file2 = OutputFile {
-        path: "crates/diffuse-tui/src/app/render.rs".to_string(),
+        path: PathBuf::from("crates/diffuse-tui/src/app/render.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -453,7 +455,7 @@ fn test_finder_modal_visual_layout() {
 #[test]
 fn test_finder_modal_preview_renders_standard_hunk_dividers() {
     let file = OutputFile {
-        path: "src/main.rs".to_string(),
+        path: PathBuf::from("src/main.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -603,7 +605,7 @@ fn test_finder_modal_narrow_screen_no_wrapping() {
     use crate::core::{counts::FileCounts, wire::OutputFile};
 
     let file = OutputFile {
-        path: "crates/diffuse-tui/src/view/diff_grid.rs".to_string(),
+        path: PathBuf::from("crates/diffuse-tui/src/view/diff_grid.rs"),
         old_path: None,
         old_mode: None,
         new_mode: None,
@@ -687,7 +689,7 @@ fn test_finder_modal_lines_exact_width_wide_and_narrow() {
     let files: Vec<OutputFile> = file_specs
         .iter()
         .map(|(path, adds, dels, mods)| OutputFile {
-            path: path.to_string(),
+            path: PathBuf::from(path),
             old_path: None,
             old_mode: None,
             new_mode: None,
@@ -786,7 +788,7 @@ fn test_finder_modal_proportional_height_scaling() {
     let output = PipelineOutput {
         files: (0..30)
             .map(|i| crate::core::wire::OutputFile {
-                path: format!("file_{i}.rs"),
+                path: PathBuf::from(format!("file_{i}.rs")),
                 old_path: None,
                 old_mode: None,
                 new_mode: None,
@@ -1046,7 +1048,7 @@ fn test_finder_modal_counts_format_omits_zero_and_matches_canonical_order() {
 
     fn make_test_file(path: &str, counts: FileCounts) -> OutputFile {
         OutputFile {
-            path: path.to_string(),
+            path: PathBuf::from(path),
             old_path: None,
             old_mode: None,
             new_mode: None,

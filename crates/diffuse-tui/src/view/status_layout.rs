@@ -109,8 +109,9 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     // deepest part stays visible. It is budgeted against trailing segments so
     // that active view modes and ephemeral messages are not crowded out.
     if let Some(prefix) = ctx.common_prefix
-        && !prefix.is_empty()
+        && !crate::core::parse::path_is_empty(prefix)
     {
+        let prefix_display = crate::core::wire::format_directory_prefix(prefix);
         let trailing_text_width: usize = trailing.iter().map(|(t, _, _)| display_width(t)).sum();
         let trailing_separators = if trailing.is_empty() {
             0
@@ -120,8 +121,8 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
         let trailing_width = trailing_text_width + trailing_separators;
         let budget = ctx.width.saturating_sub(1 + trailing_width);
         if budget > 0 {
-            let text = super::header::truncate_status_path(prefix, budget)
-                .unwrap_or_else(|| prefix.to_string());
+            let text = super::header::truncate_status_path(&prefix_display, budget)
+                .unwrap_or(prefix_display);
             push_segment(&mut segs, text, p.status_bar_dim, false, p);
         }
     }
@@ -175,7 +176,7 @@ mod tests {
 
     fn ctx(width: usize, path: &str) -> (StatusBarContext<'static>, OutputFile) {
         let file = OutputFile {
-            path: path.to_string(),
+            path: std::path::PathBuf::from(path),
             old_path: None,
             old_mode: None,
             new_mode: None,
@@ -330,7 +331,7 @@ mod tests {
     #[test]
     fn test_layout_prefix_alone_when_no_segments() {
         let (mut c, _file) = ctx(80, "short.rs");
-        c.common_prefix = Some("crates/diffuse-core/src/");
+        c.common_prefix = Some(std::path::Path::new("crates/diffuse-core/src/"));
         let layout = status_layout(&c);
         assert!(!layout.wraps);
         assert_eq!(plain(&layout), "crates/diffuse-core/src/");
@@ -340,7 +341,7 @@ mod tests {
     fn test_layout_prefix_leads_raw_diff_with_dot_separator() {
         let (mut c, _file) = ctx(80, "short.rs");
         c.raw_diff = true;
-        c.common_prefix = Some("crates/");
+        c.common_prefix = Some(std::path::Path::new("crates/"));
         let layout = status_layout(&c);
         assert!(!layout.wraps);
         assert_eq!(plain(&layout), "crates/ · raw diff");
@@ -349,7 +350,7 @@ mod tests {
     #[test]
     fn test_layout_prefix_truncates_left_keeping_deepest() {
         let (mut c, _file) = ctx(20, "short.rs");
-        c.common_prefix = Some("crates/diffuse-core/src/moves/");
+        c.common_prefix = Some(std::path::Path::new("crates/diffuse-core/src/moves/"));
         let layout = status_layout(&c);
         let text = plain(&layout);
         assert!(
@@ -363,7 +364,7 @@ mod tests {
     #[test]
     fn test_layout_prefix_budgeted_against_trailing_segments() {
         let (mut c, _file) = ctx(25, "short.rs");
-        c.common_prefix = Some("crates/diffuse-core/src/moves/");
+        c.common_prefix = Some(std::path::Path::new("crates/diffuse-core/src/moves/"));
         c.raw_diff = true;
         let layout = status_layout(&c);
         let text = plain(&layout);
@@ -381,7 +382,7 @@ mod tests {
     #[test]
     fn test_layout_full_order_persistent_to_ephemeral() {
         let (mut c, _file) = ctx(120, "short.rs");
-        c.common_prefix = Some("crates/");
+        c.common_prefix = Some(std::path::Path::new("crates/"));
         c.raw_diff = true;
         c.col_offset = 8;
         c.num_buffer = "10";
@@ -516,7 +517,7 @@ mod empty_state_tests {
         c.total_files = 1;
         c.hunk_edit = true;
         c.raw_diff = true;
-        c.common_prefix = Some("crates/diffuse-tui/");
+        c.common_prefix = Some(std::path::Path::new("crates/diffuse-tui/"));
         let layout = status_layout(&c);
         assert_eq!(plain(&layout), "crates/diffuse-tui/ · hunk edit · raw diff");
         let badge = layout
