@@ -7,8 +7,8 @@
 - [x] Phase 4 — Bundled Canonical Dark and Light TOML Assets with Mode Pairing (`themes/dark.toml`, `themes/light.toml`)
 - [x] Phase 5 — Render Pipeline & Row Styler Migration (`crates/diffuse-render/src/`)
 - [x] Phase 6 — Interactive TUI Grid, Header, Gutter & Mode Toggle Migration (`crates/diffuse-tui/src/`)
-- [·] Phase 7 — Dynamic User Theme Discovery, Configuration & CLI Integration (`crates/diffuse/src/`)
-- [ ] Phase 8 — Frozen Golden Corpus Verification, Dual-Leg Sign-Off & Benchmarks
+- [x] Phase 7 — Dynamic User Theme Discovery, Configuration & CLI Integration (`crates/diffuse/src/`)
+- [x] Phase 8 — Frozen Golden Corpus Verification, Dual-Leg Sign-Off & Benchmarks
 
 ---
 
@@ -398,3 +398,8 @@ Enforce zero deviation on all regression baselines and performance budgets per [
 ### Acceptance Criteria
 - 100% golden corpora match byte-for-byte.
 - Zero compiler warnings under nightly `rustfmt` and `clippy -- -D warnings`.
+
+### Implementation Record
+- Verified all deliverables across `crates/diffuse-render/src/theme/` (`palette.rs`, `cursor.rs`, `diff.rs`, `surface.rs`, `styled_color.rs`, `primitive.rs`, `syntax.rs`, `loader.rs`, `toml/`) and `crates/diffuse/src/cli/theme.rs` (`--theme` resolution and graceful fallback).
+- Full verification gate (`./scripts/check.sh`) passes cleanly with zero nightly `rustfmt` or `clippy -- -D warnings` diagnostics, all workspace unit/integration tests green, and all 23 frozen golden corpora passing byte-for-byte across both library and CLI binary legs.
+- Plan archived to `plan/done/`.

@@ -371,34 +371,3 @@ where
 
     stack
 }
-
-/// Returns true if `add` ends with an opening delimiter that represents an
-/// expanded unclosed container relative to `del`.
-///
-/// Delimiter tracking uses a formal Dyck pushdown automaton:
-/// - Opening delimiters within string literals or escaped characters are
-///   ignored.
-/// - Returns true only if the trailing delimiter category has strictly more
-///   unclosed occurrences at the end of `add` than in `del`.
-pub fn has_trailing_delimiter_expansion<C>(add: &str, del: &str, classifier: &C) -> bool
-where
-    C: DelimiterClassifier<char>,
-{
-    let Some(id) = add
-        .trim()
-        .chars()
-        .last()
-        .and_then(|ch| match classifier.classify(&ch) {
-            Some(DelimiterCategory::Open(id)) => Some(id),
-            _ => None,
-        })
-    else {
-        return false;
-    };
-
-    let stack_add = terminal_dyck_stack(add.chars(), classifier);
-    let stack_del = terminal_dyck_stack(del.chars(), classifier);
-    let add_count = stack_add.count_matches(|&(cat_id, is_sym)| cat_id == id && !is_sym);
-    let del_count = stack_del.count_matches(|&(cat_id, is_sym)| cat_id == id && !is_sym);
-    add_count > del_count
-}

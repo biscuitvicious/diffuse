@@ -309,47 +309,6 @@ fn test_terminal_dyck_stack_and_small_stack_equality() {
 }
 
 #[test]
-fn test_has_trailing_delimiter_expansion() {
-    let u = UniversalDelimiterClassifier;
-
-    // Both lines end with '{', same net count -> false (scrollbar-grab-drag
-    // case)
-    let del1 = "TuiCommand::MouseScrollUp(n) => {";
-    let add1 = "TuiCommand::MouseScrollUp { n, row, col } => {";
-    assert!(!super::containers::has_trailing_delimiter_expansion(
-        add1, del1, &u
-    ));
-
-    // add opens a new '{' where del had none -> true
-    let del2 = "fn do_something();";
-    let add2 = "fn do_something() {";
-    assert!(super::containers::has_trailing_delimiter_expansion(
-        add2, del2, &u
-    ));
-
-    // add has '{' inside closed block on same line -> false
-    let del3 = "let x = 1;";
-    let add3 = "let x = { 1 };";
-    assert!(!super::containers::has_trailing_delimiter_expansion(
-        add3, del3, &u
-    ));
-
-    // add has '{' inside string literal -> false
-    let del4 = "let s = \"foo\";";
-    let add4 = "let s = \"{\";";
-    assert!(!super::containers::has_trailing_delimiter_expansion(
-        add4, del4, &u
-    ));
-
-    // add opens '(' across multiple lines -> true
-    let del5 = "let (a, b) = pair;";
-    let add5 = "let (a, b) = call(";
-    assert!(super::containers::has_trailing_delimiter_expansion(
-        add5, del5, &u
-    ));
-}
-
-#[test]
 fn test_universal_delimiter_classifier_ascii_and_unicode_fast_paths() {
     let u = UniversalDelimiterClassifier;
 
