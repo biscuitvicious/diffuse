@@ -465,6 +465,11 @@ fn emit_plain_pair(u: &Row, v: &Row, profile: Option<&LangProfile>, cluster_out:
         return;
     }
     let runs = owned_runs_for_texts_with_profile(u.text(), v.text(), profile);
+    if crate::collapse::project::slot_runs_are_wholesale(&runs, u.text(), v.text()) {
+        cluster_out.push(u.clone());
+        cluster_out.push(v.clone());
+        return;
+    }
     let spans = compute_slot_spans(&runs);
     cluster_out.push(Row::Mod {
         old_line: DelLine::new(u_num, u.text()),

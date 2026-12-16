@@ -1350,6 +1350,55 @@ fn test_wholesale_replacement_mod_deconstructs_to_del_and_add() {
 }
 
 #[test]
+fn test_polished_wholesale_pair_deconstructs_to_del_and_add() {
+    // Render-time MDL polish can dissolve every non-whitespace Ctx run of a
+    // pair that evidence admitted. The emitted pair must still deconstruct
+    // to Del + Add rather than surface a wholesale Mod row.
+    let pad3 = " ".repeat(3);
+    let pad6 = " ".repeat(6);
+    let pad12 = " ".repeat(12);
+    let pad144 = " ".repeat(144);
+    let old_line = [
+        "{48;2;255;235;236}{38;2;207;34;46} {3}",
+        &pad3,
+        "63{0}{48;2;255;235;236}{38;2;207;34;46}",
+        &pad6,
+        "-",
+        &pad12,
+        "Cow::Borrowed(\"expanded mods\"){38;2;36;41;47}",
+        &pad144,
+        "{48;2;240;242;245}{38;2;240;242;245}│{0}",
+    ]
+    .concat();
+    let pad32 = " ".repeat(32);
+    let pad2 = " ".repeat(2);
+    let pad153 = " ".repeat(153);
+    let new_line = [
+        "{48;2;250;250;250}{38;2;36;41;47}",
+        &pad32,
+        "{38;2;101;109;118}│{38;2;175;184;193}",
+        &pad3,
+        "910",
+        &pad2,
+        "910",
+        &pad2,
+        "{38;2;36;41;47}",
+        &pad153,
+        "{48;2;240;242;245}{38;2;240;242;245}│{0}",
+    ]
+    .concat();
+
+    let h = hunk(vec![
+        row(RowKind::Del, &old_line, None, Some(23)),
+        row(RowKind::Add, &new_line, Some(20), None),
+    ]);
+    let c = collapse_hunk_rows(&h, None, None, None);
+    assert_eq!(c.len(), 2, "wholesale pair must deconstruct into Del + Add");
+    assert!(matches!(c[0], Row::Del { .. }));
+    assert!(matches!(c[1], Row::Add { .. }));
+}
+
+#[test]
 fn test_long_json_lines_produce_granular_subline_spans_under_raised_cap() {
     let old_line = "{\"t\":\"line\",\"kind\":\"mod\",\"newLine\":170,\"oldLine\":164,\"text\":\"      rewrites). Break only for syntax (no `undefined`, no dynamic typing)\",\"delText\":\"  Break only for syntax (no `undefined`, no dynamic typing) and naming\",\"spans\":{\"del\":[[0,2],[59,70]],\"add\":[[0,17]]},\"runs\":[{\"kind\":\"del\",\"text\":\"  \"},{\"kind\":\"add\",\"color\":\"text\",\"text\":\"      rewrites). \"},{\"kind\":\"common\",\"color\":\"text\",\"text\":\"Break only for syntax (no `undefined`, no dynamic typing)\"},{\"kind\":\"del\",\"text\":\" and naming\"}]}";
     let new_line = "{\"t\":\"line\",\"kind\":\"mod\",\"newLine\":170,\"oldLine\":164,\"text\":\"      rewrites). Break only for syntax (no `undefined`, no dynamic typing)\",\"delText\":\"  Break only for syntax (no `undefined`, no dynamic typing) and naming\",\"spans\":{\"del\":[[0,2],[59,70]],\"add\":[[0,17]]},\"runs\":[{\"kind\":\"add\",\"color\":\"text\",\"text\":\"    \"},{\"kind\":\"common\",\"color\":\"text\",\"text\":\"  \"},{\"kind\":\"add\",\"color\":\"text\",\"text\":\"rewrites). \"},{\"kind\":\"common\",\"color\":\"text\",\"text\":\"Break only for syntax (no `undefined`, no dynamic typing)\"},{\"kind\":\"del\",\"text\":\" and naming\"}]}";
