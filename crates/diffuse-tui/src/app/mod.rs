@@ -32,12 +32,16 @@ mod query;
 mod render;
 pub mod search;
 mod selection;
+mod settle;
 mod status;
 mod sync;
 
 pub use search::{
     LIVE_SEARCH_MIN_CHARS, PendingSearchJump, SearchDirection, SearchMatch, SearchMode,
     SearchOrigin, SearchSide, SearchState, find_smart_case_vis_ranges,
+};
+pub use settle::{
+    CALM_RENDER_CADENCE, SEARCH_INPUT_DEBOUNCE, SETTLE_GRACE_DELAY, SettleGate, SettleTick,
 };
 
 pub struct AppState {
@@ -152,6 +156,9 @@ pub struct AppState {
     /// after subtracting scrollbar, divider, and gutters).
     pub explicit_side_by_side: Option<bool>,
     pub loading_files: HashSet<usize>,
+    /// Grace-delay gate for on-demand collapsed file loads; suppresses
+    /// `streaming...` during [`SETTLE_GRACE_DELAY`] so fast loads do not flash.
+    pub(crate) loading_gate: Option<SettleGate>,
     pub on_demand_tx: Option<mpsc::Sender<(usize, OutputFile)>>,
     pub on_demand_rx: Option<mpsc::Receiver<(usize, OutputFile)>>,
     pub(crate) search_scan_gen: u64,

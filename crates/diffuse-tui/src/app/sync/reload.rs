@@ -203,6 +203,7 @@ impl AppState {
         }
         self.expanded_mods.clear();
         self.loading_files.clear();
+        self.loading_gate = None;
         self.auto_scroll_on_load = None;
         self.file_browser_last_synced_file = None;
 
@@ -336,6 +337,7 @@ impl AppState {
         self.hunk_meta.clear();
         self.collapsed_files.clear();
         self.loading_files.clear();
+        self.loading_gate = None;
         self.row_idx = 0;
         self.vis_line = 0;
         self.scroll = 0;
@@ -346,10 +348,7 @@ impl AppState {
         self.clear_selection();
         self.cancel_search_scan();
         if let Some(ref mut search) = self.search {
-            search.matches.clear();
-            search.active = None;
-            search.pending_jump = None;
-            search.scanning = false;
+            search.reset_matches();
         }
         self.scroll_pin = None;
         self.auto_scroll_on_load = None;

@@ -1,5 +1,7 @@
 //! Terminal UI layout rendering via Ratatui widgets and frame buffers.
 
+use std::path::Path;
+
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -7,9 +9,10 @@ use ratatui::{
 };
 
 use crate::{
-    app::AppState,
+    app::{AppState, SearchMode},
+    core::parse::path_is_empty,
     view::{
-        SearchOverlayStatus, bottom_ribbon_line_for,
+        SearchOverlayStatus, StatusBarContext, bottom_ribbon_line_for,
         file_browser::{file_browser_divider_lines, file_browser_lines, scrollbar_column_lines},
         header::{search_prompt_bar_line, status_bar_line},
         modals::{render_finder_modal_widget, render_help_modal_widget, render_note_modal_widget},
@@ -19,6 +22,98 @@ use crate::{
 };
 
 impl AppState {
+    fn search_overlay_status(&self) -> Option<SearchOverlayStatus<'_>> {
+        self.search.as_ref().and_then(|s| {
+            (s.mode == SearchMode::Overlay).then(|| SearchOverlayStatus {
+                direction: s.direction,
+                query: s.query(),
+                active_match: s.active_display_index(),
+                total_matches: s.matches.len(),
+                scanning: s.show_scanning(),
+            })
+        })
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn render_secondary_status_bar(
+        &self,
+        f: &mut Frame,
+        status_area: Rect,
+        main_width: usize,
+        cur_fi: usize,
+        effective_prefix: Option<&Path>,
+        show_status_base: bool,
+        status_msg: Option<(&str, bool)>,
+    ) {
+        let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
+        if let Some(ref search) = self.search
+            && search.mode == SearchMode::Prompt
+        {
+            let prompt_line = search_prompt_bar_line(
+                main_width,
+                search.direction,
+                search.query(),
+                search.cursor_col(),
+                search.active_display_index(),
+                search.matches.len(),
+                search.evaluated,
+                search.show_scanning(),
+                &self.theme,
+            );
+            render_line_to_buffer(
+                &prompt_line,
+                status_area,
+                Style::default().bg(status_bg),
+                f.buffer_mut(),
+            );
+            return;
+        }
+
+        let show_status = show_status_base || effective_prefix.is_some_and(|p| !path_is_empty(p));
+        if !show_status {
+            render_lines_to_buffer(
+                &[],
+                status_area,
+                Style::default().bg(status_bg),
+                f.buffer_mut(),
+            );
+            return;
+        }
+
+        let cur_hunk = self.current_hunk().unwrap_or(0);
+        let file_ref = self.output.files.get(cur_fi);
+        let total_hunks = file_ref.map_or(0, |fl| fl.hunks.len().max(1));
+        let hunk_counts = file_ref.and_then(|fl| fl.hunks.get(cur_hunk).map(|h| h.counts()));
+        let expanded_diff = !self.is_side_by_side() && self.expand_mods == Some(true);
+        let status_line = status_bar_line(StatusBarContext {
+            cur_fi,
+            total_files: self.output.files.len(),
+            cur_hunk,
+            total_hunks,
+            raw_diff: self.raw_diff,
+            hunk_edit: self.hunk_edit,
+            side_by_side: self.is_side_by_side(),
+            expanded_diff,
+            col_offset: self.col_offset,
+            num_buffer: &self.num_buffer,
+            common_prefix: effective_prefix,
+            width: main_width,
+            is_streaming: self.is_streaming,
+            streaming_dot: self.streaming_dot(),
+            status_message: status_msg,
+            search_overlay: self.search_overlay_status(),
+            file: file_ref,
+            hunk_counts,
+            theme: self.theme,
+        });
+        render_line_to_buffer(
+            &status_line,
+            status_area,
+            Style::default().bg(status_bg),
+            f.buffer_mut(),
+        );
+    }
+
     /// Render visual frame to a Ratatui [`Frame`] with structured layout
     /// components.
     pub fn render_ratatui_frame(&mut self, f: &mut Frame) {
@@ -166,80 +261,16 @@ impl AppState {
             // secondary bar (persistent, no timeout).
             render_lines_to_buffer(&[], diff_area, Style::default().bg(bg), f.buffer_mut());
 
-            let show_status = show_status_base
-                || common_prefix.is_some_and(|p| !crate::core::parse::path_is_empty(p));
-            if let Some(ref search) = self.search
-                && search.mode == crate::app::SearchMode::Prompt
-            {
-                let prompt_line = search_prompt_bar_line(
-                    main_width,
-                    search.direction,
-                    search.query(),
-                    search.cursor_col(),
-                    search.active_display_index(),
-                    search.matches.len(),
-                    search.evaluated,
-                    search.scanning,
-                    &self.theme,
-                );
-                let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
-                render_line_to_buffer(
-                    &prompt_line,
-                    status_area,
-                    Style::default().bg(status_bg),
-                    f.buffer_mut(),
-                );
-            } else if show_status {
-                let cur_hunk = self.current_hunk().unwrap_or(0);
-                let none_file = None;
-                let hunk_counts = None;
-                let msg_ref = status_msg_owned.as_ref().map(|(m, ok)| (m.as_str(), *ok));
-                let search_overlay = self.search.as_ref().and_then(|s| {
-                    (s.mode == crate::app::SearchMode::Overlay).then(|| SearchOverlayStatus {
-                        direction: s.direction,
-                        query: s.query(),
-                        active_match: s.active_display_index(),
-                        total_matches: s.matches.len(),
-                        scanning: s.scanning,
-                    })
-                });
-                let status_line = status_bar_line(crate::view::StatusBarContext {
-                    cur_fi,
-                    total_files: self.output.files.len(),
-                    cur_hunk,
-                    total_hunks: 0,
-                    raw_diff: self.raw_diff,
-                    hunk_edit: self.hunk_edit,
-                    side_by_side: self.is_side_by_side(),
-                    expanded_diff,
-                    col_offset: self.col_offset,
-                    num_buffer: &self.num_buffer,
-                    common_prefix,
-                    width: main_width,
-                    is_streaming: self.is_streaming,
-                    streaming_dot: self.streaming_dot(),
-                    status_message: msg_ref,
-                    search_overlay,
-                    file: none_file,
-                    hunk_counts,
-                    theme: self.theme,
-                });
-                let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
-                render_line_to_buffer(
-                    &status_line,
-                    status_area,
-                    Style::default().bg(status_bg),
-                    f.buffer_mut(),
-                );
-            } else {
-                let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
-                render_lines_to_buffer(
-                    &[],
-                    status_area,
-                    Style::default().bg(status_bg),
-                    f.buffer_mut(),
-                );
-            }
+            let msg_ref = status_msg_owned.as_ref().map(|(m, ok)| (m.as_str(), *ok));
+            self.render_secondary_status_bar(
+                f,
+                status_area,
+                main_width,
+                cur_fi,
+                common_prefix,
+                show_status_base,
+                msg_ref,
+            );
 
             let rib_line = bottom_ribbon_line_for(
                 main_width,
@@ -414,80 +445,16 @@ impl AppState {
         // shared directory path as its tree root, so omit it from the
         // secondary status bar.
         let status_common_prefix = (!fb_layout.visible).then_some(common_prefix).flatten();
-        let show_status = show_status_base
-            || status_common_prefix.is_some_and(|p| !crate::core::parse::path_is_empty(p));
-        if let Some(ref search) = self.search
-            && search.mode == crate::app::SearchMode::Prompt
-        {
-            let prompt_line = search_prompt_bar_line(
-                main_width,
-                search.direction,
-                search.query(),
-                search.cursor_col(),
-                search.active_display_index(),
-                search.matches.len(),
-                search.evaluated,
-                search.scanning,
-                &self.theme,
-            );
-            let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
-            render_line_to_buffer(
-                &prompt_line,
-                status_area,
-                Style::default().bg(status_bg),
-                f.buffer_mut(),
-            );
-        } else if show_status {
-            let cur_hunk = self.current_hunk().unwrap_or(0);
-            let file_ref = self.output.files.get(cur_fi);
-            let hunk_counts = file_ref.and_then(|fl| fl.hunks.get(cur_hunk).map(|h| h.counts()));
-            let msg_ref = status_msg_owned.as_ref().map(|(m, ok)| (m.as_str(), *ok));
-            let search_overlay = self.search.as_ref().and_then(|s| {
-                (s.mode == crate::app::SearchMode::Overlay).then(|| SearchOverlayStatus {
-                    direction: s.direction,
-                    query: s.query(),
-                    active_match: s.active_display_index(),
-                    total_matches: s.matches.len(),
-                    scanning: s.scanning,
-                })
-            });
-            let status_line = status_bar_line(crate::view::StatusBarContext {
-                cur_fi,
-                total_files: self.output.files.len(),
-                cur_hunk,
-                total_hunks: file_ref.map_or(0, |fl| fl.hunks.len().max(1)),
-                raw_diff: self.raw_diff,
-                hunk_edit: self.hunk_edit,
-                side_by_side: self.is_side_by_side(),
-                expanded_diff,
-                col_offset: self.col_offset,
-                num_buffer: &self.num_buffer,
-                common_prefix: status_common_prefix,
-                width: main_width,
-                is_streaming: self.is_streaming,
-                streaming_dot: self.streaming_dot(),
-                status_message: msg_ref,
-                search_overlay,
-                file: file_ref,
-                hunk_counts,
-                theme: self.theme,
-            });
-            let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
-            render_line_to_buffer(
-                &status_line,
-                status_area,
-                Style::default().bg(status_bg),
-                f.buffer_mut(),
-            );
-        } else {
-            let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
-            render_lines_to_buffer(
-                &[],
-                status_area,
-                Style::default().bg(status_bg),
-                f.buffer_mut(),
-            );
-        }
+        let msg_ref = status_msg_owned.as_ref().map(|(m, ok)| (m.as_str(), *ok));
+        self.render_secondary_status_bar(
+            f,
+            status_area,
+            main_width,
+            cur_fi,
+            status_common_prefix,
+            show_status_base,
+            msg_ref,
+        );
 
         // 6. Bottom Ribbon
         let rib_line = bottom_ribbon_line_for(

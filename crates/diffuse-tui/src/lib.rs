@@ -115,56 +115,254 @@ fn apply_targeted_notes_reload(state: &mut AppState, previously: &[PathBuf]) -> 
     }
 }
 
-fn trigger_streaming_reload(
-    state: &mut AppState,
-    streaming_rx: &mut Option<Receiver<OutputFile>>,
-    stream_meta: &mut Option<StreamMeta>,
-    streaming_active: &mut bool,
-    reload_snapshot: &mut Option<CursorSnapshot>,
-    reload_seen_paths: &mut Option<HashSet<PathBuf>>,
-    announce: bool,
-) {
-    let Some((repo_root, compare)) = state.spec.git_subject() else {
-        return;
-    };
-    let repo_root = repo_root.to_path_buf();
-    let compare = compare.clone();
-    let pathspecs = state.spec.paths.clone();
-    let _ = state.reload_notes_from_disk();
-    let notes_db = state.visible_notes_db();
-    let pipeline_opts = diffuse_core::PipelineOptions::default()
-        .with_notes(
-            Some(notes_db),
-            state.spec.repo_key().map(ToString::to_string),
-            state.spec.rev_key().map(ToString::to_string),
-        )
-        .with_expand_lines(state.expand_lines)
-        .with_lazy_collapsed(true)
-        .with_show_resolved(true);
+struct ReloadTracking {
+    snapshot: CursorSnapshot,
+    seen_paths: HashSet<PathBuf>,
+}
 
-    let (consumer, new_meta_rx) = diffuse_core::streaming::spawn_git_compare_stream_pipeline(
-        repo_root,
-        compare,
-        pathspecs,
-        diffuse_core::git::ENGINE_CONTEXT,
-        pipeline_opts,
-        None,
-    );
+enum StreamPoll {
+    Active(bool),
+    Finished,
+}
 
-    *streaming_rx = Some(consumer.into_receiver());
-    *stream_meta = Some(StreamMeta::Git(new_meta_rx));
-    *streaming_active = true;
+/// Active background diff stream (initial startup stream or async git reload)
+/// plus its metadata channel, cursor-preserving reload tracker, and settle
+/// gate.
+struct ActiveStream {
+    rx: Receiver<OutputFile>,
+    meta: Option<StreamMeta>,
+    reload: Option<ReloadTracking>,
+    pending_files: Vec<OutputFile>,
+    gate: app::SettleGate,
+    announce_reload: bool,
+}
 
-    // Snapshot cursor anchor and screen position to avoid jumping or blanking
-    *reload_snapshot = Some(state.capture_cursor_snapshot());
-    *reload_seen_paths = Some(HashSet::new());
-
-    // Light up streaming indicator without blanking screen content
-    state.is_streaming = true;
-    state.record_stream_activity();
-    if announce {
-        state.set_status_message("↻ reloading diff...".into(), true);
+impl ActiveStream {
+    fn new(
+        rx: Receiver<OutputFile>,
+        meta: Option<StreamMeta>,
+        reload: Option<ReloadTracking>,
+        now: Instant,
+        announce_reload: bool,
+    ) -> Self {
+        Self {
+            rx,
+            meta,
+            reload,
+            pending_files: Vec::new(),
+            gate: app::SettleGate::start(now),
+            announce_reload,
+        }
     }
+
+    fn spawn_git_reload(state: &mut AppState, announce: bool) -> Option<Self> {
+        let (repo_root, compare) = state.spec.git_subject()?;
+        let repo_root = repo_root.to_path_buf();
+        let compare = compare.clone();
+        let pathspecs = state.spec.paths.clone();
+        let _ = state.reload_notes_from_disk();
+        let notes_db = state.visible_notes_db();
+        let pipeline_opts = diffuse_core::PipelineOptions::default()
+            .with_notes(
+                Some(notes_db),
+                state.spec.repo_key().map(ToString::to_string),
+                state.spec.rev_key().map(ToString::to_string),
+            )
+            .with_expand_lines(state.expand_lines)
+            .with_lazy_collapsed(true)
+            .with_show_resolved(true);
+
+        let (consumer, new_meta_rx) = diffuse_core::streaming::spawn_git_compare_stream_pipeline(
+            repo_root,
+            compare,
+            pathspecs,
+            diffuse_core::git::ENGINE_CONTEXT,
+            pipeline_opts,
+            None,
+        );
+
+        let snapshot = state.capture_cursor_snapshot();
+        Some(Self::new(
+            consumer.into_receiver(),
+            Some(StreamMeta::Git(new_meta_rx)),
+            Some(ReloadTracking {
+                snapshot,
+                seen_paths: HashSet::new(),
+            }),
+            Instant::now(),
+            announce,
+        ))
+    }
+
+    fn flush_files(&mut self, state: &mut AppState) -> bool {
+        if self.pending_files.is_empty() {
+            return false;
+        }
+        let files = std::mem::take(&mut self.pending_files);
+        for file in files {
+            if let Some(ref mut reload) = self.reload {
+                reload.seen_paths.insert(file.path.clone());
+                state.replace_or_insert_file(file, &reload.snapshot);
+            } else {
+                state.append_file(file);
+            }
+        }
+        true
+    }
+
+    /// Wait up to [`app::SETTLE_GRACE_DELAY`] for a fast initial stream to
+    /// finish before drawing frame 0. Returns `true` if the stream remains
+    /// active after the grace window, or `false` if it settled completely.
+    fn settle_initial(&mut self, state: &mut AppState) -> bool {
+        let deadline = Instant::now() + app::SETTLE_GRACE_DELAY;
+        loop {
+            drain_stream_meta(state, &mut self.meta);
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return self.surface_initial(state);
+            }
+            match self.rx.recv_timeout(remaining) {
+                Ok(file) => self.pending_files.push(file),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    drain_stream_meta(state, &mut self.meta);
+                    self.flush_files(state);
+                    state.is_streaming = false;
+                    return false;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    drain_stream_meta(state, &mut self.meta);
+                    return self.surface_initial(state);
+                }
+            }
+        }
+    }
+
+    fn surface_initial(&mut self, state: &mut AppState) -> bool {
+        let now = Instant::now();
+        self.gate = app::SettleGate::start_surfaced(now);
+        self.flush_files(state);
+        state.is_streaming = true;
+        state.record_stream_activity_at(now);
+        true
+    }
+
+    fn poll(&mut self, state: &mut AppState, now: Instant) -> StreamPoll {
+        let mut dirty = drain_stream_meta(state, &mut self.meta) && self.gate.is_surfaced();
+
+        let mut disconnected = false;
+        loop {
+            match self.rx.try_recv() {
+                Ok(file) => self.pending_files.push(file),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+
+        if disconnected {
+            drain_stream_meta(state, &mut self.meta);
+            self.flush_files(state);
+            if state.loading_files.is_empty() {
+                state.is_streaming = false;
+            }
+            if let Some(reload) = self.reload.take() {
+                state.retain_files_preserving_snapshot(&reload.seen_paths, &reload.snapshot);
+            }
+            if self.announce_reload {
+                state.set_status_message("↻ reloaded diff".into(), true);
+            } else if state
+                .status_message
+                .as_ref()
+                .is_some_and(|(msg, _, _)| msg.starts_with("↻ reloading diff"))
+            {
+                state.status_message = None;
+            }
+            return StreamPoll::Finished;
+        }
+
+        match self.gate.poll(now, !self.pending_files.is_empty()) {
+            app::SettleTick::GraceExpired => {
+                self.flush_files(state);
+                state.is_streaming = true;
+                state.record_stream_activity_at(now);
+                if self.announce_reload {
+                    state.set_status_message("↻ reloading diff...".into(), true);
+                }
+                dirty = true;
+            }
+            app::SettleTick::CadenceDue => {
+                self.flush_files(state);
+                dirty = true;
+            }
+            app::SettleTick::Wait => {}
+        }
+
+        StreamPoll::Active(dirty)
+    }
+}
+
+fn drain_stream_meta(state: &mut AppState, stream_meta: &mut Option<StreamMeta>) -> bool {
+    let Some(sm) = stream_meta.as_ref() else {
+        return false;
+    };
+    let mut clear_meta = false;
+    let changed = match sm {
+        StreamMeta::Git(mrx) => match mrx.try_recv() {
+            Ok(Ok(meta)) => {
+                clear_meta = true;
+                state.output.branch = meta.branch;
+                state.output.untracked_skipped = meta.untracked_skipped;
+                if meta.commit_range.is_some() {
+                    state.commit_range = meta.commit_range;
+                }
+                true
+            }
+            Ok(Err(err)) => {
+                clear_meta = true;
+                state.set_status_message(err, false);
+                true
+            }
+            Err(TryRecvError::Disconnected) => {
+                clear_meta = true;
+                false
+            }
+            Err(TryRecvError::Empty) => false,
+        },
+        StreamMeta::Diff(drx) => match drx.try_recv() {
+            Ok(outcome) => {
+                clear_meta = true;
+                if let Err(err) = outcome.parse_result {
+                    state.set_status_message(format!("corrupt diff: {err}"), false);
+                    true
+                } else if !outcome.unmatched_pathspecs.is_empty() {
+                    let joined = outcome
+                        .unmatched_pathspecs
+                        .iter()
+                        .map(|p| p.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    state.set_status_message(
+                        format!("warning: pathspec not found in diff: {joined}"),
+                        false,
+                    );
+                    true
+                } else {
+                    false
+                }
+            }
+            Err(TryRecvError::Disconnected) => {
+                clear_meta = true;
+                false
+            }
+            Err(TryRecvError::Empty) => false,
+        },
+    };
+    if clear_meta {
+        *stream_meta = None;
+    }
+    changed
 }
 
 /// Theme selection passed to [`run_tui`].
@@ -319,7 +517,7 @@ pub fn run_session<S: Session + ?Sized>(
     session: &mut S,
     initial_output: PipelineOutput,
     streaming_rx: Option<Receiver<OutputFile>>,
-    stream_meta: Option<StreamMeta>,
+    mut stream_meta: Option<StreamMeta>,
     spec: ReviewSpec,
     expand_lines: usize,
     theme: crate::render::DiffuseTheme,
@@ -352,24 +550,30 @@ pub fn run_session<S: Session + ?Sized>(
     let (fs_tx, fs_rx) = mpsc::channel();
     let mut fs_collector = crate::watcher::FsChangeCollector::new();
 
-    let mut streaming_rx = streaming_rx;
-    let mut stream_meta = stream_meta;
-    let mut reload_snapshot: Option<CursorSnapshot> = None;
-    let mut reload_seen_paths: Option<HashSet<PathBuf>> = None;
-    if streaming_rx.is_some() {
-        state.is_streaming = true;
-    }
-    let mut streaming_active = streaming_rx.is_some();
+    let mut standalone_meta = if streaming_rx.is_none() {
+        stream_meta.take()
+    } else {
+        None
+    };
+    let mut active_stream =
+        streaming_rx.map(|rx| ActiveStream::new(rx, stream_meta, None, Instant::now(), false));
     let mut dirty = false;
     let mut last_size = session.size();
-    let mut last_dot = state.streaming_dot();
     let mut last_batch_at: Option<Instant> = None;
     let mut theme_overridden = false;
 
-    // Present the first frame before any work whose cost scales with the
-    // repository: ingesting a streamed file and registering the filesystem
-    // watcher each walk content of unbounded size, and either can hold the
-    // first paint back by hundreds of milliseconds in a large tree.
+    // Bounded initial settle window: wait up to `SETTLE_GRACE_DELAY` for small
+    // repositories to finish streaming completely before drawing frame 0, so
+    // fast diffs render in a single clean paint with zero `streaming...` flash.
+    // Large repositories that outlive the grace window still present frame 0
+    // promptly with `streaming...` and flush further files on a calm cadence.
+    if let Some(ref mut stream) = active_stream
+        && !stream.settle_initial(&mut state)
+    {
+        active_stream = None;
+    }
+    let mut last_dot = state.streaming_dot();
+
     let cur_size = session.size();
     state.adapt_side_by_side_to_width(cur_size.0 as usize);
     session.draw_frame(&mut state)?;
@@ -405,6 +609,9 @@ pub fn run_session<S: Session + ?Sized>(
         if state.poll_on_demand() {
             dirty = true;
         }
+        if state.poll_loading_indicator() {
+            dirty = true;
+        }
         if state.poll_search_scan() {
             dirty = true;
         }
@@ -421,16 +628,9 @@ pub fn run_session<S: Session + ?Sized>(
             // it. Rebuilding the diff now that every directory is watched
             // closes that gap; anything later is delivered as an event. The
             // rebuild is silent, because nothing the user did caused it.
-            trigger_streaming_reload(
-                &mut state,
-                &mut streaming_rx,
-                &mut stream_meta,
-                &mut streaming_active,
-                &mut reload_snapshot,
-                &mut reload_seen_paths,
-                false,
-            );
-            dirty = true;
+            if let Some(stream) = ActiveStream::spawn_git_reload(&mut state, false) {
+                active_stream = Some(stream);
+            }
         }
 
         if _watcher.is_some() {
@@ -526,7 +726,7 @@ pub fn run_session<S: Session + ?Sized>(
                                     match actions::reload_specific_files(&mut state, &paths) {
                                         Ok(n) => {
                                             let msg = format!(
-                                                "↻ live reload ({} file{})",
+                                                "↻ reloaded diff ({} file{})",
                                                 n,
                                                 if n == 1 { "" } else { "s" }
                                             );
@@ -541,16 +741,11 @@ pub fn run_session<S: Session + ?Sized>(
                                 }
                             }
                             crate::watcher::FsDiffEvent::Global => {
-                                trigger_streaming_reload(
-                                    &mut state,
-                                    &mut streaming_rx,
-                                    &mut stream_meta,
-                                    &mut streaming_active,
-                                    &mut reload_snapshot,
-                                    &mut reload_seen_paths,
-                                    true,
-                                );
-                                dirty = true;
+                                if let Some(stream) =
+                                    ActiveStream::spawn_git_reload(&mut state, true)
+                                {
+                                    active_stream = Some(stream);
+                                }
                             }
                         }
                     }
@@ -560,16 +755,9 @@ pub fn run_session<S: Session + ?Sized>(
 
         if state.pending_force_reload {
             state.pending_force_reload = false;
-            trigger_streaming_reload(
-                &mut state,
-                &mut streaming_rx,
-                &mut stream_meta,
-                &mut streaming_active,
-                &mut reload_snapshot,
-                &mut reload_seen_paths,
-                true,
-            );
-            dirty = true;
+            if let Some(stream) = ActiveStream::spawn_git_reload(&mut state, true) {
+                active_stream = Some(stream);
+            }
         }
 
         if let Some(previously) = state.pending_notes_reload.take()
@@ -578,96 +766,33 @@ pub fn run_session<S: Session + ?Sized>(
             dirty = true;
         }
 
-        if let Some(ref sm) = stream_meta {
-            match sm {
-                StreamMeta::Git(mrx) => match mrx.try_recv() {
-                    Ok(Ok(meta)) => {
-                        state.output.branch = meta.branch;
-                        state.output.untracked_skipped = meta.untracked_skipped;
-                        if meta.commit_range.is_some() {
-                            state.commit_range = meta.commit_range;
-                        }
+        if let Some(ref mut stream) = active_stream {
+            match stream.poll(&mut state, Instant::now()) {
+                StreamPoll::Active(changed) => {
+                    if changed {
                         dirty = true;
-                    }
-                    Ok(Err(err)) => {
-                        state.set_status_message(err, false);
-                        dirty = true;
-                    }
-                    Err(_) => {}
-                },
-                StreamMeta::Diff(drx) => {
-                    if let Ok(outcome) = drx.try_recv() {
-                        if let Err(err) = outcome.parse_result {
-                            state.set_status_message(format!("corrupt diff: {err}"), false);
-                            dirty = true;
-                        } else if !outcome.unmatched_pathspecs.is_empty() {
-                            let joined = outcome
-                                .unmatched_pathspecs
-                                .iter()
-                                .map(|p| p.to_string_lossy())
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            state.set_status_message(
-                                format!("warning: pathspec not found in diff: {joined}"),
-                                false,
-                            );
-                            dirty = true;
-                        }
                     }
                 }
-            }
-        }
-
-        if streaming_active && let Some(ref rx) = streaming_rx {
-            loop {
-                match rx.try_recv() {
-                    Ok(file) => {
-                        if let (Some(snapshot), Some(seen)) =
-                            (&reload_snapshot, &mut reload_seen_paths)
-                        {
-                            seen.insert(file.path.clone());
-                            state.replace_or_insert_file(file, snapshot);
-                        } else {
-                            state.append_file(file);
-                        }
-                        dirty = true;
-                    }
-                    Err(TryRecvError::Empty) => {
-                        break;
-                    }
-                    Err(TryRecvError::Disconnected) => {
-                        streaming_active = false;
-                        if state.loading_files.is_empty() {
-                            state.is_streaming = false;
-                        }
-                        if let (Some(snapshot), Some(seen)) =
-                            (reload_snapshot.take(), reload_seen_paths.take())
-                        {
-                            state.retain_files_preserving_snapshot(&seen, &snapshot);
-                        }
-                        if state
-                            .status_message
-                            .as_ref()
-                            .is_some_and(|(msg, _, _)| msg.starts_with("↻ reloading diff"))
-                        {
-                            state.status_message = None;
-                        }
-                        dirty = true;
-                        break;
-                    }
+                StreamPoll::Finished => {
+                    active_stream = None;
+                    dirty = true;
                 }
             }
+        } else if drain_stream_meta(&mut state, &mut standalone_meta) {
+            dirty = true;
         }
 
-        let is_any_streaming =
-            streaming_active || !state.loading_files.is_empty() || state.is_search_scanning();
-        if is_any_streaming {
+        if state.is_streaming {
             let cur_dot = state.streaming_dot();
             if cur_dot != last_dot {
                 dirty = true;
                 last_dot = cur_dot;
             }
         }
+
+        let has_active_timers = active_stream.is_some()
+            || !state.loading_files.is_empty()
+            || state.has_pending_search_work();
 
         let size = session.size();
         if size != last_size {
@@ -689,7 +814,7 @@ pub fn run_session<S: Session + ?Sized>(
             dirty = false;
         }
 
-        let poll_duration = if is_any_streaming {
+        let poll_duration = if has_active_timers || state.is_streaming {
             Duration::from_millis(20)
         } else {
             Duration::from_millis(100)

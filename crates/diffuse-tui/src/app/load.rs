@@ -1,6 +1,6 @@
-use std::{sync::mpsc, thread};
+use std::{sync::mpsc, thread, time::Instant};
 
-use super::AppState;
+use super::{AppState, SettleGate, SettleTick};
 use crate::{core::wire::OutputFile, types::FlatRow};
 
 impl AppState {
@@ -89,8 +89,8 @@ impl AppState {
             };
 
             self.loading_files.insert(fi);
-            self.is_streaming = true;
-            self.record_stream_activity();
+            self.loading_gate
+                .get_or_insert_with(|| SettleGate::start(Instant::now()));
 
             let (repo_root, git_revs) = match self.spec.git_subject() {
                 Some((root, compare)) => (Some(root.to_path_buf()), compare.raw_args()),
@@ -153,11 +153,35 @@ impl AppState {
         }
         self.auto_scroll_on_load = None;
         if self.loading_files.is_empty() {
+            self.loading_gate = None;
             self.is_streaming = false;
         }
         if live_fi < self.output.files.len() {
             self.on_file_loaded_for_search(live_fi);
         }
+    }
+
+    /// Surface the `streaming...` indicator for on-demand collapsed file loads
+    /// only after [`super::SETTLE_GRACE_DELAY`] has elapsed, avoiding 1-frame
+    /// flashes on fast single-file expansions.
+    pub fn poll_loading_indicator(&mut self) -> bool {
+        self.poll_loading_indicator_at(Instant::now())
+    }
+
+    /// Deterministic timestamped variant of [`Self::poll_loading_indicator`].
+    pub fn poll_loading_indicator_at(&mut self, now: Instant) -> bool {
+        let Some(ref mut gate) = self.loading_gate else {
+            return false;
+        };
+        if self.loading_files.is_empty() || self.is_streaming {
+            return false;
+        }
+        if gate.poll(now, false) == SettleTick::GraceExpired {
+            self.is_streaming = true;
+            self.record_stream_activity_at(now);
+            return true;
+        }
+        false
     }
 
     pub fn poll_on_demand(&mut self) -> bool {

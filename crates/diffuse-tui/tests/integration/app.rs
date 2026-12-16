@@ -6569,6 +6569,13 @@ fn test_search_finds_and_loads_unloaded_collapsed_files_golden() {
     for ch in needle.chars() {
         press(&mut async_state, KeyCode::Char(ch), KeyModifiers::NONE);
     }
+    assert!(
+        async_state.has_pending_search_work() && !async_state.is_search_scanning(),
+        "typing in async prompt must debounce evaluation instead of spawning on every keystroke"
+    );
+    // Fire typing debounce deterministically, then wait for background scan.
+    let _ = async_state
+        .poll_search_at(std::time::Instant::now() + diffuse_tui::app::SEARCH_INPUT_DEBOUNCE);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while async_state.is_search_scanning() {
         async_state.poll_search_scan();
@@ -6577,11 +6584,10 @@ fn test_search_finds_and_loads_unloaded_collapsed_files_golden() {
     }
     async_state.poll_search_scan();
     assert!(
-        async_state
-            .search
-            .as_ref()
-            .is_some_and(|s| s.matches.iter().any(|m| m.file_idx == target_fi)),
-        "async background scan must find matches inside unloaded golden file"
+        async_state.search.as_ref().is_some_and(
+            |s| !s.show_scanning() && s.matches.iter().any(|m| m.file_idx == target_fi)
+        ),
+        "async background scan must find matches inside unloaded golden file without leaving scanning… set"
     );
     assert!(
         !async_state.is_file_loaded(target_fi),

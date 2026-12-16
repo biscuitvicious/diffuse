@@ -1,4 +1,10 @@
-use std::{collections::HashSet, ffi::OsString, path::PathBuf, time::Instant};
+use std::{
+    collections::HashSet,
+    ffi::OsString,
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicBool},
+    time::Instant,
+};
 
 use super::AppState;
 use crate::{
@@ -114,10 +120,11 @@ impl AppState {
             side_by_side: false,
             explicit_side_by_side: Some(false),
             loading_files: HashSet::new(),
+            loading_gate: None,
             on_demand_tx: None,
             on_demand_rx: None,
             search_scan_gen: 0,
-            search_scan_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            search_scan_cancel: Arc::new(AtomicBool::new(false)),
             search_scan_rx: None,
             last_content_width: 80,
             terminal_width: 80,

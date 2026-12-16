@@ -163,6 +163,39 @@ impl Session for BufferedSession {
     }
 }
 
+/// Wraps [`BufferedSession`] and sleeps briefly on each `Idle` poll so
+/// background threads (slow streams or git reloads) can make real wall-clock
+/// progress before the session disconnects.
+struct PacedSession {
+    inner: BufferedSession,
+}
+
+impl Session for PacedSession {
+    fn poll_outcome(&self, timeout: Duration) -> PollOutcome {
+        let out = self.inner.poll_outcome(timeout);
+        if matches!(out, PollOutcome::Idle) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        out
+    }
+
+    fn size(&self) -> (u16, u16) {
+        self.inner.size()
+    }
+
+    fn draw_frame(&mut self, state: &mut AppState) -> io::Result<()> {
+        self.inner.draw_frame(state)
+    }
+
+    fn suspend(&mut self) -> io::Result<()> {
+        self.inner.suspend()
+    }
+
+    fn resume(&mut self) -> io::Result<()> {
+        self.inner.resume()
+    }
+}
+
 /// A streamed file large enough that building its view is not free.
 fn large_streamed_file() -> diffuse_tui::core::wire::OutputFile {
     let mut diff = String::from(
@@ -224,26 +257,28 @@ fn first_frame_is_presented_promptly() {
     );
 }
 
-/// The empty-state notice must wait for the stream to finish: before a single
-/// file has been read, an empty file list says nothing about whether the diff
-/// is empty, so claiming so would flash a wrong verdict at startup.
+/// A stream that finishes within the initial grace window settles directly into
+/// frame 0 with no `streaming...` flash; a stream still running past the grace
+/// window shows `streaming...` rather than prematurely claiming the diff is
+/// empty, then updates once the stream disconnects.
 #[test]
 fn empty_state_notice_waits_for_the_stream() {
-    let mut session = BufferedSession::new(2);
-    let target = ReviewSpec::diff_stream("diffuse", vec![], None);
-    let (streaming_tx, streaming_rx) = mpsc::channel::<diffuse_tui::core::wire::OutputFile>();
-    drop(streaming_tx);
+    // 1. Fast empty stream (closes immediately): settles straight into frame 0
+    //    with no `streaming...` flash.
+    let mut fast_session = BufferedSession::new(1);
+    let (fast_tx, fast_rx) = mpsc::channel::<diffuse_tui::core::wire::OutputFile>();
+    drop(fast_tx);
 
     run_session(
-        &mut session,
+        &mut fast_session,
         PipelineOutput {
             files: Vec::new(),
             branch: String::new(),
             untracked_skipped: Vec::new(),
         },
-        Some(streaming_rx),
+        Some(fast_rx),
         None,
-        target,
+        ReviewSpec::diff_stream("diffuse", vec![], None),
         DEFAULT_EXPAND_LINES,
         DiffuseTheme::dark(),
         false,
@@ -256,26 +291,84 @@ fn empty_state_notice_waits_for_the_stream() {
     .expect("the loop returns after the session disconnects");
 
     assert!(
-        !session.frames[0].contains("No diff to display."),
-        "the first frame must not call the undelivered diff empty:\n{}",
-        session.frames[0]
+        !fast_session.frames[0].contains("streaming..."),
+        "a fast empty stream must not flash streaming... on frame 0:\n{}",
+        fast_session.frames[0]
     );
     assert!(
-        session.frames[0].contains("streaming..."),
-        "the first frame must show that the stream is still running:\n{}",
-        session.frames[0]
+        fast_session.frames[0].contains("No diff to display."),
+        "a fast empty stream must settle directly into the empty-state verdict:\n{}",
+        fast_session.frames[0]
     );
-    let last = session.frames.last().expect("the loop must present frames");
+
+    // 2. Slow empty stream (stays open past the 120ms grace window): frame 0
+    //    must show `streaming...` (not "No diff to display.") within budget,
+    //    and report empty once the stream disconnects.
+    let mut slow_session = PacedSession {
+        inner: BufferedSession::new(30),
+    };
+    let (slow_tx, slow_rx) = mpsc::channel::<diffuse_tui::core::wire::OutputFile>();
+    let dropper = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(180));
+        drop(slow_tx);
+    });
+
+    let started = Instant::now();
+    run_session(
+        &mut slow_session,
+        PipelineOutput {
+            files: Vec::new(),
+            branch: String::new(),
+            untracked_skipped: Vec::new(),
+        },
+        Some(slow_rx),
+        None,
+        ReviewSpec::diff_stream("diffuse", vec![], None),
+        DEFAULT_EXPAND_LINES,
+        DiffuseTheme::dark(),
+        false,
+        false,
+        false,
+        None,
+        None,
+        None,
+    )
+    .expect("the loop returns after the session disconnects");
+    dropper.join().unwrap();
+
+    let (first_at, ref first_screen) = slow_session
+        .inner
+        .first_frame
+        .expect("slow stream must still present frame 0");
+    assert!(
+        first_at.duration_since(started) < FIRST_FRAME_BUDGET,
+        "slow stream frame 0 took {:?}, budget is {FIRST_FRAME_BUDGET:?}",
+        first_at.duration_since(started)
+    );
+    assert!(
+        !first_screen.contains("No diff to display."),
+        "slow stream frame 0 must not call the undelivered diff empty:\n{first_screen}"
+    );
+    assert!(
+        first_screen.contains("streaming..."),
+        "slow stream frame 0 must show that the stream is still running:\n{first_screen}"
+    );
+    let last = slow_session
+        .inner
+        .frames
+        .last()
+        .expect("the loop must present frames");
     assert!(
         last.contains("No diff to display."),
-        "once the stream ends, an empty diff must be reported:\n{last}"
+        "once the slow stream ends, an empty diff must be reported:\n{last}"
     );
 }
 
-/// Files that are already streaming at startup must not delay the first frame:
-/// the review is presented first and repainted once the files are ingested.
+/// Files that finish streaming within the initial grace window settle into
+/// frame 0 in a single paint with no `streaming...` flash; files arriving later
+/// in a slow stream still allow frame 0 within the startup budget.
 #[test]
-fn first_frame_precedes_streamed_files() {
+fn fast_initial_stream_settles_without_streaming_flash() {
     let mut session = BufferedSession::new(1);
     let target = ReviewSpec::diff_stream("diffuse", vec![], None);
     let (streaming_tx, streaming_rx) = mpsc::channel();
@@ -306,18 +399,92 @@ fn first_frame_precedes_streamed_files() {
     .expect("the loop returns after the session disconnects");
 
     assert!(
-        !session.frames[0].contains("big.rs"),
-        "the first frame must precede the streamed files:\n{}",
+        session.frames[0].contains("big.rs"),
+        "a fast initial stream must settle big.rs directly into frame 0:\n{}",
         session.frames[0]
     );
     assert!(
-        session.frames.len() >= 2,
-        "the loop must repaint after ingesting the streamed file, frames: {}",
-        session.frames.len()
+        !session.frames[0].contains("streaming..."),
+        "a fast initial stream must not flash streaming... on frame 0:\n{}",
+        session.frames[0]
+    );
+    assert_eq!(
+        session.drawn, 1,
+        "a fast initial stream must render in one single paint"
+    );
+}
+
+/// Pressing `r` on a small git repo reloads in one batched update without
+/// flashing `streaming...` or `↻ reloading diff...`, and leaves the `↻ reloaded
+/// diff` completion badge in the status bar.
+#[test]
+fn fast_force_reload_leaves_reloaded_badge_without_streaming_flash() {
+    use diffuse_git::testing::{commit_files, init_repo};
+    use diffuse_tui::core::git::load_git_repo_with_notes;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let repo = init_repo(root).expect("init_repo");
+    commit_files(&repo, "init", &[("a.rs", "fn a() {\n    let x = 1;\n}\n")]).expect("commit");
+    std::fs::write(root.join("a.rs"), "fn a() {\n    let x = 2;\n}\n").unwrap();
+
+    let loaded = load_git_repo_with_notes(root, &[], &[], false, 4, None, None, None).unwrap();
+    let out = run_pipeline_full(
+        &loaded.diff,
+        Some(loaded.new_content),
+        Some(loaded.old_content),
+        PipelineOptions::default(),
+    );
+
+    // Mutate file on disk before pressing `r`.
+    std::fs::write(root.join("a.rs"), "fn a() {\n    let x = 42;\n}\n").unwrap();
+
+    let session = BufferedSession::new(30);
+    session.push_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('r'),
+        KeyModifiers::NONE,
+    )));
+    let target = ReviewSpec::git(
+        root.to_path_buf(),
+        diffuse_git::GitCompare::Worktree,
+        Vec::new(),
+        None,
+    );
+
+    let mut paced = PacedSession { inner: session };
+    run_session(
+        &mut paced,
+        out,
+        None,
+        None,
+        target,
+        DEFAULT_EXPAND_LINES,
+        DiffuseTheme::dark(),
+        false,
+        false,
+        false,
+        None,
+        None,
+        None,
+    )
+    .expect("run_session");
+
+    let frames = &paced.inner.frames;
+    assert!(
+        frames
+            .iter()
+            .all(|f| !f.contains("streaming...") && !f.contains("reloading diff")),
+        "fast `r` reload must not flash streaming... or reloading diff:\n{:?}",
+        frames
+    );
+    let last = frames.last().expect("frames");
+    assert!(
+        last.contains("42;"),
+        "reloaded diff content must appear:\n{last}"
     );
     assert!(
-        session.frames.iter().any(|frame| frame.contains("big.rs")),
-        "the streamed file must appear once ingested"
+        last.contains("↻ reloaded diff"),
+        "completed `r` reload must leave the `↻ reloaded diff` badge:\n{last}"
     );
 }
 

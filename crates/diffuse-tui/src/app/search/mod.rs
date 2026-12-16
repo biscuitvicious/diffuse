@@ -2,14 +2,16 @@
 //! navigation.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    mem,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
     thread,
+    time::Instant,
 };
 
 use crossterm::event::KeyEvent;
@@ -29,7 +31,7 @@ use crate::{
     view::RibbonMode,
 };
 
-use super::AppState;
+use super::{AppState, SEARCH_INPUT_DEBOUNCE, SettleGate, SettleTick};
 
 /// Minimum query length (in Unicode scalar values) that triggers live
 /// incremental search while typing in the search prompt. Pressing `Enter`
@@ -149,6 +151,55 @@ pub struct SearchOrigin {
     pub scroll: usize,
 }
 
+/// Background-work phase of a search session. Exactly one phase holds at a
+/// time, so a debounce timer and a running scan can never coexist.
+#[derive(Clone, Debug, Default)]
+pub(crate) enum SearchPhase {
+    /// `matches` reflect the current query; no work is pending.
+    #[default]
+    Idle,
+    /// The user is still typing: evaluation fires once `deadline` passes.
+    Debouncing { deadline: Instant },
+    /// A background worker is scanning unloaded collapsed files.
+    Scanning(ScanProgress),
+}
+
+/// Staging buffers and settle timing for an in-flight background scan.
+#[derive(Clone, Debug)]
+pub(crate) struct ScanProgress {
+    gate: SettleGate,
+    /// Loaded-file matches held back so loaded and unloaded results commit in
+    /// one swap; the previous `matches` stay visible until then.
+    staged_loaded: Option<Vec<SearchMatch>>,
+    /// Unloaded-file matches buffered until the next flush.
+    staged_unloaded: Vec<(usize, Vec<SearchMatch>)>,
+    /// Whether to select and jump to the initial match once the scan is done
+    /// (cleared when the user steps manually with `n`/`p`).
+    jump_on_done: bool,
+}
+
+impl ScanProgress {
+    fn new(now: Instant, staged_loaded: Option<Vec<SearchMatch>>, jump_on_done: bool) -> Self {
+        Self {
+            gate: SettleGate::start(now),
+            staged_loaded,
+            staged_unloaded: Vec::new(),
+            jump_on_done,
+        }
+    }
+
+    /// Commit every staged match into `search`.
+    fn flush_into(&mut self, search: &mut SearchState) {
+        if let Some(loaded) = self.staged_loaded.take() {
+            search.matches = loaded;
+            search.active = None;
+        }
+        for (file_idx, file_matches) in mem::take(&mut self.staged_unloaded) {
+            splice_file_matches(search, file_idx, file_matches, None);
+        }
+    }
+}
+
 /// Active find-all search session owned by [`AppState`].
 #[derive(Clone, Debug)]
 pub struct SearchState {
@@ -165,15 +216,10 @@ pub struct SearchState {
     /// Whether `matches` has been evaluated for the current query (false while
     /// typing a 1–2 char query before pressing `Enter`).
     pub evaluated: bool,
-    /// `true` while a background worker is scanning unloaded collapsed files
-    /// for the current query.
-    pub scanning: bool,
+    /// Debounce / background-scan state.
+    pub(crate) phase: SearchPhase,
     /// Deferred jump waiting for an unloaded file to finish async loading.
     pub pending_jump: Option<PendingSearchJump>,
-    /// Whether the user has manually stepped with `n`/`p` since the current
-    /// query was evaluated (prevents late background matches from overriding
-    /// an explicit manual step).
-    pub user_stepped: bool,
 }
 
 impl SearchState {
@@ -196,10 +242,68 @@ impl SearchState {
             active: None,
             origin,
             evaluated: false,
-            scanning: false,
+            phase: SearchPhase::Idle,
             pending_jump: None,
-            user_stepped: false,
         }
+    }
+
+    /// Return to the prompt from the find overlay, keeping the query and the
+    /// already-computed matches visible until a fresh evaluation commits.
+    pub(crate) fn reopen_prompt(&mut self, direction: SearchDirection, origin: SearchOrigin) {
+        let col = self.query().chars().count();
+        self.editor.set_cursor(0, col);
+        self.mode = SearchMode::Prompt;
+        self.direction = direction;
+        self.origin = origin;
+        self.phase = SearchPhase::Idle;
+        self.pending_jump = None;
+    }
+
+    /// Drop all matches and any pending jump or background work.
+    pub(crate) fn reset_matches(&mut self) {
+        self.matches.clear();
+        self.active = None;
+        self.phase = SearchPhase::Idle;
+        self.pending_jump = None;
+    }
+
+    /// Whether a background scan of unloaded files is in flight.
+    #[must_use]
+    pub fn is_scanning(&self) -> bool {
+        matches!(self.phase, SearchPhase::Scanning(_))
+    }
+
+    /// Whether the `scanning…` indicator should be visible: the scan outlived
+    /// the settle grace window.
+    #[must_use]
+    pub fn show_scanning(&self) -> bool {
+        matches!(&self.phase, SearchPhase::Scanning(progress) if progress.gate.is_surfaced())
+    }
+
+    /// Whether a debounce timer or background scan needs the event loop to
+    /// keep polling.
+    #[must_use]
+    pub fn has_pending_work(&self) -> bool {
+        !matches!(self.phase, SearchPhase::Idle)
+    }
+
+    /// Cancel the post-scan jump to the initial match (the user stepped
+    /// manually, so late results must not move the viewport).
+    fn cancel_jump_on_done(&mut self) {
+        if let SearchPhase::Scanning(progress) = &mut self.phase {
+            progress.jump_on_done = false;
+        }
+    }
+
+    /// Run `f` against the in-flight [`ScanProgress`] with simultaneous
+    /// access to the rest of the state; `None` when no scan is running.
+    fn with_progress<R>(&mut self, f: impl FnOnce(&mut ScanProgress, &mut Self) -> R) -> Option<R> {
+        let SearchPhase::Scanning(mut progress) = mem::take(&mut self.phase) else {
+            return None;
+        };
+        let out = f(&mut progress, self);
+        self.phase = SearchPhase::Scanning(progress);
+        Some(out)
     }
 
     /// Current query text in the prompt or overlay.
@@ -495,7 +599,17 @@ impl AppState {
     /// currently in progress.
     #[must_use]
     pub fn is_search_scanning(&self) -> bool {
-        self.search.as_ref().is_some_and(|s| s.scanning)
+        self.search.as_ref().is_some_and(SearchState::is_scanning)
+    }
+
+    /// Whether a search typing debounce timer or background unloaded-file scan
+    /// is currently pending (used by the event loop to keep a responsive poll
+    /// interval).
+    #[must_use]
+    pub fn has_pending_search_work(&self) -> bool {
+        self.search
+            .as_ref()
+            .is_some_and(SearchState::has_pending_work)
     }
 
     /// Cancel any in-flight background search scan worker and drop its channel.
@@ -517,21 +631,23 @@ impl AppState {
     /// If the find overlay is already active, pre-fills the prompt with the
     /// current query so the user can edit or redirect it immediately.
     pub fn start_search(&mut self, direction: SearchDirection) {
-        self.cancel_search_scan();
-        let existing_query = self
-            .search
-            .as_ref()
-            .map(|s| s.query().to_string())
-            .unwrap_or_default();
         let origin = SearchOrigin {
             row_idx: self.row_idx,
             vis_line: self.vis_line,
             scroll: self.scroll,
         };
-        let state = SearchState::new_prompt(direction, &existing_query, origin);
-        self.search = Some(state);
-        if !existing_query.is_empty() && existing_query.chars().count() >= LIVE_SEARCH_MIN_CHARS {
-            self.evaluate_active_search(&existing_query, origin.row_idx, direction);
+        match self.search.as_mut() {
+            // Keep the previous matches visible while the fresh scan runs.
+            Some(search) => search.reopen_prompt(direction, origin),
+            None => self.search = Some(SearchState::new_prompt(direction, "", origin)),
+        }
+        let query = self
+            .search
+            .as_ref()
+            .map(|s| s.query().to_string())
+            .unwrap_or_default();
+        if query.chars().count() >= LIVE_SEARCH_MIN_CHARS {
+            self.evaluate_active_search(&query, origin.row_idx, direction, Instant::now());
         }
     }
 
@@ -583,19 +699,38 @@ impl AppState {
         }
 
         let (needs_eval, direction, origin_row) = {
-            let Some(ref search) = self.search else {
+            let Some(ref mut search) = self.search else {
                 return;
             };
-            (!search.evaluated, search.direction, search.origin.row_idx)
+            let was_debouncing = matches!(search.phase, SearchPhase::Debouncing { .. });
+            if was_debouncing {
+                search.phase = SearchPhase::Idle;
+            }
+            (
+                !search.evaluated || was_debouncing,
+                search.direction,
+                search.origin.row_idx,
+            )
         };
 
         if needs_eval {
-            self.evaluate_active_search(&query, origin_row, direction);
+            self.evaluate_active_search(&query, origin_row, direction, Instant::now());
         }
 
         let target = if let Some(ref mut search) = self.search {
             search.mode = SearchMode::Overlay;
-            search.active.and_then(|i| search.matches.get(i).cloned())
+            // While a scan that owns the initial jump is still running, wait
+            // for it to finish so the overlay jumps once to the true best
+            // match.
+            let defers_jump = matches!(
+                &search.phase,
+                SearchPhase::Scanning(progress) if progress.jump_on_done
+            );
+            if defers_jump {
+                None
+            } else {
+                search.active.and_then(|i| search.matches.get(i).cloned())
+            }
         } else {
             None
         };
@@ -646,6 +781,7 @@ impl AppState {
             return;
         }
         self.cancel_search_scan();
+        let now = Instant::now();
         let (matches, scanning) = self.scan_matches_and_spawn_unloaded(&query);
         let active = if matches.is_empty() {
             None
@@ -673,39 +809,87 @@ impl AppState {
         if let Some(ref mut search) = self.search {
             search.matches = matches;
             search.active = active;
-            search.scanning = scanning;
+            search.phase = if scanning {
+                // A refresh keeps the cursor where it is: no jump when done.
+                SearchPhase::Scanning(ScanProgress::new(now, None, false))
+            } else {
+                SearchPhase::Idle
+            };
             search.pending_jump = None;
         }
     }
 
-    /// Poll messages from the background unloaded-file search worker.
+    /// Poll pending search typing debounce timers and messages from the
+    /// background unloaded-file search worker at `Instant::now()`.
     ///
-    /// Returns `true` if any matches arrived or the scan finished so the event
-    /// loop marks the frame dirty.
+    /// Returns `true` if visible search state changed so the event loop marks
+    /// the frame dirty.
     pub fn poll_search_scan(&mut self) -> bool {
-        let mut msgs = Vec::new();
-        let mut disconnected = false;
-        if let Some(ref rx) = self.search_scan_rx {
-            loop {
-                match rx.try_recv() {
-                    Ok(msg) => msgs.push(msg),
-                    Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        disconnected = true;
-                        break;
-                    }
-                }
-            }
+        self.poll_search_at(Instant::now())
+    }
+
+    /// Deterministic timestamped variant of [`Self::poll_search_scan`]: fires
+    /// an expired typing debounce, stages background scan results, and
+    /// commits them atomically on completion or on the settle gate's grace
+    /// and cadence ticks.
+    pub fn poll_search_at(&mut self, now: Instant) -> bool {
+        let debounced = self.fire_search_debounce(now);
+        let (msgs, disconnected) = self.drain_search_scan_msgs();
+        let finished = self.stage_search_scan_msgs(msgs) || disconnected;
+        if finished {
+            return self.commit_finished_scan() || debounced;
         }
-        if msgs.is_empty() && !disconnected {
+        self.tick_scan_gate(now) || debounced
+    }
+
+    /// Evaluate the query once the typing debounce deadline has passed.
+    fn fire_search_debounce(&mut self, now: Instant) -> bool {
+        let due = self.search.as_ref().and_then(|search| match search.phase {
+            SearchPhase::Debouncing { deadline } if now >= deadline => {
+                Some((search.query().to_string(), search.origin, search.direction))
+            }
+            _ => None,
+        });
+        let Some((query, origin, direction)) = due else {
+            return false;
+        };
+        if let Some(search) = self.search.as_mut() {
+            search.phase = SearchPhase::Idle;
+        }
+        if query.chars().count() < LIVE_SEARCH_MIN_CHARS {
             return false;
         }
+        let target = self.evaluate_active_search(&query, origin.row_idx, direction, now);
+        if self.is_search_scanning() {
+            return false;
+        }
+        match target {
+            Some(m) => self.jump_to_search_match(&m, false),
+            None => self.restore_search_origin(origin),
+        }
+        true
+    }
 
+    /// Drain ready messages from the background scan worker.
+    fn drain_search_scan_msgs(&mut self) -> (Vec<SearchScanMsg>, bool) {
+        let mut msgs = Vec::new();
+        let Some(rx) = self.search_scan_rx.as_ref() else {
+            return (msgs, false);
+        };
+        loop {
+            match rx.try_recv() {
+                Ok(msg) => msgs.push(msg),
+                Err(mpsc::TryRecvError::Empty) => return (msgs, false),
+                Err(mpsc::TryRecvError::Disconnected) => return (msgs, true),
+            }
+        }
+    }
+
+    /// Buffer scan results for the current generation; `true` once the
+    /// worker reported `Done`.
+    fn stage_search_scan_msgs(&mut self, msgs: Vec<SearchScanMsg>) -> bool {
         let active_gen = self.search_scan_gen;
-        let mut changed = false;
-        let mut received_matches = false;
-        let mut finished = disconnected;
-
+        let mut finished = false;
         for msg in msgs {
             match msg {
                 SearchScanMsg::FileMatches {
@@ -714,80 +898,86 @@ impl AppState {
                     file_path,
                     matches,
                 } => {
-                    if generation != active_gen {
-                        continue;
-                    }
-                    if !self
+                    let current = self
                         .output
                         .files
                         .get(file_idx)
-                        .is_some_and(|f| f.path == file_path)
+                        .is_some_and(|f| f.path == file_path);
+                    if generation != active_gen || !current || self.is_file_loaded(file_idx) {
+                        continue;
+                    }
+                    if let Some(SearchState {
+                        phase: SearchPhase::Scanning(progress),
+                        ..
+                    }) = self.search.as_mut()
                     {
-                        continue;
-                    }
-                    // If the file loaded on the main thread before this worker
-                    // message arrived, its exact loaded matches are already
-                    // spliced in — keep those instead of raw preliminary hits.
-                    if self.is_file_loaded(file_idx) {
-                        continue;
-                    }
-                    if let Some(ref mut search) = self.search {
-                        splice_file_matches(search, file_idx, matches, None);
-                        changed = true;
-                        received_matches = true;
+                        progress.staged_unloaded.push((file_idx, matches));
                     }
                 }
-                SearchScanMsg::Done { generation } => {
-                    if generation == active_gen {
-                        finished = true;
-                    }
-                }
+                SearchScanMsg::Done { generation } => finished |= generation == active_gen,
             }
         }
+        finished
+    }
 
-        if finished {
-            self.search_scan_rx = None;
-            if let Some(ref mut search) = self.search
-                && search.scanning
-            {
-                search.scanning = false;
-                changed = true;
-            }
+    /// Commit everything staged by a finished scan and, when the scan owns
+    /// the initial jump, select and reveal the best match exactly once.
+    fn commit_finished_scan(&mut self) -> bool {
+        self.search_scan_rx = None;
+        let Some(search) = self.search.as_mut() else {
+            return false;
+        };
+        let SearchPhase::Scanning(mut progress) = mem::take(&mut search.phase) else {
+            return false;
+        };
+        progress.flush_into(search);
+        if !progress.jump_on_done {
+            return true;
         }
+        let (origin, direction, mode) = (search.origin, search.direction, search.mode);
+        if search.matches.is_empty() {
+            if mode == SearchMode::Prompt {
+                self.restore_search_origin(origin);
+            }
+            return true;
+        }
+        let origin_coord = self.document_coord_at_flat(origin.row_idx);
+        let target = self.search.as_mut().and_then(|search| {
+            search.active = pick_initial_match(&search.matches, origin_coord, direction);
+            search.active.and_then(|i| search.matches.get(i).cloned())
+        });
+        if let Some(m) = target {
+            self.jump_to_search_match(&m, mode == SearchMode::Overlay);
+        }
+        true
+    }
 
-        // While the user has not manually stepped (`n`/`p`), re-evaluate the
-        // initial match from `origin_coord` whenever new background matches
-        // arrive so a closer match in an unloaded file supersedes a temporary
-        // wrap-around or farther hit (or fills an initially empty result set).
-        if received_matches {
-            let pick = self.search.as_ref().and_then(|s| {
-                if !s.user_stepped && !s.matches.is_empty() {
-                    Some((s.origin.row_idx, s.direction, s.mode, s.active))
-                } else {
-                    None
-                }
-            });
-            if let Some((origin_row, direction, mode, prev_active)) = pick {
-                let origin_coord = self.document_coord_at_flat(origin_row);
-                let target = if let Some(ref mut search) = self.search {
-                    let next_active = pick_initial_match(&search.matches, origin_coord, direction);
-                    if next_active != prev_active {
-                        search.active = next_active;
-                        next_active.and_then(|i| search.matches.get(i).cloned())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                if let Some(m) = target {
-                    let allow_load = mode == SearchMode::Overlay;
-                    self.jump_to_search_match(&m, allow_load);
-                    changed = true;
-                }
+    /// Advance the settle gate: surface `scanning…` once the grace window
+    /// ends and flush buffered matches at the calm cadence.
+    fn tick_scan_gate(&mut self, now: Instant) -> bool {
+        let Some(origin_row) = self.search.as_ref().map(|s| s.origin.row_idx) else {
+            return false;
+        };
+        let origin_coord = self.document_coord_at_flat(origin_row);
+        let Some(search) = self.search.as_mut() else {
+            return false;
+        };
+        let tick = search.with_progress(|progress, search| {
+            let tick = progress
+                .gate
+                .poll(now, !progress.staged_unloaded.is_empty());
+            if tick != SettleTick::Wait {
+                progress.flush_into(search);
             }
+            tick
+        });
+        if tick.is_none_or(|t| t == SettleTick::Wait) {
+            return false;
         }
-        changed
+        if search.active.is_none() && !search.matches.is_empty() {
+            search.active = pick_initial_match(&search.matches, origin_coord, search.direction);
+        }
+        true
     }
 
     /// Upgrade preliminary unloaded search matches for `fi` to exact rendered
@@ -921,17 +1111,28 @@ impl AppState {
         if query.chars().count() < LIVE_SEARCH_MIN_CHARS {
             self.cancel_search_scan();
             if let Some(ref mut search) = self.search {
-                search.matches.clear();
-                search.active = None;
+                search.reset_matches();
                 search.evaluated = false;
-                search.scanning = false;
-                search.pending_jump = None;
             }
             self.restore_search_origin(origin);
             return;
         }
 
-        let target = self.evaluate_active_search(&query, origin.row_idx, direction);
+        if self.on_demand_tx.is_some() {
+            // Interactive async mode: debounce evaluation while the user is
+            // still typing so prompt echo is instant and the viewport stays
+            // calm until typing pauses (or `Enter` flushes immediately).
+            self.cancel_search_scan();
+            if let Some(ref mut search) = self.search {
+                search.pending_jump = None;
+                search.phase = SearchPhase::Debouncing {
+                    deadline: Instant::now() + SEARCH_INPUT_DEBOUNCE,
+                };
+            }
+            return;
+        }
+
+        let target = self.evaluate_active_search(&query, origin.row_idx, direction, Instant::now());
         if let Some(m) = target {
             self.jump_to_search_match(&m, false);
         } else if !self.is_search_scanning() {
@@ -944,9 +1145,18 @@ impl AppState {
         query: &str,
         origin_row: usize,
         direction: SearchDirection,
+        now: Instant,
     ) -> Option<SearchMatch> {
         self.cancel_search_scan();
         let (matches, scanning) = self.scan_matches_and_spawn_unloaded(query);
+        if scanning {
+            if let Some(ref mut search) = self.search {
+                search.evaluated = true;
+                search.pending_jump = None;
+                search.phase = SearchPhase::Scanning(ScanProgress::new(now, Some(matches), true));
+            }
+            return None;
+        }
         let origin_coord = self.document_coord_at_flat(origin_row);
         let active = pick_initial_match(&matches, origin_coord, direction);
         let target = active.and_then(|i| matches.get(i).cloned());
@@ -954,9 +1164,8 @@ impl AppState {
             search.matches = matches;
             search.active = active;
             search.evaluated = true;
-            search.scanning = scanning;
+            search.phase = SearchPhase::Idle;
             search.pending_jump = None;
-            search.user_stepped = false;
         }
         target
     }
@@ -1001,7 +1210,7 @@ impl AppState {
             let query_owned = query.to_string();
 
             thread::spawn(move || {
-                let path_map: std::collections::HashMap<usize, PathBuf> =
+                let path_map: HashMap<usize, PathBuf> =
                     unloaded.iter().map(|(fi, p, _)| (*fi, p.clone())).collect();
                 let sources: Vec<(usize, RawFileSource)> =
                     unloaded.into_iter().map(|(fi, _, src)| (fi, src)).collect();
@@ -1046,7 +1255,7 @@ impl AppState {
             let sources: Vec<(usize, RawFileSource)> =
                 unloaded.into_iter().map(|(fi, _, src)| (fi, src)).collect();
             let cancel = AtomicBool::new(false);
-            let collected = std::sync::Mutex::new(Vec::<SearchMatch>::new());
+            let collected = Mutex::new(Vec::<SearchMatch>::new());
             diffuse_core::pipeline::scan_raw_diff_sources(
                 &sources,
                 repo_root.as_deref(),
@@ -1096,7 +1305,7 @@ impl AppState {
                 None => len - 1,
             };
             search.active = Some(next_idx);
-            search.user_stepped = true;
+            search.cancel_jump_on_done();
             search.matches[next_idx].clone()
         };
 
@@ -1581,489 +1790,4 @@ fn pick_initial_match(
 }
 
 #[cfg(test)]
-mod tests {
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-
-    use super::*;
-    use crate::{
-        core::{PipelineOptions, pipeline::run_pipeline_full},
-        event::handle_event,
-        render::{DiffuseTheme, span::StyledSpan},
-        view::{search_prompt_bar_line, span::overlay_search_highlights},
-    };
-
-    fn sample_state() -> AppState {
-        let diff = "\
-diff --git a/a.rs b/a.rs
---- a/a.rs
-+++ b/a.rs
-@@ -1,4 +1,5 @@
- fn alpha() {
--    let old_val = 1;
-+    let new_val = 2;
-+    let alpha_two = 3;
-     return;
- }
-";
-        let out = run_pipeline_full(diff, None, None, PipelineOptions::default());
-        AppState::new(
-            out,
-            "repo".into(),
-            crate::app::temp_notes_path(),
-            DiffuseTheme::dark(),
-        )
-    }
-
-    #[test]
-    fn test_find_smart_case_vis_ranges_tabs_unicode_and_non_overlapping() {
-        assert!(find_smart_case_vis_ranges("", "abc").is_empty());
-        assert!(find_smart_case_vis_ranges("abc", "").is_empty());
-
-        // Non-overlapping occurrences.
-        assert_eq!(
-            find_smart_case_vis_ranges("aaaa", "aa"),
-            vec![(0, 2), (2, 4)]
-        );
-
-        // Tab expansion (4 spaces) shifts visual start column.
-        assert_eq!(find_smart_case_vis_ranges("\tfoo", "foo"), vec![(4, 7)]);
-
-        // Smart-case: all-lowercase matches mixed-case Unicode; any uppercase
-        // enforces case sensitivity.
-        assert_eq!(
-            find_smart_case_vis_ranges("日本 CAFÉ café", "café"),
-            vec![(5, 9), (10, 14)]
-        );
-        assert_eq!(
-            find_smart_case_vis_ranges("日本 CAFÉ café", "CAFÉ"),
-            vec![(5, 9)]
-        );
-    }
-
-    #[test]
-    fn test_overlay_search_highlights_wrapping_and_unicode() {
-        let theme = DiffuseTheme::dark();
-        let p = &theme.palette.ui;
-
-        // Fast path: no highlights or zero width returns input untouched.
-        let spans = vec![StyledSpan::plain("  "), StyledSpan::plain("hello world")];
-        assert_eq!(
-            overlay_search_highlights(spans.clone(), 2, 11, 0, &[], &theme),
-            spans
-        );
-        assert_eq!(
-            overlay_search_highlights(spans.clone(), 2, 0, 0, &[(0, 5, true)], &theme),
-            spans
-        );
-
-        // Wrapped segment starting at win_start=4 clips a match at [2..8) to
-        // [0..4) in the body (absolute columns [2..6) after 2-col prefix).
-        let seg = vec![StyledSpan::plain("  "), StyledSpan::plain("o world")];
-        let out = overlay_search_highlights(seg, 2, 7, 4, &[(2, 8, true)], &theme);
-        assert_eq!(out[0].text, "  ");
-        assert_eq!(out[0].bg, None, "gutter must never be highlighted");
-        assert_eq!(out[1].text, "o wo");
-        assert_eq!(out[1].bg, Some(p.search_active_bg));
-        assert_eq!(out[1].fg, Some(p.search_active_fg));
-        assert!(out[1].bold);
-        assert_eq!(out[2].text, "rld");
-        assert_eq!(out[2].bg, None);
-
-        // Wide CJK glyph + inactive match highlight.
-        let cjk = vec![StyledSpan::plain("  "), StyledSpan::plain("日foo")];
-        let out_cjk = overlay_search_highlights(cjk, 2, 5, 0, &[(2, 5, false)], &theme);
-        assert_eq!(out_cjk[1].text, "日");
-        assert_eq!(out_cjk[1].bg, None);
-        assert_eq!(out_cjk[2].text, "foo");
-        assert_eq!(out_cjk[2].bg, Some(p.search_match_bg));
-        assert_eq!(out_cjk[2].fg, Some(p.search_match_fg));
-    }
-
-    #[test]
-    fn test_search_prompt_readline_shortcuts_paste_empty_enter_and_backward_wrap() {
-        let mut s = sample_state();
-        let press = |st: &mut AppState, code: KeyCode, mods: KeyModifiers| {
-            handle_event(st, Event::Key(KeyEvent::new(code, mods)));
-        };
-
-        // Open backward search (`?`), paste multi-line text -> newlines
-        // stripped.
-        press(&mut s, KeyCode::Char('?'), KeyModifiers::SHIFT);
-        handle_event(&mut s, Event::Paste("one two\nthree\r".into()));
-        assert_eq!(s.search.as_ref().unwrap().query(), "one twothree");
-
-        // Ctrl+Backspace deletes word backward; Ctrl+Left + Ctrl+Delete deletes
-        // word forward; Home/End/Alt+Left/Alt+Right navigate cursor.
-        press(&mut s, KeyCode::Backspace, KeyModifiers::CONTROL);
-        assert_eq!(s.search.as_ref().unwrap().query(), "one ");
-        press(&mut s, KeyCode::Home, KeyModifiers::NONE);
-        assert_eq!(s.search.as_ref().unwrap().cursor_col(), 0);
-        press(&mut s, KeyCode::Delete, KeyModifiers::CONTROL);
-        assert_eq!(s.search.as_ref().unwrap().query(), " ");
-        press(&mut s, KeyCode::Char('u'), KeyModifiers::CONTROL);
-        press(&mut s, KeyCode::Char('k'), KeyModifiers::CONTROL);
-        assert_eq!(s.search.as_ref().unwrap().query(), "");
-
-        // Enter on empty query cancels search.
-        press(&mut s, KeyCode::Enter, KeyModifiers::NONE);
-        assert!(s.search.is_none());
-
-        // Backward search for "alpha" -> `n` steps backward (wrapping), `N`/`p`
-        // step forward.
-        press(&mut s, KeyCode::Char('?'), KeyModifiers::NONE);
-        handle_event(&mut s, Event::Paste("alpha".into()));
-        press(&mut s, KeyCode::Enter, KeyModifiers::NONE);
-        let total = s.search.as_ref().unwrap().matches.len();
-        assert_eq!(total, 2);
-        let first_idx = s.search.as_ref().unwrap().active.unwrap();
-        press(&mut s, KeyCode::Char('n'), KeyModifiers::NONE);
-        let after_n = s.search.as_ref().unwrap().active.unwrap();
-        assert_eq!(after_n, (first_idx + total - 1) % total);
-        press(&mut s, KeyCode::Char('N'), KeyModifiers::SHIFT);
-        assert_eq!(s.search.as_ref().unwrap().active.unwrap(), first_idx);
-
-        // Toggling word_diff and raw_diff refreshes search matches cleanly.
-        press(&mut s, KeyCode::Char('w'), KeyModifiers::NONE);
-        press(&mut s, KeyCode::Char('R'), KeyModifiers::SHIFT);
-        assert!(s.search.as_ref().unwrap().evaluated);
-
-        // Narrow search prompt bar horizontally scrolls around cursor without
-        // panicking, and zero width returns empty line.
-        let theme = DiffuseTheme::dark();
-        assert!(
-            search_prompt_bar_line(
-                0,
-                SearchDirection::Forward,
-                "abc",
-                1,
-                None,
-                0,
-                false,
-                false,
-                &theme
-            )
-            .spans
-            .is_empty()
-        );
-        let narrow = search_prompt_bar_line(
-            12,
-            SearchDirection::Forward,
-            "very_long_search_query_text",
-            27,
-            Some(1),
-            4,
-            true,
-            false,
-            &theme,
-        );
-        assert_eq!(narrow.width(), 12);
-
-        // Scanning indicator in prompt bar: `scanning…` when 0 matches, `1/4…`
-        // when matches exist.
-        let scanning_zero: String = search_prompt_bar_line(
-            40,
-            SearchDirection::Forward,
-            "needle",
-            6,
-            None,
-            0,
-            true,
-            true,
-            &theme,
-        )
-        .spans
-        .iter()
-        .map(|sp| sp.content.as_ref())
-        .collect();
-        assert!(
-            scanning_zero.contains("scanning…"),
-            "0 matches while scanning must show scanning…, got {scanning_zero:?}"
-        );
-        let scanning_some: String = search_prompt_bar_line(
-            40,
-            SearchDirection::Forward,
-            "needle",
-            6,
-            Some(1),
-            4,
-            true,
-            true,
-            &theme,
-        )
-        .spans
-        .iter()
-        .map(|sp| sp.content.as_ref())
-        .collect();
-        assert!(
-            scanning_some.contains("1/4…"),
-            "partial matches while scanning must show 1/4…, got {scanning_some:?}"
-        );
-    }
-
-    #[test]
-    fn test_unified_pre_post_projection_dedup_ordering_tabs_and_active_precedence() {
-        use crate::core::merge::RunKind;
-
-        let run = |kind: RunKind, text: &str| OutputRun {
-            kind,
-            text: text.into(),
-            color: Default::default(),
-            sgr: None,
-        };
-
-        // Tab-expanded runs: `\t` (4 cols) + `[+fo]` (4..6) + `[-bar]` (6..9) +
-        // `o` (9..10).
-        let row = OutputRow {
-            kind: RowKind::Mod,
-            old_line: Some(1),
-            new_line: Some(1),
-            runs: vec![
-                run(RunKind::Ctx, "\t"),
-                run(RunKind::Add, "fo"),
-                run(RunKind::Del, "bar"),
-                run(RunKind::Ctx, "o"),
-            ],
-            mov_side: None,
-            wholesale: false,
-            group: None,
-        };
-        assert_eq!(
-            collect_unified_row_matches(&row, false, "foo"),
-            vec![vec![(4, 6), (9, 10)]],
-            "tab-prefixed post-image split match must project to (4..6) + (9..10)"
-        );
-        assert_eq!(
-            collect_unified_row_matches(&row, false, "baro"),
-            vec![vec![(6, 10)]],
-            "adjacent pre-image runs must merge into a single unified piece"
-        );
-        assert!(collect_unified_row_matches(&row, false, "fobar").is_empty());
-
-        // Shared Ctx match deduplicates to 1 hit, while distinct Old/New hits
-        // on the same slot order strictly left-to-right.
-        let shared_row = OutputRow {
-            kind: RowKind::Mod,
-            old_line: Some(1),
-            new_line: Some(1),
-            runs: vec![
-                run(RunKind::Ctx, "let "),
-                run(RunKind::Del, "old_x"),
-                run(RunKind::Add, "new_x"),
-                run(RunKind::Ctx, " = val;"),
-            ],
-            mov_side: None,
-            wholesale: false,
-            group: None,
-        };
-        assert_eq!(
-            collect_unified_row_matches(&shared_row, false, "val"),
-            vec![vec![(17, 20)]],
-            "shared Ctx match must appear once, not duplicated for pre and post"
-        );
-        assert_eq!(
-            collect_unified_row_matches(&shared_row, false, "_x"),
-            vec![vec![(7, 9)], vec![(12, 14)]],
-            "distinct pre/post matches on same slot must order left-to-right"
-        );
-
-        // Active match takes precedence over inactive match on overlapping Ctx
-        // cells.
-        let theme = DiffuseTheme::dark();
-        let p = &theme.palette.ui;
-        let seg = vec![StyledSpan::plain("  "), StyledSpan::plain("fobaro")];
-        let out = overlay_search_highlights(
-            seg,
-            2,
-            6,
-            0,
-            &[(2, 6, false), (0, 2, true), (5, 6, true)],
-            &theme,
-        );
-        let last = out.last().expect("trailing 'o' span");
-        assert_eq!(last.text, "o");
-        assert_eq!(last.bg, Some(p.search_active_bg));
-        assert!(last.bold);
-    }
-
-    #[test]
-    fn test_git_backed_unloaded_search_async_cancellation_and_manual_expand() {
-        use std::time::Duration;
-
-        use crate::core::git::load_git_repo_with_notes;
-        use diffuse_git::testing::{commit_files, init_repo};
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        let root = dir.path();
-        let repo = init_repo(root).expect("init_repo");
-        commit_files(
-            &repo,
-            "init",
-            &[
-                ("alpha.rs", "fn alpha() {\n    let a = 1;\n}\n"),
-                ("beta.rs", "fn beta() {\n    let b = 1;\n}\n"),
-                ("gamma.rs", "fn gamma_old() {}\n"),
-            ],
-        )
-        .expect("commit_files");
-
-        // Modify alpha.rs, modify beta.rs with a unique needle, delete
-        // gamma.rs, and add an untracked file delta.rs with another unique
-        // needle.
-        std::fs::write(root.join("alpha.rs"), "fn alpha() {\n    let a = 2;\n}\n").unwrap();
-        std::fs::write(
-            root.join("beta.rs"),
-            "fn beta() {\n    let unique_beta_needle = 99;\n}\n",
-        )
-        .unwrap();
-        std::fs::remove_file(root.join("gamma.rs")).unwrap();
-        std::fs::write(root.join("delta.rs"), "fn unique_untracked_needle() {}\n").unwrap();
-
-        let loaded = load_git_repo_with_notes(root, &[], &[], false, 4, None, None, None)
-            .expect("load git repo");
-        let mut out = crate::core::pipeline::run_pipeline_full(
-            &loaded.diff,
-            Some(loaded.new_content),
-            Some(loaded.old_content),
-            crate::core::PipelineOptions::default(),
-        );
-        // Attach Git RawFileSource descriptors matching real streaming git
-        // load.
-        for f in &mut out.files {
-            let st = match f.status {
-                crate::core::parse::FileStatus::Untracked => "untracked",
-                crate::core::parse::FileStatus::Deleted => "deleted",
-                crate::core::parse::FileStatus::Added => "added",
-                crate::core::parse::FileStatus::Renamed => "renamed",
-                _ => "modified",
-            };
-            f.raw_source = Some(RawFileSource::Git {
-                path: f.path.clone(),
-                old_path: f.old_path.clone(),
-                status: st.to_string(),
-            });
-        }
-
-        let spec = crate::core::ReviewSpec::git(
-            root.to_path_buf(),
-            diffuse_git::GitCompare::Worktree,
-            Vec::new(),
-            None,
-        );
-        let mut state = AppState::from_spec(out, spec, DiffuseTheme::dark());
-        state.enable_async_on_demand();
-
-        let beta_fi = state
-            .output
-            .files
-            .iter()
-            .position(|f| f.path == std::path::Path::new("beta.rs"))
-            .expect("beta.rs present");
-        let delta_fi = state
-            .output
-            .files
-            .iter()
-            .position(|f| f.path == std::path::Path::new("delta.rs"))
-            .expect("delta.rs present");
-
-        // Collapse & unload beta.rs (delta.rs is untracked -> collapsed by
-        // default; explicitly release its memory too so both are unloaded
-        // stubs).
-        state.toggle_file_collapse(beta_fi);
-        state.output.files[delta_fi].release_rendered_memory();
-        assert!(!state.is_file_loaded(beta_fi));
-        assert!(!state.is_file_loaded(delta_fi));
-
-        let wait_scan = |st: &mut AppState| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(3);
-            while st.is_search_scanning() {
-                st.poll_search_scan();
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "background search scan timed out"
-                );
-                thread::sleep(Duration::from_millis(2));
-            }
-            st.poll_search_scan();
-        };
-        let wait_load = |st: &mut AppState, fi: usize| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(3);
-            while !st.is_file_loaded(fi) {
-                st.poll_on_demand();
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "on-demand file load timed out for file {fi}"
-                );
-                thread::sleep(Duration::from_millis(2));
-            }
-        };
-
-        let press = |st: &mut AppState, code: KeyCode, mods: KeyModifiers| {
-            crate::event::handle_event(st, crossterm::event::Event::Key(KeyEvent::new(code, mods)));
-        };
-
-        // 1. Search for needle in unloaded modified git file beta.rs and press
-        //    Enter immediately (even before scan finishes): async scan + lazy
-        //    on-demand load must expand beta.rs and jump to the matched row.
-        press(&mut state, KeyCode::Char('/'), KeyModifiers::NONE);
-        for ch in "unique_beta_needle".chars() {
-            press(&mut state, KeyCode::Char(ch), KeyModifiers::NONE);
-        }
-        press(&mut state, KeyCode::Enter, KeyModifiers::NONE);
-        wait_scan(&mut state);
-        wait_load(&mut state, beta_fi);
-        assert_eq!(state.current_file_idx(), beta_fi);
-        assert!(
-            state
-                .search
-                .as_ref()
-                .unwrap()
-                .matches
-                .iter()
-                .all(|m| !m.is_unloaded),
-            "loaded beta.rs matches must be upgraded from unloaded"
-        );
-
-        // 2. Search for needle in unloaded untracked file delta.rs, cancel with
-        //    Esc -> stale scan must not leak matches.
-        press(&mut state, KeyCode::Char('/'), KeyModifiers::NONE);
-        press(&mut state, KeyCode::Char('u'), KeyModifiers::CONTROL);
-        for ch in "unique_untracked_needle".chars() {
-            press(&mut state, KeyCode::Char(ch), KeyModifiers::NONE);
-        }
-        wait_scan(&mut state);
-        assert!(
-            state
-                .search
-                .as_ref()
-                .unwrap()
-                .matches
-                .iter()
-                .any(|m| m.file_idx == delta_fi && m.is_unloaded),
-            "background scan must find needle in unloaded untracked file"
-        );
-        // Confirm overlay, then manually move cursor away before delta.rs
-        // finishes loading -> pending_jump cleared, manual expand still
-        // upgrades unloaded matches cleanly.
-        press(&mut state, KeyCode::Enter, KeyModifiers::NONE);
-        press(&mut state, KeyCode::Up, KeyModifiers::NONE);
-        assert!(
-            state.search.as_ref().unwrap().pending_jump.is_none(),
-            "manual navigation must clear pending_jump"
-        );
-        wait_load(&mut state, delta_fi);
-        assert!(
-            state
-                .search
-                .as_ref()
-                .unwrap()
-                .matches
-                .iter()
-                .any(|m| m.file_idx == delta_fi && !m.is_unloaded),
-            "async load completion must upgrade unloaded matches even without pending_jump"
-        );
-
-        // Esc cancels overlay and any scan cleanly.
-        press(&mut state, KeyCode::Esc, KeyModifiers::NONE);
-        assert!(state.search.is_none());
-    }
-}
+mod tests;

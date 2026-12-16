@@ -123,6 +123,34 @@ pub enum Row {
 - Field names for `Mod` are consistently `old_line: DelLine` and `new_line: AddLine`.
 - Move variants are `Row::MovSrc(del_line)` and `Row::MovTgt(add_line)`.
 
+### Make invalid states unrepresentable
+
+Model state so that contradictory combinations cannot be constructed, rather than guarding against them at runtime. When several fields are only meaningful together, or are mutually exclusive, fold them into a single enum whose variants carry exactly the data that phase needs.
+
+- **Prefer a state enum over parallel flags and `Option`s**: A set of `bool`s and `Option<Instant>`s that must be kept consistent by hand (for example `scanning`, `show_scanning`, `debounce_deadline`, `scan_started_at`) admits combinations that no code path intends, and every transition must remember to reset each field.
+- **Carry data on the variant that owns it**: Timing, staging buffers, and handles that exist only during a phase belong inside that phase's variant, so leaving the phase drops them.
+- **Centralize transitions**: Expose small methods (`reset_matches`, `reopen_prompt`) that move between states, instead of scattering field-by-field resets across modules.
+- **Derive booleans from the state**: Provide query methods (`is_scanning`, `show_scanning`) rather than storing a flag that duplicates what the enum already says.
+
+- **Do**:
+  ```rust
+  enum SearchPhase {
+      Idle,
+      Debouncing { deadline: Instant },
+      Scanning(ScanProgress),
+  }
+  ```
+- **Don't**:
+  ```rust
+  struct SearchState {
+      scanning: bool,
+      show_scanning: bool,
+      debounce_deadline: Option<Instant>,
+      scan_started_at: Option<Instant>,
+      // ...every combination is representable, few are valid
+  }
+  ```
+
 ### Consistent pattern matching variable names
 
 Pattern matching variables should mirror the type names they destructure:

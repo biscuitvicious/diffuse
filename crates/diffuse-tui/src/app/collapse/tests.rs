@@ -324,12 +324,22 @@ fn test_async_on_demand_expansion_sets_streaming_indicator() {
     state.toggle_file_collapse(0);
     assert!(!state.output.files[0].is_loaded());
 
-    // Expand with async on-demand enabled: starts loading in background
+    // Expand with async on-demand enabled: starts loading in background, but
+    // suppresses `is_streaming` during the initial `SETTLE_GRACE_DELAY` window
+    // so fast single-file expansions do not flash `streaming...`.
     state.toggle_file_collapse(0);
     assert!(state.loading_files.contains(&0));
     assert!(
+        !state.is_streaming,
+        "streaming indicator must stay quiet during the initial grace window"
+    );
+    assert!(
+        state.poll_loading_indicator_at(Instant::now() + crate::app::SETTLE_GRACE_DELAY),
+        "streaming indicator must activate once loading exceeds SETTLE_GRACE_DELAY"
+    );
+    assert!(
         state.is_streaming,
-        "streaming indicator must be active while loading"
+        "streaming indicator must be active after grace window elapses"
     );
 
     // Wait up to 500ms for the background worker to finish
