@@ -18,6 +18,10 @@ impl AppState {
         match cmd {
             TuiCommand::MoveUp(n) => self.execute(TuiCommand::MoveUp(n.saturating_mul(repeat))),
             TuiCommand::MoveDown(n) => self.execute(TuiCommand::MoveDown(n.saturating_mul(repeat))),
+            TuiCommand::SelectUp(n) => self.execute(TuiCommand::SelectUp(n.saturating_mul(repeat))),
+            TuiCommand::SelectDown(n) => {
+                self.execute(TuiCommand::SelectDown(n.saturating_mul(repeat)));
+            }
             TuiCommand::ScrollLeft(n) => {
                 self.execute(TuiCommand::ScrollLeft(n.saturating_mul(repeat)));
             }
@@ -58,6 +62,33 @@ impl AppState {
             self.scroll_pin = None;
             self.auto_scroll_on_load = None;
         }
+        // Shift-Up/Down creates a transient selection round: any command other
+        // than continuing the Shift selection, acting on the selected range,
+        // passive scrolling, or explicit dismissal/toggle clears it at once.
+        if self.shift_selecting
+            && !matches!(
+                cmd,
+                TuiCommand::SelectUp(_)
+                    | TuiCommand::SelectDown(_)
+                    | TuiCommand::Dismiss
+                    | TuiCommand::ToggleSelection
+                    | TuiCommand::ClearSelection
+                    | TuiCommand::StartNoteDraft
+                    | TuiCommand::CommitNoteDraft
+                    | TuiCommand::CancelNoteDraft
+                    | TuiCommand::DeleteNote
+                    | TuiCommand::CycleNoteStatus
+                    | TuiCommand::OpenEditor
+                    | TuiCommand::MouseClick { shift: true, .. }
+                    | TuiCommand::MouseDrag { shift: true, .. }
+                    | TuiCommand::MouseScrollUp { .. }
+                    | TuiCommand::MouseScrollDown { .. }
+                    | TuiCommand::EndMouseDrag
+                    | TuiCommand::Quit
+            )
+        {
+            self.clear_selection();
+        }
         match cmd {
             TuiCommand::Quit => self.should_quit = true,
             TuiCommand::Dismiss => {
@@ -72,9 +103,7 @@ impl AppState {
                 } else if self.show_help {
                     self.show_help = false;
                 } else if self.anchor.is_some() || self.confirmed_sel.is_some() {
-                    self.anchor = None;
-                    self.confirmed_sel = None;
-                    self.sel_pivot = None;
+                    self.clear_selection();
                 } else if self.search.is_some() {
                     self.cancel_search();
                 } else if self.hunk_edit {
@@ -106,6 +135,8 @@ impl AppState {
                     }
                 }
             }
+            TuiCommand::SelectUp(n) => self.shift_select(false, n),
+            TuiCommand::SelectDown(n) => self.shift_select(true, n),
             TuiCommand::MouseScrollDown { n, row, col } => {
                 self.on_mouse_scroll(false, n, row, col);
             }
@@ -219,12 +250,11 @@ impl AppState {
                     finder.update_matches(&self.output.files);
                 }
             }
-            TuiCommand::StartSelection | TuiCommand::ConfirmSelection => {
-                self.start_or_confirm_selection();
+            TuiCommand::ToggleSelection => {
+                self.toggle_selection();
             }
             TuiCommand::ClearSelection => {
-                self.anchor = None;
-                self.confirmed_sel = None;
+                self.clear_selection();
             }
             TuiCommand::OpenEditor => {
                 if let Some(file) = self.current_file()
@@ -564,9 +594,9 @@ impl AppState {
                                     self.anchor = Some(pivot);
                                     self.confirmed_sel = self.compute_selection();
                                     self.anchor = None;
+                                    self.shift_selecting = false;
                                 } else {
-                                    self.anchor = None;
-                                    self.confirmed_sel = None;
+                                    self.clear_selection();
                                     self.sel_pivot = Some(i);
                                 }
                                 break;
@@ -610,6 +640,7 @@ impl AppState {
                         self.anchor = Some(pivot);
                         self.sel_pivot = Some(pivot);
                         self.confirmed_sel = None;
+                        self.shift_selecting = false;
                     }
                     let row_in_viewport = row.saturating_sub(header_offset);
                     let target_vis = self.viewport_row_to_visual(row_in_viewport);

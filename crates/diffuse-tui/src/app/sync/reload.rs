@@ -301,8 +301,7 @@ impl AppState {
         let init_w = self.explicit_line_num_width.unwrap_or(0);
         self.old_line_num = crate::types::LineNumTracking::new(0, init_w);
         self.new_line_num = crate::types::LineNumTracking::new(0, init_w);
-        self.anchor = None;
-        self.confirmed_sel = None;
+        self.clear_selection();
         self.scroll_pin = None;
         self.auto_scroll_on_load = None;
         self.is_streaming = true;

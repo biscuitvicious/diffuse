@@ -29,6 +29,8 @@ pub enum TuiCommand {
     // --- Navigation ---
     MoveUp(usize),
     MoveDown(usize),
+    SelectUp(usize),
+    SelectDown(usize),
     PageUp,
     PageDown,
     HalfPageUp,
@@ -76,8 +78,7 @@ pub enum TuiCommand {
     SearchCancel,
 
     // --- Selection & Editing ---
-    StartSelection,
-    ConfirmSelection,
+    ToggleSelection,
     ClearSelection,
     OpenEditor,
 
@@ -130,6 +131,8 @@ impl TuiCommand {
             // Additive navigation & scrolling:
             Self::MoveUp(_)
             | Self::MoveDown(_)
+            | Self::SelectUp(_)
+            | Self::SelectDown(_)
             | Self::PageUp
             | Self::PageDown
             | Self::HalfPageUp
@@ -180,8 +183,7 @@ impl TuiCommand {
             | Self::UpdateFileFinderQuery(_)
             | Self::StartSearch(_)
             | Self::SearchCancel
-            | Self::StartSelection
-            | Self::ConfirmSelection
+            | Self::ToggleSelection
             | Self::ClearSelection
             | Self::OpenEditor
             | Self::Stage

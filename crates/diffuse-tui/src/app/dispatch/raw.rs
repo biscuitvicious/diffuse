@@ -56,7 +56,7 @@ impl AppState {
         self.bump_content();
         self.hunk_starts = hunk_starts;
         self.recalculate_line_num_width();
-        self.anchor = None;
+        self.clear_selection();
 
         let mut idx = None;
         if is_sep_row

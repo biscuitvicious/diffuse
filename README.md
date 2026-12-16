@@ -198,7 +198,8 @@ File (`n`/`p`) and hunk (`j`/`k`) jumps wrap as well.
 | `C`, `Z` | Reset all hunks to default context |
 | `@` | Fuzzy file finder |
 | `/` / `?` | Search forward / backward (live highlights at ≥ 3 chars; `Enter` confirms into `n`/`p` find overlay) |
-| `v` | Begin range selection |
+| `v` / `V` | Toggle or clear line range selection |
+| `Shift-↑` / `Shift-↓` | Start / extend line selection |
 | `m` | Draft a review note on the cursor or selection |
 | `d` | Delete the note at the cursor or selection |
 | `o` | Open the current file in `$EDITOR` |

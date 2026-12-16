@@ -66,6 +66,10 @@ pub struct AppState {
     pub anchor: Option<usize>,
     pub sel_pivot: Option<usize>,
     pub confirmed_sel: Option<Selection>,
+    /// Whether the current `confirmed_sel` was created/extended by an active
+    /// `Shift+Up`/`Shift+Down` selection round (cleared on any unshifted
+    /// navigation or selection clear).
+    pub shift_selecting: bool,
     pub theme: DiffuseTheme,
     pub repo: String,
     /// Canonical specification of the active review session: subject (git repo,

@@ -49,20 +49,74 @@ impl AppState {
         })
     }
 
-    /// `v`/`V`: start the anchor at the cursor, or confirm the range into a
-    /// selection. Mirror of the reference `v` handler.
-    pub fn start_or_confirm_selection(&mut self) {
-        match self.anchor {
-            None => {
-                self.anchor = Some(self.row_idx);
-                self.sel_pivot = Some(self.row_idx);
-                self.confirmed_sel = None;
-            }
-            Some(_) => {
-                self.confirmed_sel = self.compute_selection();
-                self.anchor = None;
-            }
+    /// Clear any active visual anchor or confirmed selection.
+    pub fn clear_selection(&mut self) {
+        self.anchor = None;
+        self.confirmed_sel = None;
+        self.sel_pivot = None;
+        self.shift_selecting = false;
+    }
+
+    /// `v`/`V`: start a visual anchor selection at the cursor when idle, or
+    /// clear any active selection (`anchor` or `confirmed_sel`) when already
+    /// selecting.
+    pub fn toggle_selection(&mut self) {
+        if self.anchor.is_some() || self.confirmed_sel.is_some() {
+            self.clear_selection();
+        } else {
+            self.anchor = Some(self.row_idx);
+            self.sel_pivot = Some(self.row_idx);
+            self.confirmed_sel = None;
+            self.shift_selecting = false;
         }
+    }
+
+    /// `Shift+Up`/`Shift+Down`: start or extend a line selection within the
+    /// current file, locking into `confirmed_sel` immediately so releasing
+    /// Shift ends the selection round without relying on terminal key-release
+    /// events.
+    pub fn shift_select(&mut self, down: bool, steps: usize) {
+        if self.flat.is_empty() || steps == 0 {
+            return;
+        }
+        let cur_fi = self.current_file_idx();
+        let file_first = self.first_row_of_file(cur_fi);
+        let file_last = self.last_row_of_file(cur_fi);
+
+        let step_in_file = |row_idx: &mut usize, vis_line: &mut usize| {
+            for _ in 0..steps {
+                if down {
+                    if *row_idx < file_last {
+                        *row_idx += 1;
+                        *vis_line = 0;
+                    }
+                } else if *row_idx > file_first {
+                    *row_idx -= 1;
+                    *vis_line = 0;
+                }
+            }
+        };
+
+        if self.anchor.is_some() {
+            step_in_file(&mut self.row_idx, &mut self.vis_line);
+            return;
+        }
+
+        let pivot = if self.shift_selecting
+            && self.confirmed_sel.is_some_and(|sel| sel.file_idx == cur_fi)
+        {
+            self.sel_pivot.unwrap_or(self.row_idx)
+        } else {
+            let p = self.row_idx;
+            self.sel_pivot = Some(p);
+            self.shift_selecting = true;
+            p
+        };
+
+        step_in_file(&mut self.row_idx, &mut self.vis_line);
+        self.anchor = Some(pivot);
+        self.confirmed_sel = self.compute_selection();
+        self.anchor = None;
     }
 }
 

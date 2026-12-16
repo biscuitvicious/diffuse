@@ -38,7 +38,7 @@ pub const HELP_ENTRIES: &[(&str, &str)] = &[
     ("H: s / u", "stage / unstage hunk"),
     ("H: U / X", "unstage / discard file"),
     ("x / H: x", "cycle note / discard hunk"),
-    ("v · V", "select lines / anchor band"),
+    ("v · V · S-↑/↓", "toggle / shift-select lines"),
     ("o · O", "open in editor"),
     ("T · Ctrl+t · F2", "toggle light / dark theme"),
     ("a · +", "expand all context lines"),

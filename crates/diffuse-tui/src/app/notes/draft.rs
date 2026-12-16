@@ -187,8 +187,7 @@ impl AppState {
         }
         self.bump_notes();
         self.pending_notes_reload = Some(vec![note_file]);
-        self.confirmed_sel = None;
-        self.anchor = None;
+        self.clear_selection();
         Ok(location)
     }
 }

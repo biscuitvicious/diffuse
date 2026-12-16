@@ -118,8 +118,7 @@ impl AppState {
         let (flat, hunk_starts) = self.build_current_flat();
         self.flat = flat;
         self.hunk_starts = hunk_starts;
-        self.anchor = None;
-        self.confirmed_sel = None;
+        self.clear_selection();
         self.bump_content();
 
         let file_removed = !self

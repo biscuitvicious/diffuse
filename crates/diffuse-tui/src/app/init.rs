@@ -76,6 +76,7 @@ impl AppState {
             anchor: None,
             sel_pivot: None,
             confirmed_sel: None,
+            shift_selecting: false,
             theme,
             repo: repo_display,
             spec,
@@ -280,6 +281,7 @@ impl AppState {
             || self.show_help
             || self.is_dragging_scrollbar
             || self.anchor.is_some()
+            || self.shift_selecting
             || self.pending_editor.is_some()
     }
 

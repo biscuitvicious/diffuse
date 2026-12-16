@@ -322,7 +322,7 @@ fn test_note_draft_readline_word_deletion() {
 fn test_esc_cancels_anchor_before_quit() {
     let mut s = state_with_rows();
     s.move_down();
-    s.start_or_confirm_selection();
+    s.toggle_selection();
     assert!(s.anchor.is_some());
 
     handle_event(
@@ -341,7 +341,7 @@ fn test_esc_cancels_anchor_before_quit() {
 }
 
 #[test]
-fn test_v_starts_and_confirms_selection() {
+fn test_v_starts_and_clears_selection() {
     let mut s = state_with_rows();
     // Walk past the file header + the engine's padded above-context rows
     // (1022-1024) onto the real content (1025+).
@@ -357,14 +357,19 @@ fn test_v_starts_and_confirms_selection() {
 
     s.move_down();
     s.move_down();
-    handle_event(
-        &mut s,
-        Event::Key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::NONE)),
-    );
-    assert!(s.anchor.is_none(), "second v confirms and clears");
-    let sel = s.confirmed_sel.expect("confirmed selection recorded");
+    let sel = s.compute_selection().expect("live selection recorded");
     assert_eq!(coord_num(sel.start), 1025);
     assert_eq!(coord_num(sel.end), 1027);
+
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT)),
+    );
+    assert!(s.anchor.is_none(), "second v/V clears the anchor");
+    assert!(
+        s.confirmed_sel.is_none(),
+        "second v/V clears the selection without confirming"
+    );
 }
 
 #[test]
@@ -389,10 +394,9 @@ fn test_note_commit_on_range_selection() {
     for _ in 0..3 {
         s.move_down();
     }
-    s.start_or_confirm_selection(); // anchor at 1025
+    s.toggle_selection(); // anchor at 1025
     s.move_down();
-    s.move_down();
-    s.start_or_confirm_selection(); // confirm 1025..1027
+    s.move_down(); // active range 1025..1027
 
     s.note_draft = Some("Range note test".into());
     handle_event(
@@ -414,10 +418,7 @@ fn test_note_delete_on_range_selection() {
     for _ in 0..3 {
         s.move_down();
     }
-    s.start_or_confirm_selection(); // anchor at 1025
-    s.move_down();
-    s.move_down();
-    s.start_or_confirm_selection(); // confirm 1025..1027
+    s.shift_select(true, 2); // shift-select 1025..1027
 
     s.note_draft = Some("To be deleted".into());
     handle_event(
@@ -425,11 +426,8 @@ fn test_note_delete_on_range_selection() {
         Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)),
     );
 
-    // Delete with range selection
-    s.start_or_confirm_selection(); // anchor at 1027
-    s.move_up();
-    s.move_up();
-    s.start_or_confirm_selection(); // confirm 1025..1027
+    // Delete with Shift-Up range selection (1027..1025)
+    s.shift_select(false, 2);
 
     handle_event(
         &mut s,
@@ -517,7 +515,7 @@ fn test_numeric_goto_buffer() {
 
     // Backspace with empty buffer acts as Dismiss (e.g. cancels active
     // selection)
-    s.start_or_confirm_selection();
+    s.toggle_selection();
     assert!(s.anchor.is_some());
     handle_event(
         &mut s,
@@ -1711,5 +1709,65 @@ fn test_hunk_edit_mode_preserves_note_cycle_and_layered_esc() {
     assert!(
         !s.hunk_edit,
         "Esc with no modal/selection active exits hunk edit mode"
+    );
+}
+
+#[test]
+fn test_shift_up_down_batch_coalescing() {
+    let mut s = state_with_rows();
+    for _ in 0..3 {
+        s.move_down();
+    }
+    let start_row = s.row_idx;
+
+    // Two consecutive Shift-Down events coalesce into SelectDown(2).
+    let down_batch = vec![
+        Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT)),
+        Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT)),
+    ];
+    let dirty = crate::event::dispatch_event_batch(&mut s, down_batch);
+    assert!(dirty);
+    assert_eq!(s.row_idx, start_row + 2);
+    let sel = s.confirmed_sel.expect("coalesced Shift-Down must select");
+    assert_eq!(coord_num(sel.start), 1025);
+    assert_eq!(coord_num(sel.end), 1027);
+
+    // Two consecutive Shift-Up events coalesce into SelectUp(2) back to pivot.
+    let up_batch = vec![
+        Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)),
+        Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)),
+    ];
+    let dirty = crate::event::dispatch_event_batch(&mut s, up_batch);
+    assert!(dirty);
+    assert_eq!(s.row_idx, start_row);
+    let sel = s
+        .confirmed_sel
+        .expect("coalesced Shift-Up must shrink back to pivot");
+    assert_eq!(coord_num(sel.start), 1025);
+    assert_eq!(coord_num(sel.end), 1025);
+
+    // Direct normal-mode keys (`0..=9` and `^`) also clear a Shift-selection.
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE)),
+    );
+    assert!(
+        s.confirmed_sel.is_none() && !s.shift_selecting,
+        "typing a digit must clear active Shift-selection"
+    );
+    s.num_buffer.clear();
+
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT)),
+    );
+    assert!(s.confirmed_sel.is_some() && s.shift_selecting);
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('^'), KeyModifiers::NONE)),
+    );
+    assert!(
+        s.confirmed_sel.is_none() && !s.shift_selecting,
+        "`^` must clear active Shift-selection"
     );
 }

@@ -62,7 +62,7 @@ fn test_selection_anchor_span_snaps_to_coord_rows() {
     for _ in 0..3 {
         state.move_down();
     }
-    state.start_or_confirm_selection();
+    state.toggle_selection();
     state.move_down();
     state.move_down();
 
@@ -83,7 +83,7 @@ fn test_selection_anchor_span_snaps_to_coord_rows() {
 }
 
 #[test]
-fn test_selection_v_confirm_clears_anchor_and_band_renders() {
+fn test_selection_v_toggle_clears_and_shift_band_renders() {
     let mut state = AppState::new(
         sample_output(),
         "test_repo".into(),
@@ -93,7 +93,7 @@ fn test_selection_v_confirm_clears_anchor_and_band_renders() {
     for _ in 0..3 {
         state.move_down();
     }
-    state.start_or_confirm_selection();
+    state.toggle_selection();
     state.move_down();
     state.move_down();
 
@@ -103,11 +103,18 @@ fn test_selection_v_confirm_clears_anchor_and_band_renders() {
         "an active anchor must band the rows between anchor and cursor"
     );
 
-    state.start_or_confirm_selection();
-    assert!(state.anchor.is_none(), "confirming clears the anchor");
+    state.toggle_selection();
+    assert!(state.anchor.is_none(), "second v clears the anchor");
+    assert!(
+        state.confirmed_sel.is_none(),
+        "second v clears the selection rather than confirming"
+    );
+
+    state.shift_select(false, 2);
+    assert!(state.anchor.is_none(), "shift-select locks confirmed_sel");
     let sel = state
         .confirmed_sel
-        .expect("confirm must record a selection");
+        .expect("shift-select must record a selection");
     assert_eq!(coord_num(sel.start), 1025);
     assert_eq!(coord_num(sel.end), 1027);
 
@@ -131,8 +138,12 @@ fn test_selection_requires_coord_rows() {
     // the reference computes no selection.
     state.row_idx = 0;
     state.vis_line = 0;
-    state.start_or_confirm_selection();
-    state.start_or_confirm_selection();
+    state.toggle_selection();
+    assert!(
+        state.compute_selection().is_none(),
+        "header has no coordinate"
+    );
+    state.toggle_selection();
     assert!(state.anchor.is_none());
     assert!(state.confirmed_sel.is_none(), "header has no coordinate");
 
@@ -146,7 +157,7 @@ fn test_selection_requires_coord_rows() {
     );
     state.row_idx = 0;
     state.vis_line = 0;
-    state.start_or_confirm_selection();
+    state.toggle_selection();
     state.move_down();
     let sel = state
         .compute_selection()
@@ -254,8 +265,10 @@ fn test_selection_band_matches_band_rows_across_all_modes() {
         assert_eq!(band.contains(&state, i), exp, "anchor band mismatch at {i}");
     }
 
-    // 3. Confirmed selection
-    state.start_or_confirm_selection();
+    // 3. Confirmed selection (via Shift-Down)
+    state.clear_selection();
+    state.row_idx = 0;
+    state.shift_select(true, state.flat.len());
     assert!(state.anchor.is_none());
     assert!(state.confirmed_sel.is_some());
     let band = state.selection_band();
@@ -267,4 +280,56 @@ fn test_selection_band_matches_band_rows_across_all_modes() {
             "confirmed band mismatch at {i}"
         );
     }
+}
+
+#[test]
+fn test_shift_select_edge_cases_empty_zero_clamp_and_anchor_extension() {
+    // Empty flat and steps == 0 are safe no-ops.
+    let mut state = AppState::new(
+        sample_output(),
+        "test_repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    let start_row = state.row_idx;
+    state.shift_select(true, 0);
+    assert_eq!(state.row_idx, start_row);
+    assert!(state.confirmed_sel.is_none());
+
+    state.flat.clear();
+    state.shift_select(true, 2);
+    assert!(state.confirmed_sel.is_none());
+
+    // Shift-Up clamps at file_first (row 0).
+    let mut state = AppState::new(
+        sample_output(),
+        "test_repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    state.row_idx = 1;
+    state.shift_select(false, 5);
+    assert_eq!(state.row_idx, 0, "Shift-Up must clamp at file_first");
+    assert!(state.confirmed_sel.is_some());
+
+    // Shift-Down/Up while a `v` anchor is active extends the anchor without
+    // clearing it.
+    let mut state = AppState::new(
+        sample_output(),
+        "test_repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    for _ in 0..3 {
+        state.move_down();
+    }
+    let anchor_row = state.row_idx;
+    state.toggle_selection();
+    state.shift_select(true, 2);
+    assert_eq!(state.anchor, Some(anchor_row));
+    assert_eq!(state.row_idx, anchor_row + 2);
+    assert!(state.confirmed_sel.is_none());
+    state.shift_select(false, 1);
+    assert_eq!(state.anchor, Some(anchor_row));
+    assert_eq!(state.row_idx, anchor_row + 1);
 }

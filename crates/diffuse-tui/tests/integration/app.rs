@@ -254,7 +254,8 @@ fn test_navigation_moves_and_hunk_jumps() {
     assert!(state.row_idx > 0);
 }
 
-// 4. Selection — anchor, band, confirm, clear (black-box via render)
+// 4. Selection — anchor, band, toggle-clear, shift-select (black-box via
+//    render)
 #[test]
 fn test_selection_anchor_band_and_confirm() {
     let mut state = AppState::new(
@@ -267,7 +268,7 @@ fn test_selection_anchor_band_and_confirm() {
     for _ in 0..3 {
         state.move_down();
     }
-    state.start_or_confirm_selection();
+    state.toggle_selection();
     state.move_down();
     state.move_down();
     let sel = state
@@ -285,7 +286,13 @@ fn test_selection_anchor_band_and_confirm() {
         "active anchor must band rows"
     );
 
-    state.start_or_confirm_selection();
+    // Second `v` clears the selection.
+    state.toggle_selection();
+    assert!(state.anchor.is_none());
+    assert!(state.confirmed_sel.is_none());
+
+    // Shift-select creates a confirmed selection that bands rows.
+    state.shift_select(false, 2);
     assert!(state.anchor.is_none());
     assert!(state.confirmed_sel.is_some());
 
@@ -6243,5 +6250,182 @@ fn test_unified_search_splits_highlights_across_opposing_runs_and_rejects_cross_
         buf[(x2 + 5, y2)].bg,
         match_bg,
         "trailing Ctx 'o' on row 2 must be match"
+    );
+}
+
+/// Golden-driven specification test for Shift-Up/Down selection rounds and
+/// `v` clearing any active selection (whether started via Shift-Up/Down or
+/// via `v`).
+#[test]
+fn test_shift_up_down_selection_and_v_toggle_clear_golden() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use diffuse_tui::{event::handle_event, view::to_color};
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+    let theme = diffuse_tui::render::DiffuseTheme::dark();
+    let band_bg = to_color(theme.palette[diffuse_render::Cursor::Row].band.bg);
+    let mut state = AppState::new(out, "diffuse".into(), temp_notes_path(), theme);
+    let (w, h) = (120u16, 30u16);
+
+    let press = |st: &mut AppState, code: KeyCode, mods: KeyModifiers| {
+        handle_event(st, Event::Key(KeyEvent::new(code, mods)));
+    };
+    let count_band_cells = |st: &mut AppState| -> usize {
+        let buf = st.render_to_buffer(w, h);
+        let mut n = 0;
+        for y in 2..(h - 1) {
+            for x in 0..w {
+                if buf[(x, y)].bg == band_bg {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+
+    // Move onto a coordinate diff row inside file 0.
+    let _ = state.render_to_buffer(w, h);
+    press(&mut state, KeyCode::Down, KeyModifiers::NONE);
+    press(&mut state, KeyCode::Down, KeyModifiers::NONE);
+    let start_row = state.row_idx;
+    assert!(
+        state.compute_selection().is_none(),
+        "no selection before Shift+Down"
+    );
+
+    // 1. Shift+Down starts selection at start_row and extends row-by-row,
+    //    locking into confirmed_sel immediately (so releasing Shift ends the
+    //    selection round without needing terminal KeyEventKind::Release).
+    press(&mut state, KeyCode::Down, KeyModifiers::SHIFT);
+    assert_eq!(state.row_idx, start_row + 1);
+    assert!(
+        state.anchor.is_none(),
+        "Shift+Down must end cleanly on Shift release (stored in confirmed_sel)"
+    );
+    let sel1 = state
+        .compute_selection()
+        .expect("Shift+Down must establish a selection");
+    press(&mut state, KeyCode::Down, KeyModifiers::SHIFT);
+    assert_eq!(state.row_idx, start_row + 2);
+    let sel2 = state
+        .compute_selection()
+        .expect("second Shift+Down must extend selection");
+    assert_ne!(sel1.end, sel2.end, "selection end must advance");
+    assert!(
+        count_band_cells(&mut state) > 0,
+        "Shift-selected rows must paint with band_bg"
+    );
+
+    // 2. Shift+Up shrinks back toward pivot and flips across pivot upward.
+    press(&mut state, KeyCode::Up, KeyModifiers::SHIFT);
+    assert_eq!(state.row_idx, start_row + 1);
+    assert_eq!(
+        state.compute_selection().unwrap(),
+        sel1,
+        "Shift+Up must shrink selection back to sel1"
+    );
+    press(&mut state, KeyCode::Up, KeyModifiers::SHIFT);
+    press(&mut state, KeyCode::Up, KeyModifiers::SHIFT);
+    assert_eq!(state.row_idx, start_row - 1);
+    let sel_up = state
+        .compute_selection()
+        .expect("Shift+Up past pivot must select upward");
+    assert_eq!(
+        sel_up.end, sel1.start,
+        "upward flip must keep original pivot as selection end"
+    );
+
+    // 3. Releasing Shift and pressing plain Down immediately clears the
+    //    Shift-selection while moving the cursor; a subsequent Shift+Down
+    //    starts a fresh selection at the new cursor position.
+    let before_plain = state.compute_selection().unwrap();
+    press(&mut state, KeyCode::Down, KeyModifiers::NONE);
+    assert!(
+        state.compute_selection().is_none() && state.confirmed_sel.is_none(),
+        "plain Down after Shift-selection must immediately clear the selection"
+    );
+    assert_eq!(
+        count_band_cells(&mut state),
+        0,
+        "plain Down must remove selection band highlight immediately"
+    );
+    press(&mut state, KeyCode::Down, KeyModifiers::NONE);
+    press(&mut state, KeyCode::Down, KeyModifiers::NONE);
+    let new_pivot_row = state.row_idx;
+    press(&mut state, KeyCode::Down, KeyModifiers::SHIFT);
+    assert_eq!(state.row_idx, new_pivot_row + 1);
+    let sel_fresh = state.compute_selection().unwrap();
+    assert_ne!(
+        sel_fresh.start, before_plain.start,
+        "Shift+Down after plain movement must start a fresh selection at the new cursor"
+    );
+
+    // 3b. Selection-consuming actions (`m` note draft) still target the
+    //     Shift-selection; dismissing the draft (`Esc`) keeps the range until
+    //     another non-selection key (e.g. `w` word-diff toggle) clears it.
+    press(&mut state, KeyCode::Char('m'), KeyModifiers::NONE);
+    assert!(
+        state.note_draft.is_some(),
+        "`m` must open note draft on active Shift-selection"
+    );
+    assert_eq!(
+        state.compute_selection(),
+        Some(sel_fresh),
+        "`m` must preserve Shift-selection as note target"
+    );
+    press(&mut state, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(state.note_draft.is_none());
+    press(&mut state, KeyCode::Char('w'), KeyModifiers::NONE);
+    assert!(
+        state.compute_selection().is_none() && state.confirmed_sel.is_none(),
+        "non-selection key input (`w`) must clear active Shift-selection"
+    );
+    // Restore word diff and re-establish a Shift-selection for step 4.
+    press(&mut state, KeyCode::Char('w'), KeyModifiers::NONE);
+    press(&mut state, KeyCode::Down, KeyModifiers::SHIFT);
+    assert!(state.compute_selection().is_some());
+
+    // 4. Pressing `v` while a Shift-selection is active clears the selection.
+    press(&mut state, KeyCode::Char('v'), KeyModifiers::NONE);
+    assert!(
+        state.anchor.is_none() && state.confirmed_sel.is_none(),
+        "`v` while selecting must clear Shift-selection"
+    );
+    assert_eq!(
+        count_band_cells(&mut state),
+        0,
+        "clearing selection with `v` must remove band highlight"
+    );
+
+    // 5. Pressing `v` starts a visual anchor selection; moving Down extends it;
+    //    pressing `v` again clears the selection (instead of locking it).
+    press(&mut state, KeyCode::Char('v'), KeyModifiers::NONE);
+    assert!(
+        state.anchor.is_some(),
+        "`v` with no selection starts anchor"
+    );
+    press(&mut state, KeyCode::Down, KeyModifiers::NONE);
+    assert!(
+        state.compute_selection().is_some(),
+        "moving Down with `v` anchor active selects range"
+    );
+    press(&mut state, KeyCode::Char('v'), KeyModifiers::NONE);
+    assert!(
+        state.anchor.is_none() && state.confirmed_sel.is_none(),
+        "second `v` while selecting must clear the selection"
+    );
+
+    // 6. Clamping at file boundaries: Shift+Down at the last row of file 0 must
+    //    not bleed into file 1.
+    let file0_last = state.last_row_of_file(0);
+    state.row_idx = file0_last;
+    state.vis_line = 0;
+    press(&mut state, KeyCode::Down, KeyModifiers::SHIFT);
+    assert_eq!(
+        state.current_file_idx(),
+        0,
+        "Shift+Down at end of file 0 must stay inside file 0"
     );
 }

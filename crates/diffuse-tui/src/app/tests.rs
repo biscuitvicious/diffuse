@@ -255,7 +255,7 @@ fn test_selection_anchor_span_snaps_to_coord_rows() {
     for _ in 0..3 {
         state.move_down();
     }
-    state.start_or_confirm_selection();
+    state.toggle_selection();
     state.move_down();
     state.move_down();
 
@@ -276,7 +276,7 @@ fn test_selection_anchor_span_snaps_to_coord_rows() {
 }
 
 #[test]
-fn test_selection_v_confirm_clears_anchor_and_band_renders() {
+fn test_selection_v_toggle_clears_and_shift_band_renders() {
     let mut state = AppState::new(
         sample_output(),
         "test_repo".into(),
@@ -286,7 +286,7 @@ fn test_selection_v_confirm_clears_anchor_and_band_renders() {
     for _ in 0..3 {
         state.move_down();
     }
-    state.start_or_confirm_selection();
+    state.toggle_selection();
     state.move_down();
     state.move_down();
 
@@ -296,11 +296,15 @@ fn test_selection_v_confirm_clears_anchor_and_band_renders() {
         "an active anchor must band the rows between anchor and cursor"
     );
 
-    state.start_or_confirm_selection();
-    assert!(state.anchor.is_none(), "confirming clears the anchor");
+    state.toggle_selection();
+    assert!(state.anchor.is_none(), "second v clears the anchor");
+    assert!(state.confirmed_sel.is_none(), "second v clears selection");
+
+    state.shift_select(false, 2);
+    assert!(state.anchor.is_none(), "shift-select locks confirmed_sel");
     let sel = state
         .confirmed_sel
-        .expect("confirm must record a selection");
+        .expect("shift-select must record a selection");
     assert_eq!(coord_num(sel.start), 1025);
     assert_eq!(coord_num(sel.end), 1027);
 
@@ -324,8 +328,12 @@ fn test_selection_requires_coord_rows() {
     // the reference computes no selection.
     state.row_idx = 0;
     state.vis_line = 0;
-    state.start_or_confirm_selection();
-    state.start_or_confirm_selection();
+    state.toggle_selection();
+    assert!(
+        state.compute_selection().is_none(),
+        "header has no coordinate"
+    );
+    state.toggle_selection();
     assert!(state.anchor.is_none());
     assert!(state.confirmed_sel.is_none(), "header has no coordinate");
 
@@ -339,7 +347,7 @@ fn test_selection_requires_coord_rows() {
     );
     state.row_idx = 0;
     state.vis_line = 0;
-    state.start_or_confirm_selection();
+    state.toggle_selection();
     state.move_down();
     let sel = state
         .compute_selection()
@@ -2764,7 +2772,7 @@ fn test_render_ratatui_frame_note_modal_overlay_with_range_selection() {
     );
 
     // Select range
-    state.start_or_confirm_selection();
+    state.toggle_selection();
     state.move_down();
     state.move_down();
     state.note_draft = Some("multiline\nnote draft".into());

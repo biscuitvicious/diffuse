@@ -100,8 +100,7 @@ impl AppState {
         } else {
             self.set_status_message("no note here".to_string(), false);
         }
-        self.confirmed_sel = None;
-        self.anchor = None;
+        self.clear_selection();
     }
 
     /// Cycle the status of the focused review note: Open -> InProgress ->

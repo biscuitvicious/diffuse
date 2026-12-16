@@ -112,6 +112,14 @@ fn try_merge_coalesced(
                 *a = a.saturating_add(b);
                 MergeOutcome::Merged
             }
+            (TuiCommand::SelectDown(a), TuiCommand::SelectDown(b)) => {
+                *a = a.saturating_add(b);
+                MergeOutcome::Merged
+            }
+            (TuiCommand::SelectUp(a), TuiCommand::SelectUp(b)) => {
+                *a = a.saturating_add(b);
+                MergeOutcome::Merged
+            }
             (TuiCommand::MoveDown(a), TuiCommand::MoveUp(b)) => {
                 let total_a = a.saturating_mul(cur.repeat);
                 cur.repeat = 1;
@@ -501,6 +509,9 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
 
     match (key.modifiers, key.code) {
         (KeyModifiers::NONE, KeyCode::Char(c @ '0'..='9')) => {
+            if state.shift_selecting {
+                state.clear_selection();
+            }
             if c == '0' && state.num_buffer.is_empty() {
                 state.col_offset = 0;
             } else {
@@ -532,6 +543,9 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
             }
         }
         (KeyModifiers::NONE, KeyCode::Char('^')) => {
+            if state.shift_selecting {
+                state.clear_selection();
+            }
             state.col_offset = 0;
         }
         (KeyModifiers::NONE, KeyCode::Char('U')) | (KeyModifiers::SHIFT, KeyCode::Char('U'))
@@ -603,6 +617,8 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
         (KeyModifiers::NONE, KeyCode::Enter) => Some(TuiCommand::ToggleCollapseFile(None)),
         (KeyModifiers::NONE, KeyCode::Down) => Some(TuiCommand::MoveDown(1)),
         (KeyModifiers::NONE, KeyCode::Up) => Some(TuiCommand::MoveUp(1)),
+        (KeyModifiers::SHIFT, KeyCode::Down) => Some(TuiCommand::SelectDown(1)),
+        (KeyModifiers::SHIFT, KeyCode::Up) => Some(TuiCommand::SelectUp(1)),
         (KeyModifiers::NONE, KeyCode::Char('j')) | (KeyModifiers::NONE, KeyCode::Char('}')) => {
             Some(TuiCommand::JumpHunkNext)
         }
@@ -685,9 +701,9 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
         (KeyModifiers::SHIFT, KeyCode::Char('M')) | (KeyModifiers::NONE, KeyCode::Char('%')) => {
             Some(TuiCommand::JumpOpposingSide)
         }
-        (KeyModifiers::NONE, KeyCode::Char('v')) | (KeyModifiers::NONE, KeyCode::Char('V')) => {
-            Some(TuiCommand::StartSelection)
-        }
+        (KeyModifiers::NONE, KeyCode::Char('v'))
+        | (KeyModifiers::NONE, KeyCode::Char('V'))
+        | (KeyModifiers::SHIFT, KeyCode::Char('V')) => Some(TuiCommand::ToggleSelection),
         (KeyModifiers::NONE, KeyCode::Char('d')) | (KeyModifiers::NONE, KeyCode::Char('D')) => {
             Some(TuiCommand::DeleteNote)
         }
