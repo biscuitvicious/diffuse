@@ -69,6 +69,12 @@ pub enum TuiCommand {
     ConfirmFileFinder,
     UpdateFileFinderQuery(String),
 
+    // --- Find-All Search ---
+    StartSearch(crate::app::SearchDirection),
+    SearchNext,
+    SearchPrev,
+    SearchCancel,
+
     // --- Selection & Editing ---
     StartSelection,
     ConfirmSelection,
@@ -134,6 +140,8 @@ impl TuiCommand {
             | Self::JumpHunkNext
             | Self::JumpFilePrev
             | Self::JumpFileNext
+            | Self::SearchNext
+            | Self::SearchPrev
             | Self::MouseScrollUp { .. }
             | Self::MouseScrollDown { .. } => CoalescePolicy::Additive,
 
@@ -170,6 +178,8 @@ impl TuiCommand {
             | Self::CloseFileFinder
             | Self::ConfirmFileFinder
             | Self::UpdateFileFinderQuery(_)
+            | Self::StartSearch(_)
+            | Self::SearchCancel
             | Self::StartSelection
             | Self::ConfirmSelection
             | Self::ClearSelection

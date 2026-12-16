@@ -184,13 +184,20 @@ fn test_help_modal_key_handling_dismiss_and_swallow() {
     assert!(!s.show_help, "Help modal should close on 'q'");
     assert!(!s.should_quit, "App must not quit on 'q' inside help modal");
 
-    // Re-open help and test '?' dismissal
+    // Re-open help and test 'h' and F1 dismissal
     s.show_help = true;
     handle_event(
         &mut s,
-        Event::Key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE)),
+        Event::Key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE)),
     );
-    assert!(!s.show_help, "Help modal should close on '?'");
+    assert!(!s.show_help, "Help modal should close on 'h'");
+
+    s.show_help = true;
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE)),
+    );
+    assert!(!s.show_help, "Help modal should close on F1");
 
     // Re-open help and test 'Esc' dismissal
     s.show_help = true;
@@ -957,21 +964,18 @@ fn test_dispatch_event_batch_global_coalescing_policies() {
     );
     assert_eq!(s.row_idx, start_row + 5);
 
-    // 2. Additive horizontal scroll `l`/`h` with net cancellation.
+    // 2. Additive horizontal scroll `Right`/`Left` with net cancellation.
     dispatch_event_batch(
         &mut s,
         vec![
-            key(KeyCode::Char('l')),
-            key(KeyCode::Char('l')),
-            key(KeyCode::Char('l')),
-            key(KeyCode::Char('h')),
+            key(KeyCode::Right),
+            key(KeyCode::Right),
+            key(KeyCode::Right),
+            key(KeyCode::Left),
         ],
     );
     assert_eq!(s.col_offset, 8);
-    dispatch_event_batch(
-        &mut s,
-        vec![key(KeyCode::Char('h')), key(KeyCode::Char('h'))],
-    );
+    dispatch_event_batch(&mut s, vec![key(KeyCode::Left), key(KeyCode::Left)]);
     assert_eq!(s.col_offset, 0);
 
     // 3. Additive PageDown / PageUp batching matches sequential presses
@@ -1688,7 +1692,7 @@ fn test_hunk_edit_mode_preserves_note_cycle_and_layered_esc() {
     assert!(s.hunk_edit);
     handle_event(
         &mut s,
-        Event::Key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE)),
+        Event::Key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE)),
     );
     assert!(s.show_help);
     handle_event(

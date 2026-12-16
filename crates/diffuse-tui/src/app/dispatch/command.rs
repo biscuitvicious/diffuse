@@ -75,6 +75,8 @@ impl AppState {
                     self.anchor = None;
                     self.confirmed_sel = None;
                     self.sel_pivot = None;
+                } else if self.search.is_some() {
+                    self.cancel_search();
                 } else if self.hunk_edit {
                     self.hunk_edit = false;
                 }
@@ -130,8 +132,14 @@ impl AppState {
                 self.goto_opposing_move();
             }
             TuiCommand::ToggleSyntax => self.syntax_on = !self.syntax_on,
-            TuiCommand::ToggleWordDiff => self.word_diff = !self.word_diff,
-            TuiCommand::ToggleRawDiff => self.toggle_raw_diff(),
+            TuiCommand::ToggleWordDiff => {
+                self.word_diff = !self.word_diff;
+                self.refresh_search_matches();
+            }
+            TuiCommand::ToggleRawDiff => {
+                self.toggle_raw_diff();
+                self.refresh_search_matches();
+            }
             TuiCommand::ToggleOldLineGutter => {
                 let cw = self.effective_content_width();
                 let active = self.is_old_line_gutter_active(cw);
@@ -139,7 +147,10 @@ impl AppState {
                 self.bump_content();
             }
             TuiCommand::ToggleFileBrowser => self.toggle_file_browser(),
-            TuiCommand::ToggleSideBySide => self.toggle_side_by_side(),
+            TuiCommand::ToggleSideBySide => {
+                self.toggle_side_by_side();
+                self.refresh_search_matches();
+            }
             TuiCommand::ToggleHelp => self.show_help = !self.show_help,
             TuiCommand::ToggleTheme => {
                 // Resolve the opposite-mode pair from the theme's asset
@@ -160,13 +171,20 @@ impl AppState {
             }
             TuiCommand::ExpandAllHidden => {
                 self.expand_all_hidden();
+                self.refresh_search_matches();
             }
             TuiCommand::ResetCurrentHunkContext => {
                 self.reset_current_hunk();
+                self.refresh_search_matches();
             }
             TuiCommand::ResetAllContext => {
                 self.reset_all_context();
+                self.refresh_search_matches();
             }
+            TuiCommand::StartSearch(direction) => self.start_search(direction),
+            TuiCommand::SearchNext => self.search_next(),
+            TuiCommand::SearchPrev => self.search_prev(),
+            TuiCommand::SearchCancel => self.cancel_search(),
             TuiCommand::ToggleCollapseFile(None) => {
                 if self
                     .flat

@@ -14,8 +14,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use yansi::Color;
 
 use crate::render::{
+    DiffuseTheme,
     span::{StyledSpan, pad_spans},
-    width::grapheme_width,
+    width::{display_width, grapheme_width},
 };
 
 const PRINTABLE_ASCII: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
@@ -201,6 +202,118 @@ pub fn line_from_spans(spans: Vec<StyledSpan>) -> Line<'static> {
 #[must_use]
 pub fn fit_line(spans: Vec<StyledSpan>, width: usize, pad_bg: Option<Color>) -> Line<'static> {
     line_from_spans(pad_spans(spans, width, pad_bg))
+}
+
+/// Overlay search match highlights onto a rendered row's [`StyledSpan`] list.
+///
+/// Each `(vis_start, vis_end, is_active)` entry in `highlights` is a display-
+/// column range in the row's full tab-expanded logical text. Ranges are clipped
+/// to the visible window `[win_start, win_start + body_col_width)` and mapped
+/// onto absolute rendered columns starting at `body_col_start` (skipping the
+/// gutter prefix). Returns `spans` untouched with zero allocation when no
+/// highlight overlaps this segment.
+#[must_use]
+pub fn overlay_search_highlights(
+    spans: Vec<StyledSpan>,
+    body_col_start: usize,
+    body_col_width: usize,
+    win_start: usize,
+    highlights: &[(usize, usize, bool)],
+    theme: &DiffuseTheme,
+) -> Vec<StyledSpan> {
+    if highlights.is_empty() || body_col_width == 0 {
+        return spans;
+    }
+    let win_end = win_start.saturating_add(body_col_width);
+    let mut clipped: Vec<(usize, usize, bool)> = Vec::new();
+    for &(vs, ve, is_active) in highlights {
+        let cs = vs.max(win_start);
+        let ce = ve.min(win_end);
+        if cs < ce {
+            clipped.push((
+                body_col_start + (cs - win_start),
+                body_col_start + (ce - win_start),
+                is_active,
+            ));
+        }
+    }
+    if clipped.is_empty() {
+        return spans;
+    }
+
+    let p = &theme.palette.ui;
+    let apply_hl = |mut s: StyledSpan, is_active: bool| -> StyledSpan {
+        if is_active {
+            s.fg = Some(p.search_active_fg);
+            s.bg = Some(p.search_active_bg);
+            s.bold = true;
+        } else {
+            s.fg = Some(p.search_match_fg);
+            s.bg = Some(p.search_match_bg);
+        }
+        s.dim = false;
+        s
+    };
+
+    let mut out = Vec::with_capacity(spans.len() + clipped.len() * 2);
+    let mut col = 0usize;
+    for span in spans {
+        let span_w = display_width(&span.text);
+        let span_start = col;
+        let span_end = col + span_w;
+        col = span_end;
+
+        let overlaps = clipped
+            .iter()
+            .any(|&(cs, ce, _)| cs < span_end && ce > span_start);
+        if !overlaps || span_w == 0 {
+            out.push(span);
+            continue;
+        }
+
+        // Split this span along grapheme boundaries according to the active
+        // highlight state (`None` = unchanged, `Some(false)` = match,
+        // `Some(true)` = active match).
+        let mut cur_col = span_start;
+        let mut cur_state: Option<bool> = None;
+        let mut chunk = String::new();
+        let mut first = true;
+
+        for g in span.text.graphemes(true) {
+            let gw = grapheme_width(g);
+            let mut hl_state: Option<bool> = None;
+            for &(cs, ce, is_active) in &clipped {
+                if cur_col >= cs && cur_col < ce {
+                    hl_state = Some(hl_state.unwrap_or(false) || is_active);
+                    if is_active {
+                        break;
+                    }
+                }
+            }
+
+            if !first && hl_state != cur_state {
+                let mut piece = span.clone();
+                piece.text = std::mem::take(&mut chunk);
+                out.push(match cur_state {
+                    Some(is_active) => apply_hl(piece, is_active),
+                    None => piece,
+                });
+            }
+            first = false;
+            cur_state = hl_state;
+            chunk.push_str(g);
+            cur_col += gw;
+        }
+        if !chunk.is_empty() {
+            let mut piece = span;
+            piece.text = chunk;
+            out.push(match cur_state {
+                Some(is_active) => apply_hl(piece, is_active),
+                None => piece,
+            });
+        }
+    }
+    out
 }
 
 #[cfg(test)]

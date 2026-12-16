@@ -238,6 +238,10 @@ pub struct UiModel {
     pub count_mods: Option<ColorValue>,
     pub count_movs: Option<ColorValue>,
     pub count_notes: Option<ColorValue>,
+    pub search_match_bg: Option<ColorValue>,
+    pub search_match_fg: Option<ColorValue>,
+    pub search_active_bg: Option<ColorValue>,
+    pub search_active_fg: Option<ColorValue>,
 }
 
 /// Hover-state overrides mirroring the interactive cursor tiers (`file`,

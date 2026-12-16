@@ -141,6 +141,16 @@ pub struct UiPalette {
     pub count_movs: Color,
     /// Note count highlight.
     pub count_notes: Color,
+
+    // Search highlights
+    /// Non-active search match background.
+    pub search_match_bg: Color,
+    /// Non-active search match foreground.
+    pub search_match_fg: Color,
+    /// Active search match background.
+    pub search_active_bg: Color,
+    /// Active search match foreground.
+    pub search_active_fg: Color,
 }
 
 /// Complete theme palette: one [`CursorPalette`] per cursor tier plus UI

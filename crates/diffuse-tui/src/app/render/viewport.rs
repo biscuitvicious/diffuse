@@ -7,7 +7,7 @@ use ratatui::text::Line;
 
 use super::buffer::escape_ansi_for_diagnostic;
 use crate::{
-    app::{AppState, notes::NoteRowFocus},
+    app::{AppState, SearchSide, notes::NoteRowFocus},
     render::{
         Cursor, FocusCategory, continuation_prefix_spans_with_group_glyph_and_widths,
         raw_hunk_header_spans_for_focus, raw_row_spans_for_focus, row_segment_spans_for_focus,
@@ -16,7 +16,7 @@ use crate::{
         styled_split_left_continuation_prefix_spans_with_group_glyph,
         styled_split_left_prefix_spans_with_group_glyph_for_focus,
         styled_split_right_continuation_prefix_spans_with_group_glyph,
-        styled_split_right_prefix_spans_with_group_glyph_for_focus,
+        styled_split_right_prefix_spans_with_group_glyph_for_focus, width::display_width,
     },
     types::{FlatRowKind, HoverTarget, StickyHeaderInfo, StickyHunkInfo},
     view::{
@@ -24,7 +24,7 @@ use crate::{
             bottom_gap_divider_segment_line_for_focus, file_header_segment_line_for_focus,
             hunk_divider_segment_line_for_focus, raw_file_header_segment_line_for_focus,
         },
-        span::fit_line,
+        span::{fit_line, overlay_search_highlights},
     },
 };
 
@@ -614,7 +614,16 @@ impl AppState {
                         vis_i += 1;
                     }
                 }
-                FlatRowKind::DiffRow { .. } | FlatRowKind::ExpandedMod { .. } => {
+                FlatRowKind::DiffRow {
+                    hunk_idx,
+                    row_idx: row_in_hunk,
+                    ..
+                }
+                | FlatRowKind::ExpandedMod {
+                    hunk_idx,
+                    row_idx: row_in_hunk,
+                    ..
+                } => {
                     let Some(r) = self.row_of(item) else {
                         continue;
                     };
@@ -645,6 +654,18 @@ impl AppState {
 
                     if self.is_side_by_side() {
                         let group_glyph = item.group_glyph();
+                        let left_hl = self.search_highlights_for_row(
+                            item.file_idx,
+                            hunk_idx,
+                            row_in_hunk,
+                            SearchSide::Old,
+                        );
+                        let right_hl = self.search_highlights_for_row(
+                            item.file_idx,
+                            hunk_idx,
+                            row_in_hunk,
+                            SearchSide::New,
+                        );
                         for s_idx in 0..seg_count {
                             if vis_i >= content_start_vis && vis_i < content_end_vis {
                                 let is_selected =
@@ -690,6 +711,8 @@ impl AppState {
                                     self.hunk_expand_icon_for_segment(idx, s_idx, seg_counts);
                                 let l_icon = make_expand_span(expand_icon, &l_pref);
                                 l_pref.insert(0, l_icon);
+                                let left_pref_w: usize =
+                                    l_pref.iter().map(|s| display_width(&s.text)).sum();
                                 let mut r_pref = if s_idx == 0 {
                                     styled_split_right_prefix_spans_with_group_glyph_for_focus(
                                         r.kind,
@@ -712,6 +735,8 @@ impl AppState {
                                 };
                                 let r_icon = make_expand_span(expand_icon, &r_pref);
                                 r_pref.insert(0, r_icon);
+                                let right_pref_w: usize =
+                                    r_pref.iter().map(|s| display_width(&s.text)).sum();
 
                                 let row = side_by_side_row_segment_spans_for_focus(
                                     r,
@@ -727,14 +752,48 @@ impl AppState {
                                     self.syntax_on,
                                     &self.theme,
                                 );
+                                let mut spans = row.spans;
+                                if !left_hl.is_empty() && sbs_left_w > left_pref_w {
+                                    let left_text_cols = sbs_left_w - left_pref_w;
+                                    spans = overlay_search_highlights(
+                                        spans,
+                                        left_pref_w,
+                                        left_text_cols,
+                                        s_idx * left_text_cols + self.col_offset,
+                                        &left_hl,
+                                        &self.theme,
+                                    );
+                                }
+                                if !right_hl.is_empty() && sbs_right_w > right_pref_w {
+                                    let right_text_cols = sbs_right_w - right_pref_w;
+                                    spans = overlay_search_highlights(
+                                        spans,
+                                        sbs_left_w + 1 + right_pref_w,
+                                        right_text_cols,
+                                        s_idx * right_text_cols + self.col_offset,
+                                        &right_hl,
+                                        &self.theme,
+                                    );
+                                }
                                 line_src.push(Some(idx));
-                                lines.push(fit_line(row.spans, content_width, row.line_bg));
+                                lines.push(fit_line(spans, content_width, row.line_bg));
                             }
                             vis_i += 1;
                         }
                     } else {
                         let mod_side = item.mod_side();
                         let group_glyph = item.group_glyph();
+                        let search_side = match mod_side {
+                            Some(diffuse_core::ModSide::Del) => SearchSide::Old,
+                            Some(diffuse_core::ModSide::Add) => SearchSide::New,
+                            None => SearchSide::Unified,
+                        };
+                        let row_hl = self.search_highlights_for_row(
+                            item.file_idx,
+                            hunk_idx,
+                            row_in_hunk,
+                            search_side,
+                        );
                         let row_text = match mod_side {
                             Some(diffuse_core::ModSide::Del) => r.old_text(),
                             Some(diffuse_core::ModSide::Add) => r.new_text(),
@@ -791,6 +850,8 @@ impl AppState {
                                     self.hunk_expand_icon_for_segment(idx, s_idx, seg_counts);
                                 let icon_span = make_expand_span(expand_icon, &prefix);
                                 prefix.insert(0, icon_span);
+                                let pref_w: usize =
+                                    prefix.iter().map(|s| display_width(&s.text)).sum();
                                 let rendered_row = if self.raw_diff {
                                     let piece = slice_by_visual_width(
                                         &row_text,
@@ -807,7 +868,15 @@ impl AppState {
                                         is_last_seg,
                                         &self.theme,
                                     );
-                                    fit_line(raw.spans, content_width, raw.line_bg)
+                                    let spans = overlay_search_highlights(
+                                        raw.spans,
+                                        pref_w,
+                                        diff_text_cols,
+                                        s_idx * diff_text_cols,
+                                        &row_hl,
+                                        &self.theme,
+                                    );
+                                    fit_line(spans, content_width, raw.line_bg)
                                 } else {
                                     let seg_start = s_idx * diff_text_cols;
                                     let seg_end = seg_start + diff_text_cols;
@@ -828,7 +897,15 @@ impl AppState {
                                         self.syntax_on,
                                         &self.theme,
                                     );
-                                    fit_line(row.spans, content_width, row.line_bg)
+                                    let spans = overlay_search_highlights(
+                                        row.spans,
+                                        pref_w,
+                                        diff_text_cols,
+                                        seg_start + self.col_offset,
+                                        &row_hl,
+                                        &self.theme,
+                                    );
+                                    fit_line(spans, content_width, row.line_bg)
                                 };
                                 line_src.push(Some(idx));
                                 lines.push(rendered_row);

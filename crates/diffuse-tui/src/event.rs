@@ -209,7 +209,9 @@ fn try_merge_coalesced(
             | (TuiCommand::JumpHunkPrev, TuiCommand::JumpHunkPrev)
             | (TuiCommand::JumpHunkNext, TuiCommand::JumpHunkNext)
             | (TuiCommand::JumpFilePrev, TuiCommand::JumpFilePrev)
-            | (TuiCommand::JumpFileNext, TuiCommand::JumpFileNext) => {
+            | (TuiCommand::JumpFileNext, TuiCommand::JumpFileNext)
+            | (TuiCommand::SearchNext, TuiCommand::SearchNext)
+            | (TuiCommand::SearchPrev, TuiCommand::SearchPrev) => {
                 cur.repeat = cur.repeat.saturating_add(1);
                 MergeOutcome::Merged
             }
@@ -369,6 +371,10 @@ pub fn handle_event(state: &mut AppState, event: Event) {
 }
 
 fn handle_paste_event(state: &mut AppState, text: &str) {
+    if state.is_search_prompt_active() {
+        state.handle_search_prompt_paste(text);
+        return;
+    }
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     if state.note_editor.is_none()
         && let Some(ref draft) = state.note_draft
@@ -393,11 +399,12 @@ fn handle_paste_event(state: &mut AppState, text: &str) {
 #[tracing::instrument(level = "trace", skip(state), fields(code = ?key.code, modifiers = ?key.modifiers))]
 pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
     // Help Modal Mode (swallows all background keys, closes on
-    // Esc/?/q/Enter/Space)
+    // Esc/h/F1/q/Enter/Space)
     if state.show_help {
         match (key.modifiers, key.code) {
             (_, KeyCode::Esc)
-            | (_, KeyCode::Char('?'))
+            | (_, KeyCode::F(1))
+            | (KeyModifiers::NONE, KeyCode::Char('h'))
             | (KeyModifiers::NONE, KeyCode::Char('q'))
             | (KeyModifiers::NONE, KeyCode::Enter)
             | (KeyModifiers::NONE, KeyCode::Char(' ')) => {
@@ -405,6 +412,12 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
             }
             _ => {}
         }
+        return;
+    }
+
+    // Modal Search Prompt Mode (2nd status bar; owns all keystrokes)
+    if state.is_search_prompt_active() {
+        state.handle_search_prompt_key(key);
         return;
     }
 
@@ -560,6 +573,28 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
 /// Resolve a normal-mode key event into its declarative [`TuiCommand`],
 /// returning `None` for stateful digit-buffer / direct git-action keys.
 fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiCommand> {
+    if state.is_search_overlay_active() {
+        match (key.modifiers, key.code) {
+            (KeyModifiers::NONE, KeyCode::Char('n')) => return Some(TuiCommand::SearchNext),
+            (KeyModifiers::NONE, KeyCode::Char('p'))
+            | (KeyModifiers::SHIFT, KeyCode::Char('N'))
+            | (KeyModifiers::NONE, KeyCode::Char('N')) => return Some(TuiCommand::SearchPrev),
+            (KeyModifiers::NONE, KeyCode::Char('/'))
+            | (KeyModifiers::SHIFT, KeyCode::Char('/')) => {
+                return Some(TuiCommand::StartSearch(
+                    crate::app::SearchDirection::Forward,
+                ));
+            }
+            (KeyModifiers::NONE, KeyCode::Char('?'))
+            | (KeyModifiers::SHIFT, KeyCode::Char('?')) => {
+                return Some(TuiCommand::StartSearch(
+                    crate::app::SearchDirection::Backward,
+                ));
+            }
+            _ => {}
+        }
+    }
+
     match (key.modifiers, key.code) {
         (KeyModifiers::NONE, KeyCode::Char('q')) | (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
             Some(TuiCommand::Quit)
@@ -598,12 +633,8 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
         | (KeyModifiers::NONE, KeyCode::Char('['))
         | (KeyModifiers::SHIFT, KeyCode::BackTab)
         | (KeyModifiers::NONE, KeyCode::BackTab) => Some(TuiCommand::JumpFilePrev),
-        (KeyModifiers::NONE, KeyCode::Char('h')) | (KeyModifiers::NONE, KeyCode::Left) => {
-            Some(TuiCommand::ScrollLeft(4))
-        }
-        (KeyModifiers::NONE, KeyCode::Char('l')) | (KeyModifiers::NONE, KeyCode::Right) => {
-            Some(TuiCommand::ScrollRight(4))
-        }
+        (KeyModifiers::NONE, KeyCode::Left) => Some(TuiCommand::ScrollLeft(4)),
+        (KeyModifiers::NONE, KeyCode::Right) => Some(TuiCommand::ScrollRight(4)),
         (KeyModifiers::NONE, KeyCode::Char('$')) => Some(TuiCommand::ScrollRight(16)),
         (KeyModifiers::NONE, KeyCode::Char('w')) => Some(TuiCommand::ToggleWordDiff),
         (KeyModifiers::NONE, KeyCode::Char('e')) if !state.is_side_by_side() => {
@@ -634,7 +665,19 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
         (KeyModifiers::NONE, KeyCode::Char('r')) | (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
             Some(TuiCommand::ForceReload)
         }
-        (KeyModifiers::NONE, KeyCode::Char('?')) => Some(TuiCommand::ToggleHelp),
+        (KeyModifiers::NONE, KeyCode::Char('h')) | (_, KeyCode::F(1)) => {
+            Some(TuiCommand::ToggleHelp)
+        }
+        (KeyModifiers::NONE, KeyCode::Char('/')) | (KeyModifiers::SHIFT, KeyCode::Char('/')) => {
+            Some(TuiCommand::StartSearch(
+                crate::app::SearchDirection::Forward,
+            ))
+        }
+        (KeyModifiers::NONE, KeyCode::Char('?')) | (KeyModifiers::SHIFT, KeyCode::Char('?')) => {
+            Some(TuiCommand::StartSearch(
+                crate::app::SearchDirection::Backward,
+            ))
+        }
         (KeyModifiers::NONE, KeyCode::Char('@')) | (KeyModifiers::SHIFT, KeyCode::Char('@')) => {
             Some(TuiCommand::OpenFileFinder)
         }

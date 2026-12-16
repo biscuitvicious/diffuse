@@ -69,6 +69,7 @@ impl AppState {
             raw_diff: false,
             hunk_edit: false,
             show_help: false,
+            search: None,
             note_draft: None,
             note_editor: None,
             editing_note_id: None,

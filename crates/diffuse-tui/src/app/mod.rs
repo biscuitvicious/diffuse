@@ -30,9 +30,15 @@ mod navigation;
 mod notes;
 mod query;
 mod render;
+pub mod search;
 mod selection;
 mod status;
 mod sync;
+
+pub use search::{
+    LIVE_SEARCH_MIN_CHARS, SearchDirection, SearchMatch, SearchMode, SearchOrigin, SearchSide,
+    SearchState, find_smart_case_vis_ranges,
+};
 
 pub struct AppState {
     pub output: PipelineOutput,
@@ -52,6 +58,8 @@ pub struct AppState {
     /// unlocked (toggled with `H`; otherwise transparent).
     pub hunk_edit: bool,
     pub show_help: bool,
+    /// Active vim/less-style find-all search session (prompt or overlay).
+    pub search: Option<SearchState>,
     pub note_draft: Option<String>,
     pub note_editor: Option<crate::editor::Editor>,
     pub editing_note_id: Option<String>,
@@ -188,6 +196,7 @@ impl AppState {
     #[must_use]
     pub fn is_in_modal(&self) -> bool {
         self.show_help
+            || self.is_search_prompt_active()
             || self.file_finder.is_some()
             || self.note_editor.is_some()
             || self.note_draft.is_some()

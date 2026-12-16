@@ -32,6 +32,7 @@ fn test_render_status_bar_styling() {
         is_streaming: false,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: None,
         hunk_counts: None,
         theme: crate::render::DiffuseTheme::dark(),
@@ -73,6 +74,7 @@ fn test_render_status_bar_styling() {
         is_streaming: false,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: None,
         hunk_counts: None,
         theme: crate::render::DiffuseTheme::dark(),
@@ -200,6 +202,7 @@ fn test_ratatui_header_and_status_lines() {
         is_streaming: true,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: Some(&file),
         hunk_counts: None,
         theme: crate::render::DiffuseTheme::dark(),
@@ -263,9 +266,10 @@ fn test_ratatui_header_and_status_lines() {
     );
 
     let rib = bottom_ribbon_line(80, &DiffuseTheme::dark().palette.ui);
-    assert!(rib.to_string().starts_with(" [?]help [q]uit"));
+    assert!(rib.to_string().starts_with(" [h]help [q]uit"));
     assert!(rib.to_string().contains("[↑/↓]move"));
     assert!(rib.to_string().contains("[j/k]hunk"));
+    assert!(rib.to_string().contains("[/]find"));
 }
 
 #[test]
@@ -309,6 +313,7 @@ fn test_header_bar_zero_notes_suppressed() {
         is_streaming: false,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: Some(&file),
         hunk_counts: None,
         theme: crate::render::DiffuseTheme::dark(),
@@ -409,6 +414,7 @@ fn test_header_bar_nonzero_notes_shown() {
         is_streaming: false,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: Some(&file),
         hunk_counts: Some(file.counts),
         theme: crate::render::DiffuseTheme::dark(),
@@ -493,6 +499,7 @@ fn test_status_bar_no_branch_indicator() {
         is_streaming: false,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: None,
         hunk_counts: None,
         theme: crate::render::DiffuseTheme::dark(),
@@ -528,6 +535,7 @@ fn test_status_bar_streaming_dot_blinking() {
         is_streaming: true,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: None,
         hunk_counts: None,
         theme: crate::render::DiffuseTheme::dark(),
@@ -551,6 +559,7 @@ fn test_status_bar_streaming_dot_blinking() {
         is_streaming: true,
         streaming_dot: " ",
         status_message: None,
+        search_overlay: None,
         file: None,
         hunk_counts: None,
         theme: crate::render::DiffuseTheme::dark(),
@@ -608,6 +617,7 @@ fn test_status_bar_omits_modified_status_and_shows_others() {
         is_streaming: false,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: Some(&file),
         hunk_counts: None,
         theme: crate::render::DiffuseTheme::dark(),
@@ -636,6 +646,7 @@ fn test_status_bar_omits_modified_status_and_shows_others() {
         is_streaming: false,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: Some(&file),
         hunk_counts: None,
         theme: crate::render::DiffuseTheme::dark(),
@@ -664,6 +675,7 @@ fn test_status_bar_omits_modified_status_and_shows_others() {
         is_streaming: false,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: Some(&file),
         hunk_counts: None,
         theme: crate::render::DiffuseTheme::dark(),
@@ -825,6 +837,7 @@ fn test_header_bar_global_mod_counts_ratatui() {
         is_streaming: false,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: Some(&file_with_movs),
         hunk_counts: Some(file_with_movs.counts),
         theme: crate::render::DiffuseTheme::dark(),
@@ -925,6 +938,7 @@ fn test_header_bar_global_mod_counts_with_common_prefix_and_none_file() {
         is_streaming: false,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: Some(&file),
         hunk_counts: None,
         theme: crate::render::DiffuseTheme::dark(),
@@ -1216,6 +1230,7 @@ fn test_status_bar_shows_file_and_hunk_stats() {
         is_streaming: false,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file: Some(&file),
         hunk_counts: Some(hunk_counts),
         theme: crate::render::DiffuseTheme::dark(),
@@ -1279,6 +1294,7 @@ fn status_ctx<'a>(file: Option<&'a OutputFile>, width: usize) -> StatusBarContex
         is_streaming: false,
         streaming_dot: "●",
         status_message: None,
+        search_overlay: None,
         file,
         hunk_counts: None,
         theme: crate::render::DiffuseTheme::dark(),

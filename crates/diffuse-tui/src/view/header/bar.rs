@@ -200,20 +200,49 @@ fn header_bar_spans(
     spans
 }
 
+/// Active bottom-ribbon mode selecting which shortcut legend to display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RibbonMode {
+    /// Standard diff review mode.
+    Normal,
+    /// Hunk/file git mutation mode (`H`).
+    HunkEdit,
+    /// Interactive search prompt active in the 2nd status bar (`/` or `?`).
+    SearchPrompt,
+    /// Find next/prev keyboard overlay after confirming a search (`Enter`).
+    SearchOverlay,
+}
+
 /// Render the bottom navigation key-bindings ribbon as a styled Ratatui
 /// [`Line`] in normal review mode.
 pub fn bottom_ribbon_line(width: usize, ui: &UiPalette) -> Line<'static> {
-    bottom_ribbon_line_for_mode(width, ui, false)
+    bottom_ribbon_line_for(width, ui, RibbonMode::Normal)
 }
 
 /// Render the bottom navigation key-bindings ribbon as a styled Ratatui
 /// [`Line`], switching to hunk-editing hints when `hunk_edit` is active.
 pub fn bottom_ribbon_line_for_mode(width: usize, ui: &UiPalette, hunk_edit: bool) -> Line<'static> {
-    let bg = crate::view::to_color(ui.bg_base);
-    let raw = if hunk_edit {
-        " [H/Esc]exit [s]tage [u]nstage [U]unstage file [x]discard [X]discard file [t]staged [↑/↓]move [j/k]hunk [n/p]file"
+    let mode = if hunk_edit {
+        RibbonMode::HunkEdit
     } else {
-        " [?]help [q]uit [↑/↓]move [j/k]hunk [n/p]file [Enter]toggle [v]select [m]note [o]edit [t]staged [T]theme"
+        RibbonMode::Normal
+    };
+    bottom_ribbon_line_for(width, ui, mode)
+}
+
+/// Render the bottom navigation key-bindings ribbon for the given
+/// [`RibbonMode`].
+pub fn bottom_ribbon_line_for(width: usize, ui: &UiPalette, mode: RibbonMode) -> Line<'static> {
+    let bg = crate::view::to_color(ui.bg_base);
+    let raw = match mode {
+        RibbonMode::HunkEdit => {
+            " [H/Esc]exit [s]tage [u]nstage [U]unstage file [x]discard [X]discard file [t]staged [↑/↓]move [j/k]hunk [n/p]file"
+        }
+        RibbonMode::SearchPrompt => " [Enter]confirm [Esc]cancel [Backspace]delete [Ctrl+u]clear",
+        RibbonMode::SearchOverlay => " [Esc]exit [n/p]match [/]fwd [?]back [↑/↓]move [j/k]hunk",
+        RibbonMode::Normal => {
+            " [h]help [q]uit [↑/↓]move [j/k]hunk [n/p]file [/]find [m]note [Enter]toggle [v]select [o]edit [t]staged [T]theme"
+        }
     };
     let ribbon_text = truncate_pad(raw, width);
 

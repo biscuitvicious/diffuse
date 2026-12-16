@@ -501,7 +501,8 @@ impl<'a> Compiler<'a> {
                     scrollbar_thumb, scrollbar_track,
                     modal_border, modal_title, modal_text, modal_dim,
                     modal_selected_bg, modal_selected_fg,
-                    count_dels, count_adds, count_mods, count_movs, count_notes);
+                    count_dels, count_adds, count_mods, count_movs, count_notes,
+                    search_match_bg, search_match_fg, search_active_bg, search_active_fg);
             }
         }
         Ok(ui)

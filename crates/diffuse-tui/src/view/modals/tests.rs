@@ -34,7 +34,7 @@ fn test_ratatui_help_modal_widget() {
     }
     assert!(text.contains("KEY BINDINGS"));
     assert!(text.contains("next / prev hunk"));
-    assert!(text.contains("? / Esc close"));
+    assert!(text.contains("h / F1 / Esc close"));
 
     // Verify centering and scaling (50x16 centered in 80x24 at x=15, y=4)
     let modal_area = help_modal_area(Rect::new(0, 0, 80, 24));
@@ -126,8 +126,11 @@ fn test_ratatui_help_modal_visual_layout() {
     assert!(full_text.contains("stage / unstage hunk"));
     assert!(full_text.contains("o · O"));
     assert!(full_text.contains("open in editor"));
-    assert!(full_text.contains("l · → / h · ←"));
+    assert!(full_text.contains("→ / ←"));
     assert!(full_text.contains("right / left scroll"));
+    assert!(full_text.contains("/ · ?"));
+    assert!(full_text.contains("search forward /"));
+    assert!(full_text.contains("backward"));
     assert!(full_text.contains("a · +"));
     assert!(full_text.contains("expand all context"));
     assert!(full_text.contains("lines"));
@@ -138,9 +141,11 @@ fn test_ratatui_help_modal_visual_layout() {
     assert!(full_text.contains("new note"));
     assert!(full_text.contains("d"));
     assert!(full_text.contains("delete note"));
+    assert!(full_text.contains("h · F1"));
+    assert!(full_text.contains("toggle help"));
     assert!(full_text.contains("q · Ctrl+c"));
     assert!(full_text.contains("quit"));
-    assert!(full_text.contains("? / Esc close"));
+    assert!(full_text.contains("h / F1 / Esc close"));
 }
 
 #[test]
@@ -598,7 +603,7 @@ fn test_help_modal_narrow_screen_no_wrapping() {
         text.push('\n');
     }
     assert!(text.contains("KEY BINDINGS"));
-    assert!(text.contains("? / Esc"));
+    assert!(text.contains("h / F1 / Esc"));
 }
 
 #[test]

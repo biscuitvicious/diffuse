@@ -188,7 +188,7 @@ File (`n`/`p`) and hunk (`j`/`k`) jumps wrap as well.
 | `<digits>` then `g` / `G` | Jump to the given line number |
 | `Space`, `Ctrl-f`, `Ctrl-d`, `PgDn` | Page down |
 | `Ctrl-b`, `Ctrl-u`, `PgUp` | Page up |
-| `h` / `l`, `←` / `→` | Pan horizontally; `^` resets, `$` pans right |
+| `←` / `→` | Pan horizontally; `^` / `0` resets, `$` pans right |
 | `Enter` | Collapse / expand the current file |
 | `w` | Toggle sub-word diff styling |
 | `y` | Toggle syntax highlighting |
@@ -197,6 +197,7 @@ File (`n`/`p`) and hunk (`j`/`k`) jumps wrap as well.
 | `c`, `z` | Reset current hunk to default context |
 | `C`, `Z` | Reset all hunks to default context |
 | `@` | Fuzzy file finder |
+| `/` / `?` | Search forward / backward (live highlights at ≥ 3 chars; `Enter` confirms into `n`/`p` find overlay) |
 | `v` | Begin range selection |
 | `m` | Draft a review note on the cursor or selection |
 | `d` | Delete the note at the cursor or selection |
@@ -206,7 +207,7 @@ File (`n`/`p`) and hunk (`j`/`k`) jumps wrap as well.
 | `x` / `X` | Discard current hunk / current file |
 | `t` | Toggle staged versus unstaged changes |
 | `T` | Toggle light versus dark theme |
-| `?` | Keybinding reference |
+| `h`, `F1` | Keybinding reference |
 | `q`, `Ctrl-c` | Quit; `Esc` dismisses dialogs and selections |
 
 

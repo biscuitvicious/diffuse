@@ -479,7 +479,11 @@ mod equivalence {
             count_adds,
             count_mods,
             count_movs,
-            count_notes
+            count_notes,
+            search_match_bg,
+            search_match_fg,
+            search_active_bg,
+            search_active_fg
         );
         assert_eq!(theme.palette.ui.bg_modal, legacy.modal_bg);
     }

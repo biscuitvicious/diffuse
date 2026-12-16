@@ -22,8 +22,9 @@ pub const HELP_ENTRIES: &[(&str, &str)] = &[
     ("M · %", "jump to opposing moved line"),
     ("n · ] · Tab / p · [ · S-Tab", "next / prev file"),
     ("@", "find file in diff"),
+    ("/ · ?", "search forward / backward"),
     ("Enter", "toggle file collapse / jump opposing"),
-    ("l · → / h · ←", "right / left scroll"),
+    ("→ / ←", "right / left scroll"),
     ("^ · 0 / $", "start / end of line"),
     ("w", "toggle word diff"),
     ("y", "toggle syntax highlight"),
@@ -46,7 +47,7 @@ pub const HELP_ENTRIES: &[(&str, &str)] = &[
     ("d", "delete note"),
     ("z", "toggle resolved notes"),
     ("S", "toggle note original source"),
-    ("?", "toggle help"),
+    ("h · F1", "toggle help"),
     ("q · Ctrl+c", "quit"),
 ];
 
@@ -108,9 +109,9 @@ pub fn render_help_modal_widget(f: &mut Frame, theme: &DiffuseTheme, area: Rect)
 
     let p = &theme.palette.ui;
     let title = if modal_area.width < 38 {
-        " KEYS · ?/Esc "
+        " KEYS · h/Esc "
     } else {
-        " KEY BINDINGS · ? / Esc close "
+        " KEY BINDINGS · h / F1 / Esc close "
     };
 
     let block = Block::default()

@@ -41,6 +41,10 @@ count_adds = "#1a7f37"
 count_mods = "#aa5a00"
 count_movs = "#6e2882"
 count_notes = "#965f00"
+search_match_bg = "#fef0b2"
+search_match_fg = "#231e14"
+search_active_bg = "#f5a623"
+search_active_fg = "#141418"
 
 [rest.file_header]      # rest state
 bg = "#f0f3f8"

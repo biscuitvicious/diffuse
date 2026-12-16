@@ -46,6 +46,10 @@ count_adds = 120
 count_mods = 214
 count_movs = 147
 count_notes = 220
+search_match_bg = "#5c4a18"
+search_match_fg = "#f8f0d2"
+search_active_bg = "#d9a020"
+search_active_fg = "#141418"
 
 [rest.file_header]      # rest state
 bg = 233

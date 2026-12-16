@@ -2662,7 +2662,7 @@ fn test_render_ratatui_frame_modals_overlay() {
         text.push('\n');
     }
     assert!(text.contains("KEY BINDINGS"));
-    assert!(text.contains("? / Esc close"));
+    assert!(text.contains("h / F1 / Esc close"));
 
     // 2. File Finder Modal Active
     state.show_help = false;
@@ -3454,7 +3454,7 @@ fn test_no_diffs_renders_header_footer_and_secondary_message_frame() {
     assert!(frame.contains("[↑/↓]move"), "footer must include [↑/↓]move");
     assert!(frame.contains("[j/k]hunk"), "footer must include [j/k]hunk");
     assert!(frame.contains("[q]uit"), "footer must include [q]uit");
-    assert!(frame.contains("[?]help"), "footer must include [?]help");
+    assert!(frame.contains("[h]help"), "footer must include [h]help");
 }
 
 #[test]
@@ -3536,7 +3536,7 @@ fn test_no_diffs_renders_header_footer_and_secondary_message_ratatui() {
         row_strings[19].contains("[↑/↓]move")
             && row_strings[19].contains("[j/k]hunk")
             && row_strings[19].contains("[q]uit")
-            && row_strings[19].contains("[?]help"),
+            && row_strings[19].contains("[h]help"),
         "Row 19 must be bottom ribbon: {}",
         row_strings[19]
     );

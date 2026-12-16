@@ -56,6 +56,19 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     // Collect trailing segments following the common prefix
     let mut trailing: Vec<(Cow<'_, str>, Color, bool)> = Vec::new();
 
+    if let Some(search) = ctx.search_overlay {
+        let prefix = search.direction.prefix_char();
+        let (summary, color) = if search.total_matches > 0 {
+            let idx = search.active_match.unwrap_or(1);
+            (
+                format!("{prefix}{} {idx}/{}", search.query, search.total_matches),
+                p.warning,
+            )
+        } else {
+            (format!("{prefix}{} no matches", search.query), p.count_dels)
+        };
+        trailing.push((Cow::Owned(summary), color, true));
+    }
     if ctx.hunk_edit {
         trailing.push((Cow::Borrowed("hunk edit"), p.count_mods, true));
     }
@@ -221,6 +234,7 @@ mod tests {
                 is_streaming: false,
                 streaming_dot: "●",
                 status_message: None,
+                search_overlay: None,
                 file: None,
                 hunk_counts: None,
                 theme: crate::render::DiffuseTheme::dark(),
@@ -452,6 +466,7 @@ mod empty_state_tests {
             is_streaming: false,
             streaming_dot: "●",
             status_message: None,
+            search_overlay: None,
             file: None,
             hunk_counts: None,
             theme: crate::render::DiffuseTheme::dark(),

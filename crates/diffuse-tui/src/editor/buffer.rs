@@ -325,8 +325,7 @@ impl Editor {
             let byte_idx = line
                 .char_indices()
                 .nth(self.cursor_col)
-                .map(|(b, _)| b)
-                .unwrap();
+                .map_or(line.len(), |(b, _)| b);
             let killed = line[byte_idx..].to_string();
             line.truncate(byte_idx);
             self.push_kill(&killed, false);
@@ -346,8 +345,7 @@ impl Editor {
             let byte_idx = line
                 .char_indices()
                 .nth(self.cursor_col)
-                .map(|(b, _)| b)
-                .unwrap();
+                .map_or(line.len(), |(b, _)| b);
             let killed = line[..byte_idx].to_string();
             line.drain(..byte_idx);
             self.cursor_col = 0;

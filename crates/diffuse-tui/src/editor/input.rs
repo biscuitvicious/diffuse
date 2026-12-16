@@ -20,6 +20,46 @@ pub enum EditorAction {
 }
 
 impl Editor {
+    /// Dispatch a single-line prompt key event (e.g. search prompt) reusing
+    /// all Readline/Emacs cursor and word-editing shortcuts while treating
+    /// `Enter` as submit, `Esc`/`Ctrl-c` as cancel, and ignoring multiline
+    /// keys.
+    pub fn handle_single_line_key(&mut self, key: KeyEvent) -> EditorAction {
+        let is_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let is_alt = key.modifiers.contains(KeyModifiers::ALT);
+
+        if key.code == KeyCode::Esc || (is_ctrl && key.code == KeyCode::Char('c')) {
+            return EditorAction::Cancel;
+        }
+        if matches!(
+            key.code,
+            KeyCode::Enter | KeyCode::Char('\n') | KeyCode::Char('\r')
+        ) || (is_ctrl && matches!(key.code, KeyCode::Char('j') | KeyCode::Char('m')))
+        {
+            return EditorAction::Submit;
+        }
+        if matches!(
+            key.code,
+            KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::PageUp
+                | KeyCode::PageDown
+                | KeyCode::Tab
+                | KeyCode::BackTab
+        ) || (is_ctrl
+            && matches!(
+                key.code,
+                KeyCode::Char('p') | KeyCode::Char('n') | KeyCode::Char('o')
+            ))
+            || (is_alt && key.code == KeyCode::Char('s'))
+            || (is_ctrl && key.code == KeyCode::Char('s'))
+        {
+            return EditorAction::None;
+        }
+
+        self.handle_key(key)
+    }
+
     /// Dispatch a terminal key event to standard Readline editing commands.
     pub fn handle_key(&mut self, key: KeyEvent) -> EditorAction {
         let is_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -121,6 +161,14 @@ impl Editor {
                 KeyCode::Right => {
                     self.move_word_forward();
                     return EditorAction::CursorMoved;
+                }
+                KeyCode::Backspace => {
+                    self.kill_word_backward();
+                    return EditorAction::Modified;
+                }
+                KeyCode::Delete => {
+                    self.kill_word_forward();
+                    return EditorAction::Modified;
                 }
                 KeyCode::Home => {
                     self.move_top();

@@ -311,8 +311,8 @@ mod tests {
         assert!(initial_plain.contains("demo_repo"));
         assert!(!initial_plain.contains("KEY BINDINGS"));
 
-        // Toggle help modal via simulated '?' key press
-        state.send_char('?');
+        // Toggle help modal via simulated 'h' key press
+        state.send_char('h');
         let help_plain = state.render_plain_frame(80, 24);
         assert!(help_plain.contains("KEY BINDINGS"));
 

@@ -9,9 +9,9 @@ use ratatui::{
 use crate::{
     app::AppState,
     view::{
-        bottom_ribbon_line_for_mode,
+        SearchOverlayStatus, bottom_ribbon_line_for,
         file_browser::{file_browser_divider_lines, file_browser_lines, scrollbar_column_lines},
-        header::status_bar_line,
+        header::{search_prompt_bar_line, status_bar_line},
         modals::{render_finder_modal_widget, render_help_modal_widget, render_note_modal_widget},
         span::{render_line_to_buffer, render_lines_to_buffer},
         to_color,
@@ -68,6 +68,7 @@ impl AppState {
         let show_status_base = status_msg_owned.is_some()
             || self.is_streaming
             || self.hunk_edit
+            || self.search.is_some()
             || self.raw_diff
             || expanded_diff
             || self.col_offset > 0
@@ -167,11 +168,39 @@ impl AppState {
 
             let show_status = show_status_base
                 || common_prefix.is_some_and(|p| !crate::core::parse::path_is_empty(p));
-            if show_status {
+            if let Some(ref search) = self.search
+                && search.mode == crate::app::SearchMode::Prompt
+            {
+                let prompt_line = search_prompt_bar_line(
+                    main_width,
+                    search.direction,
+                    search.query(),
+                    search.cursor_col(),
+                    search.active_display_index(),
+                    search.matches.len(),
+                    search.evaluated,
+                    &self.theme,
+                );
+                let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
+                render_line_to_buffer(
+                    &prompt_line,
+                    status_area,
+                    Style::default().bg(status_bg),
+                    f.buffer_mut(),
+                );
+            } else if show_status {
                 let cur_hunk = self.current_hunk().unwrap_or(0);
                 let none_file = None;
                 let hunk_counts = None;
                 let msg_ref = status_msg_owned.as_ref().map(|(m, ok)| (m.as_str(), *ok));
+                let search_overlay = self.search.as_ref().and_then(|s| {
+                    (s.mode == crate::app::SearchMode::Overlay).then(|| SearchOverlayStatus {
+                        direction: s.direction,
+                        query: s.query(),
+                        active_match: s.active_display_index(),
+                        total_matches: s.matches.len(),
+                    })
+                });
                 let status_line = status_bar_line(crate::view::StatusBarContext {
                     cur_fi,
                     total_files: self.output.files.len(),
@@ -188,6 +217,7 @@ impl AppState {
                     is_streaming: self.is_streaming,
                     streaming_dot: self.streaming_dot(),
                     status_message: msg_ref,
+                    search_overlay,
                     file: none_file,
                     hunk_counts,
                     theme: self.theme,
@@ -209,8 +239,11 @@ impl AppState {
                 );
             }
 
-            let rib_line =
-                bottom_ribbon_line_for_mode(main_width, &self.theme.palette.ui, self.hunk_edit);
+            let rib_line = bottom_ribbon_line_for(
+                main_width,
+                &self.theme.palette.ui,
+                self.active_ribbon_mode(),
+            );
             render_line_to_buffer(
                 &rib_line,
                 ribbon_area,
@@ -381,11 +414,39 @@ impl AppState {
         let status_common_prefix = (!fb_layout.visible).then_some(common_prefix).flatten();
         let show_status = show_status_base
             || status_common_prefix.is_some_and(|p| !crate::core::parse::path_is_empty(p));
-        if show_status {
+        if let Some(ref search) = self.search
+            && search.mode == crate::app::SearchMode::Prompt
+        {
+            let prompt_line = search_prompt_bar_line(
+                main_width,
+                search.direction,
+                search.query(),
+                search.cursor_col(),
+                search.active_display_index(),
+                search.matches.len(),
+                search.evaluated,
+                &self.theme,
+            );
+            let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
+            render_line_to_buffer(
+                &prompt_line,
+                status_area,
+                Style::default().bg(status_bg),
+                f.buffer_mut(),
+            );
+        } else if show_status {
             let cur_hunk = self.current_hunk().unwrap_or(0);
             let file_ref = self.output.files.get(cur_fi);
             let hunk_counts = file_ref.and_then(|fl| fl.hunks.get(cur_hunk).map(|h| h.counts()));
             let msg_ref = status_msg_owned.as_ref().map(|(m, ok)| (m.as_str(), *ok));
+            let search_overlay = self.search.as_ref().and_then(|s| {
+                (s.mode == crate::app::SearchMode::Overlay).then(|| SearchOverlayStatus {
+                    direction: s.direction,
+                    query: s.query(),
+                    active_match: s.active_display_index(),
+                    total_matches: s.matches.len(),
+                })
+            });
             let status_line = status_bar_line(crate::view::StatusBarContext {
                 cur_fi,
                 total_files: self.output.files.len(),
@@ -402,6 +463,7 @@ impl AppState {
                 is_streaming: self.is_streaming,
                 streaming_dot: self.streaming_dot(),
                 status_message: msg_ref,
+                search_overlay,
                 file: file_ref,
                 hunk_counts,
                 theme: self.theme,
@@ -424,8 +486,11 @@ impl AppState {
         }
 
         // 6. Bottom Ribbon
-        let rib_line =
-            bottom_ribbon_line_for_mode(main_width, &self.theme.palette.ui, self.hunk_edit);
+        let rib_line = bottom_ribbon_line_for(
+            main_width,
+            &self.theme.palette.ui,
+            self.active_ribbon_mode(),
+        );
         let rib_bg = to_color(self.theme.palette.ui.bg_base);
         render_line_to_buffer(
             &rib_line,

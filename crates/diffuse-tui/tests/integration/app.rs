@@ -5745,7 +5745,7 @@ fn test_jk_hunk_navigation_arrows_line_move_and_shift_jk_removed_golden() {
     // Help modal renders updated bindings with zero legacy `J`/`K` entries.
     handle_event(
         &mut state,
-        Event::Key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE)),
+        Event::Key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE)),
     );
     let buf_help = state.render_to_buffer(w, h);
     let help_text: String = (0..h)
@@ -5763,5 +5763,485 @@ fn test_jk_hunk_navigation_arrows_line_move_and_shift_jk_removed_golden() {
     assert!(
         !help_text.contains("j · ↓") && !help_text.contains("J · }"),
         "help modal must not contain legacy j/k line or J/K hunk bindings"
+    );
+}
+
+/// Primary golden-driven integration test for relocating Help to `h`/`F1`
+/// (dropping `h`/`l` horizontal scroll) and vim/less find-all search (`/` / `?`
+/// prompt in the 2nd status bar, Readline editing, >=3-char live smart-case
+/// highlighting & live-jump, Enter-forced short match, n/p overlay with
+/// collapsed-file auto-expand, re-opening pre-filled query, split-view
+/// highlighting, and Esc cancel/restore).
+#[test]
+fn test_find_all_search_prompt_overlay_highlighting_and_help_relocation_golden() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use diffuse_tui::{event::handle_event, view::to_color};
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+    let theme = diffuse_tui::render::DiffuseTheme::dark();
+    let match_bg = to_color(theme.palette.ui.search_match_bg);
+    let active_bg = to_color(theme.palette.ui.search_active_bg);
+    let mut state = AppState::new(out, "diffuse".into(), temp_notes_path(), theme);
+    let (w, h) = (140u16, 36u16);
+
+    let render_lines = |st: &mut AppState| -> (ratatui::buffer::Buffer, Vec<String>) {
+        let buf = st.render_to_buffer(w, h);
+        let lines = (0..h)
+            .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect();
+        (buf, lines)
+    };
+    let count_bg = |buf: &ratatui::buffer::Buffer, target: ratatui::style::Color| -> usize {
+        let mut n = 0;
+        for y in 2..(h - 1) {
+            for x in 0..w {
+                if buf[(x, y)].bg == target {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    let press = |st: &mut AppState, code: KeyCode, mods: KeyModifiers| {
+        handle_event(st, Event::Key(KeyEvent::new(code, mods)));
+    };
+    let type_str = |st: &mut AppState, text: &str| {
+        for ch in text.chars() {
+            let mods = if ch.is_ascii_uppercase() {
+                KeyModifiers::SHIFT
+            } else {
+                KeyModifiers::NONE
+            };
+            press(st, KeyCode::Char(ch), mods);
+        }
+    };
+
+    // 1. Help relocated to `h` and `F1`; `l` no longer scrolls horizontally
+    //    while `Right` / `Left` still do.
+    let (_, lines0) = render_lines(&mut state);
+    assert!(
+        lines0[(h - 1) as usize].contains("[h]help")
+            && lines0[(h - 1) as usize].contains("[/]find"),
+        "normal ribbon must advertise [h]help and [/]find: {:?}",
+        lines0[(h - 1) as usize]
+    );
+    press(&mut state, KeyCode::Char('l'), KeyModifiers::NONE);
+    assert_eq!(state.col_offset, 0, "`l` must no longer scroll right");
+    press(&mut state, KeyCode::Right, KeyModifiers::NONE);
+    assert!(state.col_offset > 0, "`Right` must still scroll right");
+    press(&mut state, KeyCode::Left, KeyModifiers::NONE);
+    assert_eq!(state.col_offset, 0, "`Left` must still scroll left");
+
+    press(&mut state, KeyCode::F(1), KeyModifiers::NONE);
+    assert!(state.show_help, "`F1` must open help");
+    press(&mut state, KeyCode::F(1), KeyModifiers::NONE);
+    assert!(!state.show_help, "`F1` must close help");
+    press(&mut state, KeyCode::Char('h'), KeyModifiers::NONE);
+    assert!(state.show_help, "`h` must open help");
+    press(&mut state, KeyCode::Char('h'), KeyModifiers::NONE);
+    assert!(!state.show_help, "`h` must close help");
+
+    // 2. `/` enters the modal search prompt on the 2nd status bar. Typing < 3
+    //    chars does not highlight; reaching >= 3 chars live-searches
+    //    (smart-case), highlights active + other matches, and live-jumps.
+    let origin_row = state.row_idx;
+    let origin_scroll = state.scroll;
+    press(&mut state, KeyCode::Char('/'), KeyModifiers::NONE);
+    assert!(state.is_in_modal(), "search prompt must be modal");
+    type_str(&mut state, "ex");
+    let (buf_2, lines_2) = render_lines(&mut state);
+    assert!(
+        lines_2[1].contains("/ex"),
+        "2nd status bar must render `/ex` prompt: {:?}",
+        lines_2[1]
+    );
+    assert_eq!(
+        count_bg(&buf_2, active_bg) + count_bg(&buf_2, match_bg),
+        0,
+        "queries under 3 chars must not highlight before Enter"
+    );
+
+    // 3rd char triggers live search for "exp" (case-insensitive because all
+    // lowercase) and live-jumps to the first match.
+    type_str(&mut state, "p");
+    let (buf_3, lines_3) = render_lines(&mut state);
+    assert!(
+        lines_3[1].contains("/exp") && lines_3[1].contains("1/"),
+        "2nd status bar must display `/exp` with match counter: {:?}",
+        lines_3[1]
+    );
+    assert!(
+        count_bg(&buf_3, active_bg) >= 3,
+        "active match must be highlighted with search_active_bg"
+    );
+
+    // Smart-case: appending an uppercase char switches to case-sensitive.
+    type_str(&mut state, "AND_NONE_XYZ");
+    let (_, lines_none) = render_lines(&mut state);
+    assert!(
+        lines_none[1].contains("no matches"),
+        "unmatched query must report 'no matches': {:?}",
+        lines_none[1]
+    );
+
+    // Readline editing inside the prompt: Ctrl+u clears, re-type, Left +
+    // Ctrl+k kills to end, Ctrl+w deletes last word.
+    press(&mut state, KeyCode::Char('u'), KeyModifiers::CONTROL);
+    type_str(&mut state, "pub fn extra");
+    press(&mut state, KeyCode::Char('w'), KeyModifiers::CONTROL);
+    let (_, lines_cw) = render_lines(&mut state);
+    assert!(
+        lines_cw[1].contains("/pub fn"),
+        "Ctrl+w must delete the last word in the prompt: {:?}",
+        lines_cw[1]
+    );
+    press(&mut state, KeyCode::Left, KeyModifiers::NONE);
+    press(&mut state, KeyCode::Left, KeyModifiers::NONE);
+    press(&mut state, KeyCode::Left, KeyModifiers::NONE);
+    press(&mut state, KeyCode::Char('k'), KeyModifiers::CONTROL);
+    let (_, lines_ck) = render_lines(&mut state);
+    assert!(
+        lines_ck[1].contains("/pub"),
+        "Left + Ctrl+k must kill to end of prompt: {:?}",
+        lines_ck[1]
+    );
+
+    // Esc from prompt cancels search, clears highlights, and restores origin.
+    press(&mut state, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(!state.is_in_modal(), "Esc must leave search prompt");
+    assert_eq!(
+        state.row_idx, origin_row,
+        "Esc from prompt restores row_idx"
+    );
+    assert_eq!(
+        state.scroll, origin_scroll,
+        "Esc from prompt restores scroll"
+    );
+    let (buf_cleared, _) = render_lines(&mut state);
+    assert_eq!(
+        count_bg(&buf_cleared, active_bg) + count_bg(&buf_cleared, match_bg),
+        0,
+        "Esc must remove all search highlights"
+    );
+
+    // 3. Pressing Enter on a short (2-char) query forces search and enters the
+    //    find overlay (`n`/`p`, `/`, `?`, `Esc`).
+    press(&mut state, KeyCode::Char('/'), KeyModifiers::NONE);
+    type_str(&mut state, "fn");
+    press(&mut state, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(
+        !state.is_in_modal(),
+        "find overlay must not block normal navigation"
+    );
+    let (buf_ov, lines_ov) = render_lines(&mut state);
+    assert!(
+        lines_ov[1].contains("/fn") && lines_ov[1].contains('/'),
+        "overlay 2nd status bar must show query and counter: {:?}",
+        lines_ov[1]
+    );
+    assert!(
+        lines_ov[(h - 1) as usize].contains("[n/p]match"),
+        "overlay bottom ribbon must show search controls: {:?}",
+        lines_ov[(h - 1) as usize]
+    );
+    assert!(
+        count_bg(&buf_ov, active_bg) >= 2,
+        "Enter on 2-char query must highlight active match"
+    );
+
+    // `n` advances match index; `p` steps back.
+    let first_match_row = state.row_idx;
+    press(&mut state, KeyCode::Char('n'), KeyModifiers::NONE);
+    let (_, lines_n2) = render_lines(&mut state);
+    assert!(
+        lines_n2[1].contains("2/"),
+        "`n` in find overlay must advance to match 2: {:?}",
+        lines_n2[1]
+    );
+    press(&mut state, KeyCode::Char('p'), KeyModifiers::NONE);
+    assert_eq!(
+        state.row_idx, first_match_row,
+        "`p` in find overlay must return to match 1"
+    );
+
+    // 4. Auto-expand collapsed file when search jumps into a collapsed file.
+    let target_fi = (1..state.output.files.len())
+        .find(|&fi| {
+            state.output.files[fi]
+                .hunks
+                .iter()
+                .flat_map(|hk| hk.rows.iter())
+                .any(|r| r.text().to_ascii_lowercase().contains("fn"))
+        })
+        .expect("fixture must have a second file containing 'fn'");
+    state.toggle_file_collapse(target_fi);
+    assert!(state.collapsed_files.contains(&target_fi));
+    let mut landed = false;
+    for _ in 0..200 {
+        press(&mut state, KeyCode::Char('n'), KeyModifiers::NONE);
+        if state.current_file_idx() == target_fi {
+            landed = true;
+            break;
+        }
+    }
+    assert!(
+        landed,
+        "search `n` must reach matches inside collapsed files"
+    );
+    assert!(
+        !state.collapsed_files.contains(&target_fi),
+        "jumping to a match inside a collapsed file must auto-expand it"
+    );
+
+    // 5. Pressing `?` while in the find overlay re-opens the prompt pre-filled
+    //    with the current query (`?fn`) in backward direction.
+    press(&mut state, KeyCode::Char('?'), KeyModifiers::SHIFT);
+    assert!(state.is_in_modal(), "`?` in overlay must re-open prompt");
+    let (_, lines_back_prompt) = render_lines(&mut state);
+    assert!(
+        lines_back_prompt[1].contains("?fn"),
+        "`?` from overlay must pre-fill current query with `?` prefix: {:?}",
+        lines_back_prompt[1]
+    );
+    press(&mut state, KeyCode::Enter, KeyModifiers::NONE);
+
+    // `Esc` from overlay clears highlights and restores `n`/`p` to file jumps.
+    press(&mut state, KeyCode::Esc, KeyModifiers::NONE);
+    let (buf_exit, lines_exit) = render_lines(&mut state);
+    assert!(
+        lines_exit[(h - 1) as usize].contains("[n/p]file"),
+        "Esc must restore normal bottom ribbon: {:?}",
+        lines_exit[(h - 1) as usize]
+    );
+    assert_eq!(
+        count_bg(&buf_exit, active_bg) + count_bg(&buf_exit, match_bg),
+        0,
+        "Esc from overlay must clear all highlights"
+    );
+
+    // 6. Split (side-by-side) view highlights matches cleanly too.
+    state.side_by_side = true;
+    state.explicit_side_by_side = Some(true);
+    let _ = state.render_to_buffer(200, 36);
+    press(&mut state, KeyCode::Char('/'), KeyModifiers::NONE);
+    type_str(&mut state, "fn");
+    press(&mut state, KeyCode::Enter, KeyModifiers::NONE);
+    let buf_split = state.render_to_buffer(200, 36);
+    let split_active: usize = (2..35u16)
+        .flat_map(|y| (0..200u16).map(move |x| (x, y)))
+        .filter(|&(x, y)| buf_split[(x, y)].bg == active_bg)
+        .count();
+    assert!(
+        split_active >= 2,
+        "split view must highlight active search matches"
+    );
+}
+
+/// Specification test: in unified inline mode, search runs separately against
+/// the pre-image and post-image (never against the raw concatenation of del +
+/// add runs), splitting highlights across opposing-side runs (e.g.
+/// `[+fo][-bar]o` matching `"foo"` highlights `"fo"` + `"o"` and leaves
+/// `"bar"` unhighlighted, while `"fobar"` produces zero matches).
+#[test]
+fn test_unified_search_splits_highlights_across_opposing_runs_and_rejects_cross_slot() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use diffuse_core::{
+        counts::FileCounts,
+        merge::RunKind,
+        parse::RowKind,
+        wire::{OutputFile, OutputHunk, OutputRow, OutputRun, PipelineOutput},
+    };
+    use diffuse_tui::{event::handle_event, view::to_color};
+
+    let row_post_split = OutputRow {
+        kind: RowKind::Mod,
+        old_line: Some(1),
+        new_line: Some(1),
+        runs: vec![
+            OutputRun {
+                kind: RunKind::Add,
+                text: "fo".into(),
+                color: Default::default(),
+                sgr: None,
+            },
+            OutputRun {
+                kind: RunKind::Del,
+                text: "bar".into(),
+                color: Default::default(),
+                sgr: None,
+            },
+            OutputRun {
+                kind: RunKind::Ctx,
+                text: "o".into(),
+                color: Default::default(),
+                sgr: None,
+            },
+        ],
+        mov_side: None,
+        wholesale: false,
+        group: None,
+    };
+    let row_pre_split = OutputRow {
+        kind: RowKind::Mod,
+        old_line: Some(2),
+        new_line: Some(2),
+        runs: vec![
+            OutputRun {
+                kind: RunKind::Del,
+                text: "fo".into(),
+                color: Default::default(),
+                sgr: None,
+            },
+            OutputRun {
+                kind: RunKind::Add,
+                text: "qux".into(),
+                color: Default::default(),
+                sgr: None,
+            },
+            OutputRun {
+                kind: RunKind::Ctx,
+                text: "o".into(),
+                color: Default::default(),
+                sgr: None,
+            },
+        ],
+        mov_side: None,
+        wholesale: false,
+        group: None,
+    };
+    let file = OutputFile {
+        path: PathBuf::from("split_match.rs"),
+        old_path: None,
+        old_mode: None,
+        new_mode: None,
+        status: diffuse_core::FileStatus::Modified,
+        new_line_count: 2,
+        old_line_count: 2,
+        new_content: vec!["foo".into(), "quxo".into()],
+        old_content: vec!["baro".into(), "foo".into()],
+        hunks: vec![OutputHunk {
+            old_start: 1,
+            old_count: 2,
+            new_start: 1,
+            new_count: 2,
+            rows: vec![row_post_split, row_pre_split],
+        }],
+        raw_hunks: vec![],
+        counts: FileCounts {
+            mods: 2,
+            ..FileCounts::default()
+        },
+        fences: vec![],
+        notes: vec![],
+        content_runs: vec![],
+        rows: vec![],
+        is_binary: false,
+        old_bytes: None,
+        new_bytes: None,
+        raw_source: None,
+    };
+    let out = PipelineOutput {
+        files: vec![file],
+        branch: "main".into(),
+        untracked_skipped: vec![],
+    };
+
+    let theme = diffuse_tui::render::DiffuseTheme::dark();
+    let active_bg = to_color(theme.palette.ui.search_active_bg);
+    let match_bg = to_color(theme.palette.ui.search_match_bg);
+    let mut state = AppState::new(out, "repo".into(), temp_notes_path(), theme);
+    state.side_by_side = false;
+    state.explicit_side_by_side = Some(false);
+
+    let (w, h) = (80u16, 16u16);
+    let press = |st: &mut AppState, code: KeyCode, mods: KeyModifiers| {
+        handle_event(st, Event::Key(KeyEvent::new(code, mods)));
+    };
+    let type_str = |st: &mut AppState, text: &str| {
+        for ch in text.chars() {
+            press(st, KeyCode::Char(ch), KeyModifiers::NONE);
+        }
+    };
+
+    // 1. Cross-slot concatenation "fobar" exists in neither pre- nor post-image
+    //    and must yield zero matches.
+    press(&mut state, KeyCode::Char('/'), KeyModifiers::NONE);
+    type_str(&mut state, "fobar");
+    press(&mut state, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(
+        state.search.as_ref().unwrap().matches.len(),
+        0,
+        "cross-slot text 'fobar' must not match"
+    );
+    press(&mut state, KeyCode::Esc, KeyModifiers::NONE);
+
+    // 2. Searching "foo" must find BOTH the post-image split match on row 1
+    //    (`[+fo][-bar]o`) AND the pre-image split match on row 2
+    //    (`[-fo][+qux]o`).
+    press(&mut state, KeyCode::Char('/'), KeyModifiers::NONE);
+    type_str(&mut state, "foo");
+    press(&mut state, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(
+        state.search.as_ref().unwrap().matches.len(),
+        2,
+        "must find both post-image and pre-image split matches for 'foo'"
+    );
+
+    let buf = state.render_to_buffer(w, h);
+    let find_row_with = |needle: &str| -> (u16, u16) {
+        (0..h)
+            .find_map(|y| {
+                let line: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+                let pos = line.find(needle)?;
+                Some((line[..pos].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("expected rendered line containing {needle:?}"))
+    };
+
+    // Row 1 (`fobaro` rendered): active match highlights "fo" and final "o",
+    // leaving opposing-side "bar" unhighlighted.
+    let (x1, y1) = find_row_with("fobaro");
+    assert_eq!(buf[(x1, y1)].bg, active_bg, "'f' in [+fo] must be active");
+    assert_eq!(
+        buf[(x1 + 1, y1)].bg,
+        active_bg,
+        "'o' in [+fo] must be active"
+    );
+    for dx in 2..5u16 {
+        assert_ne!(
+            buf[(x1 + dx, y1)].bg,
+            active_bg,
+            "opposing [-bar] char at +{dx} must NOT have active highlight"
+        );
+        assert_ne!(
+            buf[(x1 + dx, y1)].bg,
+            match_bg,
+            "opposing [-bar] char at +{dx} must NOT have match highlight"
+        );
+    }
+    assert_eq!(
+        buf[(x1 + 5, y1)].bg,
+        active_bg,
+        "trailing Ctx 'o' must be active"
+    );
+
+    // Row 2 (`foquxo` rendered): inactive pre-image match highlights "fo" and
+    // final "o", leaving opposing-side "qux" unhighlighted.
+    let (x2, y2) = find_row_with("foquxo");
+    assert_eq!(buf[(x2, y2)].bg, match_bg, "'f' in [-fo] must be match");
+    assert_eq!(buf[(x2 + 1, y2)].bg, match_bg, "'o' in [-fo] must be match");
+    for dx in 2..5u16 {
+        assert_ne!(
+            buf[(x2 + dx, y2)].bg,
+            match_bg,
+            "opposing [+qux] char at +{dx} must NOT have match highlight"
+        );
+    }
+    assert_eq!(
+        buf[(x2 + 5, y2)].bg,
+        match_bg,
+        "trailing Ctx 'o' on row 2 must be match"
     );
 }

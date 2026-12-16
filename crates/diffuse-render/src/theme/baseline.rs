@@ -104,6 +104,10 @@ pub(crate) struct Baseline {
     pub(crate) count_mods: Color,
     pub(crate) count_movs: Color,
     pub(crate) count_notes: Color,
+    pub(crate) search_match_bg: Color,
+    pub(crate) search_match_fg: Color,
+    pub(crate) search_active_bg: Color,
+    pub(crate) search_active_fg: Color,
     pub(crate) modal_bg: Color,
     /// Frozen token matrix, kind-major (ctx, add, del, mod, mov), each row
     /// `TOKEN_KEYS`-ordered, matching legacy `token_color` semantics.
@@ -215,6 +219,10 @@ pub(crate) const DARK: Baseline = Baseline {
     count_mods: Color::Fixed(214),
     count_movs: Color::Fixed(147),
     count_notes: Color::Fixed(220),
+    search_match_bg: Color::Rgb(92, 74, 24),
+    search_match_fg: Color::Rgb(248, 240, 210),
+    search_active_bg: Color::Rgb(217, 160, 32),
+    search_active_fg: Color::Rgb(20, 20, 24),
     modal_bg: Color::Fixed(236),
     tokens: TOKEN_MATRIX_DARK,
 };
@@ -433,6 +441,10 @@ pub(crate) const LIGHT: Baseline = Baseline {
     count_mods: Color::Rgb(170, 90, 0),
     count_movs: Color::Rgb(110, 40, 130),
     count_notes: Color::Rgb(150, 95, 0),
+    search_match_bg: Color::Rgb(254, 240, 178),
+    search_match_fg: Color::Rgb(35, 30, 20),
+    search_active_bg: Color::Rgb(245, 166, 35),
+    search_active_fg: Color::Rgb(20, 20, 24),
     modal_bg: Color::Rgb(255, 255, 255),
     tokens: TOKEN_MATRIX_LIGHT,
 };
