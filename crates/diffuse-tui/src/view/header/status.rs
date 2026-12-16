@@ -19,6 +19,9 @@ pub struct SearchOverlayStatus<'a> {
     /// 1-based index of the active match, when at least one match exists.
     pub active_match: Option<usize>,
     pub total_matches: usize,
+    /// `true` while a background worker is still scanning unloaded collapsed
+    /// files for additional matches.
+    pub scanning: bool,
 }
 
 /// Parameters for rendering the secondary status bar.
@@ -63,6 +66,7 @@ pub fn search_prompt_bar_line(
     active_match: Option<usize>,
     total_matches: usize,
     evaluated: bool,
+    scanning: bool,
     theme: &crate::render::DiffuseTheme,
 ) -> Line<'static> {
     let p = &theme.palette.ui;
@@ -77,7 +81,14 @@ pub fn search_prompt_bar_line(
     let (counter_text, counter_color, counter_bold) = if evaluated {
         if total_matches > 0 {
             let idx = active_match.unwrap_or(1);
-            (format!("  {idx}/{total_matches}"), p.header_staged, true)
+            let suffix = if scanning { "…" } else { "" };
+            (
+                format!("  {idx}/{total_matches}{suffix}"),
+                p.header_staged,
+                true,
+            )
+        } else if scanning {
+            ("  scanning…".to_string(), p.status_bar_dim, false)
         } else {
             ("  no matches".to_string(), p.count_dels, true)
         }

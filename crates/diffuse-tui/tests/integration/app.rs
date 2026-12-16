@@ -6429,3 +6429,184 @@ fn test_shift_up_down_selection_and_v_toggle_clear_golden() {
         "Shift+Down at end of file 0 must stay inside file 0"
     );
 }
+
+/// Golden-driven specification test: find-all must discover matches inside
+/// collapsed, memory-released (`!is_file_loaded`) files via background raw-diff
+/// scanning, avoid eagerly expanding/rendering unloaded files during live
+/// prompt typing, and lazily load + jump to the exact highlighted row on
+/// `Enter` or `n`/`p`.
+#[test]
+fn test_search_finds_and_loads_unloaded_collapsed_files_golden() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use diffuse_tui::{event::handle_event, view::to_color};
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+    let theme = diffuse_tui::render::DiffuseTheme::dark();
+    let active_bg = to_color(theme.palette.ui.search_active_bg);
+    let mut state = AppState::new(out, "diffuse".into(), temp_notes_path(), theme);
+    let (w, h) = (120u16, 30u16);
+
+    // Pick the last file that has diff rows and find a token (>= 6 ASCII
+    // identifier chars) that occurs in that file's diff rows.
+    let target_fi = (1..state.output.files.len())
+        .rev()
+        .find(|&fi| !state.output.files[fi].hunks.is_empty())
+        .expect("expanded-diff-badge must have >= 2 files with hunks");
+    let file0_text: String = state.output.files[0]
+        .hunks
+        .iter()
+        .flat_map(|hk| hk.rows.iter())
+        .map(|r| r.text())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_ascii_lowercase();
+    let needle = state.output.files[target_fi]
+        .hunks
+        .iter()
+        .flat_map(|hk| hk.rows.iter())
+        .find_map(|r| {
+            r.text()
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .find(|tok| tok.len() >= 6 && !file0_text.contains(&tok.to_ascii_lowercase()))
+                .map(ToString::to_string)
+        })
+        .expect("target file must contain a token not present in file 0");
+
+    // Collapse target_fi via toggle_file_collapse so its rendered memory is
+    // actually released (`!is_file_loaded`), matching real TUI collapse.
+    state.toggle_file_collapse(target_fi);
+    assert!(state.collapsed_files.contains(&target_fi));
+    assert!(
+        !state.is_file_loaded(target_fi),
+        "collapsed file must have released rendered memory"
+    );
+
+    let press = |st: &mut AppState, code: KeyCode, mods: KeyModifiers| {
+        handle_event(st, Event::Key(KeyEvent::new(code, mods)));
+    };
+
+    // Type `/` + needle.
+    press(&mut state, KeyCode::Char('/'), KeyModifiers::NONE);
+    for ch in needle.chars() {
+        press(&mut state, KeyCode::Char(ch), KeyModifiers::NONE);
+    }
+
+    let match_count = state.search.as_ref().map_or(0, |s| {
+        s.matches.iter().filter(|m| m.file_idx == target_fi).count()
+    });
+    assert!(
+        match_count > 0,
+        "find-all must discover matches for `{needle}` inside unloaded collapsed file {target_fi}"
+    );
+    assert!(
+        !state.is_file_loaded(target_fi),
+        "live prompt typing must not eagerly render unloaded file {target_fi}"
+    );
+
+    // Confirm with Enter: must expand, load on demand, jump to matched row, and
+    // highlight active match cells on screen.
+    press(&mut state, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(
+        !state.collapsed_files.contains(&target_fi),
+        "confirming match in collapsed file must expand it"
+    );
+    assert!(
+        state.is_file_loaded(target_fi),
+        "confirming match in unloaded file must load it"
+    );
+    assert_eq!(
+        state.current_file_idx(),
+        target_fi,
+        "cursor must jump into the expanded target file"
+    );
+    let cur_row = state.current_flat_row().and_then(|fr| state.row_of(fr));
+    assert!(
+        cur_row.is_some_and(|r| r
+            .text()
+            .to_ascii_lowercase()
+            .contains(&needle.to_ascii_lowercase())),
+        "cursor must land on a diff row containing `{needle}`"
+    );
+    let buf = state.render_to_buffer(w, h);
+    let mut active_cells = 0usize;
+    for y in 2..(h - 1) {
+        for x in 0..w {
+            if buf[(x, y)].bg == active_bg {
+                active_cells += 1;
+            }
+        }
+    }
+    assert!(
+        active_cells >= needle.len(),
+        "loaded target match must render with active search highlight ({active_cells} cells)"
+    );
+
+    // Re-collapse target_fi while search overlay is active, then press `n` to
+    // step back into it: must re-expand, re-load, and re-highlight cleanly.
+    state.toggle_file_collapse(target_fi);
+    assert!(state.collapsed_files.contains(&target_fi));
+    assert!(!state.is_file_loaded(target_fi));
+    press(&mut state, KeyCode::Char('n'), KeyModifiers::NONE);
+    assert!(!state.collapsed_files.contains(&target_fi));
+    assert!(state.is_file_loaded(target_fi));
+    assert_eq!(state.current_file_idx(), target_fi);
+
+    // Also verify the async background-scan + deferred-load path
+    // (`enable_async_on_demand`) against the same golden corpus.
+    let mut async_state = AppState::new(
+        load_golden_corpus("expanded-diff-badge").unwrap(),
+        "diffuse".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    );
+    async_state.enable_async_on_demand();
+    async_state.toggle_file_collapse(target_fi);
+    assert!(!async_state.is_file_loaded(target_fi));
+
+    press(&mut async_state, KeyCode::Char('/'), KeyModifiers::NONE);
+    for ch in needle.chars() {
+        press(&mut async_state, KeyCode::Char(ch), KeyModifiers::NONE);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while async_state.is_search_scanning() {
+        async_state.poll_search_scan();
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    async_state.poll_search_scan();
+    assert!(
+        async_state
+            .search
+            .as_ref()
+            .is_some_and(|s| s.matches.iter().any(|m| m.file_idx == target_fi)),
+        "async background scan must find matches inside unloaded golden file"
+    );
+    assert!(
+        !async_state.is_file_loaded(target_fi),
+        "async prompt live scan must not eagerly render unloaded file"
+    );
+
+    press(&mut async_state, KeyCode::Enter, KeyModifiers::NONE);
+    let load_deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !async_state.is_file_loaded(target_fi) {
+        async_state.poll_on_demand();
+        assert!(std::time::Instant::now() < load_deadline);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(async_state.current_file_idx(), target_fi);
+    let buf2 = async_state.render_to_buffer(w, h);
+    let mut active_cells2 = 0usize;
+    for y in 2..(h - 1) {
+        for x in 0..w {
+            if buf2[(x, y)].bg == active_bg {
+                active_cells2 += 1;
+            }
+        }
+    }
+    assert!(
+        active_cells2 >= needle.len(),
+        "async deferred jump must paint active search highlight once file finishes loading"
+    );
+}

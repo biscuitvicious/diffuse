@@ -1,15 +1,24 @@
 //! Vim/less-style find-all search state, smart-case matching, and match
 //! navigation.
 
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+};
 
 use crossterm::event::KeyEvent;
 
 use crate::{
     core::{
         ModSide,
-        parse::RowKind,
-        wire::{MovSide, OutputRow, OutputRun},
+        parse::{DiffFile, Row, RowKind},
+        wire::{MovSide, OutputRow, OutputRun, RawFileSource},
     },
     editor::{Editor, EditorAction},
     render::{
@@ -87,6 +96,15 @@ pub struct SearchMatch {
     /// Non-empty, ascending, non-overlapping `(vis_start, vis_end)` display-
     /// column ranges on the rendered row surface.
     pub pieces: Vec<(usize, usize)>,
+    /// 1-based old-side line number of the matched row, if any (stable across
+    /// collapse/reload).
+    pub old_line: Option<u32>,
+    /// 1-based new-side line number of the matched row, if any (stable across
+    /// collapse/reload).
+    pub new_line: Option<u32>,
+    /// `true` while this match came from a lightweight raw-diff scan of an
+    /// unloaded file and has not yet been upgraded to exact rendered pieces.
+    pub is_unloaded: bool,
 }
 
 impl SearchMatch {
@@ -95,6 +113,31 @@ impl SearchMatch {
     pub fn first_col(&self) -> usize {
         self.pieces.first().map_or(0, |&(s, _)| s)
     }
+}
+
+/// Deferred search jump waiting for an unloaded file to finish on-demand
+/// rendering after the user navigated to a match inside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingSearchJump {
+    pub file_idx: usize,
+    pub file_path: PathBuf,
+    pub old_line: Option<u32>,
+    pub new_line: Option<u32>,
+    pub first_col: usize,
+}
+
+/// Message streamed from the background unloaded-file search worker back to
+/// [`AppState::poll_search_scan`].
+pub(crate) enum SearchScanMsg {
+    FileMatches {
+        generation: u64,
+        file_idx: usize,
+        file_path: PathBuf,
+        matches: Vec<SearchMatch>,
+    },
+    Done {
+        generation: u64,
+    },
 }
 
 /// Pre-prompt cursor and scroll snapshot restored if the user cancels the
@@ -122,6 +165,15 @@ pub struct SearchState {
     /// Whether `matches` has been evaluated for the current query (false while
     /// typing a 1–2 char query before pressing `Enter`).
     pub evaluated: bool,
+    /// `true` while a background worker is scanning unloaded collapsed files
+    /// for the current query.
+    pub scanning: bool,
+    /// Deferred jump waiting for an unloaded file to finish async loading.
+    pub pending_jump: Option<PendingSearchJump>,
+    /// Whether the user has manually stepped with `n`/`p` since the current
+    /// query was evaluated (prevents late background matches from overriding
+    /// an explicit manual step).
+    pub user_stepped: bool,
 }
 
 impl SearchState {
@@ -144,6 +196,9 @@ impl SearchState {
             active: None,
             origin,
             evaluated: false,
+            scanning: false,
+            pending_jump: None,
+            user_stepped: false,
         }
     }
 
@@ -436,11 +491,33 @@ impl AppState {
         }
     }
 
+    /// Whether a background search scan of unloaded collapsed files is
+    /// currently in progress.
+    #[must_use]
+    pub fn is_search_scanning(&self) -> bool {
+        self.search.as_ref().is_some_and(|s| s.scanning)
+    }
+
+    /// Cancel any in-flight background search scan worker and drop its channel.
+    pub(crate) fn cancel_search_scan(&mut self) {
+        self.search_scan_cancel.store(true, Ordering::Relaxed);
+        self.search_scan_rx = None;
+    }
+
+    /// Clear any deferred jump waiting on an async file load (for example,
+    /// when the user manually moves the cursor away).
+    pub(crate) fn clear_pending_search_jump(&mut self) {
+        if let Some(ref mut search) = self.search {
+            search.pending_jump = None;
+        }
+    }
+
     /// Open the modal search prompt in `direction` (`/` or `?`).
     ///
     /// If the find overlay is already active, pre-fills the prompt with the
     /// current query so the user can edit or redirect it immediately.
     pub fn start_search(&mut self, direction: SearchDirection) {
+        self.cancel_search_scan();
         let existing_query = self
             .search
             .as_ref()
@@ -451,16 +528,11 @@ impl AppState {
             vis_line: self.vis_line,
             scroll: self.scroll,
         };
-        let mut state = SearchState::new_prompt(direction, &existing_query, origin);
-        if !existing_query.is_empty() && existing_query.chars().count() >= LIVE_SEARCH_MIN_CHARS {
-            let matches = self.collect_search_matches(&existing_query);
-            let origin_coord = self.document_coord_at_flat(origin.row_idx);
-            let active = pick_initial_match(&matches, origin_coord, direction);
-            state.matches = matches;
-            state.active = active;
-            state.evaluated = true;
-        }
+        let state = SearchState::new_prompt(direction, &existing_query, origin);
         self.search = Some(state);
+        if !existing_query.is_empty() && existing_query.chars().count() >= LIVE_SEARCH_MIN_CHARS {
+            self.evaluate_active_search(&existing_query, origin.row_idx, direction);
+        }
     }
 
     /// Handle a key event while the modal search prompt is active.
@@ -518,14 +590,7 @@ impl AppState {
         };
 
         if needs_eval {
-            let matches = self.collect_search_matches(&query);
-            let origin_coord = self.document_coord_at_flat(origin_row);
-            let active = pick_initial_match(&matches, origin_coord, direction);
-            if let Some(ref mut search) = self.search {
-                search.matches = matches;
-                search.active = active;
-                search.evaluated = true;
-            }
+            self.evaluate_active_search(&query, origin_row, direction);
         }
 
         let target = if let Some(ref mut search) = self.search {
@@ -536,13 +601,14 @@ impl AppState {
         };
 
         if let Some(m) = target {
-            self.jump_to_search_match(&m);
+            self.jump_to_search_match(&m, true);
         }
     }
 
     /// Cancel the active search session (`Esc`). When cancelled from the
     /// prompt, restores the pre-prompt cursor and scroll position.
     pub fn cancel_search(&mut self) {
+        self.cancel_search_scan();
         let Some(search) = self.search.take() else {
             return;
         };
@@ -579,7 +645,8 @@ impl AppState {
         if !evaluated || query.is_empty() {
             return;
         }
-        let matches = self.collect_search_matches(&query);
+        self.cancel_search_scan();
+        let (matches, scanning) = self.scan_matches_and_spawn_unloaded(&query);
         let active = if matches.is_empty() {
             None
         } else if let Some(prev) = prev_active {
@@ -606,6 +673,204 @@ impl AppState {
         if let Some(ref mut search) = self.search {
             search.matches = matches;
             search.active = active;
+            search.scanning = scanning;
+            search.pending_jump = None;
+        }
+    }
+
+    /// Poll messages from the background unloaded-file search worker.
+    ///
+    /// Returns `true` if any matches arrived or the scan finished so the event
+    /// loop marks the frame dirty.
+    pub fn poll_search_scan(&mut self) -> bool {
+        let mut msgs = Vec::new();
+        let mut disconnected = false;
+        if let Some(ref rx) = self.search_scan_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(msg) => msgs.push(msg),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if msgs.is_empty() && !disconnected {
+            return false;
+        }
+
+        let active_gen = self.search_scan_gen;
+        let mut changed = false;
+        let mut received_matches = false;
+        let mut finished = disconnected;
+
+        for msg in msgs {
+            match msg {
+                SearchScanMsg::FileMatches {
+                    generation,
+                    file_idx,
+                    file_path,
+                    matches,
+                } => {
+                    if generation != active_gen {
+                        continue;
+                    }
+                    if !self
+                        .output
+                        .files
+                        .get(file_idx)
+                        .is_some_and(|f| f.path == file_path)
+                    {
+                        continue;
+                    }
+                    // If the file loaded on the main thread before this worker
+                    // message arrived, its exact loaded matches are already
+                    // spliced in — keep those instead of raw preliminary hits.
+                    if self.is_file_loaded(file_idx) {
+                        continue;
+                    }
+                    if let Some(ref mut search) = self.search {
+                        splice_file_matches(search, file_idx, matches, None);
+                        changed = true;
+                        received_matches = true;
+                    }
+                }
+                SearchScanMsg::Done { generation } => {
+                    if generation == active_gen {
+                        finished = true;
+                    }
+                }
+            }
+        }
+
+        if finished {
+            self.search_scan_rx = None;
+            if let Some(ref mut search) = self.search
+                && search.scanning
+            {
+                search.scanning = false;
+                changed = true;
+            }
+        }
+
+        // While the user has not manually stepped (`n`/`p`), re-evaluate the
+        // initial match from `origin_coord` whenever new background matches
+        // arrive so a closer match in an unloaded file supersedes a temporary
+        // wrap-around or farther hit (or fills an initially empty result set).
+        if received_matches {
+            let pick = self.search.as_ref().and_then(|s| {
+                if !s.user_stepped && !s.matches.is_empty() {
+                    Some((s.origin.row_idx, s.direction, s.mode, s.active))
+                } else {
+                    None
+                }
+            });
+            if let Some((origin_row, direction, mode, prev_active)) = pick {
+                let origin_coord = self.document_coord_at_flat(origin_row);
+                let target = if let Some(ref mut search) = self.search {
+                    let next_active = pick_initial_match(&search.matches, origin_coord, direction);
+                    if next_active != prev_active {
+                        search.active = next_active;
+                        next_active.and_then(|i| search.matches.get(i).cloned())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(m) = target {
+                    let allow_load = mode == SearchMode::Overlay;
+                    self.jump_to_search_match(&m, allow_load);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    /// Upgrade preliminary unloaded search matches for `fi` to exact rendered
+    /// matches once `fi` finishes loading, and complete any deferred search
+    /// jump waiting on `fi`.
+    pub(crate) fn on_file_loaded_for_search(&mut self, fi: usize) {
+        let Some((query, evaluated, pending_for_fi)) = self.search.as_ref().map(|s| {
+            let pending = s.pending_jump.as_ref().and_then(|pj| {
+                let matches_fi = pj.file_idx == fi
+                    || self
+                        .output
+                        .files
+                        .get(fi)
+                        .is_some_and(|f| f.path == pj.file_path);
+                matches_fi.then(|| pj.clone())
+            });
+            (s.query().to_string(), s.evaluated, pending)
+        }) else {
+            return;
+        };
+        if !evaluated || query.is_empty() {
+            return;
+        }
+
+        let new_file_matches = self.collect_loaded_file_search_matches(fi, &query);
+        let jump_target = if let Some(ref mut search) = self.search {
+            let resolved_pending = splice_file_matches(
+                search,
+                fi,
+                new_file_matches,
+                pending_for_fi
+                    .as_ref()
+                    .map(|pj| (pj.old_line, pj.new_line, pj.first_col)),
+            );
+            if pending_for_fi.is_some() {
+                search.pending_jump = None;
+                if let Some(idx) = resolved_pending {
+                    search.active = Some(idx);
+                    search.matches.get(idx).cloned()
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some(m) = jump_target {
+            self.jump_to_search_match(&m, false);
+        }
+    }
+
+    /// Mark existing search matches for `fi` as unloaded when `fi` is collapsed
+    /// and its rendered memory is released.
+    pub(crate) fn on_file_collapsed_for_search(&mut self, fi: usize) {
+        if let Some(ref mut search) = self.search {
+            for m in &mut search.matches {
+                if m.file_idx == fi {
+                    m.is_unloaded = true;
+                }
+            }
+            if search
+                .pending_jump
+                .as_ref()
+                .is_some_and(|pj| pj.file_idx == fi)
+            {
+                search.pending_jump = None;
+            }
+        }
+    }
+
+    /// Incorporate a newly streamed file arriving via `append_file` into an
+    /// already-evaluated search session.
+    pub(crate) fn on_streamed_file_arrived_for_search(&mut self, fi: usize) {
+        if !self.search.as_ref().is_some_and(|s| s.evaluated) {
+            return;
+        }
+        if self.is_file_loaded(fi) {
+            self.on_file_loaded_for_search(fi);
+        } else {
+            self.refresh_search_matches();
         }
     }
 
@@ -634,7 +899,7 @@ impl AppState {
             if (m.file_idx, m.hunk_idx, m.row_in_hunk) != key {
                 break;
             }
-            if m.side == side {
+            if m.side == side && !m.is_unloaded {
                 let is_active = search.active == Some(idx);
                 for &(vs, ve) in &m.pieces {
                     out.push((vs, ve, is_active));
@@ -654,28 +919,160 @@ impl AppState {
         };
 
         if query.chars().count() < LIVE_SEARCH_MIN_CHARS {
+            self.cancel_search_scan();
             if let Some(ref mut search) = self.search {
                 search.matches.clear();
                 search.active = None;
                 search.evaluated = false;
+                search.scanning = false;
+                search.pending_jump = None;
             }
             self.restore_search_origin(origin);
             return;
         }
 
-        let matches = self.collect_search_matches(&query);
-        let origin_coord = self.document_coord_at_flat(origin.row_idx);
+        let target = self.evaluate_active_search(&query, origin.row_idx, direction);
+        if let Some(m) = target {
+            self.jump_to_search_match(&m, false);
+        } else if !self.is_search_scanning() {
+            self.restore_search_origin(origin);
+        }
+    }
+
+    fn evaluate_active_search(
+        &mut self,
+        query: &str,
+        origin_row: usize,
+        direction: SearchDirection,
+    ) -> Option<SearchMatch> {
+        self.cancel_search_scan();
+        let (matches, scanning) = self.scan_matches_and_spawn_unloaded(query);
+        let origin_coord = self.document_coord_at_flat(origin_row);
         let active = pick_initial_match(&matches, origin_coord, direction);
         let target = active.and_then(|i| matches.get(i).cloned());
         if let Some(ref mut search) = self.search {
             search.matches = matches;
             search.active = active;
             search.evaluated = true;
+            search.scanning = scanning;
+            search.pending_jump = None;
+            search.user_stepped = false;
         }
-        if let Some(m) = target {
-            self.jump_to_search_match(&m);
+        target
+    }
+
+    fn scan_matches_and_spawn_unloaded(&mut self, query: &str) -> (Vec<SearchMatch>, bool) {
+        let mut matches = self.collect_loaded_search_matches(query);
+        let unloaded: Vec<(usize, PathBuf, RawFileSource)> = self
+            .output
+            .files
+            .iter()
+            .enumerate()
+            .filter_map(|(fi, f)| {
+                if !f.is_loaded() && !f.is_binary {
+                    f.raw_source
+                        .as_ref()
+                        .map(|src| (fi, f.path.clone(), src.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        if unloaded.is_empty() {
+            return (matches, false);
+        }
+
+        let side_by_side = self.is_side_by_side();
+        let raw_diff = self.raw_diff;
+        let context = diffuse_core::ENGINE_CONTEXT;
+        let (repo_root, git_revs) = match self.spec.git_subject() {
+            Some((root, compare)) => (Some(root.to_path_buf()), compare.raw_args()),
+            None => (None, Vec::new()),
+        };
+
+        if self.on_demand_tx.is_some() {
+            self.search_scan_gen = self.search_scan_gen.wrapping_add(1);
+            let generation = self.search_scan_gen;
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.search_scan_cancel = Arc::clone(&cancel);
+            let (tx, rx) = mpsc::channel();
+            self.search_scan_rx = Some(rx);
+            let query_owned = query.to_string();
+
+            thread::spawn(move || {
+                let path_map: std::collections::HashMap<usize, PathBuf> =
+                    unloaded.iter().map(|(fi, p, _)| (*fi, p.clone())).collect();
+                let sources: Vec<(usize, RawFileSource)> =
+                    unloaded.into_iter().map(|(fi, _, src)| (fi, src)).collect();
+
+                diffuse_core::pipeline::scan_raw_diff_sources(
+                    &sources,
+                    repo_root.as_deref(),
+                    &git_revs,
+                    context,
+                    &cancel,
+                    &|fi, diff_file| {
+                        if cancel.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let file_matches = collect_raw_diff_file_matches(
+                            fi,
+                            &diff_file,
+                            &query_owned,
+                            side_by_side,
+                            raw_diff,
+                        );
+                        if !file_matches.is_empty()
+                            && !cancel.load(Ordering::Relaxed)
+                            && let Some(file_path) = path_map.get(&fi).cloned()
+                        {
+                            let _ = tx.send(SearchScanMsg::FileMatches {
+                                generation,
+                                file_idx: fi,
+                                file_path,
+                                matches: file_matches,
+                            });
+                        }
+                    },
+                );
+                if !cancel.load(Ordering::Relaxed) {
+                    let _ = tx.send(SearchScanMsg::Done { generation });
+                }
+            });
+
+            (matches, true)
         } else {
-            self.restore_search_origin(origin);
+            let sources: Vec<(usize, RawFileSource)> =
+                unloaded.into_iter().map(|(fi, _, src)| (fi, src)).collect();
+            let cancel = AtomicBool::new(false);
+            let collected = std::sync::Mutex::new(Vec::<SearchMatch>::new());
+            diffuse_core::pipeline::scan_raw_diff_sources(
+                &sources,
+                repo_root.as_deref(),
+                &git_revs,
+                context,
+                &cancel,
+                &|fi, diff_file| {
+                    let file_matches = collect_raw_diff_file_matches(
+                        fi,
+                        &diff_file,
+                        query,
+                        side_by_side,
+                        raw_diff,
+                    );
+                    if !file_matches.is_empty()
+                        && let Ok(mut guard) = collected.lock()
+                    {
+                        guard.extend(file_matches);
+                    }
+                },
+            );
+            if let Ok(extra) = collected.into_inner() {
+                matches.extend(extra);
+                matches.sort_by_key(|m| (m.file_idx, m.hunk_idx, m.row_in_hunk, m.first_col()));
+            }
+            (matches, false)
         }
     }
 
@@ -699,10 +1096,11 @@ impl AppState {
                 None => len - 1,
             };
             search.active = Some(next_idx);
+            search.user_stepped = true;
             search.matches[next_idx].clone()
         };
 
-        self.jump_to_search_match(&target);
+        self.jump_to_search_match(&target, true);
     }
 
     fn restore_search_origin(&mut self, origin: SearchOrigin) {
@@ -734,7 +1132,7 @@ impl AppState {
         }
     }
 
-    fn collect_search_matches(&self, query: &str) -> Vec<SearchMatch> {
+    fn collect_loaded_search_matches(&self, query: &str) -> Vec<SearchMatch> {
         if query.is_empty() || self.output.files.is_empty() {
             return Vec::new();
         }
@@ -757,6 +1155,37 @@ impl AppState {
             &owned_flat
         };
 
+        self.scan_flat_rows_for_matches(rows_to_scan, query)
+    }
+
+    fn collect_loaded_file_search_matches(&self, fi: usize, query: &str) -> Vec<SearchMatch> {
+        if query.is_empty() || fi >= self.output.files.len() || !self.is_file_loaded(fi) {
+            return Vec::new();
+        }
+        if !self.collapsed_files.contains(&fi) {
+            let start = self.flat.partition_point(|r| r.file_idx < fi);
+            let end = self.flat.partition_point(|r| r.file_idx <= fi);
+            return self.scan_flat_rows_for_matches(&self.flat[start..end], query);
+        }
+        let empty_collapsed = HashSet::new();
+        let all = if self.raw_diff {
+            Self::build_raw_flat(&self.output, &empty_collapsed).0
+        } else if self.side_by_side {
+            let empty_mods = HashSet::new();
+            Self::build_flat(&self.output, &empty_collapsed, &empty_mods)
+        } else {
+            Self::build_flat(&self.output, &empty_collapsed, &self.expanded_mods)
+        };
+        let start = all.partition_point(|r| r.file_idx < fi);
+        let end = all.partition_point(|r| r.file_idx <= fi);
+        self.scan_flat_rows_for_matches(&all[start..end], query)
+    }
+
+    fn scan_flat_rows_for_matches(
+        &self,
+        rows_to_scan: &[FlatRow],
+        query: &str,
+    ) -> Vec<SearchMatch> {
         let side_by_side = self.is_side_by_side();
         let mut matches = Vec::new();
 
@@ -778,6 +1207,9 @@ impl AppState {
                                     row_in_hunk: row_idx,
                                     side: SearchSide::Old,
                                     pieces: vec![(vis_start, vis_end)],
+                                    old_line: row.old_line,
+                                    new_line: row.new_line,
+                                    is_unloaded: false,
                                 });
                             }
                         }
@@ -790,6 +1222,9 @@ impl AppState {
                                     row_in_hunk: row_idx,
                                     side: SearchSide::New,
                                     pieces: vec![(vis_start, vis_end)],
+                                    old_line: row.old_line,
+                                    new_line: row.new_line,
+                                    is_unloaded: false,
                                 });
                             }
                         }
@@ -801,6 +1236,9 @@ impl AppState {
                                 row_in_hunk: row_idx,
                                 side: SearchSide::Unified,
                                 pieces,
+                                old_line: row.old_line,
+                                new_line: row.new_line,
+                                is_unloaded: false,
                             });
                         }
                     }
@@ -822,6 +1260,9 @@ impl AppState {
                             row_in_hunk: row_idx,
                             side: search_side,
                             pieces: vec![(vis_start, vis_end)],
+                            old_line: row.old_line,
+                            new_line: row.new_line,
+                            is_unloaded: false,
                         });
                     }
                 }
@@ -831,15 +1272,54 @@ impl AppState {
         matches
     }
 
-    fn jump_to_search_match(&mut self, m: &SearchMatch) {
-        // Auto-expand collapsed file before resolving flat index.
-        if self.collapsed_files.contains(&m.file_idx) {
-            self.collapsed_files.remove(&m.file_idx);
+    fn jump_to_search_match(&mut self, m: &SearchMatch, allow_load: bool) {
+        if !self.is_file_loaded(m.file_idx) {
+            if !allow_load {
+                // During live prompt typing, scroll to the collapsed file's
+                // header without triggering full-pipeline rendering on
+                // intermediate query prefixes.
+                if let Some(header_flat) = self
+                    .flat
+                    .iter()
+                    .position(|r| r.file_idx == m.file_idx && r.is_file_header())
+                {
+                    self.jump_to_row_centered(header_flat);
+                }
+                return;
+            }
+            if let Some(file_path) = self.output.files.get(m.file_idx).map(|f| f.path.clone())
+                && let Some(ref mut search) = self.search
+            {
+                search.pending_jump = Some(PendingSearchJump {
+                    file_idx: m.file_idx,
+                    file_path,
+                    old_line: m.old_line,
+                    new_line: m.new_line,
+                    first_col: m.first_col(),
+                });
+            }
+            if self.collapsed_files.remove(&m.file_idx) {
+                self.rebuild_flat_preserving_cursor(m.file_idx);
+                self.recalculate_line_num_width();
+            }
+            if let Some(header_flat) = self
+                .flat
+                .iter()
+                .position(|r| r.file_idx == m.file_idx && r.is_file_header())
+            {
+                self.jump_to_row_centered(header_flat);
+            }
+            self.request_file_load(m.file_idx);
+            return;
+        }
+
+        self.clear_pending_search_jump();
+
+        // Auto-expand collapsed (already-loaded) file before resolving flat
+        // index.
+        if self.collapsed_files.remove(&m.file_idx) {
             self.rebuild_flat_preserving_cursor(m.file_idx);
             self.recalculate_line_num_width();
-            if !self.is_file_loaded(m.file_idx) {
-                self.request_file_load(m.file_idx);
-            }
         }
 
         let target_flat = self.flat.iter().position(|item| {
@@ -873,6 +1353,209 @@ impl AppState {
 
         self.jump_to_row_centered(flat_idx);
     }
+}
+
+/// Scan a lightweight parsed [`DiffFile`] (unloaded collapsed file) for
+/// smart-case literal matches without running syntax highlighting or LCS
+/// alignment.
+fn collect_raw_diff_file_matches(
+    file_idx: usize,
+    diff_file: &DiffFile,
+    query: &str,
+    side_by_side: bool,
+    raw_diff: bool,
+) -> Vec<SearchMatch> {
+    if query.is_empty() || diff_file.is_binary {
+        return Vec::new();
+    }
+    let split = side_by_side && !raw_diff;
+    let mut out = Vec::new();
+    for (hunk_idx, hunk) in diff_file.hunks.iter().enumerate() {
+        for (row_in_hunk, row) in hunk.rows.iter().enumerate() {
+            match row {
+                Row::Ctx { line, .. } => {
+                    let hits = find_smart_case_vis_ranges(&line.text, query);
+                    for (vs, ve) in hits {
+                        if split {
+                            out.push(SearchMatch {
+                                file_idx,
+                                hunk_idx,
+                                row_in_hunk,
+                                side: SearchSide::Old,
+                                pieces: vec![(vs, ve)],
+                                old_line: Some(line.old_pos),
+                                new_line: Some(line.new_pos),
+                                is_unloaded: true,
+                            });
+                            out.push(SearchMatch {
+                                file_idx,
+                                hunk_idx,
+                                row_in_hunk,
+                                side: SearchSide::New,
+                                pieces: vec![(vs, ve)],
+                                old_line: Some(line.old_pos),
+                                new_line: Some(line.new_pos),
+                                is_unloaded: true,
+                            });
+                        } else {
+                            out.push(SearchMatch {
+                                file_idx,
+                                hunk_idx,
+                                row_in_hunk,
+                                side: SearchSide::Unified,
+                                pieces: vec![(vs, ve)],
+                                old_line: Some(line.old_pos),
+                                new_line: Some(line.new_pos),
+                                is_unloaded: true,
+                            });
+                        }
+                    }
+                }
+                Row::Del { line, .. } | Row::MovSrc { line, .. } => {
+                    let side = if split {
+                        SearchSide::Old
+                    } else {
+                        SearchSide::Unified
+                    };
+                    for (vs, ve) in find_smart_case_vis_ranges(&line.text, query) {
+                        out.push(SearchMatch {
+                            file_idx,
+                            hunk_idx,
+                            row_in_hunk,
+                            side,
+                            pieces: vec![(vs, ve)],
+                            old_line: Some(line.num),
+                            new_line: None,
+                            is_unloaded: true,
+                        });
+                    }
+                }
+                Row::Add { line, .. } | Row::MovTgt { line, .. } => {
+                    let side = if split {
+                        SearchSide::New
+                    } else {
+                        SearchSide::Unified
+                    };
+                    for (vs, ve) in find_smart_case_vis_ranges(&line.text, query) {
+                        out.push(SearchMatch {
+                            file_idx,
+                            hunk_idx,
+                            row_in_hunk,
+                            side,
+                            pieces: vec![(vs, ve)],
+                            old_line: None,
+                            new_line: Some(line.num),
+                            is_unloaded: true,
+                        });
+                    }
+                }
+                Row::Mod {
+                    old_line, new_line, ..
+                } => {
+                    let old_side = if split {
+                        SearchSide::Old
+                    } else {
+                        SearchSide::Unified
+                    };
+                    for (vs, ve) in find_smart_case_vis_ranges(&old_line.text, query) {
+                        out.push(SearchMatch {
+                            file_idx,
+                            hunk_idx,
+                            row_in_hunk,
+                            side: old_side,
+                            pieces: vec![(vs, ve)],
+                            old_line: Some(old_line.num),
+                            new_line: Some(new_line.num),
+                            is_unloaded: true,
+                        });
+                    }
+                    let new_side = if split {
+                        SearchSide::New
+                    } else {
+                        SearchSide::Unified
+                    };
+                    for (vs, ve) in find_smart_case_vis_ranges(&new_line.text, query) {
+                        out.push(SearchMatch {
+                            file_idx,
+                            hunk_idx,
+                            row_in_hunk,
+                            side: new_side,
+                            pieces: vec![(vs, ve)],
+                            old_line: Some(old_line.num),
+                            new_line: Some(new_line.num),
+                            is_unloaded: true,
+                        });
+                    }
+                }
+                Row::Sep(_) => {}
+            }
+        }
+    }
+    out
+}
+
+/// Replace all matches belonging to `file_idx` in `search.matches` while
+/// preserving document order and adjusting `search.active`.
+///
+/// When `target_hint` (`(old_line, new_line, first_col)`) is provided, returns
+/// the index in `search.matches` best matching that line coordinate inside
+/// `file_idx`.
+fn splice_file_matches(
+    search: &mut SearchState,
+    file_idx: usize,
+    new_matches: Vec<SearchMatch>,
+    target_hint: Option<(Option<u32>, Option<u32>, usize)>,
+) -> Option<usize> {
+    let start = search.matches.partition_point(|m| m.file_idx < file_idx);
+    let end = search.matches.partition_point(|m| m.file_idx <= file_idx);
+    let old_len = end - start;
+    let new_len = new_matches.len();
+
+    let prev_active_in_file = search.active.and_then(|idx| {
+        if idx >= start && idx < end {
+            let m = &search.matches[idx];
+            Some((m.old_line, m.new_line, m.first_col()))
+        } else {
+            None
+        }
+    });
+
+    search.matches.splice(start..end, new_matches);
+
+    let find_in_file = |hint: (Option<u32>, Option<u32>, usize)| -> Option<usize> {
+        if new_len == 0 {
+            return None;
+        }
+        let slice = &search.matches[start..start + new_len];
+        let (old_l, new_l, col) = hint;
+        // 1. Exact line pair + closest column.
+        let rel = slice
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                (old_l.is_some() && m.old_line == old_l) || (new_l.is_some() && m.new_line == new_l)
+            })
+            .min_by_key(|(_, m)| {
+                let exact_both = u8::from(!(m.old_line == old_l && m.new_line == new_l));
+                let col_dist = m.first_col().abs_diff(col);
+                (exact_both, col_dist)
+            })
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        Some(start + rel)
+    };
+
+    if let Some(active) = search.active {
+        if active >= end {
+            search.active = Some(active - old_len + new_len);
+        } else if active >= start {
+            search.active = prev_active_in_file.and_then(find_in_file).or_else(|| {
+                (!search.matches.is_empty()).then_some(start.min(search.matches.len() - 1))
+            });
+        }
+    }
+
+    target_hint.and_then(find_in_file)
 }
 
 fn pick_initial_match(
@@ -1056,6 +1739,7 @@ diff --git a/a.rs b/a.rs
                 None,
                 0,
                 false,
+                false,
                 &theme
             )
             .spans
@@ -1069,9 +1753,51 @@ diff --git a/a.rs b/a.rs
             Some(1),
             4,
             true,
+            false,
             &theme,
         );
         assert_eq!(narrow.width(), 12);
+
+        // Scanning indicator in prompt bar: `scanning…` when 0 matches, `1/4…`
+        // when matches exist.
+        let scanning_zero: String = search_prompt_bar_line(
+            40,
+            SearchDirection::Forward,
+            "needle",
+            6,
+            None,
+            0,
+            true,
+            true,
+            &theme,
+        )
+        .spans
+        .iter()
+        .map(|sp| sp.content.as_ref())
+        .collect();
+        assert!(
+            scanning_zero.contains("scanning…"),
+            "0 matches while scanning must show scanning…, got {scanning_zero:?}"
+        );
+        let scanning_some: String = search_prompt_bar_line(
+            40,
+            SearchDirection::Forward,
+            "needle",
+            6,
+            Some(1),
+            4,
+            true,
+            true,
+            &theme,
+        )
+        .spans
+        .iter()
+        .map(|sp| sp.content.as_ref())
+        .collect();
+        assert!(
+            scanning_some.contains("1/4…"),
+            "partial matches while scanning must show 1/4…, got {scanning_some:?}"
+        );
     }
 
     #[test]
@@ -1157,5 +1883,187 @@ diff --git a/a.rs b/a.rs
         assert_eq!(last.text, "o");
         assert_eq!(last.bg, Some(p.search_active_bg));
         assert!(last.bold);
+    }
+
+    #[test]
+    fn test_git_backed_unloaded_search_async_cancellation_and_manual_expand() {
+        use std::time::Duration;
+
+        use crate::core::git::load_git_repo_with_notes;
+        use diffuse_git::testing::{commit_files, init_repo};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let repo = init_repo(root).expect("init_repo");
+        commit_files(
+            &repo,
+            "init",
+            &[
+                ("alpha.rs", "fn alpha() {\n    let a = 1;\n}\n"),
+                ("beta.rs", "fn beta() {\n    let b = 1;\n}\n"),
+                ("gamma.rs", "fn gamma_old() {}\n"),
+            ],
+        )
+        .expect("commit_files");
+
+        // Modify alpha.rs, modify beta.rs with a unique needle, delete
+        // gamma.rs, and add an untracked file delta.rs with another unique
+        // needle.
+        std::fs::write(root.join("alpha.rs"), "fn alpha() {\n    let a = 2;\n}\n").unwrap();
+        std::fs::write(
+            root.join("beta.rs"),
+            "fn beta() {\n    let unique_beta_needle = 99;\n}\n",
+        )
+        .unwrap();
+        std::fs::remove_file(root.join("gamma.rs")).unwrap();
+        std::fs::write(root.join("delta.rs"), "fn unique_untracked_needle() {}\n").unwrap();
+
+        let loaded = load_git_repo_with_notes(root, &[], &[], false, 4, None, None, None)
+            .expect("load git repo");
+        let mut out = crate::core::pipeline::run_pipeline_full(
+            &loaded.diff,
+            Some(loaded.new_content),
+            Some(loaded.old_content),
+            crate::core::PipelineOptions::default(),
+        );
+        // Attach Git RawFileSource descriptors matching real streaming git
+        // load.
+        for f in &mut out.files {
+            let st = match f.status {
+                crate::core::parse::FileStatus::Untracked => "untracked",
+                crate::core::parse::FileStatus::Deleted => "deleted",
+                crate::core::parse::FileStatus::Added => "added",
+                crate::core::parse::FileStatus::Renamed => "renamed",
+                _ => "modified",
+            };
+            f.raw_source = Some(RawFileSource::Git {
+                path: f.path.clone(),
+                old_path: f.old_path.clone(),
+                status: st.to_string(),
+            });
+        }
+
+        let spec = crate::core::ReviewSpec::git(
+            root.to_path_buf(),
+            diffuse_git::GitCompare::Worktree,
+            Vec::new(),
+            None,
+        );
+        let mut state = AppState::from_spec(out, spec, DiffuseTheme::dark());
+        state.enable_async_on_demand();
+
+        let beta_fi = state
+            .output
+            .files
+            .iter()
+            .position(|f| f.path == std::path::Path::new("beta.rs"))
+            .expect("beta.rs present");
+        let delta_fi = state
+            .output
+            .files
+            .iter()
+            .position(|f| f.path == std::path::Path::new("delta.rs"))
+            .expect("delta.rs present");
+
+        // Collapse & unload beta.rs (delta.rs is untracked -> collapsed by
+        // default; explicitly release its memory too so both are unloaded
+        // stubs).
+        state.toggle_file_collapse(beta_fi);
+        state.output.files[delta_fi].release_rendered_memory();
+        assert!(!state.is_file_loaded(beta_fi));
+        assert!(!state.is_file_loaded(delta_fi));
+
+        let wait_scan = |st: &mut AppState| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while st.is_search_scanning() {
+                st.poll_search_scan();
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "background search scan timed out"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+            st.poll_search_scan();
+        };
+        let wait_load = |st: &mut AppState, fi: usize| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while !st.is_file_loaded(fi) {
+                st.poll_on_demand();
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "on-demand file load timed out for file {fi}"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+        };
+
+        let press = |st: &mut AppState, code: KeyCode, mods: KeyModifiers| {
+            crate::event::handle_event(st, crossterm::event::Event::Key(KeyEvent::new(code, mods)));
+        };
+
+        // 1. Search for needle in unloaded modified git file beta.rs and press
+        //    Enter immediately (even before scan finishes): async scan + lazy
+        //    on-demand load must expand beta.rs and jump to the matched row.
+        press(&mut state, KeyCode::Char('/'), KeyModifiers::NONE);
+        for ch in "unique_beta_needle".chars() {
+            press(&mut state, KeyCode::Char(ch), KeyModifiers::NONE);
+        }
+        press(&mut state, KeyCode::Enter, KeyModifiers::NONE);
+        wait_scan(&mut state);
+        wait_load(&mut state, beta_fi);
+        assert_eq!(state.current_file_idx(), beta_fi);
+        assert!(
+            state
+                .search
+                .as_ref()
+                .unwrap()
+                .matches
+                .iter()
+                .all(|m| !m.is_unloaded),
+            "loaded beta.rs matches must be upgraded from unloaded"
+        );
+
+        // 2. Search for needle in unloaded untracked file delta.rs, cancel with
+        //    Esc -> stale scan must not leak matches.
+        press(&mut state, KeyCode::Char('/'), KeyModifiers::NONE);
+        press(&mut state, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        for ch in "unique_untracked_needle".chars() {
+            press(&mut state, KeyCode::Char(ch), KeyModifiers::NONE);
+        }
+        wait_scan(&mut state);
+        assert!(
+            state
+                .search
+                .as_ref()
+                .unwrap()
+                .matches
+                .iter()
+                .any(|m| m.file_idx == delta_fi && m.is_unloaded),
+            "background scan must find needle in unloaded untracked file"
+        );
+        // Confirm overlay, then manually move cursor away before delta.rs
+        // finishes loading -> pending_jump cleared, manual expand still
+        // upgrades unloaded matches cleanly.
+        press(&mut state, KeyCode::Enter, KeyModifiers::NONE);
+        press(&mut state, KeyCode::Up, KeyModifiers::NONE);
+        assert!(
+            state.search.as_ref().unwrap().pending_jump.is_none(),
+            "manual navigation must clear pending_jump"
+        );
+        wait_load(&mut state, delta_fi);
+        assert!(
+            state
+                .search
+                .as_ref()
+                .unwrap()
+                .matches
+                .iter()
+                .any(|m| m.file_idx == delta_fi && !m.is_unloaded),
+            "async load completion must upgrade unloaded matches even without pending_jump"
+        );
+
+        // Esc cancels overlay and any scan cleanly.
+        press(&mut state, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(state.search.is_none());
     }
 }

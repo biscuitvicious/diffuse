@@ -3,7 +3,7 @@
 use std::{
     collections::HashSet,
     path::PathBuf,
-    sync::{Arc, mpsc},
+    sync::{Arc, atomic::AtomicBool, mpsc},
     time::Instant,
 };
 
@@ -36,8 +36,8 @@ mod status;
 mod sync;
 
 pub use search::{
-    LIVE_SEARCH_MIN_CHARS, SearchDirection, SearchMatch, SearchMode, SearchOrigin, SearchSide,
-    SearchState, find_smart_case_vis_ranges,
+    LIVE_SEARCH_MIN_CHARS, PendingSearchJump, SearchDirection, SearchMatch, SearchMode,
+    SearchOrigin, SearchSide, SearchState, find_smart_case_vis_ranges,
 };
 
 pub struct AppState {
@@ -154,6 +154,9 @@ pub struct AppState {
     pub loading_files: HashSet<usize>,
     pub on_demand_tx: Option<mpsc::Sender<(usize, OutputFile)>>,
     pub on_demand_rx: Option<mpsc::Receiver<(usize, OutputFile)>>,
+    pub(crate) search_scan_gen: u64,
+    pub(crate) search_scan_cancel: Arc<AtomicBool>,
+    pub(crate) search_scan_rx: Option<mpsc::Receiver<search::SearchScanMsg>>,
     pub last_content_width: usize,
     pub terminal_width: usize,
     pub is_dragging_scrollbar: bool,

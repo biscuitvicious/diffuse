@@ -908,6 +908,129 @@ pub fn render_file_from_source(
     }
 }
 
+/// Scan a batch of unloaded [`crate::wire::RawFileSource`] descriptors into
+/// lightweight [`crate::parse::DiffFile`] structures (raw diff hunks only,
+/// skipping syntax highlighting, sub-line LCS alignment, and move detection).
+///
+/// Shared in-memory diffs (`RawFileSource::Raw`) are parsed once per unique
+/// `Arc<String>`; git-backed sources (`RawFileSource::Git`) share a single
+/// opened `gix::ThreadSafeRepository` and run in parallel via `rayon`. Stops
+/// early as soon as `cancel` becomes `true`.
+pub fn scan_raw_diff_sources(
+    sources: &[(usize, crate::wire::RawFileSource)],
+    repo_root: Option<&Path>,
+    git_revs: &[String],
+    context: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+    on_file: &(impl Fn(usize, crate::parse::DiffFile) + Sync),
+) {
+    use std::{collections::HashMap, path::PathBuf, sync::atomic::Ordering};
+
+    use rayon::prelude::*;
+
+    if sources.is_empty() || cancel.load(Ordering::Relaxed) {
+        return;
+    }
+
+    type RawDiffGroup<'a> = (&'a Arc<String>, Vec<(usize, &'a Path)>);
+
+    let mut git_entries: Vec<(usize, &Path, Option<&Path>, &str)> = Vec::new();
+    let mut raw_groups: HashMap<usize, RawDiffGroup<'_>> = HashMap::new();
+
+    for (fi, src) in sources {
+        match src {
+            crate::wire::RawFileSource::Git {
+                path,
+                old_path,
+                status,
+            } => {
+                git_entries.push((*fi, path.as_path(), old_path.as_deref(), status.as_str()));
+            }
+            crate::wire::RawFileSource::Raw { path, diff, .. } => {
+                let key = Arc::as_ptr(diff) as usize;
+                raw_groups
+                    .entry(key)
+                    .or_insert_with(|| (diff, Vec::new()))
+                    .1
+                    .push((*fi, path.as_path()));
+            }
+        }
+    }
+
+    // 1. In-memory diffs: parse each unique shared patch buffer at most once.
+    for (diff, targets) in raw_groups.into_values() {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(parsed) = crate::parse::parse_diff(diff) else {
+            continue;
+        };
+        let mut by_path: HashMap<PathBuf, crate::parse::DiffFile> =
+            HashMap::with_capacity(parsed.len());
+        let mut old_to_new: HashMap<PathBuf, PathBuf> = HashMap::new();
+        for df in parsed {
+            if let Some(ref old_p) = df.old_path {
+                old_to_new.insert(old_p.clone(), df.path.clone());
+            }
+            by_path.insert(df.path.clone(), df);
+        }
+        for (fi, target_path) in targets {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            let found = by_path.remove(target_path).or_else(|| {
+                old_to_new
+                    .get(target_path)
+                    .and_then(|new_p| by_path.remove(new_p))
+            });
+            if let Some(df) = found {
+                on_file(fi, df);
+            }
+        }
+    }
+
+    // 2. Git-backed files: open repo & resolve refs once, diff in parallel.
+    if git_entries.is_empty() || cancel.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(root) = repo_root else {
+        return;
+    };
+    let needs_repo = git_entries.iter().any(|(_, _, _, st)| *st != "untracked");
+    let (shared_repo, refs) = if needs_repo {
+        let refs = crate::git::resolve_refs(root, git_revs, false);
+        let repo = diffuse_git::Repository::open(root)
+            .or_else(|_| diffuse_git::Repository::discover(root))
+            .ok()
+            .map(|r| r.raw().clone().into_sync());
+        (repo, Some(refs))
+    } else {
+        (None, None)
+    };
+
+    git_entries
+        .par_iter()
+        .for_each(|&(fi, path, old_path, status)| {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            let local_repo = shared_repo
+                .as_ref()
+                .map(|sr| diffuse_git::Repository::from_raw(sr.to_thread_local()));
+            if let Some(raw) = crate::git::load::load_raw_single_file_diff_with_repo(
+                root,
+                local_repo.as_ref(),
+                refs.as_ref(),
+                path,
+                old_path,
+                status,
+                context,
+            ) {
+                on_file(fi, raw.file);
+            }
+        });
+}
+
 /// Precomputes, for every row `i`, the text of the nearest subsequent row
 /// carrying a new-side line number (`rows[i + 1..].find(|nr|
 /// nr.new_line().is_some())`), in a single $O(N)$ backward pass (avoiding

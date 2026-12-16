@@ -60,6 +60,12 @@ impl Repository {
         self.inner.git_dir()
     }
 
+    /// Wrap an existing `gix::Repository` handle (for example, a thread-local
+    /// clone obtained from `gix::ThreadSafeRepository::to_thread_local`).
+    pub fn from_raw(inner: gix::Repository) -> Self {
+        Self { inner }
+    }
+
     /// Reference to the underlying `gix::Repository`.
     pub fn raw(&self) -> &gix::Repository {
         &self.inner

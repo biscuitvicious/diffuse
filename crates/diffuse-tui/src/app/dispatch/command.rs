@@ -62,6 +62,30 @@ impl AppState {
             self.scroll_pin = None;
             self.auto_scroll_on_load = None;
         }
+        // Any manual cursor navigation cancels a pending deferred search jump
+        // so an arriving async file load will not yank the cursor back.
+        if matches!(
+            cmd,
+            TuiCommand::MoveUp(_)
+                | TuiCommand::MoveDown(_)
+                | TuiCommand::SelectUp(_)
+                | TuiCommand::SelectDown(_)
+                | TuiCommand::PageUp
+                | TuiCommand::PageDown
+                | TuiCommand::HalfPageUp
+                | TuiCommand::HalfPageDown
+                | TuiCommand::MoveToTop
+                | TuiCommand::MoveToBottom
+                | TuiCommand::JumpHunkPrev
+                | TuiCommand::JumpHunkNext
+                | TuiCommand::JumpFilePrev
+                | TuiCommand::JumpFileNext
+                | TuiCommand::JumpToLine(_)
+                | TuiCommand::JumpOpposingSide
+                | TuiCommand::MouseClick { .. }
+        ) {
+            self.clear_pending_search_jump();
+        }
         // Shift-Up/Down creates a transient selection round: any command other
         // than continuing the Shift selection, acting on the selected range,
         // passive scrolling, or explicit dismissal/toggle clears it at once.

@@ -75,6 +75,18 @@ impl AppState {
         {
             *synced_fi += 1;
         }
+        if let Some(ref mut search) = self.search {
+            for m in &mut search.matches {
+                if m.file_idx >= insert_pos {
+                    m.file_idx += 1;
+                }
+            }
+            if let Some(ref mut pj) = search.pending_jump
+                && pj.file_idx >= insert_pos
+            {
+                pj.file_idx += 1;
+            }
+        }
     }
 
     /// Shift file-index-keyed UI tracking sets downward after removing the
@@ -138,6 +150,33 @@ impl AppState {
                 Some(fi)
             }
         });
+        if let Some(ref mut search) = self.search {
+            search.matches.retain_mut(|m| {
+                if m.file_idx == removed_pos {
+                    false
+                } else {
+                    if m.file_idx > removed_pos {
+                        m.file_idx -= 1;
+                    }
+                    true
+                }
+            });
+            search.pending_jump = search.pending_jump.take().and_then(|mut pj| {
+                if pj.file_idx == removed_pos {
+                    None
+                } else {
+                    if pj.file_idx > removed_pos {
+                        pj.file_idx -= 1;
+                    }
+                    Some(pj)
+                }
+            });
+            if let Some(active) = search.active
+                && active >= search.matches.len()
+            {
+                search.active = (!search.matches.is_empty()).then_some(search.matches.len() - 1);
+            }
+        }
     }
 
     pub fn reload(&mut self, mut output: PipelineOutput) {
@@ -184,6 +223,7 @@ impl AppState {
         }
         self.rebuild_flat_preserving_snapshot(&snapshot);
         self.recalculate_line_num_width();
+        self.refresh_search_matches();
     }
 
     /// Update or remove specific files in `self.output.files` without reloading
@@ -227,6 +267,7 @@ impl AppState {
         }
         self.rebuild_flat_preserving_snapshot(&snapshot);
         self.recalculate_line_num_width();
+        self.refresh_search_matches();
     }
 
     /// Replace an existing file in `self.output.files` or insert a new file in
@@ -254,6 +295,7 @@ impl AppState {
         }
         self.rebuild_flat_preserving_snapshot(snapshot);
         self.recalculate_line_num_width();
+        self.refresh_search_matches();
     }
 
     /// Retain only files whose paths are present in `seen`, keeping index-keyed
@@ -302,6 +344,13 @@ impl AppState {
         self.old_line_num = crate::types::LineNumTracking::new(0, init_w);
         self.new_line_num = crate::types::LineNumTracking::new(0, init_w);
         self.clear_selection();
+        self.cancel_search_scan();
+        if let Some(ref mut search) = self.search {
+            search.matches.clear();
+            search.active = None;
+            search.pending_jump = None;
+            search.scanning = false;
+        }
         self.scroll_pin = None;
         self.auto_scroll_on_load = None;
         self.is_streaming = true;

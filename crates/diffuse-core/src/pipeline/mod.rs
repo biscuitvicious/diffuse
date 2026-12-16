@@ -52,7 +52,7 @@ pub use context::{
 pub(crate) use diffuse_syntax::{fence::FenceRegion, registry::lang_profile};
 pub use file::{
     T_RENDER_HUNKS, T_RENDER_ROWS, T_STAGE, is_initially_collapsed, process_single_diff_file,
-    render_file_from_source,
+    render_file_from_source, scan_raw_diff_sources,
 };
 
 /// Controls whether [`OutputFile::rows`](crate::wire::OutputFile::rows) is

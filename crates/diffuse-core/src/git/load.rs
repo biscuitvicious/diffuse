@@ -262,55 +262,52 @@ pub fn load_git_repo(
     )
 }
 
-/// Load and process the diff for a single file on demand from a git repository.
-#[tracing::instrument(
-    level = "debug",
-    skip(repo_root, base_args, opts),
-    fields(path = %path.display(), status)
-)]
-pub fn load_single_file_diff(
+/// Raw single-file diff output before syntax/LCS pipeline rendering.
+pub(crate) struct RawSingleFileDiff {
+    pub file: crate::parse::DiffFile,
+    pub patch: String,
+    pub old_bytes: Option<Vec<u8>>,
+    pub new_bytes: Option<Vec<u8>>,
+}
+
+/// Generate a raw single-file diff using a pre-opened repository handle and
+/// resolved ref pair, skipping syntax highlighting and sub-line alignment.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn load_raw_single_file_diff_with_repo(
     repo_root: &Path,
-    base_args: &[String],
+    repo: Option<&diffuse_git::Repository>,
+    refs: Option<&diffuse_git::RefPair>,
     path: &Path,
     old_path: Option<&Path>,
     status: &str,
     context: usize,
-    opts: &crate::pipeline::PipelineOptions,
-) -> Option<crate::wire::OutputFile> {
+) -> Option<RawSingleFileDiff> {
     if status == "untracked" {
         let abs = repo_root.join(path);
-        let content = fs::read_to_string(&abs).ok()?;
+        let bytes = fs::read(&abs).ok()?;
+        let is_binary = bytes.contains(&0);
         let res = diffuse_git::generate_file_diff(diffuse_git::FileDiffParams {
             path,
             old_path: None,
             old_bytes: None,
-            new_bytes: Some(content.as_bytes()),
+            new_bytes: Some(&bytes),
             status: crate::parse::FileStatus::Untracked,
             old_mode: None,
             new_mode: Some("100644"),
-            is_binary: false,
+            is_binary,
             context: context as u32,
             mode: diffuse_git::WhitespaceMode::Exact,
         });
-        let mut rendered = crate::pipeline::process_single_diff_file(
-            res.file,
-            Some(&content),
-            None,
-            Some(Arc::new(res.patch)),
-            opts,
-        );
-        rendered.raw_source = Some(crate::wire::RawFileSource::Git {
-            path: path.to_path_buf(),
-            old_path: old_path.map(Path::to_path_buf),
-            status: status.to_string(),
+        return Some(RawSingleFileDiff {
+            file: res.file,
+            patch: res.patch,
+            old_bytes: None,
+            new_bytes: Some(bytes),
         });
-        return Some(rendered);
     }
 
-    let refs = resolve_refs(repo_root, base_args, false);
-    let repo = diffuse_git::Repository::open(repo_root)
-        .or_else(|_| diffuse_git::Repository::discover(repo_root))
-        .ok()?;
+    let repo = repo?;
+    let refs = refs?;
 
     let (old_ref, new_ref, worktree_new) = if let Some(ref r) = refs.revision_range() {
         (Some(r.0.clone()), Some(r.1.clone()), false)
@@ -371,14 +368,61 @@ pub fn load_single_file_diff(
         mode: diffuse_git::WhitespaceMode::Exact,
     });
 
-    let new_content_str = new_bytes.as_ref().and_then(|b| std::str::from_utf8(b).ok());
-    let old_content_str = old_bytes.as_ref().and_then(|b| std::str::from_utf8(b).ok());
+    Some(RawSingleFileDiff {
+        file: res.file,
+        patch: res.patch,
+        old_bytes,
+        new_bytes,
+    })
+}
+
+/// Load and process the diff for a single file on demand from a git repository.
+#[tracing::instrument(
+    level = "debug",
+    skip(repo_root, base_args, opts),
+    fields(path = %path.display(), status)
+)]
+pub fn load_single_file_diff(
+    repo_root: &Path,
+    base_args: &[String],
+    path: &Path,
+    old_path: Option<&Path>,
+    status: &str,
+    context: usize,
+    opts: &crate::pipeline::PipelineOptions,
+) -> Option<crate::wire::OutputFile> {
+    let raw = if status == "untracked" {
+        load_raw_single_file_diff_with_repo(repo_root, None, None, path, old_path, status, context)?
+    } else {
+        let refs = resolve_refs(repo_root, base_args, false);
+        let repo = diffuse_git::Repository::open(repo_root)
+            .or_else(|_| diffuse_git::Repository::discover(repo_root))
+            .ok()?;
+        load_raw_single_file_diff_with_repo(
+            repo_root,
+            Some(&repo),
+            Some(&refs),
+            path,
+            old_path,
+            status,
+            context,
+        )?
+    };
+
+    let new_content_str = raw
+        .new_bytes
+        .as_ref()
+        .and_then(|b| std::str::from_utf8(b).ok());
+    let old_content_str = raw
+        .old_bytes
+        .as_ref()
+        .and_then(|b| std::str::from_utf8(b).ok());
 
     let mut rendered = crate::pipeline::process_single_diff_file(
-        res.file,
+        raw.file,
         new_content_str,
         old_content_str,
-        Some(Arc::new(res.patch)),
+        Some(Arc::new(raw.patch)),
         opts,
     );
     rendered.raw_source = Some(crate::wire::RawFileSource::Git {

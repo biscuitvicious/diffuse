@@ -405,6 +405,9 @@ pub fn run_session<S: Session + ?Sized>(
         if state.poll_on_demand() {
             dirty = true;
         }
+        if state.poll_search_scan() {
+            dirty = true;
+        }
 
         if _watcher.is_none()
             && let Some(rx) = watcher_rx.as_ref()
@@ -656,7 +659,8 @@ pub fn run_session<S: Session + ?Sized>(
             }
         }
 
-        let is_any_streaming = streaming_active || !state.loading_files.is_empty();
+        let is_any_streaming =
+            streaming_active || !state.loading_files.is_empty() || state.is_search_scanning();
         if is_any_streaming {
             let cur_dot = state.streaming_dot();
             if cur_dot != last_dot {

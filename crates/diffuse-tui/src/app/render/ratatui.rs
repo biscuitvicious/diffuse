@@ -179,6 +179,7 @@ impl AppState {
                     search.active_display_index(),
                     search.matches.len(),
                     search.evaluated,
+                    search.scanning,
                     &self.theme,
                 );
                 let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
@@ -199,6 +200,7 @@ impl AppState {
                         query: s.query(),
                         active_match: s.active_display_index(),
                         total_matches: s.matches.len(),
+                        scanning: s.scanning,
                     })
                 });
                 let status_line = status_bar_line(crate::view::StatusBarContext {
@@ -425,6 +427,7 @@ impl AppState {
                 search.active_display_index(),
                 search.matches.len(),
                 search.evaluated,
+                search.scanning,
                 &self.theme,
             );
             let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
@@ -445,6 +448,7 @@ impl AppState {
                     query: s.query(),
                     active_match: s.active_display_index(),
                     total_matches: s.matches.len(),
+                    scanning: s.scanning,
                 })
             });
             let status_line = status_bar_line(crate::view::StatusBarContext {

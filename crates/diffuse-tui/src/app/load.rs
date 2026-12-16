@@ -72,6 +72,7 @@ impl AppState {
                 }
             }
             self.auto_scroll_on_load = None;
+            self.on_file_loaded_for_search(fi);
         }
     }
 
@@ -153,6 +154,9 @@ impl AppState {
         self.auto_scroll_on_load = None;
         if self.loading_files.is_empty() {
             self.is_streaming = false;
+        }
+        if live_fi < self.output.files.len() {
+            self.on_file_loaded_for_search(live_fi);
         }
     }
 

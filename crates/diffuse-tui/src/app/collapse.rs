@@ -30,6 +30,7 @@ impl AppState {
             if let Some(f) = self.output.files.get_mut(fi) {
                 f.release_rendered_memory();
             }
+            self.on_file_collapsed_for_search(fi);
             self.rebuild_flat_preserving_cursor(fi);
             self.recalculate_line_num_width();
         }

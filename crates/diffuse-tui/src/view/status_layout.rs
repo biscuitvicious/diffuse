@@ -60,9 +60,18 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
         let prefix = search.direction.prefix_char();
         let (summary, color) = if search.total_matches > 0 {
             let idx = search.active_match.unwrap_or(1);
+            let suffix = if search.scanning { "…" } else { "" };
             (
-                format!("{prefix}{} {idx}/{}", search.query, search.total_matches),
+                format!(
+                    "{prefix}{} {idx}/{}{suffix}",
+                    search.query, search.total_matches
+                ),
                 p.warning,
+            )
+        } else if search.scanning {
+            (
+                format!("{prefix}{} scanning…", search.query),
+                p.status_bar_dim,
             )
         } else {
             (format!("{prefix}{} no matches", search.query), p.count_dels)

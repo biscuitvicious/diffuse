@@ -26,6 +26,7 @@ impl AppState {
             self.sync_file_notes(insert_pos);
             self.rebuild_flat_preserving_snapshot(&snapshot);
             self.recalculate_line_num_width();
+            self.on_streamed_file_arrived_for_search(insert_pos);
             return;
         }
 
@@ -118,5 +119,6 @@ impl AppState {
         }
         self.vis_line = 0;
         self.bump_content();
+        self.on_streamed_file_arrived_for_search(fi);
     }
 }
