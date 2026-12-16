@@ -13,7 +13,7 @@ fmt_mode=apply
 clippy_mode=apply
 no_test=false
 no_cross=false
-pre_commit=false
+pre_release=false
 no_install=false
 TARGET_EXPLICIT=false
 if [ -n "${TARGET:-}" ] || [ -n "${DIFFUSE_TARGET:-}" ]; then
@@ -40,8 +40,8 @@ while [[ $# -gt 0 ]]; do
             no_cross=true
             shift
             ;;
-        --pre-commit)
-            pre_commit=true
+        --pre-release)
+            pre_release=true
             shift
             ;;
         --no-install)
@@ -177,15 +177,15 @@ fi
 
 # 5. Cross-target verification across all non-host CI release targets
 #    Default: fast strict compile check (`cargo check --tests` with `-D warnings`).
-#    With `--pre-commit`: auto-detects available cross toolchains and runners on
+#    With `--pre-release`: auto-detects available cross toolchains and runners on
 #    the current host and executes the highest achievable tier per target:
 #      test  -> full workspace tests (native, Rosetta 2, binfmt_misc/QEMU, or Wine)
 #      build -> full workspace test binary compilation & linking (--no-run)
 #      check -> strict compile check (RUSTFLAGS="-D warnings" cargo check --tests)
 if [ "$no_cross" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
     echo
-    if [ "$pre_commit" = true ]; then
-        echo "-----{ CROSS-VERIFY: CI RELEASE TARGETS (PRE-COMMIT AUTO-TIERED) }-----"
+    if [ "$pre_release" = true ]; then
+        echo "-----{ CROSS-VERIFY: CI RELEASE TARGETS (PRE-RELEASE AUTO-TIERED) }-----"
     else
         echo "-----{ CROSS-CHECK: CI RELEASE TARGETS (COMPILE-ONLY) }-----"
     fi
@@ -197,14 +197,14 @@ if [ "$no_cross" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
     cross_runners=()
     cross_details=()
 
-    if [ "$pre_commit" = true ]; then
+    if [ "$pre_release" = true ]; then
         echo "Cross-target plan (host: $HOST_TARGET):"
     fi
     for cross_target in "${CI_RELEASE_TARGETS[@]}"; do
         if [ "$cross_target" = "$HOST_TARGET" ]; then
             continue
         fi
-        if [ "$pre_commit" = true ]; then
+        if [ "$pre_release" = true ]; then
             IFS=$'\t' read -r tier builder runner detail < <(resolve_target_plan "$cross_target" "$HOST_TARGET")
             printf '  %-28s %-6s (%s)\n' "$cross_target" "$tier" "$detail"
         else
@@ -232,7 +232,7 @@ if [ "$no_cross" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
         detail="${cross_details[$i]}"
 
         ensure_toolchain_and_target "$cross_target" false
-        if [ "$pre_commit" = true ]; then
+        if [ "$pre_release" = true ]; then
             echo
             echo "[$cross_target] running $tier ($detail)..."
         fi
@@ -249,7 +249,7 @@ if [ "$no_cross" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
     done
 
     t_end=$(date +%s%N)
-    if [ "$pre_commit" = true ]; then
+    if [ "$pre_release" = true ]; then
         echo
         echo "-----{ CROSS-VERIFY: ALL CLEAR (${tested_count} tested, ${built_count} built-only, ${checked_count} checked, $(time_diff_sec "$t_start" "$t_end")s) }-----"
     else
@@ -282,6 +282,6 @@ fi
 total_end=$(date +%s%N)
 echo
 echo "-----{ DONE: ALL CHECKS PASSED CLEANLY! ($(time_diff_sec "$total_start" "$total_end")s) }-----"
-if [ "$pre_commit" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
-    echo "Tip: run ./scripts/check.sh --pre-commit to execute the full cross-platform test suite."
+if [ "$pre_release" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
+    echo "Tip: run ./scripts/check.sh --pre-release to execute the full cross-platform test suite (recommended before pushing to release or after cross-platform changes)."
 fi
