@@ -299,6 +299,44 @@ impl AppState {
         self.refresh_search_matches();
     }
 
+    /// Streaming variant of [`Self::replace_or_insert_file`] for reload: update
+    /// or insert `file` in `output.files` without rebuilding flat rows. Call
+    /// [`Self::finish_staged_reload`] once after staging a batch so the flat
+    /// layout is rebuilt only once instead of once per file.
+    pub fn stage_reloaded_file(&mut self, file: OutputFile) {
+        self.record_stream_activity();
+        let path = file.path.clone();
+        if let Some(pos) = self.output.files.iter().position(|f| f.path == path) {
+            self.output.files[pos] = file;
+            return;
+        }
+        let insert_pos = self
+            .output
+            .files
+            .binary_search_by(|f| crate::file_browser::cmp_tree_path(&f.path, &path))
+            .unwrap_or_else(|pos| pos);
+        self.shift_file_indices_after_insert(insert_pos);
+        if Self::should_default_collapse(&file) {
+            self.collapsed_files.insert(insert_pos);
+        }
+        self.output.files.insert(insert_pos, file);
+        self.sync_file_notes(insert_pos);
+    }
+
+    /// Rebuild flat rows and derived state once after staging a reload batch.
+    pub fn finish_staged_reload(&mut self, snapshot: &CursorSnapshot) {
+        self.finish_staged_reload_with(snapshot, true);
+    }
+
+    pub fn finish_staged_reload_with(&mut self, snapshot: &CursorSnapshot, restore_cursor: bool) {
+        if self.expand_mods == Some(true) {
+            self.populate_all_expanded_mods();
+        }
+        self.rebuild_flat_preserving_snapshot_with(snapshot, restore_cursor);
+        self.recalculate_line_num_width();
+        self.refresh_search_matches();
+    }
+
     /// Retain only files whose paths are present in `seen`, keeping index-keyed
     /// tracking sets synchronized and restoring the cursor at `snapshot`.
     pub fn retain_files_preserving_snapshot(

@@ -137,6 +137,10 @@ struct ActiveStream {
     announce_reload: bool,
     disconnected: bool,
     finalized: bool,
+    /// Whether staged reload files still need a flat rebuild.
+    reload_flat_dirty: bool,
+    /// Last time the reload flat layout was rebuilt (throttles rebuilds).
+    last_flat_rebuild: Option<Instant>,
 }
 
 impl ActiveStream {
@@ -156,6 +160,8 @@ impl ActiveStream {
             announce_reload,
             disconnected: false,
             finalized: false,
+            reload_flat_dirty: false,
+            last_flat_rebuild: None,
         }
     }
 
@@ -209,34 +215,51 @@ impl ActiveStream {
         const BUDGET_MS: u128 = 50;
         let mut batch: Vec<OutputFile> = Vec::new();
         let start = std::time::Instant::now();
-        let mut i = 0;
-        while i < self.pending_files.len()
+        while !self.pending_files.is_empty()
             && batch.len() < BATCH
             && (batch.is_empty() || start.elapsed().as_millis() < BUDGET_MS)
         {
             batch.push(self.pending_files.remove(0));
-            i += 1;
         }
         if batch.is_empty() {
             return false;
         }
-        let snapshot = state.capture_cursor_snapshot();
+        self.apply_batch(state, batch);
+        true
+    }
+
+    /// Stage one batch of streamed files and rebuild the flat layout once.
+    fn apply_batch(&mut self, state: &mut AppState, files: Vec<OutputFile>) {
+        let initial_snapshot = if self.reload.is_none() {
+            Some(state.capture_cursor_snapshot())
+        } else {
+            None
+        };
         let mut staged_initial = false;
-        for file in batch {
+        let mut staged_reload = false;
+        for file in files {
             if let Some(ref mut reload) = self.reload {
                 reload.seen_paths.insert(file.path.clone());
-                state.replace_or_insert_file(file, &reload.snapshot);
+                state.stage_reloaded_file(file);
+                staged_reload = true;
             } else {
                 state.stage_streamed_file(file);
                 staged_initial = true;
             }
         }
+        if staged_reload {
+            // Keep the file browser tree fresh without invalidating the heavy
+            // visual geometry cache (which stays valid until the final
+            // rebuild).
+            state.file_browser_tree = None;
+            self.reload_flat_dirty = true;
+        }
         if staged_initial {
+            let snapshot = initial_snapshot.expect("initial batch must capture a snapshot");
             state.recalculate_line_num_width();
             state.rebuild_flat_preserving_snapshot(&snapshot);
             state.bump_content();
         }
-        true
     }
 
     /// Drain the entire pending queue in one pass (used when the stream has
@@ -246,22 +269,7 @@ impl ActiveStream {
             return false;
         }
         let files = std::mem::take(&mut self.pending_files);
-        let snapshot = state.capture_cursor_snapshot();
-        let mut staged_initial = false;
-        for file in files {
-            if let Some(ref mut reload) = self.reload {
-                reload.seen_paths.insert(file.path.clone());
-                state.replace_or_insert_file(file, &reload.snapshot);
-            } else {
-                state.stage_streamed_file(file);
-                staged_initial = true;
-            }
-        }
-        if staged_initial {
-            state.recalculate_line_num_width();
-            state.rebuild_flat_preserving_snapshot(&snapshot);
-            state.bump_content();
-        }
+        self.apply_batch(state, files);
         true
     }
 
@@ -318,9 +326,7 @@ impl ActiveStream {
         if self.disconnected && !self.finalized {
             self.finalized = true;
             drain_stream_meta(state, &mut self.meta);
-            if state.loading_files.is_empty() {
-                state.is_streaming = false;
-            }
+            let reload_snapshot = self.reload.as_ref().map(|r| r.snapshot.clone());
             if let Some(reload) = self.reload.take() {
                 let mut removed_any = false;
                 let mut idx = state.output.files.len();
@@ -340,10 +346,18 @@ impl ActiveStream {
                             untracked_skipped: state.output.untracked_skipped.clone(),
                         };
                         state.reload(empty_out);
-                    } else {
-                        state.rebuild_flat_preserving_snapshot(&reload.snapshot);
+                    } else if let Some(snap) = reload_snapshot.as_ref() {
+                        state.finish_staged_reload(snap);
                     }
                 }
+            }
+            // Flush any reload batches that were deferred while streaming.
+            if self.reload_flat_dirty {
+                if let Some(snap) = reload_snapshot {
+                    state.finish_staged_reload(&snap);
+                }
+                self.reload_flat_dirty = false;
+                self.last_flat_rebuild = Some(now);
             }
             if self.announce_reload {
                 state.set_status_message("↻ reloaded diff".into(), true);
@@ -358,6 +372,9 @@ impl ActiveStream {
         }
 
         if self.disconnected && self.pending_files.is_empty() {
+            if state.loading_files.is_empty() {
+                state.is_streaming = false;
+            }
             return StreamPoll::Finished;
         }
 
@@ -383,7 +400,15 @@ impl ActiveStream {
             if self.flush_all(state) {
                 dirty = true;
             }
+            if self.pending_files.is_empty() && state.loading_files.is_empty() {
+                state.is_streaming = false;
+                dirty = true;
+            }
         }
+
+        // The reload flat layout is rebuilt only when the stream finishes, so
+        // the main thread stays responsive while files are still arriving.
+        // (output.files is updated incrementally so the file browser keeps up.)
 
         StreamPoll::Active(dirty)
     }
@@ -1004,4 +1029,156 @@ pub fn run_interactive_tui(
         None,
         None,
     )
+}
+
+#[cfg(test)]
+mod stream_reload_tests {
+    use super::*;
+    use crate::{
+        app::{AppState, temp_notes_path},
+        core::{PipelineOptions, pipeline::run_pipeline_full},
+        render::DiffuseTheme,
+    };
+
+    fn pipeline_files(diff: &str) -> Vec<OutputFile> {
+        run_pipeline_full(diff, None, None, PipelineOptions::default()).files
+    }
+
+    fn diff_for(path: &str, old: &str, new: &str) -> String {
+        format!(
+            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1,1 +1,1 @@\n-{old}\n+{new}\n"
+        )
+    }
+
+    fn reload_stream(state: &AppState) -> ActiveStream {
+        let (tx, rx) = mpsc::channel();
+        drop(tx);
+        ActiveStream::new(
+            rx,
+            None,
+            Some(ReloadTracking {
+                snapshot: state.capture_cursor_snapshot(),
+                seen_paths: HashSet::new(),
+            }),
+            Instant::now(),
+            true,
+        )
+    }
+
+    #[test]
+    fn flush_reload_batch_stages_and_rebuilds_once() {
+        let initial = format!(
+            "{}{}",
+            diff_for("a.rs", "fn old_a() {}", "fn new_a() {}"),
+            diff_for("b.rs", "fn old_b() {}", "fn new_b() {}"),
+        );
+        let mut state = AppState::new(
+            PipelineOutput {
+                files: pipeline_files(&initial),
+                branch: "main".into(),
+                untracked_skipped: Vec::new(),
+            },
+            "test".into(),
+            temp_notes_path(),
+            DiffuseTheme::dark(),
+        );
+        let mut stream = reload_stream(&state);
+        let updated_a =
+            pipeline_files(&diff_for("a.rs", "fn old_a() {}", "fn v2_a() {}")).remove(0);
+        let new_c = OutputFile {
+            path: PathBuf::from("c.rs"),
+            status: "untracked".into(),
+            ..Default::default()
+        };
+        stream.pending_files = vec![updated_a, new_c];
+
+        assert!(stream.flush_files(&mut state));
+
+        let paths: Vec<String> = state
+            .output
+            .files
+            .iter()
+            .map(|f| f.path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(paths, vec!["a.rs", "b.rs", "c.rs"]);
+        assert!(state.collapsed_files.contains(&2));
+        let a_text: String = state.output.files[0]
+            .rows
+            .iter()
+            .map(|r| r.text())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            a_text.contains("v2_a"),
+            "reloaded content must replace the old file rows: {a_text}"
+        );
+        assert!(
+            state.flat.iter().any(|r| state.row_of(r).is_some()),
+            "flat view must be rebuilt for the staged batch"
+        );
+        let seen = &stream.reload.as_ref().unwrap().seen_paths;
+        assert!(seen.contains(&PathBuf::from("a.rs")));
+        assert!(seen.contains(&PathBuf::from("c.rs")));
+    }
+
+    #[test]
+    fn flush_reload_respects_expanded_mods() {
+        let initial = diff_for("a.rs", "fn old_a() {}", "fn new_a() {}");
+        let mut state = AppState::new(
+            PipelineOutput {
+                files: pipeline_files(&initial),
+                branch: "main".into(),
+                untracked_skipped: Vec::new(),
+            },
+            "test".into(),
+            temp_notes_path(),
+            DiffuseTheme::dark(),
+        )
+        .with_expand_mods(Some(true));
+        let mut stream = reload_stream(&state);
+        stream.pending_files = pipeline_files(&diff_for("a.rs", "fn old_a() {}", "fn v3_a() {} "));
+
+        assert!(stream.flush_files(&mut state));
+        let a_text: String = state.output.files[0]
+            .rows
+            .iter()
+            .map(|r| r.text())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(a_text.contains("v3_a"));
+        assert!(
+            !state.expanded_mods.is_empty(),
+            "expanded mods must be repopulated after the batch rebuild"
+        );
+    }
+
+    #[test]
+    fn stream_finished_clears_streaming_after_final_flush() {
+        let mut state = AppState::new(
+            PipelineOutput {
+                files: Vec::new(),
+                branch: "main".into(),
+                untracked_skipped: Vec::new(),
+            },
+            "test".into(),
+            temp_notes_path(),
+            DiffuseTheme::dark(),
+        );
+        state.is_streaming = true;
+        let (tx, rx) = mpsc::channel();
+        let mut stream = ActiveStream::new(rx, None, None, Instant::now(), false);
+        drop(tx);
+        stream.pending_files = pipeline_files(&diff_for("a.rs", "fn one() {}", "fn two() {}"));
+        assert!(matches!(
+            stream.poll(&mut state, Instant::now()),
+            StreamPoll::Active(true)
+        ));
+        assert!(stream.pending_files.is_empty());
+        assert!(!state.is_streaming);
+        assert!(matches!(
+            stream.poll(&mut state, Instant::now()),
+            StreamPoll::Finished
+        ));
+        assert!(!state.is_streaming);
+    }
 }

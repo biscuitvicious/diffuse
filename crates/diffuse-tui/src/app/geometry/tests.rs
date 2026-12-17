@@ -1411,3 +1411,74 @@ diff --git a/crates/foo/b.rs b/crates/foo/b.rs
     state.bump_content();
     assert_matches(&mut state, &[30, 60, 120], "raw_diff");
 }
+
+#[test]
+fn ui_pool_uses_dedicated_threads() {
+    let name = crate::app::geometry::vis::ui_pool()
+        .install(|| std::thread::current().name().map(str::to_owned));
+    assert!(
+        name.as_deref()
+            .is_some_and(|n| n.starts_with("diffuse-ui-")),
+        "UI pool must run on named UI threads: {name:?}"
+    );
+}
+
+#[test]
+fn geometry_parallel_path_ignores_saturated_global_pool() {
+    use std::{
+        sync::{Arc, Condvar, Mutex, mpsc},
+        time::Duration,
+    };
+
+    let mut diff = String::new();
+    for i in 0..600 {
+        diff.push_str(&format!(
+            "diff --git a/f{i}.rs b/f{i}.rs\n--- a/f{i}.rs\n+++ b/f{i}.rs\n@@ -1,1 +1,1 @@\n-let a = {i};\n+let b = {i};\n"
+        ));
+    }
+    let out = run_pipeline_full(&diff, None, None, PipelineOptions::default());
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    assert!(state.flat.len() >= 512);
+
+    // Block every worker in the global (backend) Rayon pool.
+    let workers = rayon::current_num_threads().max(1);
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (entered_tx, entered_rx) = mpsc::channel();
+    for _ in 0..workers {
+        let gate = Arc::clone(&gate);
+        let entered = entered_tx.clone();
+        rayon::spawn(move || {
+            let _ = entered.send(());
+            let (lock, cv) = &*gate;
+            let mut released = lock.lock().unwrap();
+            while !*released {
+                released = cv.wait(released).unwrap();
+            }
+        });
+    }
+    for _ in 0..workers {
+        entered_rx.recv().unwrap();
+    }
+
+    let (done_tx, done_rx) = mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let geo = state.cached_geometry(80);
+        let _ = done_tx.send(geo.starts.len());
+    });
+    let result = done_rx.recv_timeout(Duration::from_millis(500));
+    {
+        let (lock, cv) = &*gate;
+        *lock.lock().unwrap() = true;
+        cv.notify_all();
+    }
+    let _ = handle.join();
+    assert!(
+        result.is_ok(),
+        "geometry must not wait on the saturated backend Rayon pool"
+    );
+}

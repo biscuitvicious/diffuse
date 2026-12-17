@@ -30,6 +30,7 @@ pub mod notes;
 pub mod old_content;
 pub mod parse;
 pub mod pipeline;
+pub mod priority;
 pub mod repo;
 pub mod resurface;
 pub mod scope;

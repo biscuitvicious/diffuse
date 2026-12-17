@@ -12,8 +12,7 @@ ORIGINAL_ARGS=("$@")
 fmt_mode=apply
 clippy_mode=apply
 no_test=false
-no_cross=false
-pre_release=false
+cross=auto
 no_install=false
 TARGET_EXPLICIT=false
 if [ -n "${TARGET:-}" ] || [ -n "${DIFFUSE_TARGET:-}" ]; then
@@ -37,11 +36,11 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --no-cross)
-            no_cross=true
+            cross=false
             shift
             ;;
-        --pre-release)
-            pre_release=true
+        --cross)
+            cross=true
             shift
             ;;
         --no-install)
@@ -74,6 +73,10 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# The cross-target verifier forwards this so `--no-test` builds cross test
+# binaries with `cargo test --no-run` instead of running them.
+export DIFFUSE_CHECK_NO_TEST="$no_test"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/target.sh"
@@ -177,15 +180,15 @@ fi
 
 # 5. Cross-target verification across all non-host CI release targets
 #    Default: fast strict compile check (`cargo check --tests` with `-D warnings`).
-#    With `--pre-release`: auto-detects available cross toolchains and runners on
+#    With `--cross`: auto-detects available cross toolchains and runners on
 #    the current host and executes the highest achievable tier per target:
 #      test  -> full workspace tests (native, Rosetta 2, binfmt_misc/QEMU, or Wine)
 #      build -> full workspace test binary compilation & linking (--no-run)
 #      check -> strict compile check (RUSTFLAGS="-D warnings" cargo check --tests)
-if [ "$no_cross" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
+if [ "$cross" != false ] && [ "$TARGET_EXPLICIT" != true ]; then
     echo
-    if [ "$pre_release" = true ]; then
-        echo "-----{ CROSS-VERIFY: CI RELEASE TARGETS (PRE-RELEASE AUTO-TIERED) }-----"
+    if [ "$cross" = true ]; then
+        echo "-----{ CROSS-VERIFY: CI RELEASE TARGETS (FULL MATRIX AUTO-TIERED) }-----"
     else
         echo "-----{ CROSS-CHECK: CI RELEASE TARGETS (COMPILE-ONLY) }-----"
     fi
@@ -197,14 +200,14 @@ if [ "$no_cross" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
     cross_runners=()
     cross_details=()
 
-    if [ "$pre_release" = true ]; then
+    if [ "$cross" = true ]; then
         echo "Cross-target plan (host: $HOST_TARGET):"
     fi
     for cross_target in "${CI_RELEASE_TARGETS[@]}"; do
         if [ "$cross_target" = "$HOST_TARGET" ]; then
             continue
         fi
-        if [ "$pre_release" = true ]; then
+        if [ "$cross" = true ]; then
             IFS=$'\t' read -r tier builder runner detail < <(resolve_target_plan "$cross_target" "$HOST_TARGET")
             printf '  %-28s %-6s (%s)\n' "$cross_target" "$tier" "$detail"
         else
@@ -232,7 +235,7 @@ if [ "$no_cross" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
         detail="${cross_details[$i]}"
 
         ensure_toolchain_and_target "$cross_target" false
-        if [ "$pre_release" = true ]; then
+        if [ "$cross" = true ]; then
             echo
             echo "[$cross_target] running $tier ($detail)..."
         fi
@@ -249,7 +252,7 @@ if [ "$no_cross" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
     done
 
     t_end=$(date +%s%N)
-    if [ "$pre_release" = true ]; then
+    if [ "$cross" = true ]; then
         echo
         echo "-----{ CROSS-VERIFY: ALL CLEAR (${tested_count} tested, ${built_count} built-only, ${checked_count} checked, $(time_diff_sec "$t_start" "$t_end")s) }-----"
     else
@@ -282,6 +285,6 @@ fi
 total_end=$(date +%s%N)
 echo
 echo "-----{ DONE: ALL CHECKS PASSED CLEANLY! ($(time_diff_sec "$total_start" "$total_end")s) }-----"
-if [ "$pre_release" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
-    echo "Tip: run ./scripts/check.sh --pre-release to execute the full cross-platform test suite (recommended before pushing to release or after cross-platform changes)."
+if [ "$cross" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
+    echo "Tip: run ./scripts/check.sh --cross to execute the full cross-platform test suite (recommended before pushing to release or after cross-platform sensitive changes)."
 fi

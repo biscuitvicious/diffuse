@@ -595,6 +595,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-segmentation",
+ "windows-sys",
 ]
 
 [[package]]

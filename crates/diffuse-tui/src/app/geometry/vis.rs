@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     panic::Location,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Instant,
     vec::Vec,
 };
@@ -29,6 +29,27 @@ use crate::{
 /// Minimum flat row count before populating [`IntrinsicWidths`] in parallel
 /// via Rayon; smaller diffs measure sequentially to avoid wakeup overhead.
 const PARALLEL_WIDTH_THRESHOLD: usize = 512;
+
+/// Dedicated Rayon pool for interactive UI work (visual geometry). Backend
+/// streaming and reload workers use the global Rayon pool, so UI work runs on
+/// its own threads and never waits behind backend jobs.
+pub(crate) fn ui_pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        // UI threads get raised priority where allowed (Windows and macOS;
+        // on Linux that needs root) and use at most half the cores, capped,
+        // so the main loop and backend still have CPU time.
+        let threads = std::thread::available_parallelism()
+            .map(|p| p.get().div_ceil(2).clamp(1, 4))
+            .unwrap_or(2);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("diffuse-ui-{i}"))
+            .start_handler(|_| diffuse_core::priority::raise_current_thread_priority())
+            .build()
+            .expect("build interactive UI thread pool")
+    })
+}
 
 /// Sentinel stored in [`IntrinsicWidthsData::Split::pane_w`] left-width slot
 /// for non-diff rows (file headers, gap dividers), whose full-width value
@@ -479,13 +500,16 @@ impl AppState {
     fn build_intrinsic_widths(&self, key: IntrinsicWidthsKey) -> IntrinsicWidths {
         let output = &self.output;
         let collapsed = &self.collapsed_files;
+        let flat = &self.flat;
+        let hunk_starts = &self.hunk_starts;
         let common_prefix = output.common_directory_prefix();
         let total_counts = output.total_counts();
         let cp = common_prefix.as_deref();
         let badge_total = (!key.is_initial_streaming).then_some(output.files.len());
-        // Avoid the global Rayon pool while the backend workers are busy
-        // (streaming): par_iter would block on saturated worker threads.
-        let use_par = !self.is_streaming && self.flat.len() >= PARALLEL_WIDTH_THRESHOLD;
+        // Measure widths on the dedicated UI pool so geometry parallelizes
+        // even while backend streaming or reload workers saturate the global
+        // Rayon pool.
+        let use_par = flat.len() >= PARALLEL_WIDTH_THRESHOLD;
 
         let measure_non_diff = |item: &FlatRow| -> Option<u32> {
             match item.kind {
@@ -557,7 +581,7 @@ impl AppState {
                 (lw, rw)
             };
             let pane_w = if use_par {
-                self.flat.par_iter().map(measure_split).collect()
+                ui_pool().install(|| flat.par_iter().map(measure_split).collect())
             } else {
                 self.flat.iter().map(measure_split).collect()
             };
@@ -578,7 +602,7 @@ impl AppState {
                     as u32
             };
             let row_w = if use_par {
-                self.flat.par_iter().map(measure_unified).collect()
+                ui_pool().install(|| flat.par_iter().map(measure_unified).collect())
             } else {
                 self.flat.iter().map(measure_unified).collect()
             };
@@ -625,8 +649,8 @@ impl AppState {
                 );
                 divider_salient_width(&txt) as u32
             };
-            if !self.is_streaming && self.hunk_starts.len() >= 64 {
-                self.hunk_starts.par_iter().map(measure_hunk).collect()
+            if hunk_starts.len() >= 64 {
+                ui_pool().install(|| hunk_starts.par_iter().map(measure_hunk).collect())
             } else {
                 self.hunk_starts.iter().map(measure_hunk).collect()
             }

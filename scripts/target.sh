@@ -706,7 +706,11 @@ run_target_verification() {
 
         case "$tier" in
             test)
-                "${driver[@]}" test --workspace --target "$target" --quiet
+                local test_args=(test --workspace --target "$target" --quiet)
+                if [ "${DIFFUSE_CHECK_NO_TEST:-false}" = true ]; then
+                    test_args+=(--no-run)
+                fi
+                "${driver[@]}" "${test_args[@]}"
                 ;;
             build)
                 "${driver[@]}" test --no-run --workspace --all-targets --target "$target" --quiet

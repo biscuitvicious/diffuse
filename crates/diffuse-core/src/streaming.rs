@@ -329,15 +329,11 @@ pub fn default_worker_count() -> usize {
 /// Initializes the global rayon thread pool to `workers` threads (if not
 /// already initialized).
 pub fn init_thread_pool(workers: usize) {
-    let builder = rayon::ThreadPoolBuilder::new().num_threads(workers);
-    #[cfg(unix)]
-    let builder = builder.start_handler(|_| {
-        // Give the interactive UI thread (nice 0) priority over the backend
-        // workers so streaming never starves rendering.
-        unsafe {
-            libc::setpriority(libc::PRIO_PROCESS, 0, 10);
-        }
-    });
+    let builder = rayon::ThreadPoolBuilder::new()
+        .num_threads(workers)
+        // Give the interactive UI threads priority over the backend workers so
+        // streaming never starves rendering.
+        .start_handler(|_| crate::priority::lower_current_thread_priority());
     let _ = builder.build_global();
 }
 

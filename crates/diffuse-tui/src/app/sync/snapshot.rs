@@ -104,6 +104,17 @@ impl AppState {
     /// Rebuild flat rows and hunk metadata while restoring cursor and viewport
     /// position from `snapshot`.
     pub fn rebuild_flat_preserving_snapshot(&mut self, snapshot: &CursorSnapshot) {
+        self.rebuild_flat_preserving_snapshot_with(snapshot, true);
+    }
+
+    /// Same as [`Self::rebuild_flat_preserving_snapshot`], but when
+    /// `restore_cursor` is false the cursor is only clamped to the new flat
+    /// list instead of being re-anchored (cheaper for intermediate rebuilds).
+    pub fn rebuild_flat_preserving_snapshot_with(
+        &mut self,
+        snapshot: &CursorSnapshot,
+        restore_cursor: bool,
+    ) {
         if self.output.files.is_empty() {
             self.flat.clear();
             self.hunk_starts.clear();
@@ -120,6 +131,19 @@ impl AppState {
         self.hunk_starts = hunk_starts;
         self.clear_selection();
         self.bump_content();
+
+        if !restore_cursor {
+            if self.flat.is_empty() {
+                self.row_idx = 0;
+                self.vis_line = 0;
+                self.scroll = 0;
+            } else {
+                self.row_idx = self.row_idx.min(self.flat.len().saturating_sub(1));
+                self.vis_line = 0;
+                self.adjust_scroll();
+            }
+            return;
+        }
 
         let file_removed = !self
             .output
