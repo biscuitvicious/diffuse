@@ -217,7 +217,8 @@ impl AppState {
     pub(crate) fn retain_cursor_visual_position(&mut self, cursor_screen_y: isize) {
         let cw = self.effective_content_width();
         let callouts = self.note_callouts(cw);
-        let (starts, counts, _, nav_counts, total_vis_lines) = self.compute_geometry(cw, &callouts);
+        let (starts, _counts, _, nav_counts, total_vis_lines) =
+            self.compute_geometry(cw, &callouts);
 
         let max_rows = self.viewport_height.max(1);
         let max_scroll = total_vis_lines.saturating_sub(max_rows);
@@ -235,12 +236,12 @@ impl AppState {
 
         let mut found_row = self.flat.len().saturating_sub(1);
         let mut found_vis_line = 0;
-        for (i, &s) in starts.iter().enumerate() {
-            if target_vis >= s && target_vis < s + counts[i] {
-                found_row = i;
-                found_vis_line = (target_vis - s).min(nav_counts[i].saturating_sub(1));
-                break;
-            }
+        if !starts.is_empty() {
+            let idx = starts.partition_point(|&s| s <= target_vis);
+            let i = if idx == 0 { 0 } else { idx - 1 };
+            found_row = i;
+            let s = starts[i];
+            found_vis_line = (target_vis - s).min(nav_counts[i].saturating_sub(1));
         }
         if target_vis >= total_vis_lines && !self.flat.is_empty() {
             found_row = self.flat.len() - 1;

@@ -5,6 +5,14 @@ use crate::{
     core::{parse::RowKind, wire::MovSide},
 };
 
+/// Index of the row whose visual-line range contains `vis`.
+///
+/// `starts` is sorted ascending, so a binary search finds it in `O(log n)`.
+fn row_for_visual(starts: &[usize], vis: usize) -> usize {
+    let idx = starts.partition_point(|&s| s <= vis);
+    if idx == 0 { 0 } else { idx - 1 }
+}
+
 impl AppState {
     /// Viewport jump margin: 1/10 of the viewport height (rounded half-up,
     /// minimum 1 line).
@@ -278,7 +286,6 @@ impl AppState {
         self.scrollbar_scroll_exact = None;
         let geo = self.cached_geometry(self.last_content_width);
         let starts = &geo.starts;
-        let counts = &geo.counts;
         let nav_counts = &geo.nav_counts;
         let total_vis_lines = geo.total_vis_lines;
         let max_rows = self.viewport_height.max(4);
@@ -294,26 +301,18 @@ impl AppState {
         let sticky_count = sticky.map_or(0, |s| s.total_sticky_lines());
         let content_start = self.scroll + sticky_count;
         if cursor_vis < content_start {
-            for (i, &s) in starts.iter().enumerate() {
-                if s + counts[i] > content_start {
-                    self.row_idx = i;
-                    let offset = content_start.saturating_sub(s);
-                    self.vis_line = offset.min(nav_counts[i].saturating_sub(1));
-                    break;
-                }
-            }
+            let i = row_for_visual(starts, content_start);
+            self.row_idx = i;
+            let s = starts[i];
+            let offset = content_start.saturating_sub(s);
+            self.vis_line = offset.min(nav_counts[i].saturating_sub(1));
         } else if cursor_vis >= self.scroll + max_rows {
             let bottom_vis = (self.scroll + max_rows).saturating_sub(1);
-            let mut target_row = self.row_idx;
-            let mut target_vis_line = 0;
-            for (i, &s) in starts.iter().enumerate().rev() {
-                if s <= bottom_vis {
-                    target_row = i;
-                    let offset = bottom_vis.saturating_sub(s);
-                    target_vis_line = offset.min(nav_counts[i].saturating_sub(1));
-                    break;
-                }
-            }
+            let i = row_for_visual(starts, bottom_vis);
+            let target_row = i;
+            let s = starts[i];
+            let offset = bottom_vis.saturating_sub(s);
+            let target_vis_line = offset.min(nav_counts[i].saturating_sub(1));
             self.row_idx = target_row;
             self.vis_line = target_vis_line;
         }
@@ -338,17 +337,11 @@ impl AppState {
         let bottom_vis = (self.scroll + max_rows)
             .saturating_sub(1)
             .min(total_vis_lines.saturating_sub(1));
-
-        let mut target_row = self.row_idx;
-        let mut target_vis_line = 0;
-        for (i, &s) in starts.iter().enumerate().rev() {
-            if s <= bottom_vis {
-                target_row = i;
-                let offset = bottom_vis.saturating_sub(s);
-                target_vis_line = offset.min(nav_counts[i].saturating_sub(1));
-                break;
-            }
-        }
+        let i = row_for_visual(starts, bottom_vis);
+        let target_row = i;
+        let s = starts[i];
+        let offset = bottom_vis.saturating_sub(s);
+        let target_vis_line = offset.min(nav_counts[i].saturating_sub(1));
 
         let scroll_steps = if self.row_idx == target_row && self.vis_line == target_vis_line {
             count
@@ -368,16 +361,11 @@ impl AppState {
             let new_bottom_vis = (self.scroll + max_rows)
                 .saturating_sub(1)
                 .min(total_vis_lines.saturating_sub(1));
-            let mut new_target_row = self.row_idx;
-            let mut new_target_vis_line = 0;
-            for (i, &s) in starts.iter().enumerate().rev() {
-                if s <= new_bottom_vis {
-                    new_target_row = i;
-                    let offset = new_bottom_vis.saturating_sub(s);
-                    new_target_vis_line = offset.min(nav_counts[i].saturating_sub(1));
-                    break;
-                }
-            }
+            let i = row_for_visual(starts, new_bottom_vis);
+            let new_target_row = i;
+            let s = starts[i];
+            let offset = new_bottom_vis.saturating_sub(s);
+            let new_target_vis_line = offset.min(nav_counts[i].saturating_sub(1));
             self.row_idx = new_target_row;
             self.vis_line = new_target_vis_line;
         }
@@ -404,23 +392,16 @@ impl AppState {
         let scroll_before = self.scroll;
         let geo = self.cached_geometry(self.last_content_width);
         let starts = &geo.starts;
-        let counts = &geo.counts;
         let nav_counts = &geo.nav_counts;
         let sticky =
             self.sticky_header_info_from_layout(starts, &geo.seg_counts, geo.content_width);
         let sticky_count = sticky.map_or(0, |s| s.total_sticky_lines());
         let top_vis = self.scroll + sticky_count;
-
-        let mut target_row = self.row_idx;
-        let mut target_vis_line = 0;
-        for (i, &s) in starts.iter().enumerate() {
-            if s + counts[i] > top_vis {
-                target_row = i;
-                let offset = top_vis.saturating_sub(s);
-                target_vis_line = offset.min(nav_counts[i].saturating_sub(1));
-                break;
-            }
-        }
+        let i = row_for_visual(starts, top_vis);
+        let target_row = i;
+        let s = starts[i];
+        let offset = top_vis.saturating_sub(s);
+        let target_vis_line = offset.min(nav_counts[i].saturating_sub(1));
 
         let scroll_steps = if self.row_idx == target_row && self.vis_line == target_vis_line {
             count
@@ -442,16 +423,11 @@ impl AppState {
                 self.sticky_header_info_from_layout(starts, &geo.seg_counts, geo.content_width);
             let new_sticky_count = new_sticky.map_or(0, |s| s.total_sticky_lines());
             let new_top_vis = self.scroll + new_sticky_count;
-            let mut new_target_row = self.row_idx;
-            let mut new_target_vis_line = 0;
-            for (i, &s) in starts.iter().enumerate() {
-                if s + counts[i] > new_top_vis {
-                    new_target_row = i;
-                    let offset = new_top_vis.saturating_sub(s);
-                    new_target_vis_line = offset.min(nav_counts[i].saturating_sub(1));
-                    break;
-                }
-            }
+            let i = row_for_visual(starts, new_top_vis);
+            let new_target_row = i;
+            let s = starts[i];
+            let offset = new_top_vis.saturating_sub(s);
+            let new_target_vis_line = offset.min(nav_counts[i].saturating_sub(1));
             self.row_idx = new_target_row;
             self.vis_line = new_target_vis_line;
         }
