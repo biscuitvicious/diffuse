@@ -3459,7 +3459,10 @@ fn test_no_diffs_renders_header_footer_and_secondary_message_frame() {
     );
 
     // Bottom ribbon footer
-    assert!(frame.contains("[↑/↓]move"), "footer must include [↑/↓]move");
+    assert!(
+        !frame.contains("[↑/↓]move"),
+        "footer must not include [↑/↓]move"
+    );
     assert!(frame.contains("[j/k]hunk"), "footer must include [j/k]hunk");
     assert!(frame.contains("[q]uit"), "footer must include [q]uit");
     assert!(frame.contains("[h]help"), "footer must include [h]help");
@@ -3541,8 +3544,7 @@ fn test_no_diffs_renders_header_footer_and_secondary_message_ratatui() {
 
     // Row 19 (bottom): Ribbon with shortcuts
     assert!(
-        row_strings[19].contains("[↑/↓]move")
-            && row_strings[19].contains("[j/k]hunk")
+        row_strings[19].contains("[j/k]hunk")
             && row_strings[19].contains("[q]uit")
             && row_strings[19].contains("[h]help"),
         "Row 19 must be bottom ribbon: {}",

@@ -651,7 +651,7 @@ fn test_initial_screen_rendered_visual_frame() {
 
     // Bottom Row: Keybindings Ribbon
     let ribbon_row = &screen_lines[height - 1];
-    assert!(ribbon_row.contains("[↑/↓]move"));
+    assert!(!ribbon_row.contains("[↑/↓]move"));
     assert!(ribbon_row.contains("[j/k]hunk"));
     assert!(ribbon_row.contains("[Enter]toggle"));
     assert!(ribbon_row.contains("[m]note"));
@@ -720,7 +720,7 @@ diff --git a/crates/diffuse-core/src/moves/tests.rs b/crates/diffuse-core/src/mo
     assert!(screen_lines[2].contains("▼ 1/2 mod.rs"));
 
     // Bottom Navigation Ribbon
-    assert!(screen_lines[height - 1].contains("[↑/↓]move"));
+    assert!(!screen_lines[height - 1].contains("[↑/↓]move"));
     assert!(screen_lines[height - 1].contains("[j/k]hunk"));
     assert!(screen_lines[height - 1].contains("[n/p]file"));
 }
@@ -5667,8 +5667,8 @@ fn test_jk_hunk_navigation_arrows_line_move_and_shift_jk_removed_golden() {
     let buf = state.render_to_buffer(w, h);
     let ribbon: String = (0..w).map(|x| buf[(x, h - 1)].symbol()).collect();
     assert!(
-        ribbon.contains("[↑/↓]move") && ribbon.contains("[j/k]hunk"),
-        "normal ribbon must advertise [↑/↓]move and [j/k]hunk: {ribbon:?}"
+        !ribbon.contains("[↑/↓]move") && ribbon.contains("[j/k]hunk"),
+        "normal ribbon must advertise [j/k]hunk and not [↑/↓]move: {ribbon:?}"
     );
     assert!(
         !ribbon.contains("[j/k]move") && !ribbon.contains("[J/K]hunk"),
@@ -5741,8 +5741,8 @@ fn test_jk_hunk_navigation_arrows_line_move_and_shift_jk_removed_golden() {
     let buf_edit = state.render_to_buffer(w, h);
     let ribbon_edit: String = (0..w).map(|x| buf_edit[(x, h - 1)].symbol()).collect();
     assert!(
-        ribbon_edit.contains("[↑/↓]move") && ribbon_edit.contains("[j/k]hunk"),
-        "hunk-edit ribbon must advertise [↑/↓]move and [j/k]hunk: {ribbon_edit:?}"
+        !ribbon_edit.contains("[↑/↓]move") && ribbon_edit.contains("[j/k]hunk"),
+        "hunk-edit ribbon must advertise [j/k]hunk and not [↑/↓]move: {ribbon_edit:?}"
     );
     assert!(
         !ribbon_edit.contains("[j/k]move") && !ribbon_edit.contains("[J/K]hunk"),

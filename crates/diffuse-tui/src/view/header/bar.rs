@@ -236,12 +236,12 @@ pub fn bottom_ribbon_line_for(width: usize, ui: &UiPalette, mode: RibbonMode) ->
     let bg = crate::view::to_color(ui.bg_base);
     let raw = match mode {
         RibbonMode::HunkEdit => {
-            " [H/Esc]exit [s]tage [u]nstage [U]unstage file [x]discard [X]discard file [t]staged [↑/↓]move [j/k]hunk [n/p]file"
+            " [H/Esc]exit [s]tage [u]nstage [U]unstage file [x]discard [X]discard file [t]staged [j/k]hunk [n/p]file"
         }
         RibbonMode::SearchPrompt => " [Enter]confirm [Esc]cancel [Backspace]delete [Ctrl+u]clear",
-        RibbonMode::SearchOverlay => " [Esc]exit [n/p]match [/]fwd [?]back [↑/↓]move [j/k]hunk",
+        RibbonMode::SearchOverlay => " [Esc]exit [n/p]match [/]fwd [?]back [j/k]hunk",
         RibbonMode::Normal => {
-            " [h]help [q]uit [↑/↓]move [j/k]hunk [n/p]file [/]find [m]note [Enter]toggle [v]select [o]edit [t]staged [T]theme"
+            " [h]help [q]uit [j/k]hunk [n/p]file [/]find [m]note [Enter]toggle [v]select [o]edit [t]staged [T]theme"
         }
     };
     let ribbon_text = truncate_pad(raw, width);
