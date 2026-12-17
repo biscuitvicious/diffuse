@@ -584,6 +584,7 @@ dependencies = [
  "diffuse-syntax",
  "flate2",
  "gix",
+ "libc",
  "rayon",
  "regex",
  "rustc-hash",

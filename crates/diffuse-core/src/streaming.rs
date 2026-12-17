@@ -316,15 +316,29 @@ impl<T: Send + 'static> Iterator for StreamingConsumer<T> {
 /// Returns the default worker count for the streaming pipeline:
 /// `available_parallelism().max(1)`.
 pub fn default_worker_count() -> usize {
-    available_parallelism().map(|p| p.get()).unwrap_or(4).max(1)
+    // Leave one core for the UI / main thread so backend work cannot starve
+    // interactive rendering.
+    // Leave at least two cores free for the interactive UI thread and the OS
+    // so streaming never starves rendering.
+    available_parallelism()
+        .map(|p| p.get().saturating_sub(2).max(1))
+        .unwrap_or(2)
+        .max(1)
 }
 
 /// Initializes the global rayon thread pool to `workers` threads (if not
 /// already initialized).
 pub fn init_thread_pool(workers: usize) {
-    let _ = rayon::ThreadPoolBuilder::new()
-        .num_threads(workers)
-        .build_global();
+    let builder = rayon::ThreadPoolBuilder::new().num_threads(workers);
+    #[cfg(unix)]
+    let builder = builder.start_handler(|_| {
+        // Give the interactive UI thread (nice 0) priority over the backend
+        // workers so streaming never starves rendering.
+        unsafe {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+        }
+    });
+    let _ = builder.build_global();
 }
 
 /// Spawns an asynchronous streaming pipeline on the shared Rayon thread pool:

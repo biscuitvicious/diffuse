@@ -529,6 +529,58 @@ fn test_run_session_with_expand_mods_expands_mod_rows() {
     assert!(last_frame.contains("2 +    let a = 10;"));
 }
 
+#[test]
+fn slow_streamed_file_clears_streaming_label() {
+    let mut slow_session = PacedSession {
+        inner: BufferedSession::new(40),
+    };
+    let (slow_tx, slow_rx) = mpsc::channel::<diffuse_tui::core::wire::OutputFile>();
+    let dropper = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(180));
+        let f = large_streamed_file();
+        let _ = slow_tx.send(f);
+        std::thread::sleep(Duration::from_millis(50));
+        drop(slow_tx);
+    });
+
+    run_session(
+        &mut slow_session,
+        PipelineOutput {
+            files: Vec::new(),
+            branch: String::new(),
+            untracked_skipped: Vec::new(),
+        },
+        Some(slow_rx),
+        None,
+        ReviewSpec::diff_stream("diffuse", vec![], None),
+        DEFAULT_EXPAND_LINES,
+        DiffuseTheme::dark(),
+        false,
+        false,
+        false,
+        None,
+        None,
+        None,
+    )
+    .expect("the loop returns after the session disconnects");
+    dropper.join().unwrap();
+
+    let last = slow_session
+        .inner
+        .frames
+        .last()
+        .expect("the loop must present frames");
+    eprintln!("LAST FRAME:\n{last}");
+    assert!(
+        last.contains("big.rs"),
+        "final frame must show streamed file:\n{last}"
+    );
+    assert!(
+        !last.contains("streaming..."),
+        "final frame must clear streaming label:\n{last}"
+    );
+}
+
 fn is_split_sample_frame(screen: &str) -> bool {
     screen
         .lines()

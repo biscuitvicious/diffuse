@@ -483,7 +483,9 @@ impl AppState {
         let total_counts = output.total_counts();
         let cp = common_prefix.as_deref();
         let badge_total = (!key.is_initial_streaming).then_some(output.files.len());
-        let use_par = self.flat.len() >= PARALLEL_WIDTH_THRESHOLD;
+        // Avoid the global Rayon pool while the backend workers are busy
+        // (streaming): par_iter would block on saturated worker threads.
+        let use_par = !self.is_streaming && self.flat.len() >= PARALLEL_WIDTH_THRESHOLD;
 
         let measure_non_diff = |item: &FlatRow| -> Option<u32> {
             match item.kind {
@@ -623,7 +625,7 @@ impl AppState {
                 );
                 divider_salient_width(&txt) as u32
             };
-            if self.hunk_starts.len() >= 64 {
+            if !self.is_streaming && self.hunk_starts.len() >= 64 {
                 self.hunk_starts.par_iter().map(measure_hunk).collect()
             } else {
                 self.hunk_starts.iter().map(measure_hunk).collect()

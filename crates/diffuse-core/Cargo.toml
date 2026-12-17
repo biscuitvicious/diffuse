@@ -9,6 +9,7 @@ description = "Core diff engine, AST parsing, sequence alignment, DP clustering,
 doctest = false
 
 [dependencies]
+libc = { workspace = true }
 diffuse-algo = { workspace = true }
 diffuse-syntax = { workspace = true }
 diffuse-parse = { workspace = true }

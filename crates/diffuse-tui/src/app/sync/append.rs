@@ -121,4 +121,49 @@ impl AppState {
         self.bump_content();
         self.on_streamed_file_arrived_for_search(fi);
     }
+
+    /// Streaming variant of [`Self::append_file`]: inserts the file into
+    /// `output.files` and updates tracking sets, hunk meta and notes, but
+    /// defers flat-row construction and geometry rebuilds. The caller must
+    /// invoke [`Self::rebuild_flat_preserving_snapshot`] (and
+    /// [`Self::recalculate_line_num_width`]) once after staging a batch.
+    /// This avoids the O(N^2) cost of rebuilding the flat list per file.
+    pub fn stage_streamed_file(&mut self, file: OutputFile) {
+        self.record_stream_activity();
+        let _ts = std::time::Instant::now();
+        let insert_pos = self
+            .output
+            .files
+            .binary_search_by(|f| crate::file_browser::cmp_tree_path(&f.path, &file.path))
+            .unwrap_or_else(|pos| pos);
+
+        if insert_pos < self.output.files.len() {
+            self.shift_file_indices_after_insert(insert_pos);
+            if Self::should_default_collapse(&file) {
+                self.collapsed_files.insert(insert_pos);
+            }
+            if self.expand_mods == Some(true) {
+                self.insert_expanded_mods_for_file(insert_pos, &file);
+            }
+            self.output.files.insert(insert_pos, file);
+            self.sync_file_notes(insert_pos);
+            return;
+        }
+
+        let fi = self.output.files.len();
+        if Self::should_default_collapse(&file) {
+            self.collapsed_files.insert(fi);
+        }
+
+        if self.expand_mods == Some(true) {
+            self.insert_expanded_mods_for_file(fi, &file);
+        }
+
+        let meta = Self::build_file_hunk_meta(&file);
+        self.hunk_meta.push(meta);
+
+        self.output.files.push(file);
+        self.sync_file_notes(fi);
+        self.on_streamed_file_arrived_for_search(fi);
+    }
 }

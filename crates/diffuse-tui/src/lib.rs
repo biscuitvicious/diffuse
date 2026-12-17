@@ -135,6 +135,8 @@ struct ActiveStream {
     pending_files: Vec<OutputFile>,
     gate: app::SettleGate,
     announce_reload: bool,
+    disconnected: bool,
+    finalized: bool,
 }
 
 impl ActiveStream {
@@ -152,6 +154,8 @@ impl ActiveStream {
             pending_files: Vec::new(),
             gate: app::SettleGate::start(now),
             announce_reload,
+            disconnected: false,
+            finalized: false,
         }
     }
 
@@ -198,14 +202,65 @@ impl ActiveStream {
         if self.pending_files.is_empty() {
             return false;
         }
+        // Bound the work per flush so the UI thread never stalls while the
+        // backend workers are busy: stage a limited batch, then rebuild the
+        // flat list once. Remaining files stay pending for the next heartbeat.
+        const BATCH: usize = 40;
+        const BUDGET_MS: u128 = 50;
+        let mut batch: Vec<OutputFile> = Vec::new();
+        let start = std::time::Instant::now();
+        let mut i = 0;
+        while i < self.pending_files.len()
+            && batch.len() < BATCH
+            && (batch.is_empty() || start.elapsed().as_millis() < BUDGET_MS)
+        {
+            batch.push(self.pending_files.remove(0));
+            i += 1;
+        }
+        if batch.is_empty() {
+            return false;
+        }
+        let snapshot = state.capture_cursor_snapshot();
+        let mut staged_initial = false;
+        for file in batch {
+            if let Some(ref mut reload) = self.reload {
+                reload.seen_paths.insert(file.path.clone());
+                state.replace_or_insert_file(file, &reload.snapshot);
+            } else {
+                state.stage_streamed_file(file);
+                staged_initial = true;
+            }
+        }
+        if staged_initial {
+            state.recalculate_line_num_width();
+            state.rebuild_flat_preserving_snapshot(&snapshot);
+            state.bump_content();
+        }
+        true
+    }
+
+    /// Drain the entire pending queue in one pass (used when the stream has
+    /// finished and the backend workers are idle, so contention is low).
+    fn flush_all(&mut self, state: &mut AppState) -> bool {
+        if self.pending_files.is_empty() {
+            return false;
+        }
         let files = std::mem::take(&mut self.pending_files);
+        let snapshot = state.capture_cursor_snapshot();
+        let mut staged_initial = false;
         for file in files {
             if let Some(ref mut reload) = self.reload {
                 reload.seen_paths.insert(file.path.clone());
                 state.replace_or_insert_file(file, &reload.snapshot);
             } else {
-                state.append_file(file);
+                state.stage_streamed_file(file);
+                staged_initial = true;
             }
+        }
+        if staged_initial {
+            state.recalculate_line_num_width();
+            state.rebuild_flat_preserving_snapshot(&snapshot);
+            state.bump_content();
         }
         true
     }
@@ -248,27 +303,47 @@ impl ActiveStream {
 
     fn poll(&mut self, state: &mut AppState, now: Instant) -> StreamPoll {
         let mut dirty = drain_stream_meta(state, &mut self.meta) && self.gate.is_surfaced();
-
-        let mut disconnected = false;
-        loop {
-            match self.rx.try_recv() {
-                Ok(file) => self.pending_files.push(file),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    disconnected = true;
-                    break;
+        if !self.disconnected {
+            loop {
+                match self.rx.try_recv() {
+                    Ok(file) => self.pending_files.push(file),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.disconnected = true;
+                        break;
+                    }
                 }
             }
         }
-
-        if disconnected {
+        if self.disconnected && !self.finalized {
+            self.finalized = true;
             drain_stream_meta(state, &mut self.meta);
-            self.flush_files(state);
             if state.loading_files.is_empty() {
                 state.is_streaming = false;
             }
             if let Some(reload) = self.reload.take() {
-                state.retain_files_preserving_snapshot(&reload.seen_paths, &reload.snapshot);
+                let mut removed_any = false;
+                let mut idx = state.output.files.len();
+                while idx > 0 {
+                    idx -= 1;
+                    if !reload.seen_paths.contains(&state.output.files[idx].path) {
+                        state.output.files.remove(idx);
+                        state.shift_file_indices_after_remove(idx);
+                        removed_any = true;
+                    }
+                }
+                if removed_any {
+                    if state.output.files.is_empty() {
+                        let empty_out = diffuse_core::wire::PipelineOutput {
+                            files: Vec::new(),
+                            branch: state.output.branch.clone(),
+                            untracked_skipped: state.output.untracked_skipped.clone(),
+                        };
+                        state.reload(empty_out);
+                    } else {
+                        state.rebuild_flat_preserving_snapshot(&reload.snapshot);
+                    }
+                }
             }
             if self.announce_reload {
                 state.set_status_message("↻ reloaded diff".into(), true);
@@ -279,24 +354,35 @@ impl ActiveStream {
             {
                 state.status_message = None;
             }
+            dirty = true;
+        }
+
+        if self.disconnected && self.pending_files.is_empty() {
             return StreamPoll::Finished;
         }
 
-        match self.gate.poll(now, !self.pending_files.is_empty()) {
-            app::SettleTick::GraceExpired => {
-                self.flush_files(state);
-                state.is_streaming = true;
-                state.record_stream_activity_at(now);
-                if self.announce_reload {
-                    state.set_status_message("↻ reloading diff...".into(), true);
+        if !self.disconnected {
+            match self.gate.poll(now, !self.pending_files.is_empty()) {
+                app::SettleTick::GraceExpired => {
+                    self.flush_files(state);
+                    state.is_streaming = true;
+                    state.record_stream_activity_at(now);
+                    if self.announce_reload {
+                        state.set_status_message("↻ reloading diff...".into(), true);
+                    }
+                    dirty = true;
                 }
+                app::SettleTick::CadenceDue => {
+                    if self.flush_files(state) {
+                        dirty = true;
+                    }
+                }
+                app::SettleTick::Wait => {}
+            }
+        } else {
+            if self.flush_all(state) {
                 dirty = true;
             }
-            app::SettleTick::CadenceDue => {
-                self.flush_files(state);
-                dirty = true;
-            }
-            app::SettleTick::Wait => {}
         }
 
         StreamPoll::Active(dirty)
@@ -622,15 +708,10 @@ pub fn run_session<S: Session + ?Sized>(
         {
             _watcher = adopted;
             watcher_rx = None;
-            // The registration walk descends the tree one directory at a time.
-            // A change made in a directory that was not yet watched produced no
-            // event, and the diff that started before the walk cannot contain
-            // it. Rebuilding the diff now that every directory is watched
-            // closes that gap; anything later is delivered as an event. The
-            // rebuild is silent, because nothing the user did caused it.
-            if let Some(stream) = ActiveStream::spawn_git_reload(&mut state, false) {
-                active_stream = Some(stream);
-            }
+            // Do not re-stream the whole diff just because the watcher became
+            // ready: the initial stream already covers every file. Re-streaming
+            // here rebuilds the flat view per file (O(N^2)) and freezes the UI.
+            // The watcher only reacts to real filesystem events below.
         }
 
         if _watcher.is_some() {
@@ -767,7 +848,8 @@ pub fn run_session<S: Session + ?Sized>(
         }
 
         if let Some(ref mut stream) = active_stream {
-            match stream.poll(&mut state, Instant::now()) {
+            let pr = stream.poll(&mut state, Instant::now());
+            match pr {
                 StreamPoll::Active(changed) => {
                     if changed {
                         dirty = true;

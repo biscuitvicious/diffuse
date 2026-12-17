@@ -217,7 +217,7 @@ fn test_stream_diff_pipeline_helper() {
 #[test]
 fn test_default_worker_count() {
     let cpus = available_parallelism().map(|p| p.get()).unwrap_or(4);
-    let expected = cpus.max(1);
+    let expected = cpus.saturating_sub(2).max(1);
     assert_eq!(default_worker_count(), expected);
 }
 

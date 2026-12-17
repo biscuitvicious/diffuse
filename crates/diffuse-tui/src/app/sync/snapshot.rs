@@ -261,21 +261,6 @@ impl AppState {
         self.vis_line = 0;
 
         let new_vis = self.cursor_visual_line();
-        let width = if self.terminal_width > 0 {
-            self.terminal_width
-        } else if self.last_content_width > 0 {
-            self.last_content_width
-        } else {
-            80
-        };
-        let content_width = if self.raw_diff {
-            width
-        } else {
-            width.saturating_sub(1)
-        };
-        let total_vis_lines = self.cached_geometry(content_width).total_vis_lines;
-        let max_rows = self.viewport_height.max(1);
-        let max_scroll = total_vis_lines.saturating_sub(max_rows);
-        self.scroll = new_vis.saturating_sub(snapshot.screen_y).min(max_scroll);
+        self.scroll = new_vis.saturating_sub(snapshot.screen_y);
     }
 }
