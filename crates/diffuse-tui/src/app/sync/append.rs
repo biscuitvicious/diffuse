@@ -145,6 +145,8 @@ impl AppState {
             if self.expand_mods == Some(true) {
                 self.insert_expanded_mods_for_file(insert_pos, &file);
             }
+            let meta = Self::build_file_hunk_meta(&file);
+            self.hunk_meta.insert(insert_pos, meta);
             self.output.files.insert(insert_pos, file);
             self.sync_file_notes(insert_pos);
             return;

@@ -107,6 +107,12 @@ impl AppState {
         self.rebuild_flat_preserving_snapshot_with(snapshot, true);
     }
 
+    /// Rebuild flat rows while only clamping the cursor (cheaper than full
+    /// cursor restoration; used for intermediate streamed rebuilds).
+    pub fn rebuild_flat_clamping_cursor(&mut self, snapshot: &CursorSnapshot) {
+        self.rebuild_flat_preserving_snapshot_with(snapshot, false);
+    }
+
     /// Same as [`Self::rebuild_flat_preserving_snapshot`], but when
     /// `restore_cursor` is false the cursor is only clamped to the new flat
     /// list instead of being re-anchored (cheaper for intermediate rebuilds).

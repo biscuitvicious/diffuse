@@ -65,6 +65,18 @@ impl AppState {
             .drain()
             .map(|fi| if fi >= insert_pos { fi + 1 } else { fi })
             .collect();
+        // Deferred layouts (flat rows and hunk starts) are not rebuilt until
+        // later, so their file indices must follow the insert as well.
+        for fr in &mut self.flat {
+            if fr.file_idx >= insert_pos {
+                fr.file_idx += 1;
+            }
+        }
+        for hs in &mut self.hunk_starts {
+            if hs.file >= insert_pos {
+                hs.file += 1;
+            }
+        }
         if let Some((ref mut target_fi, _, _)) = self.auto_scroll_on_load
             && *target_fi >= insert_pos
         {
@@ -307,7 +319,11 @@ impl AppState {
         self.record_stream_activity();
         let path = file.path.clone();
         if let Some(pos) = self.output.files.iter().position(|f| f.path == path) {
+            let meta = Self::build_file_hunk_meta(&file);
             self.output.files[pos] = file;
+            if pos < self.hunk_meta.len() {
+                self.hunk_meta[pos] = meta;
+            }
             return;
         }
         let insert_pos = self
@@ -319,6 +335,8 @@ impl AppState {
         if Self::should_default_collapse(&file) {
             self.collapsed_files.insert(insert_pos);
         }
+        let meta = Self::build_file_hunk_meta(&file);
+        self.hunk_meta.insert(insert_pos, meta);
         self.output.files.insert(insert_pos, file);
         self.sync_file_notes(insert_pos);
     }

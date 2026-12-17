@@ -139,6 +139,8 @@ struct ActiveStream {
     finalized: bool,
     /// Whether staged reload files still need a flat rebuild.
     reload_flat_dirty: bool,
+    /// Whether staged initial-stream files still need a flat rebuild.
+    initial_flat_rebuild_pending: bool,
     /// Last time the reload flat layout was rebuilt (throttles rebuilds).
     last_flat_rebuild: Option<Instant>,
 }
@@ -161,6 +163,7 @@ impl ActiveStream {
             disconnected: false,
             finalized: false,
             reload_flat_dirty: false,
+            initial_flat_rebuild_pending: false,
             last_flat_rebuild: None,
         }
     }
@@ -204,6 +207,27 @@ impl ActiveStream {
         ))
     }
 
+    const INITIAL_FLAT_REBUILD_CADENCE_MS: u128 = 2000;
+
+    /// Rebuild the deferred initial flat layout once if it is pending.
+    /// Returns `true` when a rebuild happened.
+    fn rebuild_initial_flat(&mut self, state: &mut AppState, restore_cursor: bool) -> bool {
+        if !self.initial_flat_rebuild_pending {
+            return false;
+        }
+        let snapshot = state.capture_cursor_snapshot();
+        state.recalculate_line_num_width();
+        if restore_cursor {
+            state.rebuild_flat_preserving_snapshot(&snapshot);
+        } else {
+            state.rebuild_flat_clamping_cursor(&snapshot);
+        }
+        state.bump_content();
+        self.initial_flat_rebuild_pending = false;
+        self.last_flat_rebuild = Some(Instant::now());
+        true
+    }
+
     fn flush_files(&mut self, state: &mut AppState) -> bool {
         if self.pending_files.is_empty() {
             return false;
@@ -230,11 +254,6 @@ impl ActiveStream {
 
     /// Stage one batch of streamed files and rebuild the flat layout once.
     fn apply_batch(&mut self, state: &mut AppState, files: Vec<OutputFile>) {
-        let initial_snapshot = if self.reload.is_none() {
-            Some(state.capture_cursor_snapshot())
-        } else {
-            None
-        };
         let mut staged_initial = false;
         let mut staged_reload = false;
         for file in files {
@@ -255,10 +274,12 @@ impl ActiveStream {
             self.reload_flat_dirty = true;
         }
         if staged_initial {
-            let snapshot = initial_snapshot.expect("initial batch must capture a snapshot");
-            state.recalculate_line_num_width();
-            state.rebuild_flat_preserving_snapshot(&snapshot);
-            state.bump_content();
+            // Defer the flat rebuild so the main thread stays responsive
+            // while files are still arriving. output.files is updated
+            // incrementally so the file browser keeps up; the diff grid is
+            // rebuilt once at completion (or at first paint).
+            state.file_browser_tree = None;
+            self.initial_flat_rebuild_pending = true;
         }
     }
 
@@ -289,6 +310,7 @@ impl ActiveStream {
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     drain_stream_meta(state, &mut self.meta);
                     self.flush_files(state);
+                    self.rebuild_initial_flat(state, true);
                     state.is_streaming = false;
                     return false;
                 }
@@ -304,6 +326,9 @@ impl ActiveStream {
         let now = Instant::now();
         self.gate = app::SettleGate::start_surfaced(now);
         self.flush_files(state);
+        // First paint: rebuild the flat layout once for the initially staged
+        // files so the diff grid is not empty during streaming.
+        self.rebuild_initial_flat(state, true);
         state.is_streaming = true;
         state.record_stream_activity_at(now);
         true
@@ -372,6 +397,7 @@ impl ActiveStream {
         }
 
         if self.disconnected && self.pending_files.is_empty() {
+            self.rebuild_initial_flat(state, true);
             if state.loading_files.is_empty() {
                 state.is_streaming = false;
             }
@@ -392,6 +418,19 @@ impl ActiveStream {
                 app::SettleTick::CadenceDue => {
                     if self.flush_files(state) {
                         dirty = true;
+                        // Rebuild the flat layout on a throttled cadence so the
+                        // diff grid starts showing streamed files without
+                        // stalling the main thread on every batch.
+                        if self.initial_flat_rebuild_pending {
+                            let now = Instant::now();
+                            let due = self.last_flat_rebuild.is_none_or(|t| {
+                                now.duration_since(t).as_millis()
+                                    >= Self::INITIAL_FLAT_REBUILD_CADENCE_MS
+                            });
+                            if due && self.rebuild_initial_flat(state, false) {
+                                dirty = true;
+                            }
+                        }
                     }
                 }
                 app::SettleTick::Wait => {}
