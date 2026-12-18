@@ -315,6 +315,7 @@ impl ActiveStream {
                     state.left_output = None;
                     state.right_output = None;
                     state.sync_output_alias();
+                    state.recalculate_line_num_width();
                     self.rebuild_initial_flat(state, true);
                     state.is_streaming = false;
                     return false;
@@ -380,6 +381,7 @@ impl ActiveStream {
                         state.reload(empty_out);
                     } else if let Some(snap) = reload_snapshot.as_ref() {
                         state.sync_output_alias();
+                        state.recalculate_line_num_width();
                         state.finish_staged_reload(snap);
                     }
                 }
@@ -409,6 +411,7 @@ impl ActiveStream {
             state.left_output = None;
             state.right_output = None;
             state.sync_output_alias();
+            state.recalculate_line_num_width();
             self.rebuild_initial_flat(state, true);
             if state.loading_files.is_empty() {
                 state.is_streaming = false;

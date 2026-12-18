@@ -713,11 +713,17 @@ impl AppState {
         self.side_by_side = !self.side_by_side;
         self.explicit_side_by_side = Some(self.side_by_side);
         self.sync_output_alias();
+        self.recalculate_line_num_width();
         self.rebuild_flat_preserving_snapshot(&snapshot);
         self.bump_content();
     }
 
     pub fn toggle_projection_left(&mut self) {
+        // Switching to a projection leaves side-by-side mode.
+        if self.side_by_side {
+            self.side_by_side = false;
+            self.explicit_side_by_side = Some(false);
+        }
         let snapshot = self.capture_cursor_snapshot();
         if self.projection_mode == crate::types::ProjectionMode::Left {
             self.projection_mode = crate::types::ProjectionMode::Unified;
@@ -728,11 +734,17 @@ impl AppState {
             }
         }
         self.sync_output_alias();
+        self.recalculate_line_num_width();
         self.rebuild_flat_preserving_snapshot(&snapshot);
         self.bump_content();
     }
 
     pub fn toggle_projection_right(&mut self) {
+        // Switching to a projection leaves side-by-side mode.
+        if self.side_by_side {
+            self.side_by_side = false;
+            self.explicit_side_by_side = Some(false);
+        }
         let snapshot = self.capture_cursor_snapshot();
         if self.projection_mode == crate::types::ProjectionMode::Right {
             self.projection_mode = crate::types::ProjectionMode::Unified;
@@ -743,6 +755,7 @@ impl AppState {
             }
         }
         self.sync_output_alias();
+        self.recalculate_line_num_width();
         self.rebuild_flat_preserving_snapshot(&snapshot);
         self.bump_content();
     }
@@ -764,6 +777,7 @@ impl AppState {
             crate::types::ProjectionMode::Unified => {}
         }
         self.sync_output_alias();
+        self.recalculate_line_num_width();
         self.rebuild_flat_preserving_snapshot(&snapshot);
         self.bump_content();
     }
@@ -777,6 +791,7 @@ impl AppState {
                 let snapshot = self.capture_cursor_snapshot();
                 self.side_by_side = should_split;
                 self.sync_output_alias();
+                self.recalculate_line_num_width();
                 self.rebuild_flat_preserving_snapshot(&snapshot);
                 self.bump_content();
             }
