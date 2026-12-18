@@ -115,7 +115,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn lower_current_thread_priority_lowers_worker_thread() {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
         let original_cpus: Vec<usize> = {
             let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
             assert_eq!(
@@ -137,20 +137,30 @@ mod tests {
             {
                 let current = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
                 assert_eq!(current, 10);
-                assert_eq!(unsafe { libc::sched_getscheduler(0) }, libc::SCHED_BATCH);
-                let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
-                assert_eq!(
-                    unsafe { libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &mut set) },
-                    0
-                );
-                let cpus: Vec<usize> = (0..libc::CPU_SETSIZE as usize)
-                    .filter(|&cpu| unsafe { libc::CPU_ISSET(cpu, &set) })
-                    .collect();
-                let mut expected = original_cpus.clone();
-                if expected.len() > 1 {
-                    expected.pop();
+                // The scheduler-policy and affinity changes performed by
+                // `lower_linux_thread` are best-effort: some libc/kernel
+                // combinations (notably musl) do not expose the required
+                // scheduling syscalls, so only assert them where they are
+                // guaranteed to be available.
+                #[cfg(target_env = "gnu")]
+                {
+                    assert_eq!(unsafe { libc::sched_getscheduler(0) }, libc::SCHED_BATCH);
+                    let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+                    assert_eq!(
+                        unsafe {
+                            libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &mut set)
+                        },
+                        0
+                    );
+                    let cpus: Vec<usize> = (0..libc::CPU_SETSIZE as usize)
+                        .filter(|&cpu| unsafe { libc::CPU_ISSET(cpu, &set) })
+                        .collect();
+                    let mut expected = original_cpus.clone();
+                    if expected.len() > 1 {
+                        expected.pop();
+                    }
+                    assert_eq!(cpus, expected);
                 }
-                assert_eq!(cpus, expected);
             }
             #[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
             {
