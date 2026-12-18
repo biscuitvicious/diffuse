@@ -198,14 +198,8 @@ impl OutputFile {
                 if !filter_row(r) {
                     continue;
                 }
-                let orig_empty = r.runs.is_empty();
                 let mut nr = r.clone();
                 nr.runs = project_runs(r);
-                // Drop rows that lose all runs due to projection, but keep
-                // blank lines (rows whose runs were empty originally).
-                if nr.runs.is_empty() && !orig_empty {
-                    continue;
-                }
                 if left {
                     nr.new_line = None;
                 } else {
@@ -254,14 +248,8 @@ impl OutputFile {
                 if !filter_row(r) {
                     continue;
                 }
-                let orig_empty = r.runs.is_empty();
                 let mut nr = r.clone();
                 nr.runs = project_runs(r);
-                // Drop rows that lose all runs due to projection, but keep
-                // blank lines (rows whose runs were empty originally).
-                if nr.runs.is_empty() && !orig_empty {
-                    continue;
-                }
                 if left {
                     nr.new_line = None;
                 } else {
