@@ -213,6 +213,13 @@ impl OutputFile {
             if filtered_rows.is_empty() {
                 continue;
             }
+            // Drop hunks that contain no change rows after projection.
+            let has_change = filtered_rows
+                .iter()
+                .any(|r| r.kind != RowKind::Ctx || r.has_edit_runs());
+            if !has_change {
+                continue;
+            }
             let filtered_hunk = OutputHunk {
                 old_start: h.old_start,
                 old_count: h.old_count,
@@ -257,6 +264,13 @@ impl OutputFile {
                 filtered_rows.push(nr);
             }
             if filtered_rows.is_empty() {
+                continue;
+            }
+            // Drop hunks that contain no change rows after projection.
+            let has_change = filtered_rows
+                .iter()
+                .any(|r| r.kind != RowKind::Ctx || r.has_edit_runs());
+            if !has_change {
                 continue;
             }
             let filtered_hunk = OutputHunk {
