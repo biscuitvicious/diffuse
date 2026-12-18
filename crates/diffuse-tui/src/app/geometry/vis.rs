@@ -540,7 +540,7 @@ impl AppState {
                     } else {
                         &file.hunks
                     };
-                    let h = &hunks[hunk_idx];
+                    let h = hunks.get(hunk_idx)?;
                     let sep_text = format!(
                         "@@ -{},{} +{},{} @@",
                         h.old_start, h.old_count, h.new_start, h.new_count

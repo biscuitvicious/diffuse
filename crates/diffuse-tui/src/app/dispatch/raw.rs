@@ -51,6 +51,13 @@ impl AppState {
         };
         let was_raw = self.raw_diff;
         self.raw_diff = !self.raw_diff;
+        // Entering raw mode leaves projection mode.
+        if self.raw_diff && self.projection_mode != crate::types::ProjectionMode::Unified {
+            self.projection_mode = crate::types::ProjectionMode::Unified;
+        }
+        if self.loading_files.is_empty() {
+            self.sync_output_alias();
+        }
         let (flat, hunk_starts) = self.build_current_flat();
         self.flat = flat;
         self.bump_content();

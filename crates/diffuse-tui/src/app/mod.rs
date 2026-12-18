@@ -224,7 +224,7 @@ impl AppState {
     /// Keep the compatibility `output` alias in sync with the side-by-side flag
     /// and projection mode: side-by-side always renders the master output.
     pub fn sync_output_alias(&mut self) {
-        if self.side_by_side {
+        if self.side_by_side || self.raw_diff {
             self.output = self.base_output.clone();
             return;
         }
@@ -255,9 +255,9 @@ impl AppState {
 
     #[must_use]
     pub fn active_output(&self) -> &PipelineOutput {
-        // Side-by-side rendering always uses the master (unified) output,
-        // ignoring any active left/right projection.
-        if self.is_side_by_side() {
+        // Side-by-side and raw rendering always use the master (unified)
+        // output, ignoring any active left/right projection.
+        if self.is_side_by_side() || self.raw_diff {
             return &self.base_output;
         }
         match self.projection_mode {
