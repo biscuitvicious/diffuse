@@ -222,7 +222,10 @@ impl AppState {
         self.base_output = output.clone();
         self.left_output = None;
         self.right_output = None;
-        self.output = output;
+        // Preserve the active projection mode across reloads: re-project
+        // from the freshly loaded master output instead of dropping to
+        // unified.
+        self.sync_output_alias();
         let init_w = crate::types::LineNumTracking::compute_width(0, self.explicit_line_num_width);
         self.old_line_num = crate::types::LineNumTracking::new(0, init_w);
         self.new_line_num = crate::types::LineNumTracking::new(0, init_w);

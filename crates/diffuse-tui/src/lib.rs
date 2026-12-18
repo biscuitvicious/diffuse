@@ -311,10 +311,11 @@ impl ActiveStream {
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     drain_stream_meta(state, &mut self.meta);
                     self.flush_files(state);
-                    self.rebuild_initial_flat(state, true);
                     state.base_output = state.output.clone();
                     state.left_output = None;
                     state.right_output = None;
+                    state.sync_output_alias();
+                    self.rebuild_initial_flat(state, true);
                     state.is_streaming = false;
                     return false;
                 }
@@ -367,6 +368,9 @@ impl ActiveStream {
                     }
                 }
                 if removed_any {
+                    state.base_output = state.output.clone();
+                    state.left_output = None;
+                    state.right_output = None;
                     if state.output.files.is_empty() {
                         let empty_out = diffuse_core::wire::PipelineOutput {
                             files: Vec::new(),
@@ -375,6 +379,7 @@ impl ActiveStream {
                         };
                         state.reload(empty_out);
                     } else if let Some(snap) = reload_snapshot.as_ref() {
+                        state.sync_output_alias();
                         state.finish_staged_reload(snap);
                     }
                 }
@@ -403,6 +408,7 @@ impl ActiveStream {
             state.base_output = state.output.clone();
             state.left_output = None;
             state.right_output = None;
+            state.sync_output_alias();
             self.rebuild_initial_flat(state, true);
             if state.loading_files.is_empty() {
                 state.is_streaming = false;
