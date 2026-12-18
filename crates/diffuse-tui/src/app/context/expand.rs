@@ -33,35 +33,64 @@ impl AppState {
 
         if hi == 0 {
             let h0 = &f.hunks[0];
-            let min_start = h0.new_start.min(h0.old_start);
+            let left_proj = self.projection_mode == crate::types::ProjectionMode::Left;
+            let right_proj = self.projection_mode == crate::types::ProjectionMode::Right;
+            let min_start = if left_proj {
+                h0.old_start
+            } else if right_proj {
+                h0.new_start
+            } else {
+                h0.new_start.min(h0.old_start)
+            };
             if min_start <= 1 {
                 return false;
             }
             let gap_count = (min_start - 1) as usize;
             let down_count = gap_count.min(step);
-            let old_start_line = (h0.old_start.saturating_sub(down_count as u32)).max(1);
-            let new_start_line = (h0.new_start.saturating_sub(down_count as u32)).max(1);
+            let (old_start_line, new_start_line) = if left_proj {
+                let os = (h0.old_start.saturating_sub(down_count as u32)).max(1);
+                (os, os)
+            } else if right_proj {
+                let ns = (h0.new_start.saturating_sub(down_count as u32)).max(1);
+                (ns, ns)
+            } else {
+                (
+                    (h0.old_start.saturating_sub(down_count as u32)).max(1),
+                    (h0.new_start.saturating_sub(down_count as u32)).max(1),
+                )
+            };
 
             let mut down_rows = Vec::with_capacity(down_count);
             for k in 0..down_count {
                 let old_num = old_start_line + k as u32;
                 let new_num = new_start_line + k as u32;
-                let text = f
-                    .new_content
-                    .get((new_num.saturating_sub(1)) as usize)
-                    .cloned()
-                    .or_else(|| {
-                        f.old_content
-                            .get((old_num.saturating_sub(1)) as usize)
-                            .cloned()
-                    })
-                    .unwrap_or_default();
-                let runs = Self::get_line_runs(f, new_num, &text);
+                let text = if left_proj {
+                    f.old_content
+                        .get((old_num.saturating_sub(1)) as usize)
+                        .cloned()
+                        .unwrap_or_default()
+                } else if right_proj {
+                    f.new_content
+                        .get((new_num.saturating_sub(1)) as usize)
+                        .cloned()
+                        .unwrap_or_default()
+                } else {
+                    f.new_content
+                        .get((new_num.saturating_sub(1)) as usize)
+                        .cloned()
+                        .or_else(|| {
+                            f.old_content
+                                .get((old_num.saturating_sub(1)) as usize)
+                                .cloned()
+                        })
+                        .unwrap_or_default()
+                };
+                let runs = Self::get_line_runs(f, if left_proj { old_num } else { new_num }, &text);
                 down_rows.push(OutputRow {
                     kind: RowKind::Ctx,
                     mov_side: None,
-                    new_line: Some(new_num),
-                    old_line: Some(old_num),
+                    new_line: if left_proj { None } else { Some(new_num) },
+                    old_line: if right_proj { None } else { Some(old_num) },
                     runs,
                     wholesale: false,
                     group: None,
@@ -71,10 +100,14 @@ impl AppState {
             let mut new_h0_rows = down_rows.clone();
             new_h0_rows.extend(mem::take(&mut f.hunks[0].rows));
             f.hunks[0].rows = new_h0_rows;
-            f.hunks[0].old_start -= down_count as u32;
-            f.hunks[0].new_start -= down_count as u32;
-            f.hunks[0].old_count += down_count as u32;
-            f.hunks[0].new_count += down_count as u32;
+            if !right_proj {
+                f.hunks[0].old_start -= down_count as u32;
+                f.hunks[0].old_count += down_count as u32;
+            }
+            if !left_proj {
+                f.hunks[0].new_start -= down_count as u32;
+                f.hunks[0].new_count += down_count as u32;
+            }
             if fi < self.hunk_meta.len() && !self.hunk_meta[fi].is_empty() {
                 self.hunk_meta[fi][0].above += down_count;
             }
@@ -97,7 +130,21 @@ impl AppState {
             let gap_new_start = h1_new_end + 1;
             let gap_new_end = h2_new_start.saturating_sub(1);
 
-            let gap_count = if gap_old_end >= gap_old_start {
+            let left_proj = self.projection_mode == crate::types::ProjectionMode::Left;
+            let right_proj = self.projection_mode == crate::types::ProjectionMode::Right;
+            let gap_count = if left_proj {
+                if gap_old_end >= gap_old_start {
+                    (gap_old_end - gap_old_start + 1) as usize
+                } else {
+                    0
+                }
+            } else if right_proj {
+                if gap_new_end >= gap_new_start {
+                    (gap_new_end - gap_new_start + 1) as usize
+                } else {
+                    0
+                }
+            } else if gap_old_end >= gap_old_start {
                 (gap_old_end - gap_old_start + 1) as usize
             } else if gap_new_end >= gap_new_start {
                 (gap_new_end - gap_new_start + 1) as usize
@@ -114,24 +161,44 @@ impl AppState {
 
             let mut down_rows = Vec::with_capacity(down_count);
             for k in 0..down_count {
-                let old_num = (gap_old_end - down_count as u32 + 1) + k as u32;
-                let new_num = (gap_new_end - down_count as u32 + 1) + k as u32;
-                let text = f
-                    .new_content
-                    .get((new_num.saturating_sub(1)) as usize)
-                    .cloned()
-                    .or_else(|| {
-                        f.old_content
-                            .get((old_num.saturating_sub(1)) as usize)
-                            .cloned()
-                    })
-                    .unwrap_or_default();
-                let runs = Self::get_line_runs(f, new_num, &text);
+                let (old_num, new_num) = if left_proj {
+                    let on = (gap_old_end - down_count as u32 + 1) + k as u32;
+                    (on, on)
+                } else if right_proj {
+                    let nn = (gap_new_end - down_count as u32 + 1) + k as u32;
+                    (nn, nn)
+                } else {
+                    let on = (gap_old_end - down_count as u32 + 1) + k as u32;
+                    let nn = (gap_new_end - down_count as u32 + 1) + k as u32;
+                    (on, nn)
+                };
+                let text = if left_proj {
+                    f.old_content
+                        .get((old_num.saturating_sub(1)) as usize)
+                        .cloned()
+                        .unwrap_or_default()
+                } else if right_proj {
+                    f.new_content
+                        .get((new_num.saturating_sub(1)) as usize)
+                        .cloned()
+                        .unwrap_or_default()
+                } else {
+                    f.new_content
+                        .get((new_num.saturating_sub(1)) as usize)
+                        .cloned()
+                        .or_else(|| {
+                            f.old_content
+                                .get((old_num.saturating_sub(1)) as usize)
+                                .cloned()
+                        })
+                        .unwrap_or_default()
+                };
+                let runs = Self::get_line_runs(f, if left_proj { old_num } else { new_num }, &text);
                 down_rows.push(OutputRow {
                     kind: RowKind::Ctx,
                     mov_side: None,
-                    new_line: Some(new_num),
-                    old_line: Some(old_num),
+                    new_line: if left_proj { None } else { Some(new_num) },
+                    old_line: if right_proj { None } else { Some(old_num) },
                     runs,
                     wholesale: false,
                     group: None,
@@ -142,10 +209,14 @@ impl AppState {
                 let h2 = f.hunks.remove(next_hi);
                 f.hunks[prev_hi].rows.extend(down_rows.clone());
                 f.hunks[prev_hi].rows.extend(h2.rows);
-                f.hunks[prev_hi].old_count =
-                    (h2.old_start + h2.old_count).saturating_sub(f.hunks[prev_hi].old_start);
-                f.hunks[prev_hi].new_count =
-                    (h2.new_start + h2.new_count).saturating_sub(f.hunks[prev_hi].new_start);
+                if !right_proj {
+                    f.hunks[prev_hi].old_count =
+                        (h2.old_start + h2.old_count).saturating_sub(f.hunks[prev_hi].old_start);
+                }
+                if !left_proj {
+                    f.hunks[prev_hi].new_count =
+                        (h2.new_start + h2.new_count).saturating_sub(f.hunks[prev_hi].new_start);
+                }
 
                 if fi < self.hunk_meta.len() && next_hi < self.hunk_meta[fi].len() {
                     let h2_meta = self.hunk_meta[fi].remove(next_hi);
@@ -157,10 +228,14 @@ impl AppState {
                 let mut new_h2_rows = down_rows.clone();
                 new_h2_rows.extend(mem::take(&mut f.hunks[next_hi].rows));
                 f.hunks[next_hi].rows = new_h2_rows;
-                f.hunks[next_hi].old_start -= down_count as u32;
-                f.hunks[next_hi].new_start -= down_count as u32;
-                f.hunks[next_hi].old_count += down_count as u32;
-                f.hunks[next_hi].new_count += down_count as u32;
+                if !right_proj {
+                    f.hunks[next_hi].old_start -= down_count as u32;
+                    f.hunks[next_hi].old_count += down_count as u32;
+                }
+                if !left_proj {
+                    f.hunks[next_hi].new_start -= down_count as u32;
+                    f.hunks[next_hi].new_count += down_count as u32;
+                }
                 if fi < self.hunk_meta.len() && next_hi < self.hunk_meta[fi].len() {
                     self.hunk_meta[fi][next_hi].above += down_count;
                 }
@@ -203,8 +278,13 @@ impl AppState {
         }
 
         if hi + 1 == f.hunks.len() {
+            let left_proj = self.projection_mode == crate::types::ProjectionMode::Left;
+            let right_proj = self.projection_mode == crate::types::ProjectionMode::Right;
             let h1 = &f.hunks[hi];
-            if f.new_line_count == 0 || f.old_line_count == 0 {
+            if (left_proj && f.old_line_count == 0)
+                || (right_proj && f.new_line_count == 0)
+                || (!left_proj && !right_proj && (f.new_line_count == 0 || f.old_line_count == 0))
+            {
                 return false;
             }
             let last_new = h1
@@ -233,7 +313,13 @@ impl AppState {
                 });
             let new_gap = (f.new_line_count as u32).saturating_sub(last_new) as usize;
             let old_gap = (f.old_line_count as u32).saturating_sub(last_old) as usize;
-            let gap_count = new_gap.min(old_gap);
+            let gap_count = if left_proj {
+                old_gap
+            } else if right_proj {
+                new_gap
+            } else {
+                new_gap.min(old_gap)
+            };
             if gap_count == 0 {
                 return false;
             }
@@ -241,24 +327,42 @@ impl AppState {
 
             let mut up_rows = Vec::with_capacity(up_count);
             for k in 0..up_count {
-                let old_num = last_old + 1 + k as u32;
-                let new_num = last_new + 1 + k as u32;
-                let text = f
-                    .new_content
-                    .get((new_num.saturating_sub(1)) as usize)
-                    .cloned()
-                    .or_else(|| {
-                        f.old_content
-                            .get((old_num.saturating_sub(1)) as usize)
-                            .cloned()
-                    })
-                    .unwrap_or_default();
-                let runs = Self::get_line_runs(f, new_num, &text);
+                let (old_num, new_num) = if left_proj {
+                    let on = last_old + 1 + k as u32;
+                    (on, on)
+                } else if right_proj {
+                    let nn = last_new + 1 + k as u32;
+                    (nn, nn)
+                } else {
+                    (last_old + 1 + k as u32, last_new + 1 + k as u32)
+                };
+                let text = if left_proj {
+                    f.old_content
+                        .get((old_num.saturating_sub(1)) as usize)
+                        .cloned()
+                        .unwrap_or_default()
+                } else if right_proj {
+                    f.new_content
+                        .get((new_num.saturating_sub(1)) as usize)
+                        .cloned()
+                        .unwrap_or_default()
+                } else {
+                    f.new_content
+                        .get((new_num.saturating_sub(1)) as usize)
+                        .cloned()
+                        .or_else(|| {
+                            f.old_content
+                                .get((old_num.saturating_sub(1)) as usize)
+                                .cloned()
+                        })
+                        .unwrap_or_default()
+                };
+                let runs = Self::get_line_runs(f, if left_proj { old_num } else { new_num }, &text);
                 up_rows.push(OutputRow {
                     kind: RowKind::Ctx,
                     mov_side: None,
-                    new_line: Some(new_num),
-                    old_line: Some(old_num),
+                    new_line: if left_proj { None } else { Some(new_num) },
+                    old_line: if right_proj { None } else { Some(old_num) },
                     runs,
                     wholesale: false,
                     group: None,
@@ -266,8 +370,12 @@ impl AppState {
             }
 
             f.hunks[hi].rows.extend(up_rows.clone());
-            f.hunks[hi].old_count += up_count as u32;
-            f.hunks[hi].new_count += up_count as u32;
+            if !right_proj {
+                f.hunks[hi].old_count += up_count as u32;
+            }
+            if !left_proj {
+                f.hunks[hi].new_count += up_count as u32;
+            }
             if fi < self.hunk_meta.len() && hi < self.hunk_meta[fi].len() {
                 self.hunk_meta[fi][hi].below += up_count;
             }
@@ -289,7 +397,21 @@ impl AppState {
             let gap_new_start = h1_new_end + 1;
             let gap_new_end = h2_new_start.saturating_sub(1);
 
-            let gap_count = if gap_old_end >= gap_old_start {
+            let left_proj = self.projection_mode == crate::types::ProjectionMode::Left;
+            let right_proj = self.projection_mode == crate::types::ProjectionMode::Right;
+            let gap_count = if left_proj {
+                if gap_old_end >= gap_old_start {
+                    (gap_old_end - gap_old_start + 1) as usize
+                } else {
+                    0
+                }
+            } else if right_proj {
+                if gap_new_end >= gap_new_start {
+                    (gap_new_end - gap_new_start + 1) as usize
+                } else {
+                    0
+                }
+            } else if gap_old_end >= gap_old_start {
                 (gap_old_end - gap_old_start + 1) as usize
             } else if gap_new_end >= gap_new_start {
                 (gap_new_end - gap_new_start + 1) as usize
@@ -306,24 +428,42 @@ impl AppState {
 
             let mut up_rows = Vec::with_capacity(up_count);
             for k in 0..up_count {
-                let old_num = gap_old_start + k as u32;
-                let new_num = gap_new_start + k as u32;
-                let text = f
-                    .new_content
-                    .get((new_num.saturating_sub(1)) as usize)
-                    .cloned()
-                    .or_else(|| {
-                        f.old_content
-                            .get((old_num.saturating_sub(1)) as usize)
-                            .cloned()
-                    })
-                    .unwrap_or_default();
-                let runs = Self::get_line_runs(f, new_num, &text);
+                let (old_num, new_num) = if left_proj {
+                    let on = gap_old_start + k as u32;
+                    (on, on)
+                } else if right_proj {
+                    let nn = gap_new_start + k as u32;
+                    (nn, nn)
+                } else {
+                    (gap_old_start + k as u32, gap_new_start + k as u32)
+                };
+                let text = if left_proj {
+                    f.old_content
+                        .get((old_num.saturating_sub(1)) as usize)
+                        .cloned()
+                        .unwrap_or_default()
+                } else if right_proj {
+                    f.new_content
+                        .get((new_num.saturating_sub(1)) as usize)
+                        .cloned()
+                        .unwrap_or_default()
+                } else {
+                    f.new_content
+                        .get((new_num.saturating_sub(1)) as usize)
+                        .cloned()
+                        .or_else(|| {
+                            f.old_content
+                                .get((old_num.saturating_sub(1)) as usize)
+                                .cloned()
+                        })
+                        .unwrap_or_default()
+                };
+                let runs = Self::get_line_runs(f, if left_proj { old_num } else { new_num }, &text);
                 up_rows.push(OutputRow {
                     kind: RowKind::Ctx,
                     mov_side: None,
-                    new_line: Some(new_num),
-                    old_line: Some(old_num),
+                    new_line: if left_proj { None } else { Some(new_num) },
+                    old_line: if right_proj { None } else { Some(old_num) },
                     runs,
                     wholesale: false,
                     group: None,
@@ -334,10 +474,14 @@ impl AppState {
                 let h2 = f.hunks.remove(next_hi);
                 f.hunks[prev_hi].rows.extend(up_rows.clone());
                 f.hunks[prev_hi].rows.extend(h2.rows);
-                f.hunks[prev_hi].old_count =
-                    (h2.old_start + h2.old_count).saturating_sub(f.hunks[prev_hi].old_start);
-                f.hunks[prev_hi].new_count =
-                    (h2.new_start + h2.new_count).saturating_sub(f.hunks[prev_hi].new_start);
+                if !right_proj {
+                    f.hunks[prev_hi].old_count =
+                        (h2.old_start + h2.old_count).saturating_sub(f.hunks[prev_hi].old_start);
+                }
+                if !left_proj {
+                    f.hunks[prev_hi].new_count =
+                        (h2.new_start + h2.new_count).saturating_sub(f.hunks[prev_hi].new_start);
+                }
 
                 if fi < self.hunk_meta.len() && next_hi < self.hunk_meta[fi].len() {
                     let h2_meta = self.hunk_meta[fi].remove(next_hi);
@@ -347,8 +491,12 @@ impl AppState {
                 }
             } else {
                 f.hunks[prev_hi].rows.extend(up_rows.clone());
-                f.hunks[prev_hi].old_count += up_count as u32;
-                f.hunks[prev_hi].new_count += up_count as u32;
+                if !right_proj {
+                    f.hunks[prev_hi].old_count += up_count as u32;
+                }
+                if !left_proj {
+                    f.hunks[prev_hi].new_count += up_count as u32;
+                }
                 if fi < self.hunk_meta.len() && prev_hi < self.hunk_meta[fi].len() {
                     self.hunk_meta[fi][prev_hi].below += up_count;
                 }
