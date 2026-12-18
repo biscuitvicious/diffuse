@@ -53,6 +53,9 @@ struct BufferedSession {
     /// rendered frames, so tests do not depend on a fixed poll budget for
     /// background reload work.
     disconnect_on_reloaded_badge: bool,
+    /// Callback run once the first frame has been recorded. Tests use it to
+    /// release an open stream only after frame 0 was rendered.
+    on_first_frame: RefCell<Option<Box<dyn FnOnce()>>>,
 }
 
 impl BufferedSession {
@@ -76,11 +79,17 @@ impl BufferedSession {
             width: Cell::new(width),
             height: Cell::new(height),
             disconnect_on_reloaded_badge: false,
+            on_first_frame: RefCell::new(None),
         }
     }
 
     fn with_disconnect_on_reloaded_badge(mut self) -> Self {
         self.disconnect_on_reloaded_badge = true;
+        self
+    }
+
+    fn with_on_first_frame(mut self, callback: impl FnOnce() + 'static) -> Self {
+        self.on_first_frame = RefCell::new(Some(Box::new(callback)));
         self
     }
 
@@ -175,6 +184,9 @@ impl Session for BufferedSession {
             self.first_frame = Some((Instant::now(), screen.clone()));
         }
         self.frames.push(screen);
+        if let Some(callback) = self.on_first_frame.borrow_mut().take() {
+            callback();
+        }
         Ok(())
     }
 
@@ -184,6 +196,18 @@ impl Session for BufferedSession {
 
     fn resume(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+/// A clock that advances by [`STEPPING_CLOCK_INCREMENT`] on every read, so
+/// grace-period checks expire without waiting on real time.
+fn stepping_clock() -> impl Fn() -> Instant {
+    const STEPPING_CLOCK_INCREMENT: Duration = Duration::from_millis(200);
+    let now = Cell::new(Instant::now());
+    move || {
+        let current = now.get();
+        now.set(current + STEPPING_CLOCK_INCREMENT);
+        current
     }
 }
 
@@ -282,7 +306,7 @@ fn first_frame_is_presented_promptly() {
 }
 
 /// A stream that finishes within the initial grace window settles directly into
-/// frame 0 with no `streaming...` flash; a stream still running past the grace
+/// frame 0 with no `streaming...` flash; a stream still open past the grace
 /// window shows `streaming...` rather than prematurely claiming the diff is
 /// empty, then updates once the stream disconnects.
 #[test]
@@ -326,19 +350,15 @@ fn empty_state_notice_waits_for_the_stream() {
     );
 
     // 2. Slow empty stream (stays open past the 120ms grace window): frame 0
-    //    must show `streaming...` (not "No diff to display.") within budget,
-    //    and report empty once the stream disconnects.
-    let mut slow_session = PacedSession {
-        inner: BufferedSession::new(30),
-    };
+    //    must show `streaming...` (not "No diff to display.") while the stream
+    //    is still open, and report empty once the stream disconnects. The
+    //    sender is dropped only after frame 0 has been rendered, so frame 0 is
+    //    guaranteed to be painted before the stream ends without any live
+    //    timing budget.
     let (slow_tx, slow_rx) = mpsc::channel::<diffuse_tui::core::wire::OutputFile>();
-    let dropper = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(180));
-        drop(slow_tx);
-    });
+    let mut slow_session = BufferedSession::new(2).with_on_first_frame(move || drop(slow_tx));
 
-    let started = Instant::now();
-    run_session(
+    run_session_with_clock(
         &mut slow_session,
         PipelineOutput {
             files: Vec::new(),
@@ -356,19 +376,11 @@ fn empty_state_notice_waits_for_the_stream() {
         None,
         None,
         None,
+        stepping_clock(),
     )
     .expect("the loop returns after the session disconnects");
-    dropper.join().unwrap();
 
-    let (first_at, ref first_screen) = slow_session
-        .inner
-        .first_frame
-        .expect("slow stream must still present frame 0");
-    assert!(
-        first_at.duration_since(started) < FIRST_FRAME_BUDGET,
-        "slow stream frame 0 took {:?}, budget is {FIRST_FRAME_BUDGET:?}",
-        first_at.duration_since(started)
-    );
+    let first_screen = &slow_session.frames[0];
     assert!(
         !first_screen.contains("No diff to display."),
         "slow stream frame 0 must not call the undelivered diff empty:\n{first_screen}"
@@ -378,7 +390,6 @@ fn empty_state_notice_waits_for_the_stream() {
         "slow stream frame 0 must show that the stream is still running:\n{first_screen}"
     );
     let last = slow_session
-        .inner
         .frames
         .last()
         .expect("the loop must present frames");
@@ -560,19 +571,13 @@ fn test_run_session_with_expand_mods_expands_mod_rows() {
 
 #[test]
 fn slow_streamed_file_clears_streaming_label() {
-    let mut slow_session = PacedSession {
-        inner: BufferedSession::new(40),
-    };
     let (slow_tx, slow_rx) = mpsc::channel::<diffuse_tui::core::wire::OutputFile>();
-    let dropper = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(180));
-        let f = large_streamed_file();
-        let _ = slow_tx.send(f);
-        std::thread::sleep(Duration::from_millis(50));
+    let mut slow_session = BufferedSession::new(2).with_on_first_frame(move || {
+        let _ = slow_tx.send(large_streamed_file());
         drop(slow_tx);
     });
 
-    run_session(
+    run_session_with_clock(
         &mut slow_session,
         PipelineOutput {
             files: Vec::new(),
@@ -590,16 +595,19 @@ fn slow_streamed_file_clears_streaming_label() {
         None,
         None,
         None,
+        stepping_clock(),
     )
     .expect("the loop returns after the session disconnects");
-    dropper.join().unwrap();
 
+    let first = &slow_session.frames[0];
+    assert!(
+        first.contains("streaming..."),
+        "slow stream frame 0 must show that the stream is still running:\n{first}"
+    );
     let last = slow_session
-        .inner
         .frames
         .last()
         .expect("the loop must present frames");
-    eprintln!("LAST FRAME:\n{last}");
     assert!(
         last.contains("big.rs"),
         "final frame must show streamed file:\n{last}"

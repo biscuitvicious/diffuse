@@ -297,13 +297,14 @@ impl ActiveStream {
     /// Wait up to [`app::SETTLE_GRACE_DELAY`] for a fast initial stream to
     /// finish before drawing frame 0. Returns `true` if the stream remains
     /// active after the grace window, or `false` if it settled completely.
-    fn settle_initial(&mut self, state: &mut AppState) -> bool {
-        let deadline = Instant::now() + app::SETTLE_GRACE_DELAY;
+    fn settle_initial(&mut self, state: &mut AppState, clock: &impl Fn() -> Instant) -> bool {
+        let deadline = clock() + app::SETTLE_GRACE_DELAY;
         loop {
             drain_stream_meta(state, &mut self.meta);
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            let now = clock();
+            let remaining = deadline.saturating_duration_since(now);
             if remaining.is_zero() {
-                return self.surface_initial(state);
+                return self.surface_initial(state, now);
             }
             match self.rx.recv_timeout(remaining) {
                 Ok(file) => self.pending_files.push(file),
@@ -316,14 +317,13 @@ impl ActiveStream {
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     drain_stream_meta(state, &mut self.meta);
-                    return self.surface_initial(state);
+                    return self.surface_initial(state, clock());
                 }
             }
         }
     }
 
-    fn surface_initial(&mut self, state: &mut AppState) -> bool {
-        let now = Instant::now();
+    fn surface_initial(&mut self, state: &mut AppState, now: Instant) -> bool {
         self.gate = app::SettleGate::start_surfaced(now);
         self.flush_files(state);
         // First paint: rebuild the flat layout once for the initially staged
@@ -757,7 +757,7 @@ pub fn run_session_with_clock<S: Session + ?Sized, C: Fn() -> Instant>(
     // Large repositories that outlive the grace window still present frame 0
     // promptly with `streaming...` and flush further files on a calm cadence.
     if let Some(ref mut stream) = active_stream
-        && !stream.settle_initial(&mut state)
+        && !stream.settle_initial(&mut state, &clock)
     {
         active_stream = None;
     }

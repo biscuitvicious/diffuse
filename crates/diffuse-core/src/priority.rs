@@ -130,8 +130,11 @@ mod tests {
             lower_current_thread_priority();
             #[cfg(target_os = "macos")]
             {
+                // getpriority(PRIO_DARWIN_THREAD, 0) reports 1 in background
+                // state (PRIO_DARWIN_BG is the setter value, not the getter
+                // result).
                 let current = unsafe { libc::getpriority(libc::PRIO_DARWIN_THREAD, 0) };
-                assert_eq!(current, libc::PRIO_DARWIN_BG);
+                assert_eq!(current, 1);
             }
             #[cfg(target_os = "linux")]
             {
