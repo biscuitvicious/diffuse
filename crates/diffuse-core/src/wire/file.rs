@@ -16,7 +16,8 @@ use crate::{
     counts::FileCounts,
     merge::RunKind,
     parse::{
-        DiffFile, FileStatus, RowKind, path_display, path_is_empty, serde_opt_path, serde_path,
+        DiffFile, FileStatus, GroupId, RowKind, path_display, path_is_empty, serde_opt_path,
+        serde_path,
     },
 };
 
@@ -105,6 +106,46 @@ pub enum RawFileSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         old_content: Option<String>,
     },
+}
+
+/// Adapt peer-group metadata in a projected row slice: drop removed (opposing)
+/// members, renumber slots, and update N/M counts so the group reflects the
+/// surviving side.
+fn adjust_peer_groups(rows: &mut [OutputRow], left: bool) {
+    use rustc_hash::FxHashMap;
+    // Collect indices per group id, preserving row order.
+    let mut group_indices: FxHashMap<GroupId, Vec<usize>> = FxHashMap::default();
+    for (i, r) in rows.iter().enumerate() {
+        if let Some(g) = &r.group {
+            group_indices.entry(g.id).or_default().push(i);
+        }
+    }
+    for (_id, indices) in group_indices {
+        let count = indices.len();
+        if count == 0 {
+            continue;
+        }
+        if count == 1 {
+            // A single surviving member is no longer a peer group.
+            for &i in &indices {
+                rows[i].group = None;
+            }
+            continue;
+        }
+        for (pos, &i) in indices.iter().enumerate() {
+            if let Some(g) = &mut rows[i].group {
+                g.slots = count;
+                g.slot = pos;
+                if left {
+                    g.n = count;
+                    g.m = 0;
+                } else {
+                    g.n = 0;
+                    g.m = count;
+                }
+            }
+        }
+    }
 }
 
 impl OutputFile {
@@ -217,6 +258,7 @@ impl OutputFile {
             if !has_change {
                 continue;
             }
+            adjust_peer_groups(&mut filtered_rows, left);
             let filtered_hunk = OutputHunk {
                 old_start: h.old_start,
                 old_count: h.old_count,
@@ -267,6 +309,7 @@ impl OutputFile {
             if !has_change {
                 continue;
             }
+            adjust_peer_groups(&mut filtered_rows, left);
             let filtered_hunk = OutputHunk {
                 old_start: h.old_start,
                 old_count: h.old_count,

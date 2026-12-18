@@ -712,6 +712,7 @@ impl AppState {
         let snapshot = self.capture_cursor_snapshot();
         self.side_by_side = !self.side_by_side;
         self.explicit_side_by_side = Some(self.side_by_side);
+        self.sync_output_alias();
         self.rebuild_flat_preserving_snapshot(&snapshot);
         self.bump_content();
     }
@@ -720,17 +721,13 @@ impl AppState {
         let snapshot = self.capture_cursor_snapshot();
         if self.projection_mode == crate::types::ProjectionMode::Left {
             self.projection_mode = crate::types::ProjectionMode::Unified;
-            self.output = self.base_output.clone();
         } else {
             self.projection_mode = crate::types::ProjectionMode::Left;
             if self.left_output.is_none() {
                 self.left_output = Some(self.base_output.project_left(self.visual_context));
             }
-            self.output = self
-                .left_output
-                .clone()
-                .unwrap_or_else(|| self.base_output.clone());
         }
+        self.sync_output_alias();
         self.rebuild_flat_preserving_snapshot(&snapshot);
         self.bump_content();
     }
@@ -739,17 +736,13 @@ impl AppState {
         let snapshot = self.capture_cursor_snapshot();
         if self.projection_mode == crate::types::ProjectionMode::Right {
             self.projection_mode = crate::types::ProjectionMode::Unified;
-            self.output = self.base_output.clone();
         } else {
             self.projection_mode = crate::types::ProjectionMode::Right;
             if self.right_output.is_none() {
                 self.right_output = Some(self.base_output.project_right(self.visual_context));
             }
-            self.output = self
-                .right_output
-                .clone()
-                .unwrap_or_else(|| self.base_output.clone());
         }
+        self.sync_output_alias();
         self.rebuild_flat_preserving_snapshot(&snapshot);
         self.bump_content();
     }
@@ -758,28 +751,19 @@ impl AppState {
         let snapshot = self.capture_cursor_snapshot();
         self.projection_mode = mode;
         match mode {
-            crate::types::ProjectionMode::Unified => {
-                self.output = self.base_output.clone();
-            }
             crate::types::ProjectionMode::Left => {
                 if self.left_output.is_none() {
                     self.left_output = Some(self.base_output.project_left(self.visual_context));
                 }
-                self.output = self
-                    .left_output
-                    .clone()
-                    .unwrap_or_else(|| self.base_output.clone());
             }
             crate::types::ProjectionMode::Right => {
                 if self.right_output.is_none() {
                     self.right_output = Some(self.base_output.project_right(self.visual_context));
                 }
-                self.output = self
-                    .right_output
-                    .clone()
-                    .unwrap_or_else(|| self.base_output.clone());
             }
+            crate::types::ProjectionMode::Unified => {}
         }
+        self.sync_output_alias();
         self.rebuild_flat_preserving_snapshot(&snapshot);
         self.bump_content();
     }
@@ -792,6 +776,7 @@ impl AppState {
             if self.side_by_side != should_split {
                 let snapshot = self.capture_cursor_snapshot();
                 self.side_by_side = should_split;
+                self.sync_output_alias();
                 self.rebuild_flat_preserving_snapshot(&snapshot);
                 self.bump_content();
             }

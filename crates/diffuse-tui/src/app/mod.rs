@@ -221,8 +221,45 @@ impl AppState {
     /// The pipeline output currently active for rendering, navigation, and
     /// geometry: Unified uses `base_output`, Left/Right use their cached
     /// projection (falling back to `base_output` when not yet computed).
+    /// Keep the compatibility `output` alias in sync with the side-by-side flag
+    /// and projection mode: side-by-side always renders the master output.
+    pub fn sync_output_alias(&mut self) {
+        if self.side_by_side {
+            self.output = self.base_output.clone();
+            return;
+        }
+        match self.projection_mode {
+            crate::types::ProjectionMode::Unified => {
+                self.output = self.base_output.clone();
+            }
+            crate::types::ProjectionMode::Left => {
+                if self.left_output.is_none() {
+                    self.left_output = Some(self.base_output.project_left(self.visual_context));
+                }
+                self.output = self
+                    .left_output
+                    .clone()
+                    .unwrap_or_else(|| self.base_output.clone());
+            }
+            crate::types::ProjectionMode::Right => {
+                if self.right_output.is_none() {
+                    self.right_output = Some(self.base_output.project_right(self.visual_context));
+                }
+                self.output = self
+                    .right_output
+                    .clone()
+                    .unwrap_or_else(|| self.base_output.clone());
+            }
+        }
+    }
+
     #[must_use]
     pub fn active_output(&self) -> &PipelineOutput {
+        // Side-by-side rendering always uses the master (unified) output,
+        // ignoring any active left/right projection.
+        if self.is_side_by_side() {
+            return &self.base_output;
+        }
         match self.projection_mode {
             crate::types::ProjectionMode::Unified => &self.base_output,
             crate::types::ProjectionMode::Left => {
