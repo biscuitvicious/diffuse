@@ -47,6 +47,13 @@ pub use settle::{
 
 pub struct AppState {
     pub output: PipelineOutput,
+    /// Unified (source-of-truth) pipeline output. Projections are derived
+    /// from this value.
+    pub base_output: PipelineOutput,
+    /// Cached Left projection (computed on demand).
+    pub left_output: Option<PipelineOutput>,
+    /// Cached Right projection (computed on demand).
+    pub right_output: Option<PipelineOutput>,
     pub flat: Vec<FlatRow>,
     pub row_idx: usize,
     pub vis_line: usize,
@@ -146,6 +153,9 @@ pub struct AppState {
     /// Explicit line number width override (Some(0..=16)), or None for
     /// adaptive dynamic width.
     pub explicit_line_num_width: Option<usize>,
+    /// Visual context budget (leading/trailing context lines) used when
+    /// projecting/resetting hunks. Adapts to `--context`.
+    pub visual_context: usize,
     /// Whether the diff is displayed in side-by-side (split dual-pane) layout.
     pub side_by_side: bool,
     /// Which projection of the diff runs is rendered in the unified diff
@@ -208,6 +218,28 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// The pipeline output currently active for rendering, navigation, and
+    /// geometry: Unified uses `base_output`, Left/Right use their cached
+    /// projection (falling back to `base_output` when not yet computed).
+    #[must_use]
+    pub fn active_output(&self) -> &PipelineOutput {
+        match self.projection_mode {
+            crate::types::ProjectionMode::Unified => &self.base_output,
+            crate::types::ProjectionMode::Left => {
+                self.left_output.as_ref().unwrap_or(&self.base_output)
+            }
+            crate::types::ProjectionMode::Right => {
+                self.right_output.as_ref().unwrap_or(&self.base_output)
+            }
+        }
+    }
+
+    /// Mutable access to the active pipeline output. For `Unified` this is
+    /// `base_output`; cached projections are not mutated in place.
+    pub fn active_output_mut(&mut self) -> &mut PipelineOutput {
+        &mut self.base_output
+    }
+
     /// Returns `true` when any modal overlay (help, file finder, or note
     /// editor/draft) owns keyboard input and must receive every keystroke
     /// verbatim without command coalescing.

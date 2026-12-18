@@ -219,6 +219,9 @@ impl AppState {
         self.auto_scroll_on_load = None;
         self.file_browser_last_synced_file = None;
 
+        self.base_output = output.clone();
+        self.left_output = None;
+        self.right_output = None;
         self.output = output;
         let init_w = crate::types::LineNumTracking::compute_width(0, self.explicit_line_num_width);
         self.old_line_num = crate::types::LineNumTracking::new(0, init_w);
@@ -385,9 +388,14 @@ impl AppState {
     /// Drop all current diff output and state back to a clean starting baseline
     /// to prepare for streaming reload.
     pub fn reset_for_streaming_reload(&mut self) {
+        self.base_output.files.clear();
+        self.base_output.branch.clear();
+        self.base_output.untracked_skipped.clear();
         self.output.files.clear();
         self.output.branch.clear();
         self.output.untracked_skipped.clear();
+        self.left_output = None;
+        self.right_output = None;
         self.flat.clear();
         self.hunk_starts.clear();
         self.hunk_meta.clear();

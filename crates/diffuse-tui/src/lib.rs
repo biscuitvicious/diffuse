@@ -312,6 +312,9 @@ impl ActiveStream {
                     drain_stream_meta(state, &mut self.meta);
                     self.flush_files(state);
                     self.rebuild_initial_flat(state, true);
+                    state.base_output = state.output.clone();
+                    state.left_output = None;
+                    state.right_output = None;
                     state.is_streaming = false;
                     return false;
                 }
@@ -397,6 +400,9 @@ impl ActiveStream {
         }
 
         if self.disconnected && self.pending_files.is_empty() {
+            state.base_output = state.output.clone();
+            state.left_output = None;
+            state.right_output = None;
             self.rebuild_initial_flat(state, true);
             if state.loading_files.is_empty() {
                 state.is_streaming = false;
@@ -461,6 +467,8 @@ fn drain_stream_meta(state: &mut AppState, stream_meta: &mut Option<StreamMeta>)
         StreamMeta::Git(mrx) => match mrx.try_recv() {
             Ok(Ok(meta)) => {
                 clear_meta = true;
+                state.base_output.branch = meta.branch.clone();
+                state.base_output.untracked_skipped = meta.untracked_skipped.clone();
                 state.output.branch = meta.branch;
                 state.output.untracked_skipped = meta.untracked_skipped;
                 if meta.commit_range.is_some() {

@@ -803,22 +803,7 @@ impl AppState {
                                 None => r.text(),
                             },
                         };
-                        let proj_runs: Vec<diffuse_core::wire::OutputRun> =
-                            match self.projection_mode {
-                                crate::types::ProjectionMode::Left => r
-                                    .runs
-                                    .iter()
-                                    .filter(|t| !t.kind.is_add_like())
-                                    .cloned()
-                                    .collect(),
-                                crate::types::ProjectionMode::Right => r
-                                    .runs
-                                    .iter()
-                                    .filter(|t| !t.kind.is_del_like())
-                                    .cloned()
-                                    .collect(),
-                                crate::types::ProjectionMode::Unified => r.runs.clone(),
-                            };
+                        let proj_runs: Vec<diffuse_core::wire::OutputRun> = r.runs.clone();
 
                         for s_idx in 0..seg_count {
                             if vis_i >= content_start_vis && vis_i < content_end_vis {

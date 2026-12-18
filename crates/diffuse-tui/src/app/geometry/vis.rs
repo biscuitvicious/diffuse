@@ -600,31 +600,8 @@ impl AppState {
                     FlatRowKind::ExpandedMod { side, .. } => Some(side),
                     _ => None,
                 };
-                if key.projection_mode == crate::types::ProjectionMode::Left {
-                    runs_visual_width(
-                        &r.runs,
-                        RunProjection::Old,
-                        4,
-                        if key.raw_diff { 0 } else { key.col_offset },
-                        false,
-                    ) as u32
-                } else if key.projection_mode == crate::types::ProjectionMode::Right {
-                    runs_visual_width(
-                        &r.runs,
-                        RunProjection::New,
-                        4,
-                        if key.raw_diff { 0 } else { key.col_offset },
-                        false,
-                    ) as u32
-                } else {
-                    row_display_visual_width(
-                        r,
-                        mod_side,
-                        key.raw_diff,
-                        key.col_offset,
-                        key.word_diff,
-                    ) as u32
-                }
+                row_display_visual_width(r, mod_side, key.raw_diff, key.col_offset, key.word_diff)
+                    as u32
             };
             let row_w = if use_par {
                 ui_pool().install(|| flat.par_iter().map(measure_unified).collect())
