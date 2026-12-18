@@ -240,6 +240,7 @@ mod tests {
 
     #[test]
     fn test_fg_code_fuses_attribute_flags() {
+        yansi::enable();
         // Unadorned: identical to the color's plain fg code.
         assert_eq!(
             StyledColor::new(Color::Fixed(203)).fg_code(),

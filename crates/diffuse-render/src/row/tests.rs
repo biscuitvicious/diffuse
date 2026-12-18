@@ -133,6 +133,7 @@ fn test_prefix_group_gutters() {
 
 #[test]
 fn test_styled_prefix_group_and_non_group() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
 
     // Non-group mod row has right-aligned ~ ("    55 ~")
@@ -386,6 +387,7 @@ fn test_grapheme_clusters_never_split() {
 
 #[test]
 fn test_syntax_on_toggle_disables_token_colors() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
     let runs = vec![OutputRun {
         kind: RunKind::Ctx,
@@ -495,6 +497,7 @@ fn test_is_pure_deletion_mod_multibyte_unicode() {
 
 #[test]
 fn test_render_raw_row_colors() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
     let add = render_raw_row(
         RowKind::Add,
@@ -535,6 +538,7 @@ fn test_render_raw_row_colors() {
 
 #[test]
 fn test_render_raw_row_trailing_whitespace() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
     let add_trailing = render_raw_row(
         RowKind::Add,
@@ -593,6 +597,7 @@ fn test_render_raw_row_trailing_whitespace() {
 
 #[test]
 fn test_render_moved_row_with_indentation_subwords() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
     let runs = vec![
         OutputRun {
@@ -643,6 +648,7 @@ fn test_render_moved_row_with_indentation_subwords() {
 
 #[test]
 fn test_render_mod_row_with_indentation_subwords() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
     let runs = vec![
         OutputRun {
@@ -726,6 +732,7 @@ fn test_render_moved_source_del_row() {
 
 #[test]
 fn test_mov_src_renders_like_del_row_in_movsrc_purple_without_strikethrough() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
     let s_del = theme.row_style(RowKind::Del);
     let s_movsrc = theme.row_style_for_diff(DiffKind::MovSrc);
@@ -978,6 +985,7 @@ fn test_mov_src_filters_out_add_runs() {
 
 #[test]
 fn test_mod_row_del_span_uses_del_fill_background() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
     let s_del = theme.row_style(RowKind::Del);
     let runs = vec![
@@ -2479,6 +2487,7 @@ fn test_peer_add_row_use_merged_display_text() {
 
 #[test]
 fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
+    yansi::enable();
     use diffuse_core::ModSide;
     let theme = DiffuseTheme::dark();
     let mod_gutter = &theme.palette[Cursor::Rest][DiffKind::Mod].gutter;

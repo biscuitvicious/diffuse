@@ -589,6 +589,7 @@ mod tests {
 
     #[test]
     fn test_write_span_token_fg() {
+        yansi::enable();
         let mut out = String::new();
         write_span_token(&mut out, &token_span(Some(Color::Fixed(120)), "hi")).unwrap();
         assert_eq!(out, "\x1b[38;5;120mhi\x1b[39m");
@@ -603,6 +604,7 @@ mod tests {
 
     #[test]
     fn test_write_span_token_single_sgr() {
+        yansi::enable();
         let mut out = String::new();
         let span = token_span(Some(Color::Fixed(120)), "hi").with_sgr(1);
         write_span_token(&mut out, &span).unwrap();
@@ -611,6 +613,7 @@ mod tests {
 
     #[test]
     fn test_write_span_token_stacked_sgrs() {
+        yansi::enable();
         let mut out = String::new();
         let span = token_span(Some(Color::Fixed(120)), "hi").with_sgrs(&[1, 4]);
         write_span_token(&mut out, &span).unwrap();
@@ -619,6 +622,7 @@ mod tests {
 
     #[test]
     fn test_write_span_token_unknown_sgr_raw_fallback() {
+        yansi::enable();
         let mut out = String::new();
         let span = token_span(Some(Color::Fixed(120)), "hi").with_sgr(99);
         write_span_token(&mut out, &span).unwrap();
@@ -627,6 +631,7 @@ mod tests {
 
     #[test]
     fn test_write_span_token_sgr9_stacked_spelling() {
+        yansi::enable();
         // Id 9 keeps its bespoke dim+strike spelling, not plain strike.
         let mut out = String::new();
         let span = token_span(Some(Color::Fixed(120)), "hi").with_sgr(9);
@@ -636,6 +641,7 @@ mod tests {
 
     #[test]
     fn test_write_span_token_flag_strike_plain_spelling() {
+        yansi::enable();
         // Flag-derived strike (del runs) uses plain 9/29, never id 9's
         // dim+strike spelling.
         let mut out = String::new();

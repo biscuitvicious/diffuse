@@ -36,6 +36,7 @@ fn test_output_ends_with_terminal_reset() {
 
 #[test]
 fn test_render_raw_pipeline_output() {
+    yansi::enable();
     let diff = "diff --git a/a.txt b/a.txt\nindex 1111111..2222222 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old line one\n+new line one\n";
     let new_content = [(PathBuf::from("a.txt"), "new line one\n".to_string())]
         .into_iter()
@@ -203,6 +204,7 @@ fn test_nonzero_notes_still_rendered() {
 
 #[test]
 fn test_write_file_header_bar_direct_buffer() {
+    yansi::enable();
     let mut file = OutputFile {
         path: PathBuf::from("src/lib.rs"),
         old_path: None,
@@ -271,6 +273,7 @@ fn test_write_file_header_bar_direct_buffer() {
 
 #[test]
 fn test_render_file_diff_resets_background_at_end_of_lines() {
+    yansi::enable();
     let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old line\n+new line\n";
     let new_content = [(PathBuf::from("a.txt"), "new line\n".to_string())]
         .into_iter()
@@ -297,6 +300,7 @@ fn test_render_file_diff_resets_background_at_end_of_lines() {
 
 #[test]
 fn test_render_file_diff_light_theme() {
+    yansi::enable();
     let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old line\n+new line\n";
     let new_content = [(PathBuf::from("a.txt"), "new line\n".to_string())]
         .into_iter()
@@ -524,6 +528,7 @@ fn test_render_file_diff_wraps_notes_at_specified_width() {
 
 #[test]
 fn test_render_file_diff_outputs_hunk_divider_between_hunks() {
+    yansi::enable();
     let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n ctx1\n-old1\n+new1\n ctx2\n@@ -20,3 +20,3 @@\n ctx3\n-old2\n+new2\n ctx4\n";
     let new_content = Some(
         [(
@@ -598,6 +603,7 @@ fn test_render_file_diff_outputs_hunk_divider_between_hunks() {
 
 #[test]
 fn test_render_file_diff_extends_background_to_terminal_width() {
+    yansi::enable();
     let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n ctx1\n-old1\n+new1\n ctx2\n";
     let new_content = Some(
         [(PathBuf::from("a.txt"), "ctx1\nnew1\nctx2\n".to_string())]
@@ -676,6 +682,7 @@ fn test_render_file_diff_extends_background_to_terminal_width() {
 
 #[test]
 fn test_render_file_diff_multiline_wrapping_extends_last_line_to_width() {
+    yansi::enable();
     let long_line = "x".repeat(130);
     let diff = format!(
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-{long_line}\n+{long_line}\n"
@@ -749,6 +756,7 @@ fn test_write_file_header_bar_without_width_ends_with_a_gap() {
 
 #[test]
 fn test_render_file_diff_continuation_lines_indented_gutter_width() {
+    yansi::enable();
     // NOTE: the pair must be a genuine modification — a fully identical pair
     // normalizes to Ctx and has no `~` gutter. Only the tail word differs, so
     // the asserted slices (shared prefix on both sides) hold however the Mod
@@ -1037,6 +1045,7 @@ fn test_render_file_diff_adjacent_expanded_mods_merged_into_unified_cluster() {
 
 #[test]
 fn test_render_source_rows_mirrors_grid_rendering() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
     let rows = vec![
         crate::core::wire::OutputRow {

@@ -1880,6 +1880,12 @@ fn init_test_logging() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let _ = diffuse::core::logging::init_tracing_subscriber();
+        // The lib leg renders in-process and compares against colored golden
+        // fixtures. On Windows the default yansi condition probes CONOUT$
+        // for VT support, which fails when the test output is a pipe; force
+        // color on so the in-process render matches the `--color=always`
+        // binary leg.
+        yansi::enable();
     });
 }
 

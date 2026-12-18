@@ -668,6 +668,7 @@ fn test_render_markdown_renamed_files_show_arrow_and_collapsed_by_default() {
 
 #[test]
 fn test_render_markdown_fenced_code_blocks_syntax_highlighting() {
+    yansi::enable();
     let output = PipelineOutput {
         files: vec![OutputFile {
             path: PathBuf::from("README.md"),
@@ -776,6 +777,7 @@ fn test_render_markdown_fenced_code_blocks_syntax_highlighting() {
 
 #[test]
 fn test_render_markdown_diff_prefix_resets_fg_color() {
+    yansi::enable();
     let output = PipelineOutput {
         files: vec![OutputFile {
             path: PathBuf::from("plan.md"),

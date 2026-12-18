@@ -623,6 +623,7 @@ fn test_strikethrough_renders_with_dim_and_strike_sgr() {
 
 #[test]
 fn test_table_cell_with_strikethrough_renders_dim_and_strike() {
+    yansi::enable();
     let src = "| Col |\n| --- |\n| ~~deprecated~~ |";
     let lines = rendered(src, 40);
     let joined = lines.join("\n");

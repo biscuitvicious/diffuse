@@ -118,7 +118,7 @@ fn test_yansi_conditions() {
     assert_ne!(format!("{}", style.prefix()), "");
     assert_ne!(format!("{}", "hello".paint(style)), "hello");
 
-    yansi::whenever(Condition::DEFAULT);
+    yansi::enable();
 }
 
 #[test]
@@ -369,5 +369,5 @@ fn test_color_and_styled_color_write_parity_with_yansi() {
     let mut sc_buf = String::new();
     sc_off.write_fg(&mut sc_buf).unwrap();
     assert_eq!(sc_buf, "\x1b[1;39m");
-    yansi::whenever(Condition::DEFAULT);
+    yansi::enable();
 }

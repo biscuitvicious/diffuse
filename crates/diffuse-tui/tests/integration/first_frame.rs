@@ -20,7 +20,7 @@ use diffuse_tui::{
         wire::PipelineOutput,
     },
     render::{DiffuseTheme, theme::TerminalMode},
-    run_session,
+    run_session, run_session_with_clock,
 };
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 
@@ -49,6 +49,10 @@ struct BufferedSession {
     themes: Vec<DiffuseTheme>,
     width: Cell<u16>,
     height: Cell<u16>,
+    /// End the loop once the reload completion badge has settled into the
+    /// rendered frames, so tests do not depend on a fixed poll budget for
+    /// background reload work.
+    disconnect_on_reloaded_badge: bool,
 }
 
 impl BufferedSession {
@@ -71,7 +75,13 @@ impl BufferedSession {
             themes: Vec::new(),
             width: Cell::new(width),
             height: Cell::new(height),
+            disconnect_on_reloaded_badge: false,
         }
+    }
+
+    fn with_disconnect_on_reloaded_badge(mut self) -> Self {
+        self.disconnect_on_reloaded_badge = true;
+        self
     }
 
     fn with_initial_bg_mode(mut self, mode: TerminalMode) -> Self {
@@ -117,6 +127,20 @@ impl Session for BufferedSession {
     }
 
     fn poll_outcome(&self, _timeout: Duration) -> PollOutcome {
+        // The first frame with the completion badge is painted before the
+        // deferred flat rebuild; the next frame carries the rebuilt diff.
+        // Wait for both so the test sees the settled content before exiting.
+        if self.disconnect_on_reloaded_badge
+            && self.frames.len() >= 2
+            && self
+                .frames
+                .iter()
+                .rev()
+                .take(2)
+                .all(|frame| frame.contains("↻ reloaded diff"))
+        {
+            return PollOutcome::Disconnected;
+        }
         if let Some(outcome) = self.events.borrow_mut().pop_front() {
             if let PollOutcome::Event(Event::Resize(w, h)) = outcome {
                 self.width.set(w);
@@ -439,7 +463,7 @@ fn fast_force_reload_leaves_reloaded_badge_without_streaming_flash() {
     // Mutate file on disk before pressing `r`.
     std::fs::write(root.join("a.rs"), "fn a() {\n    let x = 42;\n}\n").unwrap();
 
-    let session = BufferedSession::new(30);
+    let session = BufferedSession::new(300).with_disconnect_on_reloaded_badge();
     session.push_event(Event::Key(KeyEvent::new(
         KeyCode::Char('r'),
         KeyModifiers::NONE,
@@ -451,8 +475,12 @@ fn fast_force_reload_leaves_reloaded_badge_without_streaming_flash() {
         None,
     );
 
+    // Freeze the clock so the grace window never expires: the reload must
+    // settle when the stream disconnects, regardless of how long the git
+    // worker actually takes on the host.
+    let frozen_now = Instant::now();
     let mut paced = PacedSession { inner: session };
-    run_session(
+    run_session_with_clock(
         &mut paced,
         out,
         None,
@@ -466,6 +494,7 @@ fn fast_force_reload_leaves_reloaded_badge_without_streaming_flash() {
         None,
         None,
         None,
+        move || frozen_now,
     )
     .expect("run_session");
 

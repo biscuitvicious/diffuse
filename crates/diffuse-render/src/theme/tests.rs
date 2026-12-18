@@ -14,6 +14,7 @@ static ENV_MUTEX: Mutex<()> = Mutex::new(());
 
 #[test]
 fn test_default_theme_token_colors() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
     let kw_add = theme.render_token(TokenColor::Keyword, "fn", "add", None, None);
     assert_eq!(kw_add, "\x1b[38;5;147mfn\x1b[39m");
@@ -287,6 +288,7 @@ fn test_stacked_sgr_emission_order_and_reset() {
 
 #[test]
 fn test_table_header_token_bold_underline_and_reset() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
     let tok = theme.render_token(TokenColor::TableHeader, "Header", "ctx", None, Some(14));
     assert!(
@@ -305,6 +307,7 @@ fn test_table_header_token_bold_underline_and_reset() {
 
 #[test]
 fn test_code_span_resolves_to_dedicated_code_palette_key() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
     let code_ctx = theme.render_token(TokenColor::Code, "code", "ctx", None, None);
     assert_eq!(code_ctx, "\x1b[38;5;81mcode\x1b[39m");
@@ -515,6 +518,7 @@ fn test_channel_syntax_palettes_resolve_and_override_independently() {
 
 #[test]
 fn test_dark_plain_text_uses_theme_foreground() {
+    yansi::enable();
     let theme = DiffuseTheme::dark();
     for kind in [
         DiffKind::Ctx,
@@ -616,6 +620,7 @@ fn test_light_theme_palette_and_resolution() {
 }
 #[test]
 fn test_syntax_text_token_colors() {
+    yansi::enable();
     use diffuse_core::parse::RowKind;
 
     let syntax = |theme: &DiffuseTheme, rk: RowKind| {
@@ -961,6 +966,7 @@ fn test_theme_auto_resolution() {
 
 #[test]
 fn test_theme_char_literal_rendering() {
+    yansi::enable();
     let dark = DiffuseTheme::dark();
     let chr_dark_add = dark.render_token(TokenColor::CharLiteral, "'x'", "add", None, None);
     let chr_dark_del = dark.render_token(TokenColor::CharLiteral, "'x'", "del", None, None);

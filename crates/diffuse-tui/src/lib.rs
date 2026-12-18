@@ -168,7 +168,7 @@ impl ActiveStream {
         }
     }
 
-    fn spawn_git_reload(state: &mut AppState, announce: bool) -> Option<Self> {
+    fn spawn_git_reload(state: &mut AppState, announce: bool, now: Instant) -> Option<Self> {
         let (repo_root, compare) = state.spec.git_subject()?;
         let repo_root = repo_root.to_path_buf();
         let compare = compare.clone();
@@ -202,7 +202,7 @@ impl ActiveStream {
                 snapshot,
                 seen_paths: HashSet::new(),
             }),
-            Instant::now(),
+            now,
             announce,
         ))
     }
@@ -422,7 +422,6 @@ impl ActiveStream {
                         // diff grid starts showing streamed files without
                         // stalling the main thread on every batch.
                         if self.initial_flat_rebuild_pending {
-                            let now = Instant::now();
                             let due = self.last_flat_rebuild.is_none_or(|t| {
                                 now.duration_since(t).as_millis()
                                     >= Self::INITIAL_FLAT_REBUILD_CADENCE_MS
@@ -667,6 +666,45 @@ pub fn run_session<S: Session + ?Sized>(
     session: &mut S,
     initial_output: PipelineOutput,
     streaming_rx: Option<Receiver<OutputFile>>,
+    stream_meta: Option<StreamMeta>,
+    spec: ReviewSpec,
+    expand_lines: usize,
+    theme: crate::render::DiffuseTheme,
+    show_resolved: bool,
+    show_source: bool,
+    watch: bool,
+    expand_mods: Option<bool>,
+    line_num_width: Option<usize>,
+    side_by_side: Option<bool>,
+) -> io::Result<()> {
+    run_session_with_clock(
+        session,
+        initial_output,
+        streaming_rx,
+        stream_meta,
+        spec,
+        expand_lines,
+        theme,
+        show_resolved,
+        show_source,
+        watch,
+        expand_mods,
+        line_num_width,
+        side_by_side,
+        Instant::now,
+    )
+}
+
+/// Like [`run_session`], but reads the current time from `clock`.
+///
+/// Production callers pass [`Instant::now`]. Tests can pass a doctored clock
+/// (for example a closure returning a fixed `Instant`) to drive grace-period
+/// and settle transitions deterministically.
+#[allow(clippy::too_many_arguments)]
+pub fn run_session_with_clock<S: Session + ?Sized, C: Fn() -> Instant>(
+    session: &mut S,
+    initial_output: PipelineOutput,
+    streaming_rx: Option<Receiver<OutputFile>>,
     mut stream_meta: Option<StreamMeta>,
     spec: ReviewSpec,
     expand_lines: usize,
@@ -677,6 +715,7 @@ pub fn run_session<S: Session + ?Sized>(
     expand_mods: Option<bool>,
     line_num_width: Option<usize>,
     side_by_side: Option<bool>,
+    clock: C,
 ) -> io::Result<()> {
     let theme = session
         .initial_background_mode()
@@ -706,7 +745,7 @@ pub fn run_session<S: Session + ?Sized>(
         None
     };
     let mut active_stream =
-        streaming_rx.map(|rx| ActiveStream::new(rx, stream_meta, None, Instant::now(), false));
+        streaming_rx.map(|rx| ActiveStream::new(rx, stream_meta, None, clock(), false));
     let mut dirty = false;
     let mut last_size = session.size();
     let mut last_batch_at: Option<Instant> = None;
@@ -887,7 +926,7 @@ pub fn run_session<S: Session + ?Sized>(
                             }
                             crate::watcher::FsDiffEvent::Global => {
                                 if let Some(stream) =
-                                    ActiveStream::spawn_git_reload(&mut state, true)
+                                    ActiveStream::spawn_git_reload(&mut state, true, clock())
                                 {
                                     active_stream = Some(stream);
                                 }
@@ -900,7 +939,7 @@ pub fn run_session<S: Session + ?Sized>(
 
         if state.pending_force_reload {
             state.pending_force_reload = false;
-            if let Some(stream) = ActiveStream::spawn_git_reload(&mut state, true) {
+            if let Some(stream) = ActiveStream::spawn_git_reload(&mut state, true, clock()) {
                 active_stream = Some(stream);
             }
         }
@@ -912,7 +951,7 @@ pub fn run_session<S: Session + ?Sized>(
         }
 
         if let Some(ref mut stream) = active_stream {
-            let pr = stream.poll(&mut state, Instant::now());
+            let pr = stream.poll(&mut state, clock());
             match pr {
                 StreamPoll::Active(changed) => {
                     if changed {
@@ -949,7 +988,7 @@ pub fn run_session<S: Session + ?Sized>(
             state.adapt_side_by_side_to_width(size.0 as usize);
         }
 
-        if state.poll_status_expiry(std::time::Instant::now()) {
+        if state.poll_status_expiry(clock()) {
             dirty = true;
         }
 
@@ -1219,5 +1258,103 @@ mod stream_reload_tests {
             StreamPoll::Finished
         ));
         assert!(!state.is_streaming);
+    }
+
+    fn reload_state(path: &str, old: &str, new: &str) -> AppState {
+        AppState::new(
+            PipelineOutput {
+                files: pipeline_files(&diff_for(path, old, new)),
+                branch: "main".into(),
+                untracked_skipped: Vec::new(),
+            },
+            "test".into(),
+            temp_notes_path(),
+            DiffuseTheme::dark(),
+        )
+    }
+
+    fn reloading_stream(
+        state: &AppState,
+        rx: Receiver<OutputFile>,
+        started_at: Instant,
+    ) -> ActiveStream {
+        ActiveStream::new(
+            rx,
+            None,
+            Some(ReloadTracking {
+                snapshot: state.capture_cursor_snapshot(),
+                seen_paths: HashSet::new(),
+            }),
+            started_at,
+            true,
+        )
+    }
+
+    #[test]
+    fn reload_settling_before_grace_does_not_flash_streaming_indicator() {
+        let mut state = reload_state("a.rs", "fn old_a() {}", "fn new_a() {}");
+        let (tx, rx) = mpsc::channel();
+        let t0 = Instant::now();
+        let mut stream = reloading_stream(&state, rx, t0);
+        tx.send(pipeline_files(&diff_for("a.rs", "fn old_a() {}", "fn v2_a() {}")).remove(0))
+            .unwrap();
+        drop(tx);
+
+        // A poll inside the grace window settles the completed stream without
+        // surfacing the transient reloading indicator.
+        let polled = stream.poll(&mut state, t0 + Duration::from_millis(10));
+        assert!(matches!(polled, StreamPoll::Active(true)));
+        assert!(!state.is_streaming);
+        assert_eq!(
+            state.status_message.as_ref().map(|(m, _, _)| m.as_str()),
+            Some("↻ reloaded diff")
+        );
+        assert!(matches!(
+            stream.poll(&mut state, t0 + Duration::from_millis(20)),
+            StreamPoll::Finished
+        ));
+    }
+
+    #[test]
+    fn reload_outliving_grace_surfaces_reloading_indicator() {
+        let mut state = reload_state("a.rs", "fn old_a() {}", "fn new_a() {}");
+        let (tx, rx) = mpsc::channel();
+        let t0 = Instant::now();
+        let mut stream = reloading_stream(&state, rx, t0);
+
+        // Inside the grace window nothing surfaces.
+        assert!(matches!(
+            stream.poll(&mut state, t0 + Duration::from_millis(10)),
+            StreamPoll::Active(false)
+        ));
+        assert!(!state.is_streaming);
+        assert!(state.status_message.is_none());
+
+        // At the grace boundary the reloading indicator and streaming flag
+        // surface.
+        assert!(matches!(
+            stream.poll(&mut state, t0 + app::SETTLE_GRACE_DELAY),
+            StreamPoll::Active(true)
+        ));
+        assert!(state.is_streaming);
+        assert_eq!(
+            state.status_message.as_ref().map(|(m, _, _)| m.as_str()),
+            Some("↻ reloading diff...")
+        );
+
+        // Completing the stream replaces the indicator with the completion
+        // badge.
+        tx.send(pipeline_files(&diff_for("a.rs", "fn old_a() {}", "fn v3_a() {}")).remove(0))
+            .unwrap();
+        drop(tx);
+        stream.poll(
+            &mut state,
+            t0 + app::SETTLE_GRACE_DELAY + Duration::from_millis(10),
+        );
+        assert!(!state.is_streaming);
+        assert_eq!(
+            state.status_message.as_ref().map(|(m, _, _)| m.as_str()),
+            Some("↻ reloaded diff")
+        );
     }
 }
