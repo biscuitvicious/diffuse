@@ -794,11 +794,31 @@ impl AppState {
                             row_in_hunk,
                             search_side,
                         );
-                        let row_text = match mod_side {
-                            Some(diffuse_core::ModSide::Del) => r.old_text(),
-                            Some(diffuse_core::ModSide::Add) => r.new_text(),
-                            None => r.text(),
+                        let row_text = match self.projection_mode {
+                            crate::types::ProjectionMode::Left => r.old_text(),
+                            crate::types::ProjectionMode::Right => r.new_text(),
+                            crate::types::ProjectionMode::Unified => match mod_side {
+                                Some(diffuse_core::ModSide::Del) => r.old_text(),
+                                Some(diffuse_core::ModSide::Add) => r.new_text(),
+                                None => r.text(),
+                            },
                         };
+                        let proj_runs: Vec<diffuse_core::wire::OutputRun> =
+                            match self.projection_mode {
+                                crate::types::ProjectionMode::Left => r
+                                    .runs
+                                    .iter()
+                                    .filter(|t| !t.kind.is_add_like())
+                                    .cloned()
+                                    .collect(),
+                                crate::types::ProjectionMode::Right => r
+                                    .runs
+                                    .iter()
+                                    .filter(|t| !t.kind.is_del_like())
+                                    .cloned()
+                                    .collect(),
+                                crate::types::ProjectionMode::Unified => r.runs.clone(),
+                            };
 
                         for s_idx in 0..seg_count {
                             if vis_i >= content_start_vis && vis_i < content_end_vis {
@@ -886,7 +906,7 @@ impl AppState {
                                         r.kind,
                                         r.mov_side,
                                         mod_side,
-                                        &r.runs,
+                                        &proj_runs,
                                         seg_start,
                                         seg_end,
                                         prefix,

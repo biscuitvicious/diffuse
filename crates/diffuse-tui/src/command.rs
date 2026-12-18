@@ -53,6 +53,9 @@ pub enum TuiCommand {
     ToggleOldLineGutter,
     ToggleFileBrowser,
     ToggleSideBySide,
+    ToggleProjectionLeft,
+    ToggleProjectionRight,
+    SetProjectionMode(crate::types::ProjectionMode),
     ToggleHelp,
     ToggleTheme,
     ToggleStaged,
@@ -160,6 +163,9 @@ impl TuiCommand {
             | Self::ToggleOldLineGutter
             | Self::ToggleFileBrowser
             | Self::ToggleSideBySide
+            | Self::ToggleProjectionLeft
+            | Self::ToggleProjectionRight
+            | Self::SetProjectionMode(_)
             | Self::ToggleTheme
             | Self::ToggleHunkEdit
             | Self::ToggleExpandAllMods

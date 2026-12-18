@@ -36,6 +36,7 @@ mod settle;
 mod status;
 mod sync;
 
+pub use crate::types::ProjectionMode;
 pub use search::{
     LIVE_SEARCH_MIN_CHARS, PendingSearchJump, SearchDirection, SearchMatch, SearchMode,
     SearchOrigin, SearchSide, SearchState, find_smart_case_vis_ranges,
@@ -147,6 +148,9 @@ pub struct AppState {
     pub explicit_line_num_width: Option<usize>,
     /// Whether the diff is displayed in side-by-side (split dual-pane) layout.
     pub side_by_side: bool,
+    /// Which projection of the diff runs is rendered in the unified diff
+    /// grid (`Unified`, `Left`, or `Right`).
+    pub projection_mode: crate::types::ProjectionMode,
     /// Explicit side-by-side preference if set via CLI flag (`--side-by-side`
     /// -> `Some(true)`, `--unified` -> `Some(false)`) or interactive toggle
     /// in-TUI (`\` / `|` / `F3`).

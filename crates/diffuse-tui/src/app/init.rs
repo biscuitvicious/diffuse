@@ -119,6 +119,7 @@ impl AppState {
             explicit_line_num_width: None,
             side_by_side: false,
             explicit_side_by_side: Some(false),
+            projection_mode: crate::types::ProjectionMode::Unified,
             loading_files: HashSet::new(),
             loading_gate: None,
             on_demand_tx: None,
@@ -224,6 +225,12 @@ impl AppState {
             self.hunk_starts = hunk_starts;
             self.bump_content();
         }
+        self
+    }
+
+    pub fn with_projection_mode(mut self, mode: crate::types::ProjectionMode) -> Self {
+        self.projection_mode = mode;
+        self.bump_content();
         self
     }
 

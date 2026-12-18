@@ -5,6 +5,53 @@ use std::path::{Path, PathBuf};
 
 use diffuse_core::{GroupGlyph, ModSide, notes::DiffCoord, parse::path_display, wire::OutputRow};
 
+/// Which projection of the diff runs is rendered in the (unified) diff grid.
+///
+/// `Unified` renders every run (`Ctx`, `Del`, `Add`, `MovedSrc`, `MovedTgt`),
+/// matching the merged word-diff display. `Left` keeps only context and
+/// deletion-like runs (`Ctx | DelLike`), mirroring the left pane of a split
+/// view. `Right` keeps only context and addition-like runs (`Ctx | AddLike`),
+/// mirroring the right pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ProjectionMode {
+    #[default]
+    Unified,
+    Left,
+    Right,
+}
+
+impl ProjectionMode {
+    /// Whether this mode keeps deletion-like runs.
+    #[inline]
+    #[must_use]
+    pub const fn keeps_del_like(self) -> bool {
+        matches!(self, Self::Unified | Self::Left)
+    }
+
+    /// Whether this mode keeps addition-like runs.
+    #[inline]
+    #[must_use]
+    pub const fn keeps_add_like(self) -> bool {
+        matches!(self, Self::Unified | Self::Right)
+    }
+
+    /// Whether this mode keeps a run of the given kind.
+    #[inline]
+    #[must_use]
+    pub fn keeps_run(self, kind: diffuse_core::merge::RunKind) -> bool {
+        if kind == diffuse_core::merge::RunKind::Ctx {
+            return true;
+        }
+        if kind.is_del_like() {
+            return self.keeps_del_like();
+        }
+        if kind.is_add_like() {
+            return self.keeps_add_like();
+        }
+        true
+    }
+}
+
 /// Context expansion indicator icon displayed in the TUI expand gutter column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HunkExpandIcon {

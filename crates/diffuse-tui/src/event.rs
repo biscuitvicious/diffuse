@@ -678,9 +678,9 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
         | (KeyModifiers::NONE, KeyCode::Char('b'))
         | (KeyModifiers::SHIFT, KeyCode::Char('B'))
         | (_, KeyCode::F(3)) => Some(TuiCommand::ToggleSideBySide),
-        (KeyModifiers::NONE, KeyCode::Char('r')) | (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
-            Some(TuiCommand::ForceReload)
-        }
+        (KeyModifiers::NONE, KeyCode::Char('r')) => Some(TuiCommand::ForceReload),
+        (KeyModifiers::CONTROL, KeyCode::Char('l')) => Some(TuiCommand::ToggleProjectionLeft),
+        (KeyModifiers::CONTROL, KeyCode::Char('r')) => Some(TuiCommand::ToggleProjectionRight),
         (KeyModifiers::NONE, KeyCode::Char('h')) | (_, KeyCode::F(1)) => {
             Some(TuiCommand::ToggleHelp)
         }

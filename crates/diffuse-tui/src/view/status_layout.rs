@@ -86,6 +86,17 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     } else if !ctx.side_by_side && ctx.expanded_diff {
         trailing.push((Cow::Borrowed("expanded diff"), p.status_bar_accent, true));
     }
+    if !ctx.side_by_side {
+        match ctx.projection_mode {
+            crate::types::ProjectionMode::Left => {
+                trailing.push((Cow::Borrowed("left"), p.status_bar_accent, true));
+            }
+            crate::types::ProjectionMode::Right => {
+                trailing.push((Cow::Borrowed("right"), p.status_bar_accent, true));
+            }
+            crate::types::ProjectionMode::Unified => {}
+        }
+    }
     if ctx.col_offset > 0 {
         trailing.push((
             Cow::Owned(format!("col {}+", ctx.col_offset)),
@@ -235,6 +246,7 @@ mod tests {
                 raw_diff: false,
                 hunk_edit: false,
                 side_by_side: false,
+                projection_mode: crate::types::ProjectionMode::Unified,
                 expanded_diff: false,
                 col_offset: 0,
                 num_buffer: "",
@@ -467,6 +479,7 @@ mod empty_state_tests {
             raw_diff: false,
             hunk_edit: false,
             side_by_side: false,
+            projection_mode: crate::types::ProjectionMode::Unified,
             expanded_diff: false,
             col_offset: 0,
             num_buffer: "",

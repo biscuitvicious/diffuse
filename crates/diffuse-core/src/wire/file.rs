@@ -147,6 +147,177 @@ impl OutputFile {
             || (self.counts.adds == 0 && self.counts.dels == 0 && self.counts.mods == 0)
     }
 
+    /// Project this file to the left (deletion) side: drop added files, filter
+    /// rows and runs to deletion-like content, trim/split hunks, and recompute
+    /// counts. Returns `None` when no hunks survive.
+    pub fn project_left(&self, context: usize) -> Option<Self> {
+        self.project(context, true)
+    }
+
+    /// Project this file to the right (addition) side: drop deleted files,
+    /// filter rows and runs to addition-like content, trim/split hunks, and
+    /// recompute counts. Returns `None` when no hunks survive.
+    pub fn project_right(&self, context: usize) -> Option<Self> {
+        self.project(context, false)
+    }
+
+    fn project(&self, context: usize, left: bool) -> Option<Self> {
+        use crate::parse::FileStatus;
+        if left && self.status == FileStatus::Added {
+            return None;
+        }
+        if !left && self.status == FileStatus::Deleted {
+            return None;
+        }
+
+        let filter_row = |r: &OutputRow| -> bool {
+            if left {
+                r.is_del_like_row()
+            } else {
+                r.is_add_like_row()
+            }
+        };
+        let project_runs = |r: &OutputRow| -> Vec<OutputRun> {
+            r.runs
+                .iter()
+                .filter(|run| {
+                    if left {
+                        !run.kind.is_add_like()
+                    } else {
+                        !run.kind.is_del_like()
+                    }
+                })
+                .cloned()
+                .collect()
+        };
+
+        let mut new_hunks: Vec<OutputHunk> = Vec::new();
+        for h in &self.hunks {
+            let mut filtered_rows = Vec::new();
+            for r in &h.rows {
+                if !filter_row(r) {
+                    continue;
+                }
+                let mut nr = r.clone();
+                nr.runs = project_runs(r);
+                if nr.runs.is_empty() {
+                    continue;
+                }
+                if left {
+                    nr.new_line = None;
+                } else {
+                    nr.old_line = None;
+                }
+                filtered_rows.push(nr);
+            }
+            if filtered_rows.is_empty() {
+                continue;
+            }
+            let filtered_hunk = OutputHunk {
+                old_start: h.old_start,
+                old_count: h.old_count,
+                new_start: h.new_start,
+                new_count: h.new_count,
+                rows: filtered_rows,
+            };
+            for mut sh in OutputHunk::reset_slices(&filtered_hunk, context) {
+                if !sh.rows.is_empty() {
+                    if left {
+                        sh.new_start = 0;
+                        sh.new_count = 0;
+                    } else {
+                        sh.old_start = 0;
+                        sh.old_count = 0;
+                    }
+                    new_hunks.push(sh);
+                }
+            }
+        }
+        if new_hunks.is_empty() {
+            return None;
+        }
+
+        let mut new_raw: Vec<OutputHunk> = Vec::new();
+        for h in &self.raw_hunks {
+            let mut filtered_rows = Vec::new();
+            for r in &h.rows {
+                if !filter_row(r) {
+                    continue;
+                }
+                let mut nr = r.clone();
+                nr.runs = project_runs(r);
+                if nr.runs.is_empty() {
+                    continue;
+                }
+                if left {
+                    nr.new_line = None;
+                } else {
+                    nr.old_line = None;
+                }
+                filtered_rows.push(nr);
+            }
+            if filtered_rows.is_empty() {
+                continue;
+            }
+            let filtered_hunk = OutputHunk {
+                old_start: h.old_start,
+                old_count: h.old_count,
+                new_start: h.new_start,
+                new_count: h.new_count,
+                rows: filtered_rows,
+            };
+            for mut sh in OutputHunk::reset_slices(&filtered_hunk, context) {
+                if !sh.rows.is_empty() {
+                    if left {
+                        sh.new_start = 0;
+                        sh.new_count = 0;
+                    } else {
+                        sh.old_start = 0;
+                        sh.old_count = 0;
+                    }
+                    new_raw.push(sh);
+                }
+            }
+        }
+
+        let mut counts = crate::counts::FileCounts::default();
+        for h in &new_hunks {
+            let hc = h.counts();
+            counts.adds += hc.adds;
+            counts.dels += hc.dels;
+            counts.mods += hc.mods;
+            counts.movs += hc.movs;
+        }
+        counts.notes = self.counts.notes;
+        counts.in_progress_notes = self.counts.in_progress_notes;
+        counts.resolved_notes = self.counts.resolved_notes;
+
+        let rows = new_hunks.iter().flat_map(|h| h.rows.clone()).collect();
+
+        Some(OutputFile {
+            path: self.path.clone(),
+            old_path: self.old_path.clone(),
+            old_mode: self.old_mode.clone(),
+            new_mode: self.new_mode.clone(),
+            status: self.status,
+            is_binary: self.is_binary,
+            old_bytes: self.old_bytes,
+            new_bytes: self.new_bytes,
+            new_line_count: self.new_line_count,
+            old_line_count: self.old_line_count,
+            new_content: self.new_content.clone(),
+            old_content: self.old_content.clone(),
+            hunks: new_hunks,
+            raw_hunks: new_raw,
+            counts,
+            fences: self.fences.clone(),
+            notes: self.notes.clone(),
+            content_runs: self.content_runs.clone(),
+            rows,
+            raw_source: self.raw_source.clone(),
+        })
+    }
+
     /// Release heavy row and syntax allocations when collapsed, keeping only
     /// metadata.
     pub fn release_rendered_memory(&mut self) {

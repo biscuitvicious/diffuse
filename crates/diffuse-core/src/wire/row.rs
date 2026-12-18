@@ -126,6 +126,29 @@ impl OutputRow {
         runs_new_text(&self.runs)
     }
 
+    /// Whether this row belongs to the left (deletion-side) projection:
+    /// context, deletion, modification, or a moved source row.
+    #[inline]
+    pub fn is_del_like_row(&self) -> bool {
+        match self.kind {
+            RowKind::Ctx | RowKind::Del | RowKind::Mod => true,
+            RowKind::Mov => self.mov_side == Some(MovSide::Src),
+            _ => false,
+        }
+    }
+
+    /// Whether this row belongs to the right (addition-side) projection:
+    /// context, addition, modification, or a moved target (or unclassified)
+    /// row.
+    #[inline]
+    pub fn is_add_like_row(&self) -> bool {
+        match self.kind {
+            RowKind::Ctx | RowKind::Add | RowKind::Mod => true,
+            RowKind::Mov => self.mov_side != Some(MovSide::Src),
+            _ => false,
+        }
+    }
+
     /// Computes the old-side line text projected across this row's runs (Ctx +
     /// Del).
     #[inline]

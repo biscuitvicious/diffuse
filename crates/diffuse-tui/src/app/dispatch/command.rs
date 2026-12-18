@@ -206,6 +206,18 @@ impl AppState {
                 self.toggle_side_by_side();
                 self.refresh_search_matches();
             }
+            TuiCommand::ToggleProjectionLeft => {
+                self.toggle_projection_left();
+                self.refresh_search_matches();
+            }
+            TuiCommand::ToggleProjectionRight => {
+                self.toggle_projection_right();
+                self.refresh_search_matches();
+            }
+            TuiCommand::SetProjectionMode(mode) => {
+                self.set_projection_mode(mode);
+                self.refresh_search_matches();
+            }
             TuiCommand::ToggleHelp => self.show_help = !self.show_help,
             TuiCommand::ToggleTheme => {
                 // Resolve the opposite-mode pair from the theme's asset
@@ -701,6 +713,29 @@ impl AppState {
         self.side_by_side = !self.side_by_side;
         self.explicit_side_by_side = Some(self.side_by_side);
         self.rebuild_flat_preserving_snapshot(&snapshot);
+        self.bump_content();
+    }
+
+    pub fn toggle_projection_left(&mut self) {
+        self.projection_mode = if self.projection_mode == crate::types::ProjectionMode::Left {
+            crate::types::ProjectionMode::Unified
+        } else {
+            crate::types::ProjectionMode::Left
+        };
+        self.bump_content();
+    }
+
+    pub fn toggle_projection_right(&mut self) {
+        self.projection_mode = if self.projection_mode == crate::types::ProjectionMode::Right {
+            crate::types::ProjectionMode::Unified
+        } else {
+            crate::types::ProjectionMode::Right
+        };
+        self.bump_content();
+    }
+
+    pub fn set_projection_mode(&mut self, mode: crate::types::ProjectionMode) {
+        self.projection_mode = mode;
         self.bump_content();
     }
 

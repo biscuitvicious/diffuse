@@ -1489,13 +1489,6 @@ fn test_force_reload_keybinding() {
     );
     assert!(s.pending_force_reload);
     s.pending_force_reload = false;
-
-    // Press Ctrl+r
-    handle_event(
-        &mut s,
-        Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
-    );
-    assert!(s.pending_force_reload);
 }
 
 #[test]

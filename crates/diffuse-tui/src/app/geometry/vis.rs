@@ -61,6 +61,7 @@ struct IntrinsicWidthsKey {
     raw_diff: bool,
     word_diff: bool,
     side_by_side: bool,
+    projection_mode: crate::types::ProjectionMode,
     col_offset: usize,
     is_initial_streaming: bool,
     flat_len: usize,
@@ -107,6 +108,7 @@ pub(crate) struct CachedGeometry {
     pub(crate) col_offset: usize,
     pub(crate) word_diff: bool,
     pub(crate) side_by_side: bool,
+    pub(crate) projection_mode: crate::types::ProjectionMode,
     pub(crate) starts: Vec<usize>,
     pub(crate) counts: Vec<usize>,
     pub(crate) seg_counts: Vec<usize>,
@@ -598,8 +600,31 @@ impl AppState {
                     FlatRowKind::ExpandedMod { side, .. } => Some(side),
                     _ => None,
                 };
-                row_display_visual_width(r, mod_side, key.raw_diff, key.col_offset, key.word_diff)
-                    as u32
+                if key.projection_mode == crate::types::ProjectionMode::Left {
+                    runs_visual_width(
+                        &r.runs,
+                        RunProjection::Old,
+                        4,
+                        if key.raw_diff { 0 } else { key.col_offset },
+                        false,
+                    ) as u32
+                } else if key.projection_mode == crate::types::ProjectionMode::Right {
+                    runs_visual_width(
+                        &r.runs,
+                        RunProjection::New,
+                        4,
+                        if key.raw_diff { 0 } else { key.col_offset },
+                        false,
+                    ) as u32
+                } else {
+                    row_display_visual_width(
+                        r,
+                        mod_side,
+                        key.raw_diff,
+                        key.col_offset,
+                        key.word_diff,
+                    ) as u32
+                }
             };
             let row_w = if use_par {
                 ui_pool().install(|| flat.par_iter().map(measure_unified).collect())
@@ -813,6 +838,7 @@ impl AppState {
                     && g.col_offset == self.col_offset
                     && g.word_diff == self.word_diff
                     && g.side_by_side == self.is_side_by_side()
+                    && g.projection_mode == self.projection_mode
                     && g.starts.len() == self.flat.len()
             })
         }) {
@@ -824,6 +850,7 @@ impl AppState {
             raw_diff: self.raw_diff,
             word_diff: self.word_diff,
             side_by_side: self.is_side_by_side(),
+            projection_mode: self.projection_mode,
             col_offset: self.col_offset,
             is_initial_streaming: self.is_initial_streaming(),
             flat_len: self.flat.len(),
@@ -862,6 +889,7 @@ impl AppState {
             col_offset: self.col_offset,
             word_diff: self.word_diff,
             side_by_side: self.is_side_by_side(),
+            projection_mode: self.projection_mode,
             starts,
             counts,
             seg_counts,

@@ -93,6 +93,7 @@ impl AppState {
             raw_diff: self.raw_diff,
             hunk_edit: self.hunk_edit,
             side_by_side: self.is_side_by_side(),
+            projection_mode: self.projection_mode,
             expanded_diff,
             col_offset: self.col_offset,
             num_buffer: &self.num_buffer,
@@ -166,6 +167,7 @@ impl AppState {
             || self.search.is_some()
             || self.raw_diff
             || expanded_diff
+            || self.projection_mode != crate::types::ProjectionMode::Unified
             || self.col_offset > 0
             || !self.num_buffer.is_empty()
             || self.output.files.is_empty();
