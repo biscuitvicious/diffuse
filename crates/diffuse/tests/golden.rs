@@ -1876,7 +1876,7 @@ fn run_bin_raw_leg(name: &str) {
     }
 }
 
-fn init_test_logging() {
+fn init_test_env() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let _ = diffuse::core::logging::init_tracing_subscriber();
@@ -1984,7 +1984,7 @@ fn cached_pipeline_output(name: &str) -> (Arc<Fixture>, Arc<PipelineOutput>) {
 }
 
 fn run_lib_leg(name: &str, num_files: usize) -> (Arc<Fixture>, Arc<PipelineOutput>) {
-    init_test_logging();
+    init_test_env();
     let t0 = Instant::now();
     let (fixture, output) = if env::var("GEN_GOLDEN_FILE_DIAG").is_ok() || is_generating() {
         let fixture = load_fixture(name);

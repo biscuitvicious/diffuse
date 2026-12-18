@@ -199,14 +199,14 @@ impl Session for BufferedSession {
     }
 }
 
-/// A clock that advances by [`STEPPING_CLOCK_INCREMENT`] on every read, so
+/// A clock that advances by `increment_millis` on every read, so
 /// grace-period checks expire without waiting on real time.
-fn stepping_clock() -> impl Fn() -> Instant {
-    const STEPPING_CLOCK_INCREMENT: Duration = Duration::from_millis(200);
+fn stepping_clock(increment_millis: u64) -> impl Fn() -> Instant {
+    let increment = Duration::from_millis(increment_millis);
     let now = Cell::new(Instant::now());
     move || {
         let current = now.get();
-        now.set(current + STEPPING_CLOCK_INCREMENT);
+        now.set(current + increment);
         current
     }
 }
@@ -376,7 +376,7 @@ fn empty_state_notice_waits_for_the_stream() {
         None,
         None,
         None,
-        stepping_clock(),
+        stepping_clock(200),
     )
     .expect("the loop returns after the session disconnects");
 
@@ -595,7 +595,7 @@ fn slow_streamed_file_clears_streaming_label() {
         None,
         None,
         None,
-        stepping_clock(),
+        stepping_clock(200),
     )
     .expect("the loop returns after the session disconnects");
 

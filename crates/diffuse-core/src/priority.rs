@@ -112,6 +112,14 @@ unsafe extern "C" {
 mod tests {
     use super::*;
 
+    /// Value returned by `getpriority(PRIO_DARWIN_THREAD, 0)` when the thread
+    /// is in background state: 0 means not background, 1 means background.
+    ///
+    /// `PRIO_DARWIN_BG` is the setter value for `setpriority`, not the getter
+    /// result.
+    #[cfg(target_os = "macos")]
+    const PRIO_DARWIN_BG_STATE: libc::c_int = 1;
+
     #[cfg(unix)]
     #[test]
     fn lower_current_thread_priority_lowers_worker_thread() {
@@ -130,11 +138,8 @@ mod tests {
             lower_current_thread_priority();
             #[cfg(target_os = "macos")]
             {
-                // getpriority(PRIO_DARWIN_THREAD, 0) reports 1 in background
-                // state (PRIO_DARWIN_BG is the setter value, not the getter
-                // result).
                 let current = unsafe { libc::getpriority(libc::PRIO_DARWIN_THREAD, 0) };
-                assert_eq!(current, 1);
+                assert_eq!(current, PRIO_DARWIN_BG_STATE);
             }
             #[cfg(target_os = "linux")]
             {
