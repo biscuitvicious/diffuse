@@ -200,7 +200,9 @@ impl OutputFile {
                 }
                 let mut nr = r.clone();
                 nr.runs = project_runs(r);
-                if nr.runs.is_empty() {
+                // Keep blank context lines (empty runs) as significant rows;
+                // only drop non-context rows that lose all their runs.
+                if nr.runs.is_empty() && nr.kind != RowKind::Ctx {
                     continue;
                 }
                 if left {
@@ -253,7 +255,9 @@ impl OutputFile {
                 }
                 let mut nr = r.clone();
                 nr.runs = project_runs(r);
-                if nr.runs.is_empty() {
+                // Keep blank context lines (empty runs) as significant rows;
+                // only drop non-context rows that lose all their runs.
+                if nr.runs.is_empty() && nr.kind != RowKind::Ctx {
                     continue;
                 }
                 if left {
