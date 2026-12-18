@@ -37,50 +37,13 @@ impl AppState {
             } else {
                 &file.hunks
             };
-            let hunk = hunks.get(hunk_idx).unwrap_or_else(|| {
-                panic!(
-                    "FlatRow hunk_idx {} out of bounds for '{}' (has {} hunks)",
-                    hunk_idx,
-                    file.path.display(),
-                    hunks.len()
-                )
-            });
-            Some(hunk.rows.get(row_idx).unwrap_or_else(|| {
-                panic!(
-                    "FlatRow row_idx {} out of bounds for '{}' hunk {} (has {} rows)",
-                    row_idx,
-                    file.path.display(),
-                    hunk_idx,
-                    hunk.rows.len()
-                )
-            }))
+            let hunk = hunks.get(hunk_idx)?;
+            hunk.rows.get(row_idx)
         } else if !file.rows.is_empty() {
-            Some(file.rows.get(row_idx).unwrap_or_else(|| {
-                panic!(
-                    "FlatRow row_idx {} out of bounds for '{}' (has {} visible rows)",
-                    row_idx,
-                    file.path.display(),
-                    file.rows.len()
-                )
-            }))
+            file.rows.get(row_idx)
         } else {
-            let hunk = file.hunks.get(hunk_idx).unwrap_or_else(|| {
-                panic!(
-                    "FlatRow hunk_idx {} out of bounds for '{}' (has {} hunks)",
-                    hunk_idx,
-                    file.path.display(),
-                    file.hunks.len()
-                )
-            });
-            Some(hunk.rows.get(row_idx).unwrap_or_else(|| {
-                panic!(
-                    "FlatRow row_idx {} out of bounds for '{}' hunk {} (has {} rows)",
-                    row_idx,
-                    file.path.display(),
-                    hunk_idx,
-                    hunk.rows.len()
-                )
-            }))
+            let hunk = file.hunks.get(hunk_idx)?;
+            hunk.rows.get(row_idx)
         }
     }
 
