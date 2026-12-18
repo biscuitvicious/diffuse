@@ -178,7 +178,7 @@ if [ "$no_test" != true ]; then
     fi
 fi
 
-# 6. Automatic Dev Install
+# 5. Automatic Dev Install
 if [ "$no_install" != true ]; then
     if [ "$TARGET_EXPLICIT" = true ] && [ -n "$TARGET" ] && ! target_runs_natively "$TARGET" "$HOST_TARGET"; then
         echo
@@ -200,7 +200,7 @@ if [ "$no_install" != true ]; then
     fi
 fi
 
-# 5. Cross-target verification across all non-host CI release targets
+# 6. Cross-target verification across all non-host CI release targets
 #    Default: fast strict compile check (`cargo check --tests` with `-D warnings`).
 #    With `--cross`: auto-detects available cross toolchains and runners on
 #    the current host and executes the highest achievable tier per target:
