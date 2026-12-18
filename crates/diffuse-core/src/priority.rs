@@ -176,18 +176,11 @@ mod tests {
     #[test]
     fn raise_current_thread_priority_sets_ui_qos_class() {
         unsafe extern "C" {
-            fn pthread_get_qos_class_self_np(
-                qos_class: *mut u32,
-                relative_priority: *mut i32,
-            ) -> i32;
+            fn qos_class_self() -> u32;
         }
         std::thread::spawn(|| {
             raise_current_thread_priority();
-            let mut qos_class: u32 = 0;
-            let mut relative_priority: i32 = 0;
-            unsafe {
-                pthread_get_qos_class_self_np(&mut qos_class, &mut relative_priority);
-            }
+            let qos_class = unsafe { qos_class_self() };
             assert_eq!(qos_class, QOS_CLASS_USER_INTERACTIVE);
         })
         .join()
