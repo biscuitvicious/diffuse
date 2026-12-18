@@ -2,7 +2,7 @@
 //! reconciliation.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs,
     ops::ControlFlow,
@@ -200,9 +200,8 @@ impl Repository {
                 self.status_commit_range(&range.0, &range.1, pathspecs)
             }
             GitCompare::Staged => self.status_staged(pathspecs),
-            GitCompare::Worktree | GitCompare::RevToWorktree { .. } => {
-                self.status_unstaged(pathspecs)
-            }
+            GitCompare::Worktree => self.status_unstaged(pathspecs),
+            GitCompare::RevToWorktree { base } => self.status_tree_to_worktree(base, pathspecs),
         }
     }
 
@@ -426,12 +425,51 @@ impl Repository {
         let head_tree_id = self
             .inner
             .head_tree_id_or_empty()
-            .map_err(|e| GitError::OperationFailed(format!("failed to get HEAD tree: {e}")))?;
+            .map_err(|e| GitError::OperationFailed(format!("failed to get HEAD tree: {e}")))?
+            .detach();
+        self.status_tree_to_index(&head_tree_id, pathspecs)
+    }
+
+    /// Query changes comparing `base`'s tree to the active working tree.
+    ///
+    /// Combines the base-to-index and index-to-worktree deltas so staged and
+    /// unstaged edits are both reported relative to `base`, not to `HEAD`.
+    fn status_tree_to_worktree(
+        &self,
+        base: &str,
+        pathspecs: &[OsString],
+    ) -> Result<Vec<GitFileStatus>, GitError> {
+        let base_oid = self.inner.rev_parse_single(base.trim())?.detach();
+        let base_tree = peel_to_tree(&self.inner, base_oid)
+            .ok_or_else(|| GitError::InvalidRef(format!("failed to peel {base} to tree")))?;
+        let base_to_index = self.status_tree_to_index(&base_tree.id().detach(), pathspecs)?;
+        let index_to_worktree = self.status_unstaged(pathspecs)?;
+        let mut statuses = merge_base_worktree_statuses(base_to_index, index_to_worktree);
+        if let Some(work_dir) = self.work_dir() {
+            for status in &mut statuses {
+                if status.status == diffuse_parse::FileStatus::Deleted
+                    && work_dir.join(&status.path).is_file()
+                {
+                    status.status = diffuse_parse::FileStatus::Modified;
+                    status.new_mode = None;
+                    status.new_id = None;
+                }
+            }
+        }
+        Ok(statuses)
+    }
+
+    /// Query changes comparing an arbitrary tree to the current index.
+    fn status_tree_to_index(
+        &self,
+        tree_id: &gix::ObjectId,
+        pathspecs: &[OsString],
+    ) -> Result<Vec<GitFileStatus>, GitError> {
         let index = self.open_fresh_index()?;
 
         let mut statuses = Vec::new();
         self.inner.tree_index_status(
-            &head_tree_id,
+            tree_id,
             &index,
             None,
             gix::status::tree_index::TrackRenames::AsConfigured,
@@ -638,6 +676,79 @@ impl Repository {
 
         Ok(statuses)
     }
+}
+
+/// Merge base-to-index and index-to-worktree deltas into statuses that
+/// describe base-to-working-tree changes.
+fn merge_base_worktree_statuses(
+    base_to_index: Vec<GitFileStatus>,
+    index_to_worktree: Vec<GitFileStatus>,
+) -> Vec<GitFileStatus> {
+    let mut by_path: BTreeMap<PathBuf, (Option<GitFileStatus>, Option<GitFileStatus>)> =
+        BTreeMap::new();
+    for status in base_to_index {
+        let path = status.path.clone();
+        by_path.entry(path).or_default().0 = Some(status);
+    }
+    for status in index_to_worktree {
+        let path = status.path.clone();
+        by_path.entry(path).or_default().1 = Some(status);
+    }
+
+    let mut merged = Vec::new();
+    for (_, pair) in by_path {
+        let status = match pair {
+            (Some(base), None) => Some(base),
+            (None, Some(worktree)) => Some(worktree),
+            (Some(base), Some(worktree)) => merge_base_worktree_status(base, worktree),
+            (None, None) => None,
+        };
+        if let Some(status) = status {
+            merged.push(status);
+        }
+    }
+    merged
+}
+
+/// Combine a base-to-index change and an index-to-worktree change for the
+/// same path. The old side comes from the base tree; the new side comes from
+/// the working tree.
+fn merge_base_worktree_status(
+    base: GitFileStatus,
+    worktree: GitFileStatus,
+) -> Option<GitFileStatus> {
+    if worktree.status == diffuse_parse::FileStatus::Deleted {
+        if base.status == diffuse_parse::FileStatus::Added {
+            return None;
+        }
+        return Some(GitFileStatus {
+            status: diffuse_parse::FileStatus::Deleted,
+            old_path: base.old_path,
+            old_mode: base.old_mode,
+            old_id: base.old_id,
+            new_mode: None,
+            new_id: None,
+            ..worktree
+        });
+    }
+
+    let base_exists = base.status != diffuse_parse::FileStatus::Added;
+    let status = if !base_exists {
+        diffuse_parse::FileStatus::Added
+    } else if base.status == diffuse_parse::FileStatus::Renamed {
+        diffuse_parse::FileStatus::Renamed
+    } else {
+        diffuse_parse::FileStatus::Modified
+    };
+    Some(GitFileStatus {
+        status,
+        old_path: if base_exists { base.old_path } else { None },
+        old_mode: if base_exists { base.old_mode } else { None },
+        old_id: if base_exists { base.old_id } else { None },
+        new_mode: worktree.new_mode.or(base.new_mode),
+        new_id: worktree.new_id.or(base.new_id),
+        ..worktree
+    })
 }
 
 /// Build a sound directory-pruning pathspec list for `gix` (`dirwalk` and

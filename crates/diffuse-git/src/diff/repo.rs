@@ -208,6 +208,7 @@ where
                     .is_some_and(|op| pathspecs_match(op, pathspecs))
         })
         .collect();
+    let status_paths: BTreeSet<PathBuf> = statuses.iter().map(|s| s.path.clone()).collect();
 
     let staged = compare.is_staged();
     let (old_ref, new_ref, worktree_new) = match compare {
@@ -215,7 +216,8 @@ where
             (Some(range.0.as_str()), Some(range.1.as_str()), false)
         }
         crate::GitCompare::Staged => (Some("HEAD"), None, false),
-        crate::GitCompare::Worktree | crate::GitCompare::RevToWorktree { .. } => (None, None, true),
+        crate::GitCompare::Worktree => (None, None, true),
+        crate::GitCompare::RevToWorktree { base } => (Some(base.as_str()), None, true),
     };
 
     // Pre-resolve tree IDs once if any status entry lacks a direct OID.
@@ -333,6 +335,9 @@ where
     if !staged && worktree_new {
         let untracked_paths = repo.untracked_paths(pathspecs)?;
         for rel_buf in untracked_paths {
+            if status_paths.contains(&rel_buf) {
+                continue;
+            }
             let content_bytes = match fs::read(repo_root.join(&rel_buf)) {
                 Ok(b) => b,
                 Err(_) => continue,

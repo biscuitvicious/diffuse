@@ -544,7 +544,7 @@ fn test_cli_review_commit_range() {
     let repo = setup_repo();
     let out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
         .arg("review")
-        .arg("HEAD~1")
+        .arg("HEAD")
         .arg("-p")
         .current_dir(repo.path())
         .output()
@@ -553,11 +553,69 @@ fn test_cli_review_commit_range() {
     assert_eq!(
         out.status.code(),
         Some(0),
-        "diffuse review HEAD~1 -p must exit 0, stderr: {}",
+        "diffuse review HEAD -p must exit 0, stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("\x1b["));
+}
+
+/// `diffuse <ref>` diffs the given ref against the working tree, not HEAD
+/// against the working tree.
+#[test]
+fn single_ref_diffs_against_working_tree_not_head() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo_dir = tmp.path();
+    let repo = init_repo(repo_dir).unwrap();
+    commit_files(&repo, "c1", &[("file.rs", "let v = 1;\n")]).unwrap();
+    commit_files(
+        &repo,
+        "c2",
+        &[("file.rs", "let v = 1;\nlet committed = 2;\n")],
+    )
+    .unwrap();
+
+    let run = |dir: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .arg("--no-color")
+            .arg("-p")
+            .arg("HEAD~1")
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "diffuse -p HEAD~1 must exit 0, stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+
+    // Clean working tree: HEAD~1 and the working tree still differ by the
+    // committed change above.
+    let clean = run(repo_dir);
+    assert!(
+        clean.contains("let committed = 2;"),
+        "diff must compare HEAD~1 with the working tree, got: {clean}"
+    );
+
+    // Unstaged edit: both the committed change and the working-tree edit
+    // must appear relative to HEAD~1.
+    fs::write(
+        repo_dir.join("file.rs"),
+        "let v = 1;\nlet committed = 2;\nlet working = 3;\n",
+    )
+    .unwrap();
+    let dirty = run(repo_dir);
+    assert!(
+        dirty.contains("let committed = 2;"),
+        "diff must include the change between HEAD~1 and HEAD: {dirty}"
+    );
+    assert!(
+        dirty.contains("let working = 3;"),
+        "diff must include the unstaged working-tree change: {dirty}"
+    );
 }
 
 /// `diffuse -U 3 -p` honors context flag.

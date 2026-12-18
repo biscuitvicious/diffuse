@@ -2608,3 +2608,123 @@ fn two() {
         "unstaging hunk from non-HEAD file must reveal unstaged line2 in worktree diff"
     );
 }
+
+#[test]
+fn test_rev_to_worktree_added_and_deleted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+
+    // Deleted relative to base.
+    let repo = crate::testing::init_repo(dir).unwrap();
+    crate::testing::commit_files(&repo, "base", &[("gone.rs", "gone\n")]).unwrap();
+    crate::testing::delete_files(&repo, "delete", &["gone.rs"]).unwrap();
+
+    let cmp = GitCompare::RevToWorktree {
+        base: "HEAD~1".to_string(),
+    };
+    let res = crate::diff::diff_repository(&repo, &cmp, &[], 3, crate::diff::WhitespaceMode::Exact)
+        .unwrap();
+    assert!(
+        res.files.iter().any(|f| f.path == Path::new("gone.rs")),
+        "deleted file must be reported: {:?}",
+        res.files.iter().map(|f| &f.path).collect::<Vec<_>>()
+    );
+    let gone = res
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("gone.rs"))
+        .unwrap();
+    assert_eq!(gone.status, diffuse_parse::FileStatus::Deleted);
+
+    // Added relative to base (base is current HEAD, file staged in index).
+    let repo2 = crate::testing::init_repo(&tmp.path().join("added")).unwrap();
+    crate::testing::commit_files(&repo2, "base", &[("keep.rs", "keep\n")]).unwrap();
+    std::fs::write(tmp.path().join("added").join("added.rs"), "added\n").unwrap();
+    crate::mutation::stage_file(&repo2, "added.rs").unwrap();
+    let cmp2 = GitCompare::RevToWorktree {
+        base: "HEAD".to_string(),
+    };
+    let res2 =
+        crate::diff::diff_repository(&repo2, &cmp2, &[], 3, crate::diff::WhitespaceMode::Exact)
+            .unwrap();
+    assert!(
+        res2.files.iter().any(|f| f.path == Path::new("added.rs")),
+        "added file must be reported"
+    );
+    let added = res2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("added.rs"))
+        .unwrap();
+    assert_eq!(added.status, diffuse_parse::FileStatus::Added);
+}
+
+#[test]
+fn test_rev_to_worktree_added_then_deleted_is_empty() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let repo = crate::testing::init_repo(dir).unwrap();
+    crate::testing::commit_files(&repo, "base", &[("keep.rs", "keep\n")]).unwrap();
+    std::fs::write(dir.join("temp.rs"), "temp\n").unwrap();
+    crate::mutation::stage_file(&repo, "temp.rs").unwrap();
+    std::fs::remove_file(dir.join("temp.rs")).unwrap();
+
+    let cmp = GitCompare::RevToWorktree {
+        base: "HEAD".to_string(),
+    };
+    let res = crate::diff::diff_repository(&repo, &cmp, &[], 3, crate::diff::WhitespaceMode::Exact)
+        .unwrap();
+    assert!(
+        !res.files.iter().any(|f| f.path == Path::new("temp.rs")),
+        "a file added and then deleted must not be reported"
+    );
+}
+
+#[test]
+fn test_rev_to_worktree_cached_deletion_restored_is_empty() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let repo = crate::testing::init_repo(dir).unwrap();
+    crate::testing::commit_files(&repo, "base", &[("cached.rs", "cached\n")]).unwrap();
+    crate::testing::delete_files(&repo, "delete", &["cached.rs"]).unwrap();
+    std::fs::write(dir.join("cached.rs"), "cached\n").unwrap();
+
+    let cmp = GitCompare::RevToWorktree {
+        base: "HEAD~1".to_string(),
+    };
+    let res = crate::diff::diff_repository(&repo, &cmp, &[], 3, crate::diff::WhitespaceMode::Exact)
+        .unwrap();
+    assert!(
+        !res.files.iter().any(|f| f.path == Path::new("cached.rs")),
+        "a cached deletion restored in the worktree must not be reported"
+    );
+}
+
+#[test]
+fn test_rev_to_worktree_rename() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let repo = crate::testing::init_repo(dir).unwrap();
+    crate::testing::commit_files(&repo, "base", &[("old.rs", "old\n")]).unwrap();
+
+    // Stage a rename from old.rs to new.rs without changing content.
+    std::fs::rename(dir.join("old.rs"), dir.join("new.rs")).unwrap();
+    crate::mutation::stage_file(&repo, "old.rs").unwrap();
+    crate::mutation::stage_file(&repo, "new.rs").unwrap();
+
+    // Worktree edit on the renamed file.
+    std::fs::write(dir.join("new.rs"), "new edited\n").unwrap();
+
+    let cmp = GitCompare::RevToWorktree {
+        base: "HEAD".to_string(),
+    };
+    let res = crate::diff::diff_repository(&repo, &cmp, &[], 3, crate::diff::WhitespaceMode::Exact)
+        .unwrap();
+    let renamed = res
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("new.rs"))
+        .expect("renamed file must be reported");
+    assert_eq!(renamed.status, diffuse_parse::FileStatus::Renamed);
+    assert_eq!(renamed.old_path.as_deref(), Some(Path::new("old.rs")));
+}
