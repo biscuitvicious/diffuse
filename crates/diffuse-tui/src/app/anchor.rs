@@ -67,7 +67,7 @@ impl AppState {
         };
 
         let is_bottom = self
-            .output
+            .active_output()
             .files
             .get(fi)
             .is_some_and(|f| hi >= f.hunks.len());

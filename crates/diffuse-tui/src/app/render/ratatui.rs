@@ -10,7 +10,6 @@ use ratatui::{
 
 use crate::{
     app::{AppState, SearchMode},
-    core::parse::path_is_empty,
     view::{
         SearchOverlayStatus, StatusBarContext, bottom_ribbon_line_for,
         file_browser::{file_browser_divider_lines, file_browser_lines, scrollbar_column_lines},
@@ -34,7 +33,6 @@ impl AppState {
         })
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn render_secondary_status_bar(
         &self,
         f: &mut Frame,
@@ -42,7 +40,6 @@ impl AppState {
         main_width: usize,
         cur_fi: usize,
         effective_prefix: Option<&Path>,
-        show_status_base: bool,
         status_msg: Option<(&str, bool)>,
     ) {
         let status_bg = to_color(self.theme.palette.ui.status_bar_bg);
@@ -69,30 +66,20 @@ impl AppState {
             return;
         }
 
-        let show_status = show_status_base || effective_prefix.is_some_and(|p| !path_is_empty(p));
-        if !show_status {
-            render_lines_to_buffer(
-                &[],
-                status_area,
-                Style::default().bg(status_bg),
-                f.buffer_mut(),
-            );
-            return;
-        }
-
         let cur_hunk = self.current_hunk().unwrap_or(0);
-        let file_ref = self.output.files.get(cur_fi);
+        let file_ref = self.active_output().files.get(cur_fi);
         let total_hunks = file_ref.map_or(0, |fl| fl.hunks.len().max(1));
         let hunk_counts = file_ref.and_then(|fl| fl.hunks.get(cur_hunk).map(|h| h.counts()));
         let expanded_diff = !self.is_side_by_side() && self.expand_mods == Some(true);
         let status_line = status_bar_line(StatusBarContext {
             cur_fi,
-            total_files: self.output.files.len(),
+            total_files: self.active_output().files.len(),
             cur_hunk,
             total_hunks,
             raw_diff: self.raw_diff,
             hunk_edit: self.hunk_edit,
             side_by_side: self.is_side_by_side(),
+            projection_mode: self.projection_mode,
             expanded_diff,
             col_offset: self.col_offset,
             num_buffer: &self.num_buffer,
@@ -153,22 +140,8 @@ impl AppState {
         let common_prefix = pre_geo.common_prefix.as_deref();
         let total_counts = pre_geo.total_counts;
 
-        let file = self.output.files.get(cur_fi);
-        // Reserve the secondary slot even when empty so showing/hiding
-        // never shifts diff rows. Emptiness is width-independent (see
-        // `status_layout::segments_for`), so flags suffice for layout.
-        // The empty state ("No diff to display.") lives in the bar itself
-        // with no timeout, so zero files always shows the bar.
-        let expanded_diff = !self.is_side_by_side() && self.expand_mods == Some(true);
-        let show_status_base = status_msg_owned.is_some()
-            || self.is_streaming
-            || self.hunk_edit
-            || self.search.is_some()
-            || self.raw_diff
-            || expanded_diff
-            || self.col_offset > 0
-            || !self.num_buffer.is_empty()
-            || self.output.files.is_empty();
+        let file = self.active_output().files.get(cur_fi);
+        let _expanded_diff = !self.is_side_by_side() && self.expand_mods == Some(true);
 
         // Scrollbar pre-pass: the horizontal split needs to know up front
         // whether the bar column exists. Heights come from the vertical
@@ -230,7 +203,7 @@ impl AppState {
             &self.repo,
             &self.theme,
             Some(total_counts),
-            Some(&self.output.branch),
+            Some(&self.active_output().branch),
             self.commit_range.as_deref(),
             self.spec.is_staged(),
             self.header_file_count(),
@@ -255,7 +228,7 @@ impl AppState {
 
         let ribbon_area = main_chunks[chunk_idx];
 
-        if self.output.files.get(cur_fi).is_none() {
+        if self.active_output().files.get(cur_fi).is_none() {
             let bg = to_color(self.theme.palette.ui.bg_base);
             // Main area stays blank: the empty-state notice lives in the
             // secondary bar (persistent, no timeout).
@@ -268,7 +241,6 @@ impl AppState {
                 main_width,
                 cur_fi,
                 common_prefix,
-                show_status_base,
                 msg_ref,
             );
 
@@ -296,13 +268,13 @@ impl AppState {
                 render_help_modal_widget(f, &self.theme, area);
             }
             if let Some(ref finder) = self.file_finder {
-                render_finder_modal_widget(f, &self.output, finder, &self.theme, area);
+                render_finder_modal_widget(f, self.active_output(), finder, &self.theme, area);
             }
             return;
         }
 
         let file_path = self
-            .output
+            .active_output()
             .files
             .get(cur_fi)
             .map(|fl| fl.path.clone())
@@ -355,7 +327,7 @@ impl AppState {
             let tree = self.file_browser_tree();
             let fb_lines = file_browser_lines(
                 &tree,
-                &self.output.files,
+                &self.active_output().files,
                 self.file_browser_scroll,
                 diff_vh,
                 fb_layout.content_w,
@@ -452,7 +424,6 @@ impl AppState {
             main_width,
             cur_fi,
             status_common_prefix,
-            show_status_base,
             msg_ref,
         );
 
@@ -490,7 +461,7 @@ impl AppState {
 
         // 7. File Finder Modal Overlay
         if let Some(ref finder) = self.file_finder {
-            render_finder_modal_widget(f, &self.output, finder, &self.theme, area);
+            render_finder_modal_widget(f, self.active_output(), finder, &self.theme, area);
         }
 
         // 8. Note Draft Modal Overlay

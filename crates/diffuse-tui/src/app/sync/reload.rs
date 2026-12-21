@@ -1,12 +1,9 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use crate::{
-    app::AppState,
-    core::{
-        parse::RowKind,
-        wire::{OutputFile, PipelineOutput},
-    },
-    types::{CursorSnapshot, ModRowKey},
+    app::{ActiveFileChange, AppState},
+    core::wire::{OutputFile, PipelineOutput},
+    types::CursorSnapshot,
 };
 
 impl AppState {
@@ -22,28 +19,9 @@ impl AppState {
             || ((file.status == "renamed" || file.status == "mode changed") && !has_content_changes)
     }
 
-    /// Populate `self.expanded_mods` for every `Mod` row of `file` at index
-    /// `fi`.
-    pub(crate) fn insert_expanded_mods_for_file(&mut self, fi: usize, file: &OutputFile) {
-        if !file.rows.is_empty() {
-            for r in &file.rows {
-                if r.kind == RowKind::Mod {
-                    self.expanded_mods.insert(ModRowKey::new(fi, r));
-                }
-            }
-        } else {
-            for h in &file.hunks {
-                for r in &h.rows {
-                    if r.kind == RowKind::Mod {
-                        self.expanded_mods.insert(ModRowKey::new(fi, r));
-                    }
-                }
-            }
-        }
-    }
-
     /// Shift file-index-keyed UI tracking sets upward after inserting a new
-    /// file at `insert_pos`.
+    /// file at `insert_pos` in `active_output().files`. Callers must rebuild
+    /// `flat`, `hunk_starts`, and `hunk_meta` immediately after the batch.
     pub(crate) fn shift_file_indices_after_insert(&mut self, insert_pos: usize) {
         self.collapsed_files = self
             .collapsed_files
@@ -65,18 +43,6 @@ impl AppState {
             .drain()
             .map(|fi| if fi >= insert_pos { fi + 1 } else { fi })
             .collect();
-        // Deferred layouts (flat rows and hunk starts) are not rebuilt until
-        // later, so their file indices must follow the insert as well.
-        for fr in &mut self.flat {
-            if fr.file_idx >= insert_pos {
-                fr.file_idx += 1;
-            }
-        }
-        for hs in &mut self.hunk_starts {
-            if hs.file >= insert_pos {
-                hs.file += 1;
-            }
-        }
         if let Some((ref mut target_fi, _, _)) = self.auto_scroll_on_load
             && *target_fi >= insert_pos
         {
@@ -102,7 +68,8 @@ impl AppState {
     }
 
     /// Shift file-index-keyed UI tracking sets downward after removing the
-    /// file at `removed_pos`.
+    /// file at `removed_pos` from `active_output().files`. Callers must rebuild
+    /// `flat`, `hunk_starts`, and `hunk_meta` immediately after the batch.
     pub(crate) fn shift_file_indices_after_remove(&mut self, removed_pos: usize) {
         self.collapsed_files = self
             .collapsed_files
@@ -191,43 +158,117 @@ impl AppState {
         }
     }
 
+    /// Update file-index-keyed UI tracking sets to reflect a single change in
+    /// `active_output().files`.
+    pub(crate) fn apply_active_file_change(&mut self, change: ActiveFileChange) {
+        match change {
+            ActiveFileChange::Unchanged | ActiveFileChange::Replaced(_) => {}
+            ActiveFileChange::Inserted(insert_pos) => {
+                self.shift_file_indices_after_insert(insert_pos);
+                let should_collapse = self
+                    .active_output()
+                    .files
+                    .get(insert_pos)
+                    .is_some_and(Self::should_default_collapse);
+                if should_collapse {
+                    self.collapsed_files.insert(insert_pos);
+                }
+            }
+            ActiveFileChange::Removed(removed_pos) => {
+                self.shift_file_indices_after_remove(removed_pos);
+            }
+        }
+    }
+
+    /// Rebuild `flat`, `hunk_starts`, `hunk_meta`, line-number width, and
+    /// `collapsed_files` (preserving manual collapses by path) after switching
+    /// between `base_output` and a projection cache.
+    pub(crate) fn rebuild_for_active_output_switch(
+        &mut self,
+        prev_collapsed_paths: &HashSet<PathBuf>,
+        prev_visible_paths: &HashSet<PathBuf>,
+        snapshot: &CursorSnapshot,
+    ) {
+        self.ensure_active_projection();
+        self.collapsed_files = self
+            .active_output()
+            .files
+            .iter()
+            .enumerate()
+            .filter_map(|(fi, f)| {
+                (prev_collapsed_paths.contains(&f.path)
+                    || (!prev_visible_paths.contains(&f.path) && Self::should_default_collapse(f)))
+                .then_some(fi)
+            })
+            .collect();
+        if self.expand_mods == Some(true) {
+            self.populate_all_expanded_mods();
+        } else {
+            self.expanded_mods.clear();
+        }
+        self.loading_files.clear();
+        self.loading_gate = None;
+        self.auto_scroll_on_load = None;
+        self.file_browser_last_synced_file = None;
+        self.rebuild_flat_preserving_snapshot(snapshot);
+        self.recalculate_line_num_width();
+        self.bump_content();
+    }
+
+    /// Clear flat layout, hunk metadata, and scroll position when the active
+    /// output becomes empty.
+    fn clear_layout_state(&mut self) {
+        self.flat.clear();
+        self.hunk_starts.clear();
+        self.hunk_meta.clear();
+        self.row_idx = 0;
+        self.vis_line = 0;
+        self.scroll = 0;
+        self.bump_content();
+    }
+
     pub fn reload(&mut self, mut output: PipelineOutput) {
         let snapshot = self.capture_cursor_snapshot();
-        let old_collapsed_paths: HashSet<PathBuf> = self
-            .collapsed_files
+        let old_collapsed_paths = self.collapsed_paths();
+        let old_paths: HashSet<PathBuf> = self
+            .active_output()
+            .files
             .iter()
-            .filter_map(|&fi| self.output.files.get(fi).map(|f| f.path.clone()))
+            .map(|f| f.path.clone())
             .collect();
-        let old_paths: HashSet<PathBuf> =
-            self.output.files.iter().map(|f| f.path.clone()).collect();
 
         output
             .files
             .sort_by(|a, b| crate::file_browser::cmp_tree_path(&a.path, &b.path));
 
-        self.collapsed_files.clear();
-        for (fi, f) in output.files.iter().enumerate() {
-            if old_collapsed_paths.contains(&f.path)
-                || (!old_paths.contains(&f.path) && Self::should_default_collapse(f))
-            {
-                self.collapsed_files.insert(fi);
-            }
-        }
-        self.expanded_mods.clear();
         self.loading_files.clear();
         self.loading_gate = None;
         self.auto_scroll_on_load = None;
         self.file_browser_last_synced_file = None;
+        self.expanded_mods.clear();
 
-        self.output = output;
+        self.base_output = output;
+        self.left_output = None;
+        self.right_output = None;
+        self.ensure_active_projection();
+
+        self.collapsed_files = self
+            .active_output()
+            .files
+            .iter()
+            .enumerate()
+            .filter_map(|(fi, f)| {
+                (old_collapsed_paths.contains(&f.path)
+                    || (!old_paths.contains(&f.path) && Self::should_default_collapse(f)))
+                .then_some(fi)
+            })
+            .collect();
+
         let init_w = crate::types::LineNumTracking::compute_width(0, self.explicit_line_num_width);
         self.old_line_num = crate::types::LineNumTracking::new(0, init_w);
         self.new_line_num = crate::types::LineNumTracking::new(0, init_w);
-        if self.output.files.is_empty() {
-            self.flat.clear();
-            self.hunk_starts.clear();
-            self.hunk_meta.clear();
-            self.bump_content();
+        if self.active_output().files.is_empty() {
+            self.clear_layout_state();
             return;
         }
 
@@ -239,39 +280,23 @@ impl AppState {
         self.refresh_search_matches();
     }
 
-    /// Update or remove specific files in `self.output.files` without reloading
-    /// unaffected files across the entire repository.
+    /// Update or remove specific files in `self.base_output.files` (and any
+    /// cached projections) without reloading unaffected files.
     pub fn reload_files(&mut self, mut updated_files: Vec<OutputFile>, checked_paths: &[PathBuf]) {
         let snapshot = self.capture_cursor_snapshot();
 
         for path in checked_paths {
-            if let Some(pos) = updated_files.iter().position(|f| &f.path == path) {
+            let change = if let Some(pos) = updated_files.iter().position(|f| &f.path == path) {
                 let new_file = updated_files.swap_remove(pos);
-                if let Some(fi) = self.output.files.iter().position(|f| &f.path == path) {
-                    self.output.files[fi] = new_file;
-                } else {
-                    let insert_pos = self
-                        .output
-                        .files
-                        .binary_search_by(|f| crate::file_browser::cmp_tree_path(&f.path, path))
-                        .unwrap_or_else(|pos| pos);
-                    self.shift_file_indices_after_insert(insert_pos);
-                    if Self::should_default_collapse(&new_file) {
-                        self.collapsed_files.insert(insert_pos);
-                    }
-                    self.output.files.insert(insert_pos, new_file);
-                }
-            } else if let Some(fi) = self.output.files.iter().position(|f| &f.path == path) {
-                self.output.files.remove(fi);
-                self.shift_file_indices_after_remove(fi);
-            }
+                self.upsert_base_file_with_change(new_file).1
+            } else {
+                self.remove_base_file(path)
+            };
+            self.apply_active_file_change(change);
         }
 
-        if self.output.files.is_empty() {
-            self.flat.clear();
-            self.hunk_starts.clear();
-            self.hunk_meta.clear();
-            self.bump_content();
+        if self.active_output().files.is_empty() {
+            self.clear_layout_state();
             return;
         }
 
@@ -283,26 +308,13 @@ impl AppState {
         self.refresh_search_matches();
     }
 
-    /// Replace an existing file in `self.output.files` or insert a new file in
-    /// files-first tree order, rebuilding flat rows while maintaining the
-    /// cursor at `snapshot`.
+    /// Replace an existing file in `self.base_output.files` or insert a new
+    /// file in files-first tree order, updating cached projections and
+    /// rebuilding flat rows while maintaining the cursor at `snapshot`.
     pub fn replace_or_insert_file(&mut self, file: OutputFile, snapshot: &CursorSnapshot) {
         self.record_stream_activity();
-        let path = file.path.clone();
-        if let Some(pos) = self.output.files.iter().position(|f| f.path == path) {
-            self.output.files[pos] = file;
-        } else {
-            let insert_pos = self
-                .output
-                .files
-                .binary_search_by(|f| crate::file_browser::cmp_tree_path(&f.path, &path))
-                .unwrap_or_else(|pos| pos);
-            self.shift_file_indices_after_insert(insert_pos);
-            if Self::should_default_collapse(&file) {
-                self.collapsed_files.insert(insert_pos);
-            }
-            self.output.files.insert(insert_pos, file);
-        }
+        let (_base_idx, change) = self.upsert_base_file_with_change(file);
+        self.apply_active_file_change(change);
         if self.expand_mods == Some(true) {
             self.populate_all_expanded_mods();
         }
@@ -311,34 +323,15 @@ impl AppState {
         self.refresh_search_matches();
     }
 
-    /// Streaming variant of [`Self::replace_or_insert_file`] for reload: update
-    /// or insert `file` in `output.files` without rebuilding flat rows. Call
-    /// [`Self::finish_staged_reload`] once after staging a batch so the flat
-    /// layout is rebuilt only once instead of once per file.
+    /// Stage one reloaded file into `base_output` (and any cached projections)
+    /// while updating file-index-keyed tracking sets. Call
+    /// [`Self::finish_staged_reload`] once immediately after the batch so
+    /// `flat`, `hunk_starts`, and `hunk_meta` remain strictly consistent with
+    /// [`Self::active_output`].
     pub fn stage_reloaded_file(&mut self, file: OutputFile) {
         self.record_stream_activity();
-        let path = file.path.clone();
-        if let Some(pos) = self.output.files.iter().position(|f| f.path == path) {
-            let meta = Self::build_file_hunk_meta(&file);
-            self.output.files[pos] = file;
-            if pos < self.hunk_meta.len() {
-                self.hunk_meta[pos] = meta;
-            }
-            return;
-        }
-        let insert_pos = self
-            .output
-            .files
-            .binary_search_by(|f| crate::file_browser::cmp_tree_path(&f.path, &path))
-            .unwrap_or_else(|pos| pos);
-        self.shift_file_indices_after_insert(insert_pos);
-        if Self::should_default_collapse(&file) {
-            self.collapsed_files.insert(insert_pos);
-        }
-        let meta = Self::build_file_hunk_meta(&file);
-        self.hunk_meta.insert(insert_pos, meta);
-        self.output.files.insert(insert_pos, file);
-        self.sync_file_notes(insert_pos);
+        let (_base_idx, change) = self.upsert_base_file_with_change(file);
+        self.apply_active_file_change(change);
     }
 
     /// Rebuild flat rows and derived state once after staging a reload batch.
@@ -355,39 +348,42 @@ impl AppState {
         self.refresh_search_matches();
     }
 
-    /// Retain only files whose paths are present in `seen`, keeping index-keyed
-    /// tracking sets synchronized and restoring the cursor at `snapshot`.
+    /// Retain only files whose paths are present in `seen` across `base_output`
+    /// and any cached projections, keeping index-keyed tracking sets
+    /// synchronized and restoring the cursor at `snapshot`.
     pub fn retain_files_preserving_snapshot(
         &mut self,
         seen: &HashSet<PathBuf>,
         snapshot: &CursorSnapshot,
     ) {
-        let mut idx = self.output.files.len();
-        while idx > 0 {
-            idx -= 1;
-            if !seen.contains(&self.output.files[idx].path) {
-                self.output.files.remove(idx);
-                self.shift_file_indices_after_remove(idx);
-            }
+        let removed_paths: Vec<PathBuf> = self
+            .base_output
+            .files
+            .iter()
+            .filter(|f| !seen.contains(&f.path))
+            .map(|f| f.path.clone())
+            .collect();
+        for path in removed_paths {
+            let change = self.remove_base_file(&path);
+            self.apply_active_file_change(change);
         }
-        if self.output.files.is_empty() {
-            let empty_out = PipelineOutput {
-                files: Vec::new(),
-                branch: self.output.branch.clone(),
-                untracked_skipped: self.output.untracked_skipped.clone(),
-            };
-            self.reload(empty_out);
+        if self.active_output().files.is_empty() {
+            self.clear_layout_state();
         } else {
             self.rebuild_flat_preserving_snapshot(snapshot);
+            self.recalculate_line_num_width();
         }
     }
 
     /// Drop all current diff output and state back to a clean starting baseline
     /// to prepare for streaming reload.
     pub fn reset_for_streaming_reload(&mut self) {
-        self.output.files.clear();
-        self.output.branch.clear();
-        self.output.untracked_skipped.clear();
+        self.base_output.files.clear();
+        self.base_output.branch.clear();
+        self.base_output.untracked_skipped.clear();
+        self.left_output = None;
+        self.right_output = None;
+        self.ensure_active_projection();
         self.flat.clear();
         self.hunk_starts.clear();
         self.hunk_meta.clear();

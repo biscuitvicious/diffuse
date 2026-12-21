@@ -1031,14 +1031,14 @@ fn test_separator_expand_by_enter_and_click_and_merge() {
 
     // Find collapse/mod.rs file index
     let fi = state
-        .output
+        .base_output
         .files
         .iter()
         .position(|f| f.path.to_string_lossy().contains("collapse/mod.rs"))
         .expect("collapse/mod.rs must exist");
 
     // Initial hunk count for collapse/mod.rs
-    let init_hunk_count = state.output.files[fi].hunks.len();
+    let init_hunk_count = state.base_output.files[fi].hunks.len();
     assert_eq!(init_hunk_count, 8, "collapse/mod.rs starts with 8 hunks");
 
     // Jump to H2 to expand context around the divider via Enter
@@ -1090,7 +1090,7 @@ fn test_separator_expand_by_enter_and_click_and_merge() {
     );
 
     // Keep expanding until H1 and H2 merge
-    while state.output.files[fi].hunks.len() == init_hunk_count {
+    while state.base_output.files[fi].hunks.len() == init_hunk_count {
         if let Some(hs) = state
             .hunk_starts
             .iter()
@@ -1104,7 +1104,7 @@ fn test_separator_expand_by_enter_and_click_and_merge() {
     }
 
     assert_eq!(
-        state.output.files[fi].hunks.len(),
+        state.base_output.files[fi].hunks.len(),
         init_hunk_count - 1,
         "expanding entire gap must merge H1 and H2 into 1 hunk"
     );
@@ -1126,7 +1126,7 @@ fn test_hunk_divider_arrow_click_and_syntax_highlighted_expansion() {
 
     // Find collapse/mod.rs file index
     let fi = state
-        .output
+        .base_output
         .files
         .iter()
         .position(|f| f.path.to_string_lossy().contains("collapse/mod.rs"))
@@ -1143,7 +1143,7 @@ fn test_hunk_divider_arrow_click_and_syntax_highlighted_expansion() {
     );
 
     // Verify prepended context rows in H2 have syntax runs
-    let first_row = &state.output.files[fi].hunks[1].rows[0];
+    let first_row = &state.base_output.files[fi].hunks[1].rows[0];
     assert_eq!(first_row.kind, RowKind::Ctx);
     assert!(
         !first_row.runs.is_empty(),
@@ -1160,7 +1160,7 @@ fn test_hunk_divider_arrow_click_and_syntax_highlighted_expansion() {
     );
 
     // Verify appended context rows in H1 have syntax runs
-    let last_h1_row = state.output.files[fi].hunks[0].rows.last().unwrap();
+    let last_h1_row = state.base_output.files[fi].hunks[0].rows.last().unwrap();
     assert_eq!(last_h1_row.kind, RowKind::Ctx);
     assert!(
         !last_h1_row.runs.is_empty(),
@@ -1271,19 +1271,19 @@ index 111..222 100644
     .with_expand_lines(6);
 
     let fi = state
-        .output
+        .base_output
         .files
         .iter()
         .position(|f| f.path.to_string_lossy().contains("cache.rs"))
         .expect("cache.rs must exist");
 
-    let init_hunks = state.output.files[fi].hunks.len();
+    let init_hunks = state.base_output.files[fi].hunks.len();
     assert_eq!(init_hunks, 3, "cache.rs starts with 3 hunks");
 
     // 1. Expand all hidden context lines via 'a' shortcut
     state.execute(TuiCommand::ExpandAllHidden);
     assert_eq!(
-        state.output.files[fi].hunks.len(),
+        state.base_output.files[fi].hunks.len(),
         1,
         "expanding all context merges cache.rs into 1 contiguous hunk"
     );
@@ -1298,7 +1298,7 @@ index 111..222 100644
     state.execute(TuiCommand::ResetCurrentHunkContext);
 
     assert_eq!(
-        state.output.files[fi].hunks.len(),
+        state.base_output.files[fi].hunks.len(),
         3,
         "resetting context splits hunk back wherever interior ctx > 2 * -U, restoring 3 hunks"
     );
@@ -1572,7 +1572,7 @@ index 1111111..2222222 100644
         // probes. Skip targets inside a divider's own segments (whole-
         // divider display is standing behavior there).
         let mut probe = AppState::new(
-            state.output.clone(),
+            state.base_output.clone(),
             "test_repo".into(),
             temp_notes_path(),
             crate::render::DiffuseTheme::dark(),
@@ -2482,9 +2482,9 @@ index 1111111..2222222 100644
     .with_expand_lines(6);
 
     let fi = 0;
-    assert_eq!(state.output.files[fi].hunks.len(), 2);
+    assert_eq!(state.base_output.files[fi].hunks.len(), 2);
     // Anchor = first content row of H2 (the line directly below divider)
-    let anchor_new_line = state.output.files[fi].hunks[1].rows[0]
+    let anchor_new_line = state.base_output.files[fi].hunks[1].rows[0]
         .new_line
         .expect("H2 must have rows");
 
@@ -2524,7 +2524,7 @@ index 1111111..2222222 100644
             shift: false,
         });
 
-        let merged = state.output.files[fi].hunks.len() == 1;
+        let merged = state.base_output.files[fi].hunks.len() == 1;
         let (starts2, _c2, _s2, _) = state.visual_geometry(cw);
         let anchor_screen_post = state
             .flat_pos_of_coord(fi, Some(anchor_new_line), None)
@@ -2553,7 +2553,7 @@ index 1111111..2222222 100644
         }
     }
     assert_eq!(
-        state.output.files[fi].hunks.len(),
+        state.base_output.files[fi].hunks.len(),
         1,
         "two presses on a 10-line gap must fully consume and merge it"
     );
@@ -2974,7 +2974,7 @@ fn test_mov_target_and_source_render_in_tui() {
 
     // Find collapse/mod.rs file index
     let fi = state
-        .output
+        .base_output
         .files
         .iter()
         .position(|f| f.path.to_string_lossy().contains("collapse/mod.rs"))
@@ -5221,9 +5221,10 @@ fn test_secondary_status_bar_keeps_background_when_empty() {
         "empty secondary must keep status bg: {:?}",
         hidden_lines[1]
     );
-    assert!(
-        crate::render::strip_ansi(hidden_lines[1]).trim().is_empty(),
-        "empty secondary carries no text"
+    assert_eq!(
+        crate::render::strip_ansi(hidden_lines[1]).trim(),
+        "unified",
+        "idle secondary shows active mode badge"
     );
     state.num_buffer = "42".to_string();
     let shown = state.render_frame(100, 30);
@@ -5317,7 +5318,7 @@ fn test_is_reload_deferred_guards_active_interactions() {
 
     // 3. File finder
     state.file_finder = Some(crate::finder::FileFinderState::new(
-        &state.output.files,
+        &state.base_output.files,
         0,
         0,
     ));
@@ -5779,5 +5780,466 @@ fn test_hover_sticky_headers_raw_mode_and_bottom_gap_divider() {
         buf_raw_diff[(10, raw_diff_y as u16)].bg,
         RColor::Rgb(0x33, 0x44, 0x55),
         "hovering raw diff row must use hover.row.ctx.bg"
+    );
+}
+
+#[test]
+fn stage_reloaded_file_and_projection_preserve_invariants() {
+    let diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,5 +1,5 @@
+ fn main() {
+-    let a = 1;
++    let a = 10;
+     let mid = 2;
+-    let b = 3;
++    let b = 30;
+ }
+diff --git a/c.rs b/c.rs
+--- a/c.rs
++++ b/c.rs
+@@ -1,3 +1,3 @@
+ fn c() {
+-    let x = 1;
++    let x = 2;
+ }
+";
+    let out = crate::core::pipeline::run_pipeline_full(
+        diff,
+        None,
+        None,
+        crate::core::PipelineOptions::default(),
+    );
+    let mut state = AppState::new(
+        out.clone(),
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    state.reset_for_streaming_reload();
+    let snap = state.capture_cursor_snapshot();
+    for f in out.files.clone() {
+        state.stage_streamed_file(f);
+    }
+    state.finish_staged_reload(&snap);
+    assert_eq!(state.base_output.files.len(), 2);
+
+    // Mid-list insert ("b.rs" between "a.rs" and "c.rs") must NOT overwrite
+    // "c.rs".
+    let mid_diff = "\
+diff --git a/b.rs b/b.rs
+new file mode 100644
+--- /dev/null
++++ b/b.rs
+@@ -0,0 +1,2 @@
++fn b() {}
++fn b2() {}
+";
+    let mid_out = crate::core::pipeline::run_pipeline_full(
+        mid_diff,
+        None,
+        None,
+        crate::core::PipelineOptions::default(),
+    );
+    let snap = state.capture_cursor_snapshot();
+    for f in mid_out.files {
+        state.stage_streamed_file(f);
+    }
+    state.finish_staged_reload(&snap);
+    let paths: Vec<&std::path::Path> = state
+        .base_output
+        .files
+        .iter()
+        .map(|f| f.path.as_path())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![
+            std::path::Path::new("a.rs"),
+            std::path::Path::new("b.rs"),
+            std::path::Path::new("c.rs"),
+        ]
+    );
+
+    // Manually collapse "c.rs", toggle Left projection (which drops added
+    // "b.rs"), and verify "c.rs" stays collapsed and all flat rows resolve.
+    state.toggle_file_collapse(2);
+    assert!(state.collapsed_files.contains(&2));
+    state.toggle_projection_left();
+    let left_paths: Vec<&std::path::Path> = state
+        .active_output()
+        .files
+        .iter()
+        .map(|f| f.path.as_path())
+        .collect();
+    assert_eq!(
+        left_paths,
+        vec![std::path::Path::new("a.rs"), std::path::Path::new("c.rs")]
+    );
+    assert!(
+        state.collapsed_files.contains(&1),
+        "manual collapse on c.rs must follow its index across projection toggle"
+    );
+    for fr in &state.flat {
+        let _ = state.row_of(fr);
+    }
+
+    // In-place reload shrinks "a.rs" atomically via finish_staged_reload.
+    let short = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ a/a.rs\n@@ -1,3 +1,3 @@\n fn main() {\n-    let a = 1;\n+    let a = 10;\n }\n";
+    let out2 = crate::core::pipeline::run_pipeline_full(
+        short,
+        None,
+        None,
+        crate::core::PipelineOptions::default(),
+    );
+    let snap = state.capture_cursor_snapshot();
+    for f in out2.files {
+        state.stage_reloaded_file(f);
+    }
+    state.finish_staged_reload(&snap);
+    for fr in &state.flat {
+        let _ = state.row_of(fr);
+    }
+    let _ = state.capture_cursor_snapshot();
+}
+
+#[test]
+fn projection_toggle_from_side_by_side_switches_cleanly() {
+    let diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ a/a.rs
+@@ -1,3 +1,3 @@
+ fn main() {
+-    let x = 1;
++    let x = 2;
+ }
+";
+    let out = crate::core::pipeline::run_pipeline_full(
+        diff,
+        None,
+        None,
+        crate::core::PipelineOptions::default(),
+    );
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    assert_eq!(state.view_mode(), crate::types::ViewMode::Unified);
+    assert_eq!(state.view_mode().badge(), "unified");
+
+    // Ctrl+r -> | -> Ctrl+r must immediately land in ProjectRight (never stuck
+    // in side-by-side).
+    state.toggle_projection_right();
+    assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectRight);
+    assert_eq!(state.view_mode().badge(), "project right");
+    assert_eq!(state.old_line_num.width, 0, "old gutter hidden in right");
+    assert!(state.new_line_num.width > 0, "new gutter visible in right");
+    assert_eq!(
+        state.active_output().files[0].rows[1].old_line,
+        Some(2),
+        "old_line metadata preserved on projected rows"
+    );
+
+    state.toggle_side_by_side();
+    assert_eq!(state.view_mode(), crate::types::ViewMode::SideBySide);
+    assert_eq!(state.view_mode().badge(), "side by side");
+    assert_eq!(
+        state.projection_mode,
+        crate::types::ProjectionMode::Unified,
+        "entering side-by-side clears stale projection_mode"
+    );
+
+    state.toggle_projection_right();
+    assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectRight);
+
+    state.toggle_projection_left();
+    assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectLeft);
+    assert_eq!(state.view_mode().badge(), "project left");
+    assert!(state.old_line_num.width > 0, "old gutter visible in left");
+    assert_eq!(state.new_line_num.width, 0, "new gutter hidden in left");
+    assert_eq!(
+        state.active_output().files[0].rows[1].new_line,
+        Some(2),
+        "new_line metadata preserved on projected rows"
+    );
+
+    // Exiting projection restores the prior explicit side-by-side mode.
+    state.toggle_projection_left();
+    assert_eq!(state.view_mode(), crate::types::ViewMode::SideBySide);
+
+    // On a wide auto-split terminal (`explicit_side_by_side == None`),
+    // entering and exiting projection returns to side-by-side; a resize while
+    // projected does not kick out of projection.
+    state.explicit_side_by_side = None;
+    state.terminal_width = 220;
+    state.adapt_side_by_side_to_width(220);
+    assert_eq!(state.view_mode(), crate::types::ViewMode::SideBySide);
+    state.toggle_projection_right();
+    assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectRight);
+    state.adapt_side_by_side_to_width(220);
+    assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectRight);
+    state.toggle_projection_right();
+    assert_eq!(state.view_mode(), crate::types::ViewMode::SideBySide);
+
+    // On a narrow auto terminal, exiting projection returns to unified.
+    state.terminal_width = 100;
+    state.adapt_side_by_side_to_width(100);
+    assert_eq!(state.view_mode(), crate::types::ViewMode::Unified);
+    state.toggle_projection_left();
+    assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectLeft);
+    state.toggle_projection_left();
+    assert_eq!(state.view_mode(), crate::types::ViewMode::Unified);
+
+    // Initializing directly into a projection mode hides the irrelevant gutter
+    // and clears side-by-side/raw overrides immediately.
+    let projected_left = AppState::new(
+        crate::core::pipeline::run_pipeline_full(
+            diff,
+            None,
+            None,
+            crate::core::PipelineOptions::default(),
+        ),
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    )
+    .with_explicit_side_by_side(Some(true))
+    .with_projection_mode(crate::types::ProjectionMode::Left);
+    assert_eq!(
+        projected_left.view_mode(),
+        crate::types::ViewMode::ProjectLeft
+    );
+    assert!(projected_left.old_line_num.width > 0);
+    assert_eq!(projected_left.new_line_num.width, 0);
+}
+
+#[test]
+fn note_callout_stays_anchored_in_projection_modes() {
+    use diffuse_core::notes::{DiffCoord, LineHash, NoteLocation, NoteStatus, ReviewNote};
+    let diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ a/a.rs
+@@ -1,3 +1,3 @@
+ fn main() {
+-    let x = 1;
++    let x = 2;
+ }
+";
+    let out = crate::core::pipeline::run_pipeline_full(
+        diff,
+        None,
+        None,
+        crate::core::PipelineOptions::default(),
+    );
+    let mod_row = out.files[0]
+        .rows
+        .iter()
+        .find(|r| r.kind == crate::core::parse::RowKind::Mod)
+        .expect("mod row")
+        .clone();
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    let note = ReviewNote {
+        id: "n1".into(),
+        file: std::path::PathBuf::from("a.rs"),
+        location: NoteLocation::Line {
+            coord: DiffCoord::from_row(&mod_row).unwrap(),
+        },
+        text: "check this".into(),
+        created_at: 0,
+        content_hash: LineHash::of_rows(std::slice::from_ref(&mod_row)),
+        status: NoteStatus::Open,
+        original_source_rows: vec![mod_row],
+    };
+
+    for mode in [
+        crate::types::ProjectionMode::Unified,
+        crate::types::ProjectionMode::Left,
+        crate::types::ProjectionMode::Right,
+    ] {
+        state.set_projection_mode(mode);
+        let target = state.note_target_row(0, &note);
+        let banner = state.first_row_of_file(0);
+        assert_ne!(
+            target, banner,
+            "note should stay anchored to mod row in {mode:?}"
+        );
+    }
+}
+
+#[test]
+fn unloaded_file_dropped_by_projection_on_load_cleans_up_deterministically() {
+    use diffuse_core::wire::FileLoadState;
+    let diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ a/a.rs
+@@ -1,3 +1,3 @@
+ fn a() {
+-    let x = 1;
++    let x = 2;
+ }
+diff --git a/b.rs b/b.rs
+--- a/b.rs
++++ b/b.rs
+@@ -1,3 +1,3 @@
+ fn b() {
+-    let y = 1;
++    let y = 2;
+ }
+diff --git a/c.rs b/c.rs
+--- a/c.rs
++++ b/c.rs
+@@ -1,3 +1,3 @@
+ fn c() {
+-    let z = 1;
++    let z = 2;
+ }
+";
+    let out = crate::core::pipeline::run_pipeline_full(
+        diff,
+        None,
+        None,
+        crate::core::PipelineOptions::default(),
+    );
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    // Mark a.rs unloaded with a raw_source that only contains an addition
+    // (no dels/mods), and collapse c.rs.
+    let add_only_diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ a/a.rs\n@@ -1,1 +1,2 @@\n fn a() {}\n+fn added() {}\n";
+    let add_only_file = crate::core::pipeline::run_pipeline_full(
+        add_only_diff,
+        None,
+        None,
+        crate::core::PipelineOptions::default(),
+    )
+    .files
+    .remove(0);
+
+    state.toggle_file_collapse(0); // collapses a.rs and releases memory
+    assert_eq!(
+        state.base_output.files[0].load_state,
+        FileLoadState::Unloaded
+    );
+    state.base_output.files[0].raw_source = Some(diffuse_core::wire::RawFileSource::Raw {
+        path: "a.rs".into(),
+        diff: std::sync::Arc::new(add_only_diff.to_string()),
+        new_content: None,
+        old_content: None,
+    });
+    state.toggle_file_collapse(2); // c.rs collapsed at index 2
+    state.toggle_projection_left();
+    assert_eq!(state.active_output().files.len(), 3);
+    assert!(state.collapsed_files.contains(&2));
+
+    // Expanding/loading a.rs yields add-only content -> dropped from Left.
+    // c.rs must shift cleanly from index 2 to index 1.
+    state.finish_on_demand_expand(0, add_only_file.clone());
+    assert_eq!(state.active_output().files.len(), 2);
+    assert!(state.collapsed_files.contains(&1));
+    assert!(!state.collapsed_files.contains(&2));
+    for fr in &state.flat {
+        let _ = state.row_of(fr);
+    }
+
+    // Verify sync path performs the exact same deterministic cleanup.
+    let mut state_sync = AppState::new(
+        crate::core::pipeline::run_pipeline_full(
+            diff,
+            None,
+            None,
+            crate::core::PipelineOptions::default(),
+        ),
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    state_sync.toggle_file_collapse(0);
+    state_sync.base_output.files[0].raw_source = Some(diffuse_core::wire::RawFileSource::Raw {
+        path: "a.rs".into(),
+        diff: std::sync::Arc::new(add_only_diff.to_string()),
+        new_content: None,
+        old_content: None,
+    });
+    state_sync.toggle_file_collapse(2);
+    state_sync.toggle_projection_left();
+    assert_eq!(state_sync.active_output().files.len(), 3);
+    state_sync.ensure_file_loaded_sync(0);
+    assert_eq!(state_sync.active_output().files.len(), 2);
+    assert!(state_sync.collapsed_files.contains(&1));
+    assert!(!state_sync.collapsed_files.contains(&2));
+    for fr in &state_sync.flat {
+        let _ = state_sync.row_of(fr);
+    }
+}
+
+#[test]
+fn mode_badges_render_when_idle_with_file_browser_visible() {
+    let diff = "\
+diff --git a/src/a.rs b/src/a.rs
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,3 +1,3 @@
+ fn a() {
+-    let x = 1;
++    let x = 2;
+ }
+diff --git a/src/b.rs b/src/b.rs
+--- a/src/b.rs
++++ b/src/b.rs
+@@ -1,3 +1,3 @@
+ fn b() {
+-    let y = 1;
++    let y = 2;
+ }
+";
+    let out = crate::core::pipeline::run_pipeline_full(
+        diff,
+        None,
+        None,
+        crate::core::PipelineOptions::default(),
+    );
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    state.is_streaming = false;
+    state.show_file_browser = Some(true);
+
+    let row1 = |buf: &ratatui::buffer::Buffer| -> String {
+        (0..buf.area.width)
+            .map(|x| buf[(x, 1)].symbol())
+            .collect::<String>()
+    };
+
+    let buf_unified = state.render_to_buffer(200, 30);
+    assert!(
+        row1(&buf_unified).contains("unified"),
+        "expected 'unified' badge on row 1, got: {:?}",
+        row1(&buf_unified)
+    );
+
+    state.toggle_side_by_side();
+    let buf_split = state.render_to_buffer(200, 30);
+    assert!(
+        row1(&buf_split).contains("side by side"),
+        "expected 'side by side' badge on row 1, got: {:?}",
+        row1(&buf_split)
     );
 }

@@ -35,7 +35,7 @@ impl AppState {
         if !self.notes.contains_key(repo_k) {
             return out;
         }
-        for (file_idx, f) in self.output.files.iter().enumerate() {
+        for (file_idx, f) in self.active_output().files.iter().enumerate() {
             let banner_idx = self.first_row_of_file(file_idx);
             for n in query_notes_for_file(
                 &self.notes,
@@ -97,7 +97,7 @@ impl AppState {
         let Some(file_idx) = self.flat.get(row_idx).map(|r| r.file_idx) else {
             return out;
         };
-        let Some(f) = self.output.files.get(file_idx) else {
+        let Some(f) = self.active_output().files.get(file_idx) else {
             return out;
         };
         let mut note_idx = 0usize;
@@ -154,7 +154,7 @@ impl AppState {
         let Some(file_idx) = self.flat.get(row_idx).map(|r| r.file_idx) else {
             return results;
         };
-        let Some(f) = self.output.files.get(file_idx) else {
+        let Some(f) = self.active_output().files.get(file_idx) else {
             return results;
         };
         let banner_idx = self.first_row_of_file(file_idx);

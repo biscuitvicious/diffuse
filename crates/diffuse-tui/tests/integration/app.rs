@@ -432,7 +432,7 @@ fn test_context_expand_below_and_above_shrinks_gap() {
     )
     .with_expand_lines(6);
     let fi = 0;
-    assert_eq!(state.output.files[fi].hunks.len(), 2);
+    assert_eq!(state.base_output.files[fi].hunks.len(), 2);
     let gap_before = state.hunk_leading_gap(fi, 1);
     assert!(gap_before > 0);
 
@@ -505,10 +505,10 @@ fn test_expand_all_merges_and_reset_restores() {
     )
     .with_expand_lines(12);
     let fi = 0;
-    assert_eq!(state.output.files[fi].hunks.len(), 2);
+    assert_eq!(state.base_output.files[fi].hunks.len(), 2);
     state.expand_all_hidden();
     assert_eq!(
-        state.output.files[fi].hunks.len(),
+        state.base_output.files[fi].hunks.len(),
         1,
         "expand_all must merge gap"
     );
@@ -521,7 +521,7 @@ fn test_expand_all_merges_and_reset_restores() {
     state.jump_to_row(row_in_file, false);
     state.reset_current_hunk();
     assert_eq!(
-        state.output.files[fi].hunks.len(),
+        state.base_output.files[fi].hunks.len(),
         2,
         "reset must split back"
     );
@@ -538,7 +538,7 @@ fn test_streaming_append_new_file() {
         temp_notes_path(),
         diffuse_tui::render::DiffuseTheme::dark(),
     );
-    let before_files = state.output.files.len();
+    let before_files = state.base_output.files.len();
     let diff = r#"diff --git a/new_stream.rs b/new_stream.rs
 new file mode 100644
 --- /dev/null
@@ -556,12 +556,12 @@ new file mode 100644
         .find(|f| f.path == Path::new("new_stream.rs"))
         .unwrap();
     state.append_file(new_file);
-    assert_eq!(state.output.files.len(), before_files + 1);
+    assert_eq!(state.base_output.files.len(), before_files + 1);
     assert!(
         state
             .flat
             .iter()
-            .any(|fr| { state.output.files[fr.file_idx].path == Path::new("new_stream.rs") })
+            .any(|fr| { state.base_output.files[fr.file_idx].path == Path::new("new_stream.rs") })
     );
 }
 
@@ -622,8 +622,8 @@ fn test_initial_screen_rendered_visual_frame() {
     assert!(screen_lines[0].contains("~1"));
     assert!(!screen_lines[0].contains("filesystem.rs"));
 
-    // Row 1: reserved secondary slot (blank when hidden).
-    assert!(screen_lines[1].trim().is_empty());
+    // Row 1: secondary status bar carries the active mode badge.
+    assert_eq!(screen_lines[1].trim(), "unified");
     assert!(!screen_lines[1].contains("hunk"));
 
     // Row 2: File Header Banner in Diff Viewport
@@ -883,7 +883,7 @@ fn test_reproduce_expand_file5_scrollbar_grab_drag() {
     );
 
     // Initial state: all files expanded, max_line_num is in 2000s, width 4
-    assert_eq!(state.output.files.len(), 7);
+    assert_eq!(state.base_output.files.len(), 7);
     assert_eq!(state.new_line_num.width, 4);
 
     // Collapse File 5 (File 6/7 · app/tests.rs)
@@ -1548,7 +1548,7 @@ fn test_tui_expanded_mods_merge_dels_up_and_adds_down_in_scrollbar_geometry() {
 
     // Locate app/geometry.rs line 231 (top of the 5x2 peer group)
     let fi = state
-        .output
+        .base_output
         .files
         .iter()
         .position(|f| f.path.ends_with("app/geometry.rs"))
@@ -1864,7 +1864,7 @@ fn test_scrollbar_grab_drag_blank_line_is_ctx() {
 
     // Find dispatch.rs file index
     let (fi, _) = state
-        .output
+        .base_output
         .files
         .iter()
         .enumerate()
@@ -1932,7 +1932,7 @@ fn test_scrollbar_grab_drag_closure_param_moved_with_trailing_space() {
     );
 
     let (fi, file) = state
-        .output
+        .base_output
         .files
         .iter()
         .enumerate()
@@ -2542,7 +2542,7 @@ fn test_theme_scrollbar_palette_agents_md_moved_tgt_renders_as_context() {
     let mut state = AppState::new(out, "test".into(), temp_notes_path(), theme);
 
     let (fi, file) = state
-        .output
+        .base_output
         .files
         .iter()
         .enumerate()
@@ -2964,8 +2964,8 @@ fn test_indent_only_ctx_rows_anchor_in_hunk_and_highlight_indent_on_ctx_bg() {
     // Verify reset_hunk_slices keeps indent-only Ctx anchored as a change row.
     let fi = state.flat[target_idx].file_idx;
     let hi = state.flat[target_idx].hunk_idx().unwrap();
-    let hunk = &state.output.files[fi].hunks[hi];
-    let sliced = AppState::reset_hunk_slices(hunk, 4);
+    let hunk = &state.active_output().files[fi].hunks[hi];
+    let sliced = diffuse_core::wire::OutputHunk::reset_slices(hunk, 4);
     assert!(
         sliced
             .iter()
@@ -3018,7 +3018,7 @@ fn test_hunk_and_bottom_gap_divider_expansion_arrows_and_clicks() {
     // Find a file with at least 2 hunks where hunk 0 has a leading gap, hunk 1
     // has a leading gap, and the file has a trailing gap.
     let (fi, total_hunks) = state
-        .output
+        .base_output
         .files
         .iter()
         .enumerate()
@@ -3067,7 +3067,7 @@ fn test_hunk_and_bottom_gap_divider_expansion_arrows_and_clicks() {
     // Clicking `col - 1` (left edge of 3-char hit area centered on ▲) expands
     // hunk 0 upward (adds context below the divider) and swallows the click.
     let up0_col = line0[..line0.find('▲').unwrap()].chars().count();
-    let rows0_before = state.output.files[fi].hunks[0].rows.len();
+    let rows0_before = state.base_output.files[fi].hunks[0].rows.len();
     state.row_idx = hs0_flat + 1;
     state.execute(TuiCommand::MouseClick {
         row: y0 as usize,
@@ -3075,7 +3075,7 @@ fn test_hunk_and_bottom_gap_divider_expansion_arrows_and_clicks() {
         shift: false,
     });
     assert!(
-        state.output.files[fi].hunks[0].rows.len() > rows0_before,
+        state.base_output.files[fi].hunks[0].rows.len() > rows0_before,
         "clicking 3-char hit area left of ▲ on hunk 0 divider must expand hunk 0 upward"
     );
     assert!(
@@ -3105,19 +3105,19 @@ fn test_hunk_and_bottom_gap_divider_expansion_arrows_and_clicks() {
     // hunk 0 downward (adds context above the divider) without expanding hunk
     // 1.
     let down1_col = line1[..line1.find('▼').unwrap()].chars().count();
-    let h0_rows_before = state.output.files[fi].hunks[0].rows.len();
-    let h1_rows_before = state.output.files[fi].hunks[1].rows.len();
+    let h0_rows_before = state.base_output.files[fi].hunks[0].rows.len();
+    let h1_rows_before = state.base_output.files[fi].hunks[1].rows.len();
     state.execute(TuiCommand::MouseClick {
         row: y1 as usize,
         col: down1_col + 1,
         shift: false,
     });
     assert!(
-        state.output.files[fi].hunks[0].rows.len() > h0_rows_before,
+        state.base_output.files[fi].hunks[0].rows.len() > h0_rows_before,
         "clicking ▼ on hunk 1 divider must expand previous hunk 0 downward"
     );
     assert_eq!(
-        state.output.files[fi].hunks[1].rows.len(),
+        state.base_output.files[fi].hunks[1].rows.len(),
         h1_rows_before,
         "clicking ▼ on hunk 1 divider must not expand hunk 1 upward"
     );
@@ -3129,18 +3129,18 @@ fn test_hunk_and_bottom_gap_divider_expansion_arrows_and_clicks() {
     let up1_col = line1_after[..line1_after.find('▲').unwrap()]
         .chars()
         .count();
-    let h0_rows_mid = state.output.files[fi].hunks[0].rows.len();
+    let h0_rows_mid = state.base_output.files[fi].hunks[0].rows.len();
     state.execute(TuiCommand::MouseClick {
         row: y1_after as usize,
         col: up1_col,
         shift: false,
     });
     assert!(
-        state.output.files[fi].hunks[1].rows.len() > h1_rows_before,
+        state.base_output.files[fi].hunks[1].rows.len() > h1_rows_before,
         "clicking ▲ on hunk 1 divider must expand hunk 1 upward"
     );
     assert_eq!(
-        state.output.files[fi].hunks[0].rows.len(),
+        state.base_output.files[fi].hunks[0].rows.len(),
         h0_rows_mid,
         "clicking ▲ on hunk 1 divider must not expand hunk 0 downward"
     );
@@ -3160,15 +3160,15 @@ fn test_hunk_and_bottom_gap_divider_expansion_arrows_and_clicks() {
     let (yb, lineb) =
         find_line_row(&buf, &bot_needle).expect("bottom gap divider must show `──── ▼ {gap} ────`");
     let down_bot_col = lineb[..lineb.find('▼').unwrap()].chars().count();
-    let last_hi = state.output.files[fi].hunks.len() - 1;
-    let last_rows_before = state.output.files[fi].hunks[last_hi].rows.len();
+    let last_hi = state.base_output.files[fi].hunks.len() - 1;
+    let last_rows_before = state.base_output.files[fi].hunks[last_hi].rows.len();
     state.execute(TuiCommand::MouseClick {
         row: yb as usize,
         col: down_bot_col,
         shift: false,
     });
     assert!(
-        state.output.files[fi].hunks[last_hi].rows.len() > last_rows_before,
+        state.base_output.files[fi].hunks[last_hi].rows.len() > last_rows_before,
         "clicking ▼ on bottom gap divider must expand last hunk downward"
     );
     assert!(
@@ -3614,7 +3614,7 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
 
     // 2. Clicking the right pane's ⬆ arrow (col `right_icon_col`) expands above
     //    and swallows the click without moving the cursor.
-    let rows_before_up = state.output.files[0].hunks[0].rows.len();
+    let rows_before_up = state.base_output.files[0].hunks[0].rows.len();
     state.row_idx = end_flat;
     let cursor_before = state.row_idx;
     state.execute(TuiCommand::MouseClick {
@@ -3623,7 +3623,7 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
         shift: false,
     });
     assert!(
-        state.output.files[0].hunks[0].rows.len() > rows_before_up,
+        state.base_output.files[0].hunks[0].rows.len() > rows_before_up,
         "clicking right-pane ⬆ arrow must expand context above"
     );
     assert_eq!(
@@ -3644,7 +3644,7 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
     let last_y2 = (state.last_viewport_start
         + (starts2[end_flat2] + counts2[end_flat2] - 1).saturating_sub(state.scroll))
         as u16;
-    let rows_before_down = state.output.files[0].hunks[0].rows.len();
+    let rows_before_down = state.base_output.files[0].hunks[0].rows.len();
     let cursor_before_down = end_flat2 - 2;
     state.row_idx = cursor_before_down;
     state.execute(TuiCommand::MouseClick {
@@ -3652,7 +3652,7 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
         row: last_y2 as usize,
         shift: false,
     });
-    let added_below = state.output.files[0].hunks[0].rows.len() - rows_before_down;
+    let added_below = state.base_output.files[0].hunks[0].rows.len() - rows_before_down;
     assert!(
         added_below > 0,
         "clicking right-pane ⬇ hit area (+1 col) must expand context below"
@@ -3679,14 +3679,14 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
     let last_y3 = (state.last_viewport_start
         + (starts3[end_flat3] + counts3[end_flat3] - 1).saturating_sub(state.scroll))
         as u16;
-    let rows_before_outside = state.output.files[0].hunks[0].rows.len();
+    let rows_before_outside = state.base_output.files[0].hunks[0].rows.len();
     state.execute(TuiCommand::MouseClick {
         col: (right_icon_col + 2) as usize,
         row: last_y3 as usize,
         shift: false,
     });
     assert_eq!(
-        state.output.files[0].hunks[0].rows.len(),
+        state.base_output.files[0].hunks[0].rows.len(),
         rows_before_outside,
         "clicking outside right-pane hit area must not expand"
     );
@@ -4668,20 +4668,20 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
     //    tree, so file indices in the tree are strictly sequential 0..N and
     //    `n`/`p` walks strictly downward/upward without jumping.
     let tree_file_indices: Vec<usize> =
-        diffuse_tui::file_browser::build_file_tree(&state.output.files)
+        diffuse_tui::file_browser::build_file_tree(&state.base_output.files)
             .into_iter()
             .filter_map(|r| match r.kind {
                 diffuse_tui::file_browser::FileTreeRowKind::File { file_idx, .. } => Some(file_idx),
                 diffuse_tui::file_browser::FileTreeRowKind::Dir { .. } => None,
             })
             .collect();
-    let expected_seq: Vec<usize> = (0..state.output.files.len()).collect();
+    let expected_seq: Vec<usize> = (0..state.base_output.files.len()).collect();
     assert_eq!(
         tree_file_indices, expected_seq,
         "UI file order must match files-first file browser order strictly sequentially"
     );
     let mut visited = vec![state.current_file_idx()];
-    for _ in 1..state.output.files.len() {
+    for _ in 1..state.base_output.files.len() {
         state.next_file();
         visited.push(state.current_file_idx());
     }
@@ -4763,7 +4763,7 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
     //    and highlights it.
     state.side_by_side = false;
     let buf_click = state.render_to_buffer(150, 30);
-    let tree = diffuse_tui::file_browser::build_file_tree(&state.output.files);
+    let tree = diffuse_tui::file_browser::build_file_tree(&state.base_output.files);
     let (target_tree_idx, target_fi) = tree
         .iter()
         .enumerate()
@@ -4918,7 +4918,7 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
     // 5b. Hovering a file row in the browser sets file_browser_hover without
     //     affecting diff hover or selected file, and note badge 💬 renders on
     //     noted files.
-    state.output.files[target_fi].counts.notes = 1;
+    state.base_output.files[target_fi].counts.notes = 1;
     state.file_browser_scroll = 0;
     let buf_noted = state.render_to_buffer(150, 30);
     let noted_row: String = (0..state.last_file_browser_width as u16)
@@ -5148,7 +5148,7 @@ fn test_streaming_append_slots_files_in_files_first_tree_order() {
         diffuse_render::DiffuseTheme::dark(),
     );
     let batch_paths: Vec<PathBuf> = batch_state
-        .output
+        .base_output
         .files
         .iter()
         .map(|f| f.path.clone())
@@ -5189,7 +5189,7 @@ fn test_streaming_append_slots_files_in_files_first_tree_order() {
     }
 
     let streamed_paths: Vec<PathBuf> = stream_state
-        .output
+        .base_output
         .files
         .iter()
         .map(|f| f.path.clone())
@@ -5204,7 +5204,7 @@ fn test_streaming_append_slots_files_in_files_first_tree_order() {
         "slotting earlier files ahead during streaming must preserve cursor on the active file"
     );
     let new_first_fi = stream_state
-        .output
+        .base_output
         .files
         .iter()
         .position(|f| f.path == first_path)
@@ -5243,9 +5243,10 @@ fn test_secondary_status_bar_hides_common_prefix_when_file_browser_visible() {
         !status_wide.contains(prefix),
         "2nd status bar must omit shared prefix when file browser is active: {status_wide:?}"
     );
-    assert!(
-        status_wide.trim().is_empty(),
-        "2nd status bar must be blank with no active badges when file browser is active: {status_wide:?}"
+    assert_eq!(
+        status_wide.trim(),
+        "unified",
+        "2nd status bar must show active mode badge without shared prefix when file browser is active: {status_wide:?}"
     );
     let header_wide: String = (state.last_diff_x as u16..149u16)
         .map(|x| buf_wide[(x, 2)].symbol())
@@ -5309,8 +5310,8 @@ fn test_secondary_status_bar_hides_common_prefix_when_file_browser_visible() {
         .map(|x| buf_narrow_forced[(x, 1)].symbol())
         .collect();
     assert!(
-        !status_narrow_forced.contains(prefix) && status_narrow_forced.trim().is_empty(),
-        "2nd status bar must omit shared prefix when file browser is forced visible: {status_narrow_forced:?}"
+        !status_narrow_forced.contains(prefix) && status_narrow_forced.trim() == "unified",
+        "2nd status bar must omit shared prefix and show mode badge when file browser is forced visible: {status_narrow_forced:?}"
     );
 }
 
@@ -5328,7 +5329,7 @@ fn test_file_browser_widens_for_long_filenames_and_clamps_to_auto_budget() {
 
     // Jump to the last file (`plan/Light Theme & Automatic Terminal Mode
     // Detection.md`) so it is scrolled into view in the file browser.
-    let last_fi = state.output.files.len() - 1;
+    let last_fi = state.base_output.files.len() - 1;
     state.goto_file_idx(last_fi);
     let long_name = "Light Theme & Automatic Terminal Mode Detection.md";
 
@@ -5622,14 +5623,14 @@ diff --git a/Cargo.lock b/Cargo.lock
     // `AppState::get_line_runs`) classifies expanded lines with TOML colors.
     let mut loaded = AppState::new(out, "test".into(), temp_notes_path(), theme);
     let cargo_fi = loaded
-        .output
+        .base_output
         .files
         .iter()
         .position(|f| f.path == Path::new("Cargo.lock"))
         .expect("theme-light-toggle must contain Cargo.lock");
-    loaded.output.files[cargo_fi].content_runs.clear();
+    loaded.base_output.files[cargo_fi].content_runs.clear();
     assert!(loaded.expand_hunk_above(cargo_fi, 0));
-    let first_expanded = &loaded.output.files[cargo_fi].hunks[0].rows[0];
+    let first_expanded = &loaded.base_output.files[cargo_fi].hunks[0].rows[0];
     assert!(
         first_expanded
             .runs
@@ -5974,9 +5975,9 @@ fn test_find_all_search_prompt_overlay_highlighting_and_help_relocation_golden()
     );
 
     // 4. Auto-expand collapsed file when search jumps into a collapsed file.
-    let target_fi = (1..state.output.files.len())
+    let target_fi = (1..state.base_output.files.len())
         .find(|&fi| {
-            state.output.files[fi]
+            state.base_output.files[fi]
                 .hunks
                 .iter()
                 .flat_map(|hk| hk.rows.iter())
@@ -6148,6 +6149,7 @@ fn test_unified_search_splits_highlights_across_opposing_runs_and_rejects_cross_
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
     let out = PipelineOutput {
         files: vec![file],
@@ -6450,11 +6452,11 @@ fn test_search_finds_and_loads_unloaded_collapsed_files_golden() {
 
     // Pick the last file that has diff rows and find a token (>= 6 ASCII
     // identifier chars) that occurs in that file's diff rows.
-    let target_fi = (1..state.output.files.len())
+    let target_fi = (1..state.base_output.files.len())
         .rev()
-        .find(|&fi| !state.output.files[fi].hunks.is_empty())
+        .find(|&fi| !state.base_output.files[fi].hunks.is_empty())
         .expect("expanded-diff-badge must have >= 2 files with hunks");
-    let file0_text: String = state.output.files[0]
+    let file0_text: String = state.base_output.files[0]
         .hunks
         .iter()
         .flat_map(|hk| hk.rows.iter())
@@ -6462,7 +6464,7 @@ fn test_search_finds_and_loads_unloaded_collapsed_files_golden() {
         .collect::<Vec<_>>()
         .join("\n")
         .to_ascii_lowercase();
-    let needle = state.output.files[target_fi]
+    let needle = state.base_output.files[target_fi]
         .hunks
         .iter()
         .flat_map(|hk| hk.rows.iter())

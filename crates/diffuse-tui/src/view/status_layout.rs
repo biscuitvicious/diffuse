@@ -48,7 +48,8 @@ fn push_segment(
 }
 
 /// Build the ordered segment list from most persistent to most ephemeral:
-/// common prefix -> raw diff -> col -> go -> error/status message ->
+/// common prefix -> search overlay -> hunk edit -> active `ViewMode` badge ->
+/// expanded diff -> col -> go -> error/status message ->
 /// persistent empty-state notice (zero files) -> streaming.
 fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     let p = &ctx.theme.palette.ui;
@@ -81,9 +82,12 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     if ctx.hunk_edit {
         trailing.push((Cow::Borrowed("hunk edit"), p.count_mods, true));
     }
-    if ctx.raw_diff {
-        trailing.push((Cow::Borrowed("raw diff"), p.status_bar_accent, true));
-    } else if !ctx.side_by_side && ctx.expanded_diff {
+    let view_mode =
+        crate::types::ViewMode::from_flags(ctx.raw_diff, ctx.side_by_side, ctx.projection_mode);
+    if ctx.total_files > 0 || view_mode != crate::types::ViewMode::Unified {
+        trailing.push((Cow::Borrowed(view_mode.badge()), p.status_bar_accent, true));
+    }
+    if !ctx.raw_diff && !ctx.side_by_side && ctx.expanded_diff {
         trailing.push((Cow::Borrowed("expanded diff"), p.status_bar_accent, true));
     }
     if ctx.col_offset > 0 {
@@ -225,6 +229,7 @@ mod tests {
             old_bytes: None,
             new_bytes: None,
             raw_source: None,
+            load_state: diffuse_core::wire::FileLoadState::Loaded,
         };
         (
             StatusBarContext {
@@ -235,6 +240,7 @@ mod tests {
                 raw_diff: false,
                 hunk_edit: false,
                 side_by_side: false,
+                projection_mode: crate::types::ProjectionMode::Unified,
                 expanded_diff: false,
                 col_offset: 0,
                 num_buffer: "",
@@ -263,7 +269,7 @@ mod tests {
     }
 
     #[test]
-    fn test_status_layout_omits_hunk_data_and_is_empty() {
+    fn test_status_layout_omits_hunk_data_and_shows_mode() {
         let (mut c, file) = ctx(80, "short.rs");
         c.file = Some(&file);
         c.cur_hunk = 0;
@@ -274,9 +280,10 @@ mod tests {
             ..Default::default()
         });
         let layout = status_layout(&c);
-        assert!(
-            layout.segments.is_empty(),
-            "status bar must omit hunk data and be empty"
+        assert_eq!(
+            plain(&layout),
+            "unified",
+            "status bar must omit hunk data and show active mode"
         );
     }
 
@@ -287,7 +294,7 @@ mod tests {
         c.is_streaming = true;
         let layout = status_layout(&c);
         assert!(!layout.wraps);
-        assert_eq!(plain(&layout), "● streaming...");
+        assert_eq!(plain(&layout), "unified · ● streaming...");
     }
 
     #[test]
@@ -320,7 +327,7 @@ mod tests {
         c.num_buffer = "42";
         let layout = status_layout(&c);
         assert!(!layout.wraps);
-        assert_eq!(plain(&layout), "go 42 · staged hunk");
+        assert_eq!(plain(&layout), "unified · go 42 · staged hunk");
     }
 
     #[test]
@@ -329,7 +336,7 @@ mod tests {
         c.status_message = Some(("no staged changes", false));
         let layout = status_layout(&c);
         assert!(!layout.segments.is_empty());
-        assert_eq!(plain(&layout), "no staged changes");
+        assert_eq!(plain(&layout), "unified · no staged changes");
     }
 
     #[test]
@@ -337,18 +344,28 @@ mod tests {
         let (mut c, _file) = ctx(80, "short.rs");
         c.status_message = Some(("ok note", true));
         let ok = status_layout(&c);
+        let ok_seg = ok
+            .segments
+            .iter()
+            .find(|s| s.text.trim() == "ok note")
+            .expect("ok note segment");
         assert_eq!(
-            ok.segments[0].color,
+            ok_seg.color,
             crate::render::DiffuseTheme::dark().palette.ui.header_staged
         );
-        assert!(ok.segments[0].bold);
+        assert!(ok_seg.bold);
         c.status_message = Some(("bad note", false));
         let err = status_layout(&c);
+        let err_seg = err
+            .segments
+            .iter()
+            .find(|s| s.text.trim() == "bad note")
+            .expect("bad note segment");
         assert_eq!(
-            err.segments[0].color,
+            err_seg.color,
             crate::render::DiffuseTheme::dark().palette.ui.count_dels
         );
-        assert!(err.segments[0].bold);
+        assert!(err_seg.bold);
     }
 
     #[test]
@@ -357,7 +374,7 @@ mod tests {
         c.common_prefix = Some(std::path::Path::new("crates/diffuse-core/src/"));
         let layout = status_layout(&c);
         assert!(!layout.wraps);
-        assert_eq!(plain(&layout), "crates/diffuse-core/src/");
+        assert_eq!(plain(&layout), "crates/diffuse-core/src/ · unified");
     }
 
     #[test]
@@ -372,12 +389,12 @@ mod tests {
 
     #[test]
     fn test_layout_prefix_truncates_left_keeping_deepest() {
-        let (mut c, _file) = ctx(20, "short.rs");
+        let (mut c, _file) = ctx(30, "short.rs");
         c.common_prefix = Some(std::path::Path::new("crates/diffuse-core/src/moves/"));
         let layout = status_layout(&c);
         let text = plain(&layout);
         assert!(
-            text.ends_with("src/moves/"),
+            text.contains("src/moves/"),
             "deepest path part must stay visible: {text}"
         );
         assert!(text.starts_with("…"), "cut must be marked: {text}");
@@ -427,7 +444,7 @@ mod tests {
 
         c.expanded_diff = true;
         let layout = status_layout(&c);
-        assert_eq!(plain(&layout), "expanded diff");
+        assert_eq!(plain(&layout), "unified · expanded diff");
 
         // When in raw mode, expanded diff badge is suppressed in favor of raw
         // diff
@@ -435,22 +452,29 @@ mod tests {
         let layout = status_layout(&c);
         assert_eq!(plain(&layout), "raw diff");
 
-        // When in split mode, expanded diff badge is suppressed and split badge
-        // is omitted
+        // When in split mode, expanded diff badge is suppressed and side by
+        // side badge is shown
         c.raw_diff = false;
         c.side_by_side = true;
         let layout = status_layout(&c);
-        assert_eq!(plain(&layout), "");
+        assert_eq!(plain(&layout), "side by side");
         assert!(!plain(&layout).contains("expanded"));
-        assert!(!plain(&layout).contains("split"));
+
+        // Projection badges
+        c.side_by_side = false;
+        c.expanded_diff = false;
+        c.projection_mode = crate::types::ProjectionMode::Left;
+        assert_eq!(plain(&status_layout(&c)), "project left");
+        c.projection_mode = crate::types::ProjectionMode::Right;
+        assert_eq!(plain(&status_layout(&c)), "project right");
     }
 
     #[test]
-    fn test_status_bar_split_badge_omitted() {
+    fn test_status_bar_shows_side_by_side_badge() {
         let (mut c, _f) = ctx(100, "");
         c.side_by_side = true;
         let layout = status_layout(&c);
-        assert!(!plain(&layout).contains("split"));
+        assert_eq!(plain(&layout), "side by side");
     }
 }
 
@@ -467,6 +491,7 @@ mod empty_state_tests {
             raw_diff: false,
             hunk_edit: false,
             side_by_side: false,
+            projection_mode: crate::types::ProjectionMode::Unified,
             expanded_diff: false,
             col_offset: 0,
             num_buffer: "",
@@ -528,11 +553,7 @@ mod empty_state_tests {
         let mut c = empty_ctx(80);
         c.total_files = 3;
         let layout = status_layout(&c);
-        assert!(
-            layout.segments.is_empty(),
-            "files present must not show the empty state: {}",
-            plain(&layout)
-        );
+        assert_eq!(plain(&layout), "unified");
     }
 
     #[test]

@@ -375,13 +375,13 @@ fn test_git_backed_unloaded_search_async_cancellation_and_manual_expand() {
     state.enable_async_on_demand();
 
     let beta_fi = state
-        .output
+        .base_output
         .files
         .iter()
         .position(|f| f.path == std::path::Path::new("beta.rs"))
         .expect("beta.rs present");
     let delta_fi = state
-        .output
+        .base_output
         .files
         .iter()
         .position(|f| f.path == std::path::Path::new("delta.rs"))
@@ -391,7 +391,7 @@ fn test_git_backed_unloaded_search_async_cancellation_and_manual_expand() {
     // default; explicitly release its memory too so both are unloaded
     // stubs).
     state.toggle_file_collapse(beta_fi);
-    state.output.files[delta_fi].release_rendered_memory();
+    state.base_output.files[delta_fi].release_rendered_memory();
     assert!(!state.is_file_loaded(beta_fi));
     assert!(!state.is_file_loaded(delta_fi));
 
@@ -515,9 +515,9 @@ fn test_search_debounce_grace_and_calm_cadence_timestamps() {
     st.phase = SearchPhase::Scanning(ScanProgress::new(t0, Some(Vec::new()), false));
     s.search = Some(st);
 
-    let file0_path = s.output.files[0].path.clone();
+    let file0_path = s.base_output.files[0].path.clone();
     // Force file 0 unloaded so background FileMatches are accepted.
-    s.output.files[0].release_rendered_memory();
+    s.base_output.files[0].release_rendered_memory();
 
     let mk_match = |col: usize| SearchMatch {
         file_idx: 0,
@@ -592,8 +592,8 @@ fn unloaded_scan_state(
     s.search_scan_gen = 3;
     s.search_scan_rx = Some(rx);
     s.search = Some(st);
-    s.output.files[0].release_rendered_memory();
-    let path = s.output.files[0].path.clone();
+    s.base_output.files[0].release_rendered_memory();
+    let path = s.base_output.files[0].path.clone();
     (s, tx, t0, path)
 }
 

@@ -8,7 +8,7 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Paragraph},
 };
 
-use super::geometry::standard_modal_area;
+use super::geometry::help_modal_area;
 use crate::render::DiffuseTheme;
 
 /// Canonical key bindings reference displayed in the `?` help dialog.
@@ -32,7 +32,8 @@ pub const HELP_ENTRIES: &[(&str, &str)] = &[
     ("#", "toggle old-line gutter"),
     ("f · F4", "toggle file browser"),
     (r"\ · | · b · F3", "toggle side-by-side diff"),
-    ("r · Ctrl+r", "force reload diff"),
+    ("Ctrl+l / Ctrl+r", "left / right projection"),
+    ("r", "force reload diff"),
     ("t", "toggle staged / unstaged"),
     ("H", "toggle hunk edit mode"),
     ("H: s / u", "stage / unstage hunk"),
@@ -46,7 +47,7 @@ pub const HELP_ENTRIES: &[(&str, &str)] = &[
     ("m", "new note"),
     ("d", "delete note"),
     ("z", "toggle resolved notes"),
-    ("S", "toggle note original source"),
+    ("S", "toggle note source"),
     ("h · F1", "toggle help"),
     ("q · Ctrl+c", "quit"),
 ];
@@ -104,7 +105,7 @@ pub fn wrap_words(text: &str, max_width: usize) -> Vec<String> {
 pub fn render_help_modal_widget(f: &mut Frame, theme: &DiffuseTheme, area: Rect) {
     let entries = HELP_ENTRIES;
 
-    let modal_area = standard_modal_area(area);
+    let modal_area = help_modal_area(area);
     f.render_widget(Clear, modal_area);
 
     let p = &theme.palette.ui;

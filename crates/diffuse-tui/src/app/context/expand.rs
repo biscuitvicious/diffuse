@@ -4,8 +4,123 @@ use std::mem;
 
 use crate::{
     app::{AppState, anchor::DividerFallback},
-    core::{parse::RowKind, wire::OutputRow},
+    core::{
+        parse::RowKind,
+        wire::{OutputFile, OutputRow},
+    },
+    types::ProjectionMode,
 };
+
+/// Build a single context `OutputRow` for the given line coordinates under
+/// `mode`. In `Left`/`Right` projection modes only the surviving side's line
+/// number and source content are read.
+fn build_context_row(
+    f: &OutputFile,
+    mode: ProjectionMode,
+    old_line: Option<u32>,
+    new_line: Option<u32>,
+) -> OutputRow {
+    let text = match mode {
+        ProjectionMode::Left => old_line
+            .and_then(|n| f.old_content.get((n.saturating_sub(1)) as usize))
+            .cloned()
+            .unwrap_or_default(),
+        ProjectionMode::Right => new_line
+            .and_then(|n| f.new_content.get((n.saturating_sub(1)) as usize))
+            .cloned()
+            .unwrap_or_default(),
+        ProjectionMode::Unified => new_line
+            .and_then(|n| f.new_content.get((n.saturating_sub(1)) as usize))
+            .cloned()
+            .or_else(|| {
+                old_line
+                    .and_then(|n| f.old_content.get((n.saturating_sub(1)) as usize))
+                    .cloned()
+            })
+            .unwrap_or_default(),
+    };
+    let line_for_runs = match mode {
+        ProjectionMode::Left => old_line.unwrap_or(1),
+        ProjectionMode::Right | ProjectionMode::Unified => new_line.or(old_line).unwrap_or(1),
+    };
+    let runs = AppState::get_line_runs(f, line_for_runs, &text);
+    OutputRow {
+        kind: RowKind::Ctx,
+        mov_side: None,
+        new_line: (mode != ProjectionMode::Left).then_some(new_line).flatten(),
+        old_line: (mode != ProjectionMode::Right)
+            .then_some(old_line)
+            .flatten(),
+        runs,
+        wholesale: false,
+        group: None,
+    }
+}
+
+/// Inclusive gap size between two hunk boundaries for the active projection.
+fn range_len(start: u32, end: u32) -> usize {
+    if end >= start {
+        (end - start + 1) as usize
+    } else {
+        0
+    }
+}
+
+struct GapBounds {
+    old_start: u32,
+    old_end: u32,
+    new_start: u32,
+    new_end: u32,
+}
+
+impl GapBounds {
+    fn between(h1: &crate::core::wire::OutputHunk, h2: &crate::core::wire::OutputHunk) -> Self {
+        Self {
+            old_start: h1.old_start.saturating_add(h1.old_count.saturating_sub(1)) + 1,
+            old_end: h2.old_start.saturating_sub(1),
+            new_start: h1.new_start.saturating_add(h1.new_count.saturating_sub(1)) + 1,
+            new_end: h2.new_start.saturating_sub(1),
+        }
+    }
+
+    fn count(&self, mode: ProjectionMode) -> usize {
+        match mode {
+            ProjectionMode::Left => range_len(self.old_start, self.old_end),
+            ProjectionMode::Right => range_len(self.new_start, self.new_end),
+            ProjectionMode::Unified => {
+                let old_gap = range_len(self.old_start, self.old_end);
+                if old_gap > 0 {
+                    old_gap
+                } else {
+                    range_len(self.new_start, self.new_end)
+                }
+            }
+        }
+    }
+}
+
+/// Merge `hunks[next_hi]` into `hunks[prev_hi]` with `bridge_rows` between
+/// them, updating hunk line-span counts and `hunk_meta`.
+fn merge_hunks(
+    f: &mut OutputFile,
+    prev_hi: usize,
+    next_hi: usize,
+    bridge_rows: Vec<OutputRow>,
+    mode: ProjectionMode,
+) {
+    let h2 = f.hunks.remove(next_hi);
+    f.hunks[prev_hi].rows.extend(bridge_rows);
+    f.hunks[prev_hi].rows.extend(h2.rows);
+    if mode != ProjectionMode::Right {
+        f.hunks[prev_hi].old_count =
+            (h2.old_start + h2.old_count).saturating_sub(f.hunks[prev_hi].old_start);
+    }
+    if mode != ProjectionMode::Left {
+        f.hunks[prev_hi].new_count =
+            (h2.new_start + h2.new_count).saturating_sub(f.hunks[prev_hi].new_start);
+    }
+    f.rows = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
+}
 
 impl AppState {
     /// Expand context lines above hunk `hi` in `file[fi]` by
@@ -22,152 +137,102 @@ impl AppState {
     /// Mutate-only core of [`Self::expand_hunk_above`]: no viewport capture or
     /// restore.
     fn expand_hunk_above_mutate(&mut self, fi: usize, hi: usize) -> bool {
-        let Some(f) = self.output.files.get_mut(fi) else {
+        let mode = self.effective_projection_mode();
+        let step = self.expand_lines.max(1);
+        let Some(f) = self.active_output_mut().files.get_mut(fi) else {
             return false;
         };
         if hi >= f.hunks.len() {
             return false;
         }
 
-        let step = self.expand_lines.max(1);
-
         if hi == 0 {
             let h0 = &f.hunks[0];
-            let min_start = h0.new_start.min(h0.old_start);
+            let min_start = match mode {
+                ProjectionMode::Left => h0.old_start,
+                ProjectionMode::Right => h0.new_start,
+                ProjectionMode::Unified => h0.new_start.min(h0.old_start),
+            };
             if min_start <= 1 {
                 return false;
             }
-            let gap_count = (min_start - 1) as usize;
-            let down_count = gap_count.min(step);
+            let down_count = ((min_start - 1) as usize).min(step);
             let old_start_line = (h0.old_start.saturating_sub(down_count as u32)).max(1);
             let new_start_line = (h0.new_start.saturating_sub(down_count as u32)).max(1);
 
-            let mut down_rows = Vec::with_capacity(down_count);
-            for k in 0..down_count {
-                let old_num = old_start_line + k as u32;
-                let new_num = new_start_line + k as u32;
-                let text = f
-                    .new_content
-                    .get((new_num.saturating_sub(1)) as usize)
-                    .cloned()
-                    .or_else(|| {
-                        f.old_content
-                            .get((old_num.saturating_sub(1)) as usize)
-                            .cloned()
-                    })
-                    .unwrap_or_default();
-                let runs = Self::get_line_runs(f, new_num, &text);
-                down_rows.push(OutputRow {
-                    kind: RowKind::Ctx,
-                    mov_side: None,
-                    new_line: Some(new_num),
-                    old_line: Some(old_num),
-                    runs,
-                    wholesale: false,
-                    group: None,
-                });
-            }
+            let down_rows: Vec<OutputRow> = (0..down_count)
+                .map(|k| {
+                    let old_num =
+                        (mode != ProjectionMode::Right).then_some(old_start_line + k as u32);
+                    let new_num =
+                        (mode != ProjectionMode::Left).then_some(new_start_line + k as u32);
+                    build_context_row(f, mode, old_num, new_num)
+                })
+                .collect();
 
             let mut new_h0_rows = down_rows.clone();
             new_h0_rows.extend(mem::take(&mut f.hunks[0].rows));
             f.hunks[0].rows = new_h0_rows;
-            f.hunks[0].old_start -= down_count as u32;
-            f.hunks[0].new_start -= down_count as u32;
-            f.hunks[0].old_count += down_count as u32;
-            f.hunks[0].new_count += down_count as u32;
+            if mode != ProjectionMode::Right {
+                f.hunks[0].old_start -= down_count as u32;
+                f.hunks[0].old_count += down_count as u32;
+            }
+            if mode != ProjectionMode::Left {
+                f.hunks[0].new_start -= down_count as u32;
+                f.hunks[0].new_count += down_count as u32;
+            }
+            f.rows.splice(0..0, down_rows);
             if fi < self.hunk_meta.len() && !self.hunk_meta[fi].is_empty() {
                 self.hunk_meta[fi][0].above += down_count;
             }
-
-            f.rows.splice(0..0, down_rows);
             return true;
-        } else {
-            let prev_hi = hi - 1;
-            let next_hi = hi;
-            let h1 = &f.hunks[prev_hi];
-            let h2 = &f.hunks[next_hi];
-
-            let h1_old_end = h1.old_start.saturating_add(h1.old_count.saturating_sub(1));
-            let h1_new_end = h1.new_start.saturating_add(h1.new_count.saturating_sub(1));
-            let h2_old_start = h2.old_start;
-            let h2_new_start = h2.new_start;
-
-            let gap_old_start = h1_old_end + 1;
-            let gap_old_end = h2_old_start.saturating_sub(1);
-            let gap_new_start = h1_new_end + 1;
-            let gap_new_end = h2_new_start.saturating_sub(1);
-
-            let gap_count = if gap_old_end >= gap_old_start {
-                (gap_old_end - gap_old_start + 1) as usize
-            } else if gap_new_end >= gap_new_start {
-                (gap_new_end - gap_new_start + 1) as usize
-            } else {
-                0
-            };
-
-            if gap_count == 0 {
-                return false;
-            }
-
-            let down_count = gap_count.min(step);
-            let remaining_gap = gap_count - down_count;
-
-            let mut down_rows = Vec::with_capacity(down_count);
-            for k in 0..down_count {
-                let old_num = (gap_old_end - down_count as u32 + 1) + k as u32;
-                let new_num = (gap_new_end - down_count as u32 + 1) + k as u32;
-                let text = f
-                    .new_content
-                    .get((new_num.saturating_sub(1)) as usize)
-                    .cloned()
-                    .or_else(|| {
-                        f.old_content
-                            .get((old_num.saturating_sub(1)) as usize)
-                            .cloned()
-                    })
-                    .unwrap_or_default();
-                let runs = Self::get_line_runs(f, new_num, &text);
-                down_rows.push(OutputRow {
-                    kind: RowKind::Ctx,
-                    mov_side: None,
-                    new_line: Some(new_num),
-                    old_line: Some(old_num),
-                    runs,
-                    wholesale: false,
-                    group: None,
-                });
-            }
-
-            if remaining_gap == 0 {
-                let h2 = f.hunks.remove(next_hi);
-                f.hunks[prev_hi].rows.extend(down_rows.clone());
-                f.hunks[prev_hi].rows.extend(h2.rows);
-                f.hunks[prev_hi].old_count =
-                    (h2.old_start + h2.old_count).saturating_sub(f.hunks[prev_hi].old_start);
-                f.hunks[prev_hi].new_count =
-                    (h2.new_start + h2.new_count).saturating_sub(f.hunks[prev_hi].new_start);
-
-                if fi < self.hunk_meta.len() && next_hi < self.hunk_meta[fi].len() {
-                    let h2_meta = self.hunk_meta[fi].remove(next_hi);
-                    if prev_hi < self.hunk_meta[fi].len() {
-                        self.hunk_meta[fi][prev_hi].below = h2_meta.below;
-                    }
-                }
-            } else {
-                let mut new_h2_rows = down_rows.clone();
-                new_h2_rows.extend(mem::take(&mut f.hunks[next_hi].rows));
-                f.hunks[next_hi].rows = new_h2_rows;
-                f.hunks[next_hi].old_start -= down_count as u32;
-                f.hunks[next_hi].new_start -= down_count as u32;
-                f.hunks[next_hi].old_count += down_count as u32;
-                f.hunks[next_hi].new_count += down_count as u32;
-                if fi < self.hunk_meta.len() && next_hi < self.hunk_meta[fi].len() {
-                    self.hunk_meta[fi][next_hi].above += down_count;
-                }
-            }
-            f.rows = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
         }
 
+        let prev_hi = hi - 1;
+        let next_hi = hi;
+        let gap = GapBounds::between(&f.hunks[prev_hi], &f.hunks[next_hi]);
+        let gap_count = gap.count(mode);
+        if gap_count == 0 {
+            return false;
+        }
+        let down_count = gap_count.min(step);
+        let remaining_gap = gap_count - down_count;
+
+        let down_rows: Vec<OutputRow> = (0..down_count)
+            .map(|k| {
+                let old_num = (mode != ProjectionMode::Right)
+                    .then(|| (gap.old_end - down_count as u32 + 1) + k as u32);
+                let new_num = (mode != ProjectionMode::Left)
+                    .then(|| (gap.new_end - down_count as u32 + 1) + k as u32);
+                build_context_row(f, mode, old_num, new_num)
+            })
+            .collect();
+
+        if remaining_gap == 0 {
+            merge_hunks(f, prev_hi, next_hi, down_rows, mode);
+            if fi < self.hunk_meta.len() && next_hi < self.hunk_meta[fi].len() {
+                let h2_meta = self.hunk_meta[fi].remove(next_hi);
+                if prev_hi < self.hunk_meta[fi].len() {
+                    self.hunk_meta[fi][prev_hi].below = h2_meta.below;
+                }
+            }
+        } else {
+            let mut new_h2_rows = down_rows;
+            new_h2_rows.extend(mem::take(&mut f.hunks[next_hi].rows));
+            f.hunks[next_hi].rows = new_h2_rows;
+            if mode != ProjectionMode::Right {
+                f.hunks[next_hi].old_start -= down_count as u32;
+                f.hunks[next_hi].old_count += down_count as u32;
+            }
+            if mode != ProjectionMode::Left {
+                f.hunks[next_hi].new_start -= down_count as u32;
+                f.hunks[next_hi].new_count += down_count as u32;
+            }
+            f.rows = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
+            if fi < self.hunk_meta.len() && next_hi < self.hunk_meta[fi].len() {
+                self.hunk_meta[fi][next_hi].above += down_count;
+            }
+        }
         self.recalculate_line_num_width();
         true
     }
@@ -186,16 +251,9 @@ impl AppState {
     /// Mutate-only core of [`Self::expand_hunk_below`]: no viewport capture or
     /// restore.
     fn expand_hunk_below_mutate(&mut self, fi: usize, hi: usize) -> bool {
-        let _is_last_hunk = {
-            let Some(f) = self.output.files.get(fi) else {
-                return false;
-            };
-            hi + 1 >= f.hunks.len()
-        };
-
+        let mode = self.effective_projection_mode();
         let step = self.expand_lines.max(1);
-
-        let Some(f) = self.output.files.get_mut(fi) else {
+        let Some(f) = self.active_output_mut().files.get_mut(fi) else {
             return false;
         };
         if hi >= f.hunks.len() {
@@ -204,7 +262,12 @@ impl AppState {
 
         if hi + 1 == f.hunks.len() {
             let h1 = &f.hunks[hi];
-            if f.new_line_count == 0 || f.old_line_count == 0 {
+            let missing_bounds = match mode {
+                ProjectionMode::Left => f.old_line_count == 0,
+                ProjectionMode::Right => f.new_line_count == 0,
+                ProjectionMode::Unified => f.new_line_count == 0 || f.old_line_count == 0,
+            };
+            if missing_bounds {
                 return false;
             }
             let last_new = h1
@@ -233,112 +296,58 @@ impl AppState {
                 });
             let new_gap = (f.new_line_count as u32).saturating_sub(last_new) as usize;
             let old_gap = (f.old_line_count as u32).saturating_sub(last_old) as usize;
-            let gap_count = new_gap.min(old_gap);
+            let gap_count = match mode {
+                ProjectionMode::Left => old_gap,
+                ProjectionMode::Right => new_gap,
+                ProjectionMode::Unified => new_gap.min(old_gap),
+            };
             if gap_count == 0 {
                 return false;
             }
             let up_count = gap_count.min(step);
-
-            let mut up_rows = Vec::with_capacity(up_count);
-            for k in 0..up_count {
-                let old_num = last_old + 1 + k as u32;
-                let new_num = last_new + 1 + k as u32;
-                let text = f
-                    .new_content
-                    .get((new_num.saturating_sub(1)) as usize)
-                    .cloned()
-                    .or_else(|| {
-                        f.old_content
-                            .get((old_num.saturating_sub(1)) as usize)
-                            .cloned()
-                    })
-                    .unwrap_or_default();
-                let runs = Self::get_line_runs(f, new_num, &text);
-                up_rows.push(OutputRow {
-                    kind: RowKind::Ctx,
-                    mov_side: None,
-                    new_line: Some(new_num),
-                    old_line: Some(old_num),
-                    runs,
-                    wholesale: false,
-                    group: None,
-                });
-            }
+            let up_rows: Vec<OutputRow> = (0..up_count)
+                .map(|k| {
+                    let old_num =
+                        (mode != ProjectionMode::Right).then_some(last_old + 1 + k as u32);
+                    let new_num = (mode != ProjectionMode::Left).then_some(last_new + 1 + k as u32);
+                    build_context_row(f, mode, old_num, new_num)
+                })
+                .collect();
 
             f.hunks[hi].rows.extend(up_rows.clone());
-            f.hunks[hi].old_count += up_count as u32;
-            f.hunks[hi].new_count += up_count as u32;
+            if mode != ProjectionMode::Right {
+                f.hunks[hi].old_count += up_count as u32;
+            }
+            if mode != ProjectionMode::Left {
+                f.hunks[hi].new_count += up_count as u32;
+            }
+            f.rows.extend(up_rows);
             if fi < self.hunk_meta.len() && hi < self.hunk_meta[fi].len() {
                 self.hunk_meta[fi][hi].below += up_count;
             }
-
-            f.rows.extend(up_rows);
         } else {
             let prev_hi = hi;
             let next_hi = hi + 1;
-            let h1 = &f.hunks[prev_hi];
-            let h2 = &f.hunks[next_hi];
-
-            let h1_old_end = h1.old_start.saturating_add(h1.old_count.saturating_sub(1));
-            let h1_new_end = h1.new_start.saturating_add(h1.new_count.saturating_sub(1));
-            let h2_old_start = h2.old_start;
-            let h2_new_start = h2.new_start;
-
-            let gap_old_start = h1_old_end + 1;
-            let gap_old_end = h2_old_start.saturating_sub(1);
-            let gap_new_start = h1_new_end + 1;
-            let gap_new_end = h2_new_start.saturating_sub(1);
-
-            let gap_count = if gap_old_end >= gap_old_start {
-                (gap_old_end - gap_old_start + 1) as usize
-            } else if gap_new_end >= gap_new_start {
-                (gap_new_end - gap_new_start + 1) as usize
-            } else {
-                0
-            };
-
+            let gap = GapBounds::between(&f.hunks[prev_hi], &f.hunks[next_hi]);
+            let gap_count = gap.count(mode);
             if gap_count == 0 {
                 return false;
             }
-
             let up_count = gap_count.min(step);
             let remaining_gap = gap_count - up_count;
 
-            let mut up_rows = Vec::with_capacity(up_count);
-            for k in 0..up_count {
-                let old_num = gap_old_start + k as u32;
-                let new_num = gap_new_start + k as u32;
-                let text = f
-                    .new_content
-                    .get((new_num.saturating_sub(1)) as usize)
-                    .cloned()
-                    .or_else(|| {
-                        f.old_content
-                            .get((old_num.saturating_sub(1)) as usize)
-                            .cloned()
-                    })
-                    .unwrap_or_default();
-                let runs = Self::get_line_runs(f, new_num, &text);
-                up_rows.push(OutputRow {
-                    kind: RowKind::Ctx,
-                    mov_side: None,
-                    new_line: Some(new_num),
-                    old_line: Some(old_num),
-                    runs,
-                    wholesale: false,
-                    group: None,
-                });
-            }
+            let up_rows: Vec<OutputRow> = (0..up_count)
+                .map(|k| {
+                    let old_num =
+                        (mode != ProjectionMode::Right).then_some(gap.old_start + k as u32);
+                    let new_num =
+                        (mode != ProjectionMode::Left).then_some(gap.new_start + k as u32);
+                    build_context_row(f, mode, old_num, new_num)
+                })
+                .collect();
 
             if remaining_gap == 0 {
-                let h2 = f.hunks.remove(next_hi);
-                f.hunks[prev_hi].rows.extend(up_rows.clone());
-                f.hunks[prev_hi].rows.extend(h2.rows);
-                f.hunks[prev_hi].old_count =
-                    (h2.old_start + h2.old_count).saturating_sub(f.hunks[prev_hi].old_start);
-                f.hunks[prev_hi].new_count =
-                    (h2.new_start + h2.new_count).saturating_sub(f.hunks[prev_hi].new_start);
-
+                merge_hunks(f, prev_hi, next_hi, up_rows, mode);
                 if fi < self.hunk_meta.len() && next_hi < self.hunk_meta[fi].len() {
                     let h2_meta = self.hunk_meta[fi].remove(next_hi);
                     if prev_hi < self.hunk_meta[fi].len() {
@@ -346,14 +355,18 @@ impl AppState {
                     }
                 }
             } else {
-                f.hunks[prev_hi].rows.extend(up_rows.clone());
-                f.hunks[prev_hi].old_count += up_count as u32;
-                f.hunks[prev_hi].new_count += up_count as u32;
+                f.hunks[prev_hi].rows.extend(up_rows);
+                if mode != ProjectionMode::Right {
+                    f.hunks[prev_hi].old_count += up_count as u32;
+                }
+                if mode != ProjectionMode::Left {
+                    f.hunks[prev_hi].new_count += up_count as u32;
+                }
+                f.rows = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
                 if fi < self.hunk_meta.len() && prev_hi < self.hunk_meta[fi].len() {
                     self.hunk_meta[fi][prev_hi].below += up_count;
                 }
             }
-            f.rows = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
         }
 
         self.recalculate_line_num_width();

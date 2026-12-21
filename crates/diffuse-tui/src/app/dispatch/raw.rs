@@ -49,8 +49,16 @@ impl AppState {
                 (row.file_idx, neighbor_coord, neighbor_coord)
             }
         };
+        let prev_collapsed_paths = self.collapsed_paths();
         let was_raw = self.raw_diff;
         self.raw_diff = !self.raw_diff;
+        // Entering raw mode leaves projection mode.
+        if self.raw_diff && self.projection_mode != crate::types::ProjectionMode::Unified {
+            self.projection_mode = crate::types::ProjectionMode::Unified;
+        }
+        self.ensure_active_projection();
+        self.restore_collapsed_paths(&prev_collapsed_paths);
+        self.hunk_meta = Self::build_hunk_meta(self.active_output());
         let (flat, hunk_starts) = self.build_current_flat();
         self.flat = flat;
         self.bump_content();

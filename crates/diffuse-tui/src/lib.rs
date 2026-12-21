@@ -68,7 +68,7 @@ fn affected_notes_files(state: &AppState, previously: &[PathBuf]) -> Vec<PathBuf
     for p in previously {
         affected.insert(p.clone());
     }
-    for f in &state.output.files {
+    for f in &state.active_output().files {
         if f.counts.notes > 0 || f.counts.resolved_notes > 0 || f.counts.in_progress_notes > 0 {
             affected.insert(f.path.clone());
         }
@@ -137,12 +137,6 @@ struct ActiveStream {
     announce_reload: bool,
     disconnected: bool,
     finalized: bool,
-    /// Whether staged reload files still need a flat rebuild.
-    reload_flat_dirty: bool,
-    /// Whether staged initial-stream files still need a flat rebuild.
-    initial_flat_rebuild_pending: bool,
-    /// Last time the reload flat layout was rebuilt (throttles rebuilds).
-    last_flat_rebuild: Option<Instant>,
 }
 
 impl ActiveStream {
@@ -162,9 +156,6 @@ impl ActiveStream {
             announce_reload,
             disconnected: false,
             finalized: false,
-            reload_flat_dirty: false,
-            initial_flat_rebuild_pending: false,
-            last_flat_rebuild: None,
         }
     }
 
@@ -207,27 +198,6 @@ impl ActiveStream {
         ))
     }
 
-    const INITIAL_FLAT_REBUILD_CADENCE_MS: u128 = 2000;
-
-    /// Rebuild the deferred initial flat layout once if it is pending.
-    /// Returns `true` when a rebuild happened.
-    fn rebuild_initial_flat(&mut self, state: &mut AppState, restore_cursor: bool) -> bool {
-        if !self.initial_flat_rebuild_pending {
-            return false;
-        }
-        let snapshot = state.capture_cursor_snapshot();
-        state.recalculate_line_num_width();
-        if restore_cursor {
-            state.rebuild_flat_preserving_snapshot(&snapshot);
-        } else {
-            state.rebuild_flat_clamping_cursor(&snapshot);
-        }
-        state.bump_content();
-        self.initial_flat_rebuild_pending = false;
-        self.last_flat_rebuild = Some(Instant::now());
-        true
-    }
-
     fn flush_files(&mut self, state: &mut AppState) -> bool {
         if self.pending_files.is_empty() {
             return false;
@@ -252,34 +222,37 @@ impl ActiveStream {
         true
     }
 
-    /// Stage one batch of streamed files and rebuild the flat layout once.
+    /// Apply one batch of streamed/reloaded files atomically: capture the
+    /// cursor snapshot, mutate `base_output` and projection caches, and rebuild
+    /// `flat`, `hunk_starts`, `hunk_meta`, and line-number widths once so the
+    /// rendered state is never out of sync with `active_output()`.
     fn apply_batch(&mut self, state: &mut AppState, files: Vec<OutputFile>) {
-        let mut staged_initial = false;
-        let mut staged_reload = false;
+        if files.is_empty() {
+            return;
+        }
+        let snapshot = self
+            .reload
+            .as_ref()
+            .map(|r| r.snapshot.clone())
+            .unwrap_or_else(|| state.capture_cursor_snapshot());
+        let is_reload = self.reload.is_some();
         for file in files {
             if let Some(ref mut reload) = self.reload {
                 reload.seen_paths.insert(file.path.clone());
                 state.stage_reloaded_file(file);
-                staged_reload = true;
             } else {
                 state.stage_streamed_file(file);
-                staged_initial = true;
             }
         }
-        if staged_reload {
-            // Keep the file browser tree fresh without invalidating the heavy
-            // visual geometry cache (which stays valid until the final
-            // rebuild).
-            state.file_browser_tree = None;
-            self.reload_flat_dirty = true;
-        }
-        if staged_initial {
-            // Defer the flat rebuild so the main thread stays responsive
-            // while files are still arriving. output.files is updated
-            // incrementally so the file browser keeps up; the diff grid is
-            // rebuilt once at completion (or at first paint).
-            state.file_browser_tree = None;
-            self.initial_flat_rebuild_pending = true;
+        if is_reload {
+            state.finish_staged_reload(&snapshot);
+        } else {
+            if state.expand_mods == Some(true) {
+                state.populate_all_expanded_mods();
+            }
+            state.rebuild_flat_preserving_snapshot(&snapshot);
+            state.recalculate_line_num_width();
+            state.bump_content();
         }
     }
 
@@ -310,8 +283,7 @@ impl ActiveStream {
                 Ok(file) => self.pending_files.push(file),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     drain_stream_meta(state, &mut self.meta);
-                    self.flush_files(state);
-                    self.rebuild_initial_flat(state, true);
+                    self.flush_all(state);
                     state.is_streaming = false;
                     return false;
                 }
@@ -326,9 +298,6 @@ impl ActiveStream {
     fn surface_initial(&mut self, state: &mut AppState, now: Instant) -> bool {
         self.gate = app::SettleGate::start_surfaced(now);
         self.flush_files(state);
-        // First paint: rebuild the flat layout once for the initially staged
-        // files so the diff grid is not empty during streaming.
-        self.rebuild_initial_flat(state, true);
         state.is_streaming = true;
         state.record_stream_activity_at(now);
         true
@@ -351,38 +320,10 @@ impl ActiveStream {
         if self.disconnected && !self.finalized {
             self.finalized = true;
             drain_stream_meta(state, &mut self.meta);
-            let reload_snapshot = self.reload.as_ref().map(|r| r.snapshot.clone());
+            self.flush_all(state);
             if let Some(reload) = self.reload.take() {
-                let mut removed_any = false;
-                let mut idx = state.output.files.len();
-                while idx > 0 {
-                    idx -= 1;
-                    if !reload.seen_paths.contains(&state.output.files[idx].path) {
-                        state.output.files.remove(idx);
-                        state.shift_file_indices_after_remove(idx);
-                        removed_any = true;
-                    }
-                }
-                if removed_any {
-                    if state.output.files.is_empty() {
-                        let empty_out = diffuse_core::wire::PipelineOutput {
-                            files: Vec::new(),
-                            branch: state.output.branch.clone(),
-                            untracked_skipped: state.output.untracked_skipped.clone(),
-                        };
-                        state.reload(empty_out);
-                    } else if let Some(snap) = reload_snapshot.as_ref() {
-                        state.finish_staged_reload(snap);
-                    }
-                }
-            }
-            // Flush any reload batches that were deferred while streaming.
-            if self.reload_flat_dirty {
-                if let Some(snap) = reload_snapshot {
-                    state.finish_staged_reload(&snap);
-                }
-                self.reload_flat_dirty = false;
-                self.last_flat_rebuild = Some(now);
+                state.retain_files_preserving_snapshot(&reload.seen_paths, &reload.snapshot);
+                state.refresh_search_matches();
             }
             if self.announce_reload {
                 state.set_status_message("↻ reloaded diff".into(), true);
@@ -393,14 +334,14 @@ impl ActiveStream {
             {
                 state.status_message = None;
             }
-            dirty = true;
+            if self.pending_files.is_empty() && state.loading_files.is_empty() {
+                state.is_streaming = false;
+            }
+            return StreamPoll::Active(true);
         }
 
         if self.disconnected && self.pending_files.is_empty() {
-            self.rebuild_initial_flat(state, true);
-            if state.loading_files.is_empty() {
-                state.is_streaming = false;
-            }
+            state.is_streaming = false;
             return StreamPoll::Finished;
         }
 
@@ -418,18 +359,6 @@ impl ActiveStream {
                 app::SettleTick::CadenceDue => {
                     if self.flush_files(state) {
                         dirty = true;
-                        // Rebuild the flat layout on a throttled cadence so the
-                        // diff grid starts showing streamed files without
-                        // stalling the main thread on every batch.
-                        if self.initial_flat_rebuild_pending {
-                            let due = self.last_flat_rebuild.is_none_or(|t| {
-                                now.duration_since(t).as_millis()
-                                    >= Self::INITIAL_FLAT_REBUILD_CADENCE_MS
-                            });
-                            if due && self.rebuild_initial_flat(state, false) {
-                                dirty = true;
-                            }
-                        }
                     }
                 }
                 app::SettleTick::Wait => {}
@@ -444,10 +373,6 @@ impl ActiveStream {
             }
         }
 
-        // The reload flat layout is rebuilt only when the stream finishes, so
-        // the main thread stays responsive while files are still arriving.
-        // (output.files is updated incrementally so the file browser keeps up.)
-
         StreamPoll::Active(dirty)
     }
 }
@@ -461,8 +386,7 @@ fn drain_stream_meta(state: &mut AppState, stream_meta: &mut Option<StreamMeta>)
         StreamMeta::Git(mrx) => match mrx.try_recv() {
             Ok(Ok(meta)) => {
                 clear_meta = true;
-                state.output.branch = meta.branch;
-                state.output.untracked_skipped = meta.untracked_skipped;
+                state.set_stream_metadata(meta.branch, meta.untracked_skipped);
                 if meta.commit_range.is_some() {
                     state.commit_range = meta.commit_range;
                 }
@@ -1173,14 +1097,14 @@ mod stream_reload_tests {
         assert!(stream.flush_files(&mut state));
 
         let paths: Vec<String> = state
-            .output
+            .active_output()
             .files
             .iter()
             .map(|f| f.path.to_string_lossy().into_owned())
             .collect();
         assert_eq!(paths, vec!["a.rs", "b.rs", "c.rs"]);
         assert!(state.collapsed_files.contains(&2));
-        let a_text: String = state.output.files[0]
+        let a_text: String = state.active_output().files[0]
             .rows
             .iter()
             .map(|r| r.text())
@@ -1217,7 +1141,7 @@ mod stream_reload_tests {
         stream.pending_files = pipeline_files(&diff_for("a.rs", "fn old_a() {}", "fn v3_a() {} "));
 
         assert!(stream.flush_files(&mut state));
-        let a_text: String = state.output.files[0]
+        let a_text: String = state.active_output().files[0]
             .rows
             .iter()
             .map(|r| r.text())

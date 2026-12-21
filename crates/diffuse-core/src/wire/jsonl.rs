@@ -279,6 +279,7 @@ pub fn decode_jsonl_records<I: IntoIterator<Item = WireRecord>>(
                     content_runs: vec![],
                     rows: vec![],
                     raw_source: None,
+                    load_state: super::FileLoadState::Loaded,
                 });
             }
             WireRecord::HunkHeader(hh) => {

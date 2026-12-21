@@ -39,7 +39,7 @@ impl AppState {
         let Some(item) = self.flat.get(i) else {
             return format!("flat row {i} (out of range)");
         };
-        let Some(file) = self.output.files.get(item.file_idx) else {
+        let Some(file) = self.active_output().files.get(item.file_idx) else {
             return format!("flat row {i} (unknown file {})", item.file_idx);
         };
         format!("{} flat row {i}", file.path.display())
@@ -53,7 +53,7 @@ impl AppState {
         seg_counts: &[usize],
         content_width: usize,
     ) -> Option<StickyHeaderInfo> {
-        if self.raw_diff || self.flat.is_empty() || self.output.files.is_empty() {
+        if self.raw_diff || self.flat.is_empty() || self.active_output().files.is_empty() {
             return None;
         }
         let top_after = starts.partition_point(|&s| s <= self.scroll);
@@ -61,9 +61,12 @@ impl AppState {
             return None;
         }
         let top_flat = (top_after - 1).min(self.flat.len() - 1);
-        let max_fi = self.flat[top_flat]
-            .file_idx
-            .min(self.output.files.len() - 1);
+        let max_fi = self.flat[top_flat].file_idx;
+        debug_assert!(
+            max_fi < self.active_output().files.len(),
+            "FlatRow file_idx {max_fi} out of bounds (output has {} files)",
+            self.active_output().files.len()
+        );
         let (active_fi, banner_row) = (0..=max_fi).rev().find_map(|fi| {
             let r = self.file_header_row_idx(fi)?;
             starts
@@ -79,7 +82,7 @@ impl AppState {
             return None;
         }
 
-        let next_banner_vis = (active_fi + 1..self.output.files.len()).find_map(|fi| {
+        let next_banner_vis = (active_fi + 1..self.active_output().files.len()).find_map(|fi| {
             let r = self.file_header_row_idx(fi)?;
             starts.get(r).copied()
         });
@@ -93,7 +96,7 @@ impl AppState {
         let sticky_start_seg = banner_len.saturating_sub(sticky_lines_count);
 
         let hunk = if self.collapsed_files.contains(&active_fi)
-            || self.output.files[active_fi].hunks.is_empty()
+            || self.active_output().files[active_fi].hunks.is_empty()
         {
             None
         } else {
@@ -289,7 +292,7 @@ impl AppState {
         let content_start_vis = self.scroll + sticky_count;
         let content_end_vis = self.scroll + max_rows;
         if let Some(s) = sticky {
-            let file_obj = &self.output.files[s.file_idx];
+            let file_obj = &self.active_output().files[s.file_idx];
             let is_collapsed = self.collapsed_files.contains(&s.file_idx);
             let is_current = s.file_idx == cur_fi;
             let is_hover_file = hover_fi == Some(s.file_idx);
@@ -324,7 +327,7 @@ impl AppState {
                 ));
             }
             if let Some(h) = s.hunk {
-                let hunk_obj = &self.output.files[h.file_idx].hunks[h.hunk_idx];
+                let hunk_obj = &self.active_output().files[h.file_idx].hunks[h.hunk_idx];
                 let hidden_gap = self.hunk_leading_gap(h.file_idx, h.hunk_idx);
                 let is_cur = h.file_idx == cur_fi && cur_hunk == Some(h.hunk_idx);
                 let is_hover_cur = hover_fi == Some(h.file_idx) && hover_hunk == Some(h.hunk_idx);
@@ -342,7 +345,7 @@ impl AppState {
                     lines.push(hunk_divider_segment_line_for_focus(
                         crate::render::Badge {
                             idx: h.hunk_idx,
-                            total: Some(self.output.files[h.file_idx].hunks.len()),
+                            total: Some(self.active_output().files[h.file_idx].hunks.len()),
                         },
                         hunk_obj,
                         hidden_gap,
@@ -383,13 +386,18 @@ impl AppState {
             .gutter
             .icon
             .color;
+        let eff_proj = self.effective_projection_mode();
         let is_old_active = self.is_old_line_gutter_active(content_width);
-        let old_line_w = if is_old_active {
-            self.old_line_num.width
-        } else {
+        let old_line_w = if eff_proj == crate::types::ProjectionMode::Right || !is_old_active {
             0
+        } else {
+            self.old_line_num.width
         };
-        let new_line_w = self.new_line_num.width;
+        let new_line_w = if eff_proj == crate::types::ProjectionMode::Left {
+            0
+        } else {
+            self.new_line_num.width
+        };
         let diff_gutter_w = self.gutter_width_for(content_width);
         let diff_text_cols = content_width.saturating_sub(diff_gutter_w).max(1);
         let (sbs_left_w, sbs_right_w) = split_pane_widths(content_width);
@@ -442,7 +450,7 @@ impl AppState {
                 None
             };
             let div_segs = if let Some((div_fi, div_hi)) = div_match {
-                let h = &self.output.files[div_fi].hunks[div_hi];
+                let h = &self.active_output().files[div_fi].hunks[div_hi];
                 let hidden_gap = self.hunk_leading_gap(div_fi, div_hi);
                 let is_cur = div_fi == cur_fi && cur_hunk == Some(div_hi);
                 let is_hover_cur = hover_fi == Some(div_fi) && hover_hunk == Some(div_hi);
@@ -467,7 +475,7 @@ impl AppState {
                         lines.push(hunk_divider_segment_line_for_focus(
                             crate::render::Badge {
                                 idx: div_hi,
-                                total: Some(self.output.files[div_fi].hunks.len()),
+                                total: Some(self.active_output().files[div_fi].hunks.len()),
                             },
                             h,
                             hidden_gap,
@@ -488,7 +496,7 @@ impl AppState {
 
             match item.kind {
                 FlatRowKind::FileHeader => {
-                    let file_obj = &self.output.files[item.file_idx];
+                    let file_obj = &self.active_output().files[item.file_idx];
                     let is_collapsed = self.collapsed_files.contains(&item.file_idx);
                     let seg_count = seg_counts[idx];
                     let is_sticky = sticky.is_some_and(|s| s.banner_row == idx);
@@ -540,10 +548,13 @@ impl AppState {
                 }
                 FlatRowKind::HunkDivider { hunk_idx } => {
                     let seg_count = seg_counts[idx];
-                    let hunks = if !self.output.files[item.file_idx].raw_hunks.is_empty() {
-                        &self.output.files[item.file_idx].raw_hunks
+                    let hunks = if !self.active_output().files[item.file_idx]
+                        .raw_hunks
+                        .is_empty()
+                    {
+                        &self.active_output().files[item.file_idx].raw_hunks
                     } else {
-                        &self.output.files[item.file_idx].hunks
+                        &self.active_output().files[item.file_idx].hunks
                     };
                     let h = &hunks[hunk_idx];
                     let sep_text = format!(
@@ -828,8 +839,12 @@ impl AppState {
                                         mod_side,
                                         seg_group_glyph,
                                         r.group,
-                                        r.new_line,
-                                        r.old_line,
+                                        (eff_proj != crate::types::ProjectionMode::Left)
+                                            .then_some(r.new_line)
+                                            .flatten(),
+                                        (eff_proj != crate::types::ProjectionMode::Right)
+                                            .then_some(r.old_line)
+                                            .flatten(),
                                         &r.runs,
                                         hunk_focus,
                                         None,

@@ -9,10 +9,7 @@ use crate::{
     },
     render::DiffuseTheme,
 };
-use ratatui::{
-    style::{Color, Modifier},
-    text::Line,
-};
+use ratatui::style::{Color, Modifier};
 
 #[test]
 fn test_render_status_bar_styling() {
@@ -24,6 +21,7 @@ fn test_render_status_bar_styling() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -40,8 +38,8 @@ fn test_render_status_bar_styling() {
     let line = status_bar_line(ctx);
     assert_eq!(
         line.to_string().trim(),
-        "crates/diffuse-core/src/",
-        "TUI status line must carry the directory prefix"
+        "crates/diffuse-core/src/ · unified",
+        "TUI status line must carry the directory prefix and mode badge"
     );
     let text = line.to_string();
     assert!(
@@ -66,6 +64,7 @@ fn test_render_status_bar_styling() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -80,9 +79,10 @@ fn test_render_status_bar_styling() {
         theme: crate::render::DiffuseTheme::dark(),
     };
     let rendered_root = status_bar_line(root_ctx).to_string();
-    assert!(
-        rendered_root.is_empty(),
-        "status bar must be empty when no transient segments, got: {rendered_root}"
+    assert_eq!(
+        rendered_root.trim(),
+        "unified",
+        "status bar must show unified badge when no transient segments, got: {rendered_root}"
     );
     assert!(
         !rendered_root.contains("prefix:"),
@@ -120,6 +120,7 @@ fn test_ratatui_header_and_status_lines() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     let header_line = header_bar_line(
@@ -164,6 +165,7 @@ fn test_ratatui_header_and_status_lines() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     let rename_header = header_bar_line(
@@ -194,6 +196,7 @@ fn test_ratatui_header_and_status_lines() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 4,
         num_buffer: "12",
@@ -295,6 +298,7 @@ fn test_header_bar_zero_notes_suppressed() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
     // Ratatui status bar: must not contain "💬" when there are no notes.
     let line = status_bar_line(StatusBarContext {
@@ -305,6 +309,7 @@ fn test_header_bar_zero_notes_suppressed() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -396,6 +401,7 @@ fn test_header_bar_nonzero_notes_shown() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
     // Transient-only status bar: notes no longer surface here.
     let ctx = StatusBarContext {
@@ -406,6 +412,7 @@ fn test_header_bar_nonzero_notes_shown() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -419,11 +426,12 @@ fn test_header_bar_nonzero_notes_shown() {
         hunk_counts: Some(file.counts),
         theme: crate::render::DiffuseTheme::dark(),
     };
-    // Ratatui status bar: must be empty when no transient segments.
+    // Ratatui status bar: carries the active view-mode badge.
     let line = status_bar_line(ctx);
-    assert!(
-        line.to_string().is_empty(),
-        "TUI status line must be empty when no transient segments"
+    assert_eq!(
+        line.to_string().trim(),
+        "unified",
+        "TUI status line must show the unified badge"
     );
     // Global counts surface notes in the top header too.
     let global = FileCounts {
@@ -491,6 +499,7 @@ fn test_status_bar_no_branch_indicator() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -527,6 +536,7 @@ fn test_status_bar_streaming_dot_blinking() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -551,6 +561,7 @@ fn test_status_bar_streaming_dot_blinking() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -598,6 +609,7 @@ fn test_status_bar_omits_modified_status_and_shows_others() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     // Ratatui line renderer with modified status
@@ -609,6 +621,7 @@ fn test_status_bar_omits_modified_status_and_shows_others() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -638,6 +651,7 @@ fn test_status_bar_omits_modified_status_and_shows_others() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -667,6 +681,7 @@ fn test_status_bar_omits_modified_status_and_shows_others() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -733,6 +748,7 @@ fn test_header_bar_global_mod_counts_ratatui() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     let global_counts = FileCounts {
@@ -829,6 +845,7 @@ fn test_header_bar_global_mod_counts_ratatui() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -843,9 +860,10 @@ fn test_header_bar_global_mod_counts_ratatui() {
         theme: crate::render::DiffuseTheme::dark(),
     };
     let local_mov_text = status_bar_line(status_ctx).to_string();
-    assert!(
-        local_mov_text.is_empty(),
-        "status line must be empty when no transient segments, got: {local_mov_text}"
+    assert_eq!(
+        local_mov_text.trim(),
+        "unified",
+        "status line must show unified badge when no transient segments, got: {local_mov_text}"
     );
 }
 
@@ -903,6 +921,7 @@ fn test_header_bar_global_mod_counts_with_common_prefix_and_none_file() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     let pfx_line = header_bar_line(
@@ -930,6 +949,7 @@ fn test_header_bar_global_mod_counts_with_common_prefix_and_none_file() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -946,8 +966,8 @@ fn test_header_bar_global_mod_counts_with_common_prefix_and_none_file() {
     .to_string();
     assert_eq!(
         pfx_status.trim(),
-        "crates/diffuse-tui/src/",
-        "secondary must carry the directory prefix, got: {pfx_status}"
+        "crates/diffuse-tui/src/ · unified",
+        "secondary must carry the directory prefix and mode badge, got: {pfx_status}"
     );
 }
 
@@ -1212,6 +1232,7 @@ fn test_status_bar_shows_file_and_hunk_stats() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
     let hunk_counts = file.hunks[0].counts();
     let ctx = StatusBarContext {
@@ -1222,6 +1243,7 @@ fn test_status_bar_shows_file_and_hunk_stats() {
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -1236,12 +1258,12 @@ fn test_status_bar_shows_file_and_hunk_stats() {
         theme: crate::render::DiffuseTheme::dark(),
     };
 
-    // Transient-only status bar omits hunk/file/counts data entirely.
+    // Status bar omits hunk/file/counts data and shows the active mode badge.
     let line = status_bar_line(ctx);
     assert_eq!(
-        line,
-        Line::default(),
-        "TUI status line must be empty when no transient segments"
+        line.to_string().trim(),
+        "unified",
+        "TUI status line must show unified badge when no transient segments"
     );
 }
 
@@ -1274,6 +1296,7 @@ fn status_test_file(path: &str) -> OutputFile {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     }
 }
 
@@ -1286,6 +1309,7 @@ fn status_ctx<'a>(file: Option<&'a OutputFile>, width: usize) -> StatusBarContex
         raw_diff: false,
         hunk_edit: false,
         side_by_side: false,
+        projection_mode: crate::types::ProjectionMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",

@@ -84,16 +84,13 @@ impl NotesChangeSummary {
 }
 
 impl AppState {
-    /// Synchronize review notes and counts on an [`OutputFile`] in
-    /// `self.output.files` with the active state in `self.notes`.
-    pub(crate) fn sync_file_notes(&mut self, file_idx: usize) {
-        if let Some(f) = self.output.files.get_mut(file_idx) {
-            let notes: Vec<OutputNote> = query_notes_for_file(
-                &self.notes,
-                self.spec.repo_key(),
-                self.spec.rev_key(),
-                &f.path,
-            )
+    pub(crate) fn sync_notes_on_file(
+        f: &mut crate::core::wire::OutputFile,
+        notes_db: &NotesDB,
+        repo_key: Option<&str>,
+        rev_key: Option<&str>,
+    ) {
+        let notes: Vec<OutputNote> = query_notes_for_file(notes_db, repo_key, rev_key, &f.path)
             .into_iter()
             .map(|n| OutputNote {
                 id: n.id.clone(),
@@ -107,27 +104,39 @@ impl AppState {
                 original_source_rows: n.original_source_rows.clone(),
             })
             .collect();
-            let mut open_notes = 0;
-            let mut in_progress_notes = 0;
-            let mut resolved_notes = 0;
-            for n in &notes {
-                match n.status {
-                    diffuse_core::notes::NoteStatus::Open => open_notes += 1,
-                    diffuse_core::notes::NoteStatus::InProgress => in_progress_notes += 1,
-                    diffuse_core::notes::NoteStatus::Resolved => resolved_notes += 1,
-                }
+        let mut open_notes = 0;
+        let mut in_progress_notes = 0;
+        let mut resolved_notes = 0;
+        for n in &notes {
+            match n.status {
+                diffuse_core::notes::NoteStatus::Open => open_notes += 1,
+                diffuse_core::notes::NoteStatus::InProgress => in_progress_notes += 1,
+                diffuse_core::notes::NoteStatus::Resolved => resolved_notes += 1,
             }
-            f.counts.notes = open_notes;
-            f.counts.in_progress_notes = in_progress_notes;
-            f.counts.resolved_notes = resolved_notes;
-            f.notes = notes;
         }
+        f.counts.notes = open_notes;
+        f.counts.in_progress_notes = in_progress_notes;
+        f.counts.resolved_notes = resolved_notes;
+        f.notes = notes;
+    }
+
+    /// Synchronize review notes and counts on the file at `file_idx` in
+    /// `self.base_output.files` and any cached projection containing the same
+    /// path.
+    pub(crate) fn sync_file_notes(&mut self, file_idx: usize) {
+        let repo_key = self.spec.repo_key();
+        let rev_key = self.spec.rev_key();
+        let Some(f) = self.base_output.files.get_mut(file_idx) else {
+            return;
+        };
+        Self::sync_notes_on_file(f, &self.notes, repo_key, rev_key);
+        self.propagate_notes_to_caches(file_idx);
     }
 
     /// Synchronize review notes and counts across all files in
-    /// `self.output.files`.
+    /// `self.base_output.files` and any cached projections.
     pub(crate) fn sync_all_notes(&mut self) {
-        for fi in 0..self.output.files.len() {
+        for fi in 0..self.base_output.files.len() {
             self.sync_file_notes(fi);
         }
     }

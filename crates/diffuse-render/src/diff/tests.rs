@@ -109,6 +109,7 @@ fn test_render_renamed_file_diff() {
         old_bytes: Some(0),
         new_bytes: Some(0),
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
     let visual = render_file_diff(&file, None, &DiffuseTheme::dark(), true);
     assert!(
@@ -188,6 +189,7 @@ fn test_nonzero_notes_still_rendered() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
     let rendered = render_file_diff(&file, None, &DiffuseTheme::dark(), true);
     assert!(
@@ -233,6 +235,7 @@ fn test_write_file_header_bar_direct_buffer() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
     let mut buf = String::new();
     write_file_header_bar(&mut buf, &file, None, &DiffuseTheme::dark()).unwrap();
@@ -423,6 +426,7 @@ fn test_render_file_diff_renders_inline_note_callouts() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     let rendered = render_file_diff(&file, None, &DiffuseTheme::dark(), true);
@@ -489,6 +493,7 @@ fn test_render_file_diff_wraps_notes_at_specified_width() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     let narrow = render_file_diff_with_width(&file, None, &DiffuseTheme::dark(), true, 40);
@@ -747,6 +752,7 @@ fn test_write_file_header_bar_without_width_ends_with_a_gap() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
     let mut buf = String::new();
     write_file_header_bar(&mut buf, &file, None, &DiffuseTheme::dark()).unwrap();
@@ -1120,6 +1126,7 @@ fn banner_test_file() -> OutputFile {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     }
 }
 
@@ -1511,6 +1518,7 @@ fn test_file_header_reordered_layout() {
         old_bytes: Some(9216),
         new_bytes: Some(9216),
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
     let spec = FileHeaderSpec {
         badge: Some(Badge {

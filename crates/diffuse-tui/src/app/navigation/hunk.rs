@@ -66,7 +66,7 @@ impl AppState {
     pub(crate) fn hunk_at_row(&self, flat_idx: usize) -> Option<usize> {
         let item = self.flat.get(flat_idx)?;
         let fi = item.file_idx;
-        let f = self.output.files.get(fi)?;
+        let f = self.active_output().files.get(fi)?;
         if f.hunks.is_empty() {
             return None;
         }

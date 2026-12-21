@@ -34,6 +34,7 @@ pub struct StatusBarContext<'a> {
     pub raw_diff: bool,
     pub hunk_edit: bool,
     pub side_by_side: bool,
+    pub projection_mode: crate::types::ProjectionMode,
     pub expanded_diff: bool,
     pub col_offset: usize,
     pub num_buffer: &'a str,

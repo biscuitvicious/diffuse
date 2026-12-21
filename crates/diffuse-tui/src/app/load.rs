@@ -9,7 +9,7 @@ impl AppState {
     }
 
     pub fn current_file(&self) -> Option<&OutputFile> {
-        self.output.files.get(self.current_file_idx())
+        self.active_output().files.get(self.current_file_idx())
     }
 
     pub fn current_flat_row(&self) -> Option<&FlatRow> {
@@ -23,11 +23,14 @@ impl AppState {
     }
 
     pub fn is_file_loaded(&self, fi: usize) -> bool {
-        self.output.files.get(fi).is_some_and(|f| f.is_loaded())
+        self.active_output()
+            .files
+            .get(fi)
+            .is_some_and(|f| f.is_loaded())
     }
 
     pub fn render_file_on_demand_sync(&self, fi: usize) -> Option<OutputFile> {
-        let f = self.output.files.get(fi)?;
+        let f = self.active_output().files.get(fi)?;
         let source = f.raw_source.as_ref()?;
         let opts = diffuse_core::PipelineOptions::default()
             .with_notes(
@@ -49,30 +52,61 @@ impl AppState {
         )
     }
 
+    /// Apply a freshly loaded [`OutputFile`] deterministically for both
+    /// synchronous and asynchronous on-demand expansion paths.
+    fn apply_loaded_file(&mut self, requested_fi: usize, rendered: OutputFile) {
+        let path = rendered.path.clone();
+        let prev_active_fi = self.active_file_idx_for_path(&path);
+        self.loading_files.remove(&requested_fi);
+        if let Some(prev_fi) = prev_active_fi {
+            self.loading_files.remove(&prev_fi);
+        }
+        let (_base_fi, _active_change) = self.upsert_base_file_with_change(rendered);
+        let live_fi_opt = self.active_file_idx_for_path(&path);
+        if let Some(live_fi) = live_fi_opt {
+            self.loading_files.remove(&live_fi);
+            if self.expand_mods == Some(true) {
+                self.populate_all_expanded_mods();
+            }
+            if live_fi < self.hunk_meta.len() {
+                self.hunk_meta[live_fi] =
+                    Self::build_file_hunk_meta(&self.active_output().files[live_fi]);
+            }
+            if !self.collapsed_files.contains(&live_fi) {
+                self.rebuild_flat_preserving_cursor(live_fi);
+                self.recalculate_line_num_width();
+                if let Some((target_fi, expected_row, expected_scroll)) = self.auto_scroll_on_load
+                    && (target_fi == live_fi || target_fi == requested_fi)
+                    && self.row_idx == expected_row
+                    && self.scroll == expected_scroll
+                {
+                    self.adjust_scroll_for_expanded_file(live_fi);
+                }
+            }
+            self.auto_scroll_on_load = None;
+            self.on_file_loaded_for_search(live_fi);
+        } else {
+            // File dropped by the active projection after loading.
+            if let Some(removed_fi) = prev_active_fi {
+                self.shift_file_indices_after_remove(removed_fi);
+            }
+            self.auto_scroll_on_load = None;
+            self.hunk_meta = Self::build_hunk_meta(self.active_output());
+            let (flat, hunk_starts) = self.build_current_flat();
+            self.flat = flat;
+            self.hunk_starts = hunk_starts;
+            self.row_idx = self.row_idx.min(self.flat.len().saturating_sub(1));
+            self.recalculate_line_num_width();
+            self.bump_content();
+            self.refresh_search_matches();
+        }
+    }
+
     pub fn ensure_file_loaded_sync(&mut self, fi: usize) {
         if !self.is_file_loaded(fi)
             && let Some(rendered) = self.render_file_on_demand_sync(fi)
         {
-            self.output.files[fi] = rendered;
-            if self.expand_mods == Some(true) {
-                self.populate_all_expanded_mods();
-            }
-            if fi < self.hunk_meta.len() {
-                self.hunk_meta[fi] = Self::build_file_hunk_meta(&self.output.files[fi]);
-            }
-            if !self.collapsed_files.contains(&fi) {
-                self.rebuild_flat_preserving_cursor(fi);
-                self.recalculate_line_num_width();
-                if let Some((target_fi, expected_row, expected_scroll)) = self.auto_scroll_on_load
-                    && target_fi == fi
-                    && self.row_idx == expected_row
-                    && self.scroll == expected_scroll
-                {
-                    self.adjust_scroll_for_expanded_file(fi);
-                }
-            }
-            self.auto_scroll_on_load = None;
-            self.on_file_loaded_for_search(fi);
+            self.apply_loaded_file(fi, rendered);
         }
     }
 
@@ -81,7 +115,7 @@ impl AppState {
             return;
         }
         if let Some(tx) = self.on_demand_tx.clone() {
-            let Some(f) = self.output.files.get(fi) else {
+            let Some(f) = self.active_output().files.get(fi) else {
                 return;
             };
             let Some(source) = f.raw_source.clone() else {
@@ -121,43 +155,11 @@ impl AppState {
     }
 
     pub fn finish_on_demand_expand(&mut self, fi: usize, rendered: OutputFile) {
-        let live_fi = self
-            .output
-            .files
-            .iter()
-            .position(|f| f.path == rendered.path)
-            .unwrap_or(fi);
-        self.loading_files.remove(&fi);
-        self.loading_files.remove(&live_fi);
         self.record_stream_activity();
-        if live_fi < self.output.files.len() {
-            self.output.files[live_fi] = rendered;
-            self.sync_file_notes(live_fi);
-            if self.expand_mods == Some(true) {
-                self.populate_all_expanded_mods();
-            }
-            if live_fi < self.hunk_meta.len() {
-                self.hunk_meta[live_fi] = Self::build_file_hunk_meta(&self.output.files[live_fi]);
-            }
-            if !self.collapsed_files.contains(&live_fi) {
-                self.rebuild_flat_preserving_cursor(live_fi);
-                self.recalculate_line_num_width();
-                if let Some((target_fi, expected_row, expected_scroll)) = self.auto_scroll_on_load
-                    && (target_fi == live_fi || target_fi == fi)
-                    && self.row_idx == expected_row
-                    && self.scroll == expected_scroll
-                {
-                    self.adjust_scroll_for_expanded_file(live_fi);
-                }
-            }
-        }
-        self.auto_scroll_on_load = None;
+        self.apply_loaded_file(fi, rendered);
         if self.loading_files.is_empty() {
             self.loading_gate = None;
             self.is_streaming = false;
-        }
-        if live_fi < self.output.files.len() {
-            self.on_file_loaded_for_search(live_fi);
         }
     }
 

@@ -40,7 +40,7 @@ impl AppState {
     /// Returns the number of visual lines taken by a hunk divider at
     /// `content_width`.
     pub fn hunk_div_seg_count(&self, fi: usize, hi: usize, content_width: usize) -> usize {
-        let Some(f) = self.output.files.get(fi) else {
+        let Some(f) = self.active_output().files.get(fi) else {
             return 1;
         };
         let Some(hunk) = f.hunks.get(hi) else {
@@ -104,7 +104,7 @@ impl AppState {
         content_width: usize,
     ) -> Option<usize> {
         let is_bottom = self
-            .output
+            .active_output()
             .files
             .get(fi)
             .is_some_and(|f| hi >= f.hunks.len());
@@ -130,7 +130,7 @@ impl AppState {
     /// Compact O(1) line-number envelope of `(fi, hi)` for gutter
     /// highlighting.
     pub(crate) fn hunk_ctx_extent_for(&self, fi: usize, hi: usize) -> Option<HunkCtxExtent> {
-        let f = self.output.files.get(fi)?;
+        let f = self.active_output().files.get(fi)?;
         let h = f.hunks.get(hi)?;
         Some(HunkCtxExtent {
             file_idx: fi,
@@ -151,7 +151,7 @@ impl AppState {
         };
         let fi = self.current_file_idx();
         let f = self
-            .output
+            .active_output()
             .files
             .get(fi)
             .expect("current file index out of bounds in output.files");
@@ -190,7 +190,7 @@ impl AppState {
 
     /// Return the number of hidden lines preceding hunk `hi` in file `fi`.
     pub fn hunk_leading_gap(&self, fi: usize, hi: usize) -> usize {
-        let Some(f) = self.output.files.get(fi) else {
+        let Some(f) = self.active_output().files.get(fi) else {
             return 0;
         };
         crate::render::hunk_leading_gap(f, hi)
@@ -199,7 +199,7 @@ impl AppState {
     /// Return the number of hidden trailing lines after the last hunk in file
     /// `fi`.
     pub fn hunk_trailing_gap(&self, fi: usize) -> usize {
-        self.output
+        self.active_output()
             .files
             .get(fi)
             .map_or(0, crate::app::flat::file_trailing_gap)
@@ -274,7 +274,7 @@ impl AppState {
         }
 
         let has_above = self.hunk_leading_gap(fi, hi) > 0;
-        let f = self.output.files.get(fi)?;
+        let f = self.active_output().files.get(fi)?;
         let has_below = if hi + 1 < f.hunks.len() {
             self.hunk_leading_gap(fi, hi + 1) > 0
         } else {

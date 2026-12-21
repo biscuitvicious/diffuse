@@ -209,6 +209,23 @@ fn test_help_modal_key_handling_dismiss_and_swallow() {
 }
 
 #[test]
+fn test_projection_and_reload_keybindings() {
+    let s = state_with_draft();
+    assert_eq!(
+        resolve_normal_key_command(&s, KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL)),
+        Some(TuiCommand::ToggleProjectionLeft)
+    );
+    assert_eq!(
+        resolve_normal_key_command(&s, KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
+        Some(TuiCommand::ToggleProjectionRight)
+    );
+    assert_eq!(
+        resolve_normal_key_command(&s, KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE)),
+        Some(TuiCommand::ForceReload)
+    );
+}
+
+#[test]
 fn test_note_draft_ctrl_enter_commits() {
     let mut s = state_with_draft();
     handle_event(
@@ -1489,13 +1506,6 @@ fn test_force_reload_keybinding() {
     );
     assert!(s.pending_force_reload);
     s.pending_force_reload = false;
-
-    // Press Ctrl+r
-    handle_event(
-        &mut s,
-        Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
-    );
-    assert!(s.pending_force_reload);
 }
 
 #[test]

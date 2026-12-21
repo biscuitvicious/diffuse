@@ -33,6 +33,34 @@ pub struct PipelineOutput {
 }
 
 impl PipelineOutput {
+    /// Project every file to the left (deletion) side, dropping files that
+    /// lose all hunks (including purely added files).
+    pub fn project_left(&self, context: usize) -> Self {
+        Self {
+            files: self
+                .files
+                .iter()
+                .filter_map(|f| f.project_left(context))
+                .collect(),
+            branch: self.branch.clone(),
+            untracked_skipped: self.untracked_skipped.clone(),
+        }
+    }
+
+    /// Project every file to the right (addition) side, dropping files that
+    /// lose all hunks (including purely deleted files).
+    pub fn project_right(&self, context: usize) -> Self {
+        Self {
+            files: self
+                .files
+                .iter()
+                .filter_map(|f| f.project_right(context))
+                .collect(),
+            branch: self.branch.clone(),
+            untracked_skipped: self.untracked_skipped.clone(),
+        }
+    }
+
     pub fn reverse(mut self) -> Self {
         self.files = self.files.into_iter().map(OutputFile::reverse).collect();
         self

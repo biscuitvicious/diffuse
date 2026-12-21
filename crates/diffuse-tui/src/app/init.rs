@@ -62,7 +62,9 @@ impl AppState {
         let repo_display = spec.display_name();
         let commit_range = spec.commit_range();
         let mut state = Self {
-            output,
+            base_output: output,
+            left_output: None,
+            right_output: None,
             flat,
             row_idx: start_row,
             vis_line: start_vis_line,
@@ -118,7 +120,9 @@ impl AppState {
             file_browser_last_synced_file: None,
             explicit_line_num_width: None,
             side_by_side: false,
+            visual_context: crate::core::git::DEFAULT_CONTEXT_LINES,
             explicit_side_by_side: Some(false),
+            projection_mode: crate::types::ProjectionMode::Unified,
             loading_files: HashSet::new(),
             loading_gate: None,
             on_demand_tx: None,
@@ -215,6 +219,11 @@ impl AppState {
         self
     }
 
+    pub fn with_visual_context(mut self, visual_context: usize) -> Self {
+        self.visual_context = visual_context;
+        self
+    }
+
     pub fn with_explicit_side_by_side(mut self, explicit: Option<bool>) -> Self {
         self.explicit_side_by_side = explicit;
         if let Some(sbs) = explicit {
@@ -224,6 +233,25 @@ impl AppState {
             self.hunk_starts = hunk_starts;
             self.bump_content();
         }
+        self
+    }
+
+    pub fn with_projection_mode(mut self, mode: crate::types::ProjectionMode) -> Self {
+        self.projection_mode = mode;
+        if mode != crate::types::ProjectionMode::Unified {
+            self.side_by_side = false;
+            self.raw_diff = false;
+        }
+        self.left_output = None;
+        self.right_output = None;
+        self.ensure_active_projection();
+        self.hunk_meta = Self::build_hunk_meta(self.active_output());
+        let (flat, hunk_starts) = self.build_current_flat();
+        self.flat = flat;
+        self.hunk_starts = hunk_starts;
+        self.row_idx = self.row_idx.min(self.flat.len().saturating_sub(1));
+        self.recalculate_line_num_width();
+        self.bump_content();
         self
     }
 

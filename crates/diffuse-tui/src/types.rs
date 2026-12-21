@@ -5,6 +5,71 @@ use std::path::{Path, PathBuf};
 
 use diffuse_core::{GroupGlyph, ModSide, notes::DiffCoord, parse::path_display, wire::OutputRow};
 
+/// Which projection of the diff runs is rendered in the (unified) diff grid.
+///
+/// `Unified` renders every run (`Ctx`, `Del`, `Add`, `MovedSrc`, `MovedTgt`),
+/// matching the merged word-diff display. `Left` keeps only context and
+/// deletion-like runs (`Ctx | DelLike`), mirroring the left pane of a split
+/// view. `Right` keeps only context and addition-like runs (`Ctx | AddLike`),
+/// mirroring the right pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ProjectionMode {
+    #[default]
+    Unified,
+    Left,
+    Right,
+}
+
+/// Effective top-level display mode rendered in the diff viewport.
+///
+/// Maps `(raw_diff, side_by_side, projection_mode)` to exactly one
+/// mutually exclusive visual state so badges and mode-dependent toggles can
+/// never disagree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewMode {
+    RawDiff,
+    SideBySide,
+    Unified,
+    ProjectLeft,
+    ProjectRight,
+}
+
+impl ViewMode {
+    /// Resolve the active [`ViewMode`] from the component flags.
+    #[inline]
+    #[must_use]
+    pub const fn from_flags(
+        raw_diff: bool,
+        side_by_side: bool,
+        projection: ProjectionMode,
+    ) -> Self {
+        if raw_diff {
+            Self::RawDiff
+        } else if side_by_side {
+            Self::SideBySide
+        } else {
+            match projection {
+                ProjectionMode::Unified => Self::Unified,
+                ProjectionMode::Left => Self::ProjectLeft,
+                ProjectionMode::Right => Self::ProjectRight,
+            }
+        }
+    }
+
+    /// Canonical status-bar badge label for this display mode.
+    #[inline]
+    #[must_use]
+    pub const fn badge(self) -> &'static str {
+        match self {
+            Self::RawDiff => "raw diff",
+            Self::SideBySide => "side by side",
+            Self::Unified => "unified",
+            Self::ProjectLeft => "project left",
+            Self::ProjectRight => "project right",
+        }
+    }
+}
+
 /// Context expansion indicator icon displayed in the TUI expand gutter column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HunkExpandIcon {

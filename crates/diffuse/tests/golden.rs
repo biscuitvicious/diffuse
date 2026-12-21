@@ -2393,6 +2393,25 @@ fn run_binary_test(name: &str, num_files: usize) {
     run_binary_test_impl(is_golden_initialized(), name, num_files);
 }
 
+fn run_projection_idempotence(name: &str, num_files: usize) {
+    if !is_golden_initialized() {
+        return;
+    }
+    let (_fixture, output) = run_lib_leg(name, num_files);
+    let left_once = output.project_left(diffuse::core::DEFAULT_CONTEXT_LINES);
+    let left_twice = left_once.project_left(diffuse::core::DEFAULT_CONTEXT_LINES);
+    assert_eq!(
+        left_once, left_twice,
+        "[{name}] project_left is not idempotent"
+    );
+    let right_once = output.project_right(diffuse::core::DEFAULT_CONTEXT_LINES);
+    let right_twice = right_once.project_right(diffuse::core::DEFAULT_CONTEXT_LINES);
+    assert_eq!(
+        right_once, right_twice,
+        "[{name}] project_right is not idempotent"
+    );
+}
+
 macro_rules! corpus_tests {
     ($mod_name:ident, $name:expr, $num_files:expr) => {
         mod $mod_name {
@@ -2406,6 +2425,11 @@ macro_rules! corpus_tests {
             #[test]
             fn bin_leg() {
                 run_binary_test($name, $num_files);
+            }
+
+            #[test]
+            fn projection_idempotence() {
+                run_projection_idempotence($name, $num_files);
             }
         }
     };

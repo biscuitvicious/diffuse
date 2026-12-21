@@ -121,7 +121,7 @@ impl AppState {
         snapshot: &CursorSnapshot,
         restore_cursor: bool,
     ) {
-        if self.output.files.is_empty() {
+        if self.active_output().files.is_empty() {
             self.flat.clear();
             self.hunk_starts.clear();
             self.hunk_meta.clear();
@@ -131,7 +131,7 @@ impl AppState {
             return;
         }
 
-        self.hunk_meta = Self::build_hunk_meta(&self.output);
+        self.hunk_meta = Self::build_hunk_meta(self.active_output());
         let (flat, hunk_starts) = self.build_current_flat();
         self.flat = flat;
         self.hunk_starts = hunk_starts;
@@ -152,19 +152,19 @@ impl AppState {
         }
 
         let file_removed = !self
-            .output
+            .active_output()
             .files
             .iter()
             .any(|f| f.path == snapshot.file_path);
         let target_fi = self
-            .output
+            .active_output()
             .files
             .iter()
             .position(|f| f.path == snapshot.file_path)
             .unwrap_or_else(|| {
                 snapshot
                     .file_idx
-                    .min(self.output.files.len().saturating_sub(1))
+                    .min(self.active_output().files.len().saturating_sub(1))
             });
 
         // When the snapshot file was removed, cursor should land on the next
@@ -172,7 +172,7 @@ impl AppState {
         // bottom gap divider (last row).
         let mut idx = None;
         if file_removed {
-            if snapshot.file_idx < self.output.files.len() {
+            if snapshot.file_idx < self.active_output().files.len() {
                 idx = Some(self.first_row_of_file(snapshot.file_idx));
             } else {
                 idx = self

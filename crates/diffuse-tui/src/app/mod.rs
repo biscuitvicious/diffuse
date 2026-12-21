@@ -28,6 +28,7 @@ mod init;
 mod load;
 mod navigation;
 mod notes;
+mod projection;
 mod query;
 mod render;
 pub mod search;
@@ -36,6 +37,8 @@ mod settle;
 mod status;
 mod sync;
 
+pub use crate::types::ProjectionMode;
+pub(crate) use projection::ActiveFileChange;
 pub use search::{
     LIVE_SEARCH_MIN_CHARS, PendingSearchJump, SearchDirection, SearchMatch, SearchMode,
     SearchOrigin, SearchSide, SearchState, find_smart_case_vis_ranges,
@@ -45,7 +48,13 @@ pub use settle::{
 };
 
 pub struct AppState {
-    pub output: PipelineOutput,
+    /// Unified (source-of-truth) pipeline output. Every mutation targets this
+    /// field; derived projections are cached separately and never overwrite it.
+    pub base_output: PipelineOutput,
+    /// Cached Left projection (derived from `base_output`).
+    pub left_output: Option<PipelineOutput>,
+    /// Cached Right projection (derived from `base_output`).
+    pub right_output: Option<PipelineOutput>,
     pub flat: Vec<FlatRow>,
     pub row_idx: usize,
     pub vis_line: usize,
@@ -145,8 +154,14 @@ pub struct AppState {
     /// Explicit line number width override (Some(0..=16)), or None for
     /// adaptive dynamic width.
     pub explicit_line_num_width: Option<usize>,
+    /// Visual context budget (leading/trailing context lines) used when
+    /// projecting/resetting hunks. Adapts to `--context`.
+    pub visual_context: usize,
     /// Whether the diff is displayed in side-by-side (split dual-pane) layout.
     pub side_by_side: bool,
+    /// Which projection of the diff runs is rendered in the unified diff
+    /// grid (`Unified`, `Left`, or `Right`).
+    pub projection_mode: crate::types::ProjectionMode,
     /// Explicit side-by-side preference if set via CLI flag (`--side-by-side`
     /// -> `Some(true)`, `--unified` -> `Some(false)`) or interactive toggle
     /// in-TUI (`\` / `|` / `F3`).

@@ -35,6 +35,7 @@ fn test_file_sequencer_in_order_reassembly() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: crate::wire::FileLoadState::Loaded,
     };
 
     // Receive out of order: 2, 0, 1, 4, 3

@@ -4,8 +4,11 @@ use super::AppState;
 
 impl AppState {
     pub fn open_file_finder(&mut self) {
-        let mut finder =
-            crate::finder::FileFinderState::new(&self.output.files, self.row_idx, self.scroll);
+        let mut finder = crate::finder::FileFinderState::new(
+            &self.active_output().files,
+            self.row_idx,
+            self.scroll,
+        );
         // Default selected match to the current file
         let cur_fi = self.current_file_idx();
         if let Some(pos) = finder.matches.iter().position(|m| m.file_idx == cur_fi) {

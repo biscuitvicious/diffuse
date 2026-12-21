@@ -9,11 +9,18 @@ use super::AppState;
 
 impl AppState {
     pub fn toggle_file_collapse(&mut self, fi: usize) {
-        if let Some(f) = self.output.files.get(fi)
-            && f.is_binary
-        {
+        let Some(path) = self.active_output().files.get(fi).map(|f| {
+            if f.is_binary {
+                None
+            } else {
+                Some(f.path.clone())
+            }
+        }) else {
             return;
-        }
+        };
+        let Some(path) = path else {
+            return;
+        };
         if self.collapsed_files.contains(&fi) {
             self.collapsed_files.remove(&fi);
             self.rebuild_flat_preserving_cursor(fi);
@@ -27,9 +34,7 @@ impl AppState {
         } else {
             self.collapsed_files.insert(fi);
             self.auto_scroll_on_load = None;
-            if let Some(f) = self.output.files.get_mut(fi) {
-                f.release_rendered_memory();
-            }
+            self.release_file_memory_in_caches(&path);
             self.on_file_collapsed_for_search(fi);
             self.rebuild_flat_preserving_cursor(fi);
             self.recalculate_line_num_width();
@@ -94,26 +99,27 @@ impl AppState {
     }
 
     /// Populate `self.expanded_mods` with keys for every modification row in
-    /// `self.output`.
+    /// the active output.
     pub fn populate_all_expanded_mods(&mut self) {
-        self.expanded_mods.clear();
-        for (fi, f) in self.output.files.iter().enumerate() {
+        let mut expanded = std::collections::HashSet::new();
+        for (fi, f) in self.active_output().files.iter().enumerate() {
             if !f.rows.is_empty() {
                 for r in &f.rows {
                     if r.kind == RowKind::Mod {
-                        self.expanded_mods.insert(ModRowKey::new(fi, r));
+                        expanded.insert(ModRowKey::new(fi, r));
                     }
                 }
             } else {
                 for h in &f.hunks {
                     for r in &h.rows {
                         if r.kind == RowKind::Mod {
-                            self.expanded_mods.insert(ModRowKey::new(fi, r));
+                            expanded.insert(ModRowKey::new(fi, r));
                         }
                     }
                 }
             }
         }
+        self.expanded_mods = expanded;
     }
 
     /// Expand all modification rows across all files.

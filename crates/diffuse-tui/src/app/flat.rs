@@ -17,13 +17,14 @@ impl AppState {
     /// raw diff, split (side-by-side) with expanded mods suppressed, or visual
     /// unified with active expanded mods.
     pub(crate) fn build_current_flat(&self) -> (Vec<FlatRow>, Vec<HunkStart>) {
+        let output = self.active_output();
         if self.raw_diff {
-            Self::build_raw_flat(&self.output, &self.collapsed_files)
+            Self::build_raw_flat(output, &self.collapsed_files)
         } else if self.side_by_side {
             let empty = HashSet::new();
-            Self::build_visual_flat(&self.output, &self.collapsed_files, &empty)
+            Self::build_visual_flat(output, &self.collapsed_files, &empty)
         } else {
-            Self::build_visual_flat(&self.output, &self.collapsed_files, &self.expanded_mods)
+            Self::build_visual_flat(output, &self.collapsed_files, &self.expanded_mods)
         }
     }
 

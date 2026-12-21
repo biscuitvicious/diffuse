@@ -219,7 +219,7 @@ deleted file mode 100644
     );
     assert!(state.flat.len() > 1, "expanded deleted file must have rows");
 
-    let f = &state.output.files[0];
+    let f = &state.base_output.files[0];
     assert_eq!(f.counts.dels, 3);
     assert_eq!(f.counts.adds, 0);
     assert_eq!(f.hunks.len(), 1);
@@ -259,7 +259,7 @@ fn test_collapsing_file_releases_memory_and_expanding_reloads() {
     );
 
     assert!(!state.collapsed_files.contains(&0));
-    assert!(state.output.files[0].is_loaded());
+    assert!(state.base_output.files[0].is_loaded());
     let initial_flat_len = state.flat.len();
     assert!(initial_flat_len > 1);
 
@@ -272,21 +272,21 @@ fn test_collapsing_file_releases_memory_and_expanding_reloads() {
         "collapsed file has only header row in flat"
     );
     assert!(
-        !state.output.files[0].is_loaded(),
+        !state.base_output.files[0].is_loaded(),
         "collapsed file must have its rendered memory released"
     );
-    assert!(state.output.files[0].hunks.is_empty());
-    assert!(state.output.files[0].raw_hunks.is_empty());
+    assert!(state.base_output.files[0].hunks.is_empty());
+    assert!(state.base_output.files[0].raw_hunks.is_empty());
 
     // Expanding it again: renders on demand and reloads
     state.toggle_file_collapse(0);
     assert!(!state.collapsed_files.contains(&0));
     assert!(
-        state.output.files[0].is_loaded(),
+        state.base_output.files[0].is_loaded(),
         "expanding must reload the file"
     );
     assert_eq!(state.flat.len(), initial_flat_len);
-    assert!(!state.output.files[0].hunks.is_empty());
+    assert!(!state.base_output.files[0].hunks.is_empty());
 }
 
 #[test]
@@ -322,7 +322,7 @@ fn test_async_on_demand_expansion_sets_streaming_indicator() {
 
     // Collapse to release memory
     state.toggle_file_collapse(0);
-    assert!(!state.output.files[0].is_loaded());
+    assert!(!state.base_output.files[0].is_loaded());
 
     // Expand with async on-demand enabled: starts loading in background, but
     // suppresses `is_streaming` during the initial `SETTLE_GRACE_DELAY` window
@@ -356,8 +356,8 @@ fn test_async_on_demand_expansion_sets_streaming_indicator() {
         !state.is_streaming,
         "streaming indicator clears when loading finishes"
     );
-    assert!(state.output.files[0].is_loaded());
-    assert!(!state.output.files[0].hunks.is_empty());
+    assert!(state.base_output.files[0].is_loaded());
+    assert!(!state.base_output.files[0].hunks.is_empty());
 }
 
 fn create_multi_file_state(
@@ -404,7 +404,7 @@ fn create_multi_file_state(
     );
     for i in 0..file_count {
         state.collapsed_files.insert(i);
-        state.output.files[i].release_rendered_memory();
+        state.base_output.files[i].release_rendered_memory();
     }
     state.rebuild_flat_preserving_cursor(0);
 

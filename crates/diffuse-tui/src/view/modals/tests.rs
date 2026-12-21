@@ -230,6 +230,7 @@ fn sample_finder_output() -> PipelineOutput {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
     let file2 = OutputFile {
         path: PathBuf::from("crates/diffuse-tui/src/app/render.rs"),
@@ -262,6 +263,7 @@ fn sample_finder_output() -> PipelineOutput {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     PipelineOutput {
@@ -507,6 +509,7 @@ fn test_finder_modal_preview_renders_standard_hunk_dividers() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     let output = PipelineOutput {
@@ -649,6 +652,7 @@ fn test_finder_modal_narrow_screen_no_wrapping() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     let output = PipelineOutput {
@@ -722,6 +726,7 @@ fn test_finder_modal_lines_exact_width_wide_and_narrow() {
             old_bytes: None,
             new_bytes: None,
             raw_source: None,
+            load_state: diffuse_core::wire::FileLoadState::Loaded,
         })
         .collect();
 
@@ -814,6 +819,7 @@ fn test_finder_modal_proportional_height_scaling() {
                 old_bytes: None,
                 new_bytes: None,
                 raw_source: None,
+                load_state: diffuse_core::wire::FileLoadState::Loaded,
             })
             .collect(),
         branch: "main".to_string(),
@@ -1074,6 +1080,7 @@ fn test_finder_modal_counts_format_omits_zero_and_matches_canonical_order() {
             old_bytes: None,
             new_bytes: None,
             raw_source: None,
+            load_state: diffuse_core::wire::FileLoadState::Loaded,
         }
     }
 

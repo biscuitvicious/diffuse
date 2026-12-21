@@ -206,6 +206,18 @@ impl AppState {
                 self.toggle_side_by_side();
                 self.refresh_search_matches();
             }
+            TuiCommand::ToggleProjectionLeft => {
+                self.toggle_projection_left();
+                self.refresh_search_matches();
+            }
+            TuiCommand::ToggleProjectionRight => {
+                self.toggle_projection_right();
+                self.refresh_search_matches();
+            }
+            TuiCommand::SetProjectionMode(mode) => {
+                self.set_projection_mode(mode);
+                self.refresh_search_matches();
+            }
             TuiCommand::ToggleHelp => self.show_help = !self.show_help,
             TuiCommand::ToggleTheme => {
                 // Resolve the opposite-mode pair from the theme's asset
@@ -255,7 +267,7 @@ impl AppState {
                         let _ = self.expand_hunk_above(fi, hi);
                     }
                 } else if let Some(fi) = self.is_cursor_on_bottom_divider() {
-                    let last_hi = self.output.files[fi].hunks.len().saturating_sub(1);
+                    let last_hi = self.active_output().files[fi].hunks.len().saturating_sub(1);
                     let _ = self.expand_hunk_below(fi, last_hi);
                 } else if self.is_cursor_on_mod_row() {
                     self.toggle_current_mod_row();
@@ -269,9 +281,10 @@ impl AppState {
             TuiCommand::CloseFileFinder => self.cancel_file_finder(),
             TuiCommand::ConfirmFileFinder => self.confirm_file_finder(),
             TuiCommand::UpdateFileFinderQuery(q) => {
-                if let Some(finder) = &mut self.file_finder {
+                if let Some(mut finder) = self.file_finder.take() {
                     finder.query = q;
-                    finder.update_matches(&self.output.files);
+                    finder.update_matches(&self.active_output().files);
+                    self.file_finder = Some(finder);
                 }
             }
             TuiCommand::ToggleSelection => {
@@ -426,7 +439,7 @@ impl AppState {
                                 {
                                     let hidden_gap = self.hunk_leading_gap(fi, hi);
                                     if hidden_gap > 0
-                                        && let Some(f) = self.output.files.get(fi)
+                                        && let Some(f) = self.active_output().files.get(fi)
                                         && let Some(h) = f.hunks.get(hi)
                                     {
                                         let seg_off = target_vis - s;
@@ -566,7 +579,7 @@ impl AppState {
                                     && item.is_file_header()
                                 {
                                     let is_binary = self
-                                        .output
+                                        .active_output()
                                         .files
                                         .get(item.file_idx)
                                         .is_some_and(|f| f.is_binary);
@@ -578,7 +591,7 @@ impl AppState {
                                             |x: usize| x >= c.saturating_sub(1) && x <= c + 1;
                                         let right_col = (self.is_side_by_side() && seg_off == 0)
                                             .then(|| {
-                                                let f = self.output.files.get(item.file_idx)?;
+                                                let f = self.active_output().files.get(item.file_idx)?;
                                                 let is_collapsed = self
                                                     .collapsed_files
                                                     .contains(&item.file_idx);
@@ -686,6 +699,21 @@ impl AppState {
         }
     }
 
+    /// Capture cursor and collapse state, apply `mutate`, and rebuild derived
+    /// layout state for the resulting active output.
+    fn with_output_switch(&mut self, mutate: impl FnOnce(&mut Self)) {
+        let snapshot = self.capture_cursor_snapshot();
+        let prev_collapsed = self.collapsed_paths();
+        let prev_visible: std::collections::HashSet<std::path::PathBuf> = self
+            .active_output()
+            .files
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
+        mutate(self);
+        self.rebuild_for_active_output_switch(&prev_collapsed, &prev_visible, &snapshot);
+    }
+
     /// Toggle between split (side-by-side) and unified diff display modes.
     ///
     /// Preserves the active cursor coordinate and screen Y position. In split
@@ -697,23 +725,67 @@ impl AppState {
         if self.raw_diff {
             return;
         }
-        let snapshot = self.capture_cursor_snapshot();
-        self.side_by_side = !self.side_by_side;
-        self.explicit_side_by_side = Some(self.side_by_side);
-        self.rebuild_flat_preserving_snapshot(&snapshot);
-        self.bump_content();
+        self.with_output_switch(|this| {
+            this.side_by_side = !this.side_by_side;
+            this.explicit_side_by_side = Some(this.side_by_side);
+            if this.side_by_side {
+                this.projection_mode = crate::types::ProjectionMode::Unified;
+            }
+        });
+    }
+
+    pub fn toggle_projection_left(&mut self) {
+        if self.effective_projection_mode() == crate::types::ProjectionMode::Left {
+            self.exit_projection_mode();
+        } else {
+            self.set_projection_mode(crate::types::ProjectionMode::Left);
+        }
+    }
+
+    pub fn toggle_projection_right(&mut self) {
+        if self.effective_projection_mode() == crate::types::ProjectionMode::Right {
+            self.exit_projection_mode();
+        } else {
+            self.set_projection_mode(crate::types::ProjectionMode::Right);
+        }
+    }
+
+    /// Exit a `Left`/`Right` projection back to the session's default layout:
+    /// the user's explicit side-by-side choice when set, otherwise the
+    /// width-based auto-split default.
+    fn exit_projection_mode(&mut self) {
+        self.with_output_switch(|this| {
+            this.projection_mode = crate::types::ProjectionMode::Unified;
+            this.raw_diff = false;
+            this.side_by_side = this
+                .explicit_side_by_side
+                .unwrap_or_else(|| this.is_wide_enough_for_side_by_side(this.terminal_width));
+        });
+    }
+
+    pub fn set_projection_mode(&mut self, mode: crate::types::ProjectionMode) {
+        self.with_output_switch(|this| {
+            // Temporarily leave side-by-side and raw modes while projecting,
+            // but preserve `explicit_side_by_side` so toggling out returns to
+            // the session's default (auto or explicitly selected) layout.
+            this.side_by_side = false;
+            this.raw_diff = false;
+            this.projection_mode = mode;
+        });
     }
 
     /// Adapt side-by-side mode to the given terminal `width` if mode is not
-    /// explicitly specified.
+    /// explicitly specified and no projection or raw view is active.
     pub fn adapt_side_by_side_to_width(&mut self, width: usize) {
-        if self.explicit_side_by_side.is_none() {
+        if self.explicit_side_by_side.is_none()
+            && self.projection_mode == crate::types::ProjectionMode::Unified
+            && !self.raw_diff
+        {
             let should_split = self.is_wide_enough_for_side_by_side(width);
             if self.side_by_side != should_split {
-                let snapshot = self.capture_cursor_snapshot();
-                self.side_by_side = should_split;
-                self.rebuild_flat_preserving_snapshot(&snapshot);
-                self.bump_content();
+                self.with_output_switch(|this| {
+                    this.side_by_side = should_split;
+                });
             }
         }
     }

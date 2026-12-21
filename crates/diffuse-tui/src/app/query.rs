@@ -13,7 +13,7 @@ use super::AppState;
 
 impl AppState {
     pub fn row_of(&self, fr: &FlatRow) -> Option<&OutputRow> {
-        Self::row_from_output(&self.output, self.raw_diff, fr)
+        Self::row_from_output(self.active_output(), self.raw_diff, fr)
     }
 
     pub fn row_from_output<'a>(
@@ -30,7 +30,13 @@ impl AppState {
             } => (hunk_idx, row_idx),
             _ => return None,
         };
-        let file = output.files.get(fr.file_idx)?;
+        let file = output.files.get(fr.file_idx).unwrap_or_else(|| {
+            panic!(
+                "FlatRow file_idx {} out of bounds (output has {} files)",
+                fr.file_idx,
+                output.files.len()
+            )
+        });
         if raw_diff {
             let hunks = if !file.raw_hunks.is_empty() {
                 &file.raw_hunks
@@ -100,7 +106,7 @@ impl AppState {
     }
 
     pub fn flat_row_coord(&self, fr: &FlatRow) -> Option<u32> {
-        Self::flat_coord(&self.output, self.raw_diff, fr)
+        Self::flat_coord(self.active_output(), self.raw_diff, fr)
     }
 
     pub fn row_coord(row: &OutputRow) -> Option<u32> {
@@ -160,7 +166,7 @@ impl AppState {
 
     #[inline]
     pub fn total_mod_rows(&self) -> usize {
-        self.output.total_counts().mods
+        self.active_output().total_counts().mods
     }
 
     #[inline]

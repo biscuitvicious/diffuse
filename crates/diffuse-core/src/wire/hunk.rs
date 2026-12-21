@@ -284,6 +284,80 @@ pub struct OutputHunk {
 }
 
 impl OutputHunk {
+    /// Split and trim an `OutputHunk`'s rows around change blocks so that every
+    /// change has at most `default_ctx` surrounding context lines, and any
+    /// interior context run > 2 * default_ctx forms a new hunk divider gap.
+    /// Mirrors the TUI's `reset_hunk_slices` logic, operating on wire rows.
+    pub fn reset_slices(hunk: &OutputHunk, default_ctx: usize) -> Vec<OutputHunk> {
+        let change_indices: Vec<usize> = hunk
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.kind != RowKind::Ctx || r.has_edit_runs())
+            .map(|(i, _)| i)
+            .collect();
+
+        if change_indices.is_empty() {
+            let mut trimmed_rows = hunk.rows.clone();
+            if trimmed_rows.len() > default_ctx {
+                trimmed_rows.truncate(default_ctx);
+            }
+            return vec![OutputHunk {
+                old_start: hunk.old_start,
+                old_count: trimmed_rows.len() as u32,
+                new_start: hunk.new_start,
+                new_count: trimmed_rows.len() as u32,
+                rows: trimmed_rows,
+            }];
+        }
+
+        let mut hunk_slices: Vec<(usize, usize)> = Vec::new();
+        let first_change = change_indices[0];
+        let mut current_hunk_start = first_change.saturating_sub(default_ctx);
+
+        for pair in change_indices.windows(2) {
+            let prev_change = pair[0];
+            let next_change = pair[1];
+            let ctx_between = next_change.saturating_sub(prev_change + 1);
+
+            if ctx_between > 2 * default_ctx {
+                let current_hunk_end = (prev_change + default_ctx).min(next_change - 1);
+                hunk_slices.push((current_hunk_start, current_hunk_end));
+                current_hunk_start = next_change.saturating_sub(default_ctx);
+            }
+        }
+
+        let last_change = *change_indices.last().unwrap();
+        let last_hunk_end = (last_change + default_ctx).min(hunk.rows.len().saturating_sub(1));
+        hunk_slices.push((current_hunk_start, last_hunk_end));
+
+        let mut new_hunks = Vec::new();
+        for (s_idx, e_idx) in hunk_slices {
+            let rows = hunk.rows[s_idx..=e_idx].to_vec();
+            if rows.is_empty() {
+                continue;
+            }
+            let first_row = rows.first().unwrap();
+            let last_row = rows.last().unwrap();
+            let old_start = first_row.old_line.unwrap_or(hunk.old_start);
+            let new_start = first_row.new_line.unwrap_or(hunk.new_start);
+            let old_end = last_row.old_line.unwrap_or(old_start);
+            let new_end = last_row.new_line.unwrap_or(new_start);
+            let old_count = old_end.saturating_sub(old_start) + 1;
+            let new_count = new_end.saturating_sub(new_start) + 1;
+
+            new_hunks.push(OutputHunk {
+                old_start,
+                old_count,
+                new_start,
+                new_count,
+                rows,
+            });
+        }
+
+        new_hunks
+    }
+
     pub fn reverse(mut self) -> Self {
         std::mem::swap(&mut self.old_start, &mut self.new_start);
         std::mem::swap(&mut self.old_count, &mut self.new_count);

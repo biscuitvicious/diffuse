@@ -24,8 +24,8 @@ impl AppState {
     pub fn header_file_count(&self) -> crate::view::HeaderFileCount {
         if self.is_initial_streaming() {
             crate::view::HeaderFileCount::Streaming
-        } else if !self.output.files.is_empty() {
-            crate::view::HeaderFileCount::Exact(self.output.files.len())
+        } else if !self.active_output().files.is_empty() {
+            crate::view::HeaderFileCount::Exact(self.active_output().files.len())
         } else {
             crate::view::HeaderFileCount::None
         }
@@ -37,7 +37,7 @@ impl AppState {
     pub fn file_badge(&self, file_idx: usize) -> crate::render::Badge {
         crate::render::Badge {
             idx: file_idx,
-            total: (!self.is_initial_streaming()).then_some(self.output.files.len()),
+            total: (!self.is_initial_streaming()).then_some(self.active_output().files.len()),
         }
     }
 

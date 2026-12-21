@@ -152,6 +152,7 @@ index 1111111..2222222 100644
         old_bytes: None,
         new_bytes: Some(21),
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     });
 
     let mut state = AppState::new(
@@ -418,9 +419,9 @@ index 1111111..2222222 100644
     let h2_txt = hunk_divider_text(
         Badge {
             idx: 1,
-            total: Some(state.output.files[0].hunks.len()),
+            total: Some(state.base_output.files[0].hunks.len()),
         },
-        &state.output.files[0].hunks[1],
+        &state.base_output.files[0].hunks[1],
         gap,
     );
     assert!(
@@ -457,7 +458,7 @@ fn test_diffuse_golden_plan_md_hunk_divider() {
 
     // Find PLAN.md file index
     let fi = state
-        .output
+        .base_output
         .files
         .iter()
         .position(|f| f.path.to_string_lossy().contains("PLAN.md"))
@@ -559,6 +560,7 @@ fn test_hunk_divider_not_placed_in_previous_hunk_deleted_lines() {
         new_content: vec![],
         old_content: vec![],
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
         content_runs: vec![],
     };
 
@@ -618,7 +620,7 @@ fn test_palette_rs_commit_hunk_starts_not_interleaved() {
         temp_notes_path(),
         crate::render::DiffuseTheme::dark(),
     );
-    let file = &state.output.files[0];
+    let file = &state.base_output.files[0];
     assert_eq!(state.hunk_starts.len(), file.hunks.len());
     let mut expected_flat = 1;
     for (hi, hunk) in file.hunks.iter().enumerate() {
@@ -857,7 +859,7 @@ diff --git a/src/c.rs b/src/c.rs
     for row in 0..state.flat.len() {
         state.row_idx = row;
         let fi = state.current_file_idx();
-        let expected = if state.output.files[fi].hunks.is_empty() {
+        let expected = if state.base_output.files[fi].hunks.is_empty() {
             None
         } else {
             let mut cur = 0;

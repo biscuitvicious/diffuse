@@ -61,6 +61,7 @@ struct IntrinsicWidthsKey {
     raw_diff: bool,
     word_diff: bool,
     side_by_side: bool,
+    projection_mode: crate::types::ProjectionMode,
     col_offset: usize,
     is_initial_streaming: bool,
     flat_len: usize,
@@ -107,6 +108,7 @@ pub(crate) struct CachedGeometry {
     pub(crate) col_offset: usize,
     pub(crate) word_diff: bool,
     pub(crate) side_by_side: bool,
+    pub(crate) projection_mode: crate::types::ProjectionMode,
     pub(crate) starts: Vec<usize>,
     pub(crate) counts: Vec<usize>,
     pub(crate) seg_counts: Vec<usize>,
@@ -185,6 +187,11 @@ impl AppState {
         }
         let expanded_gutter_w = EXPAND_GUTTER_WIDTH
             + diffuse_render::dual_gutter_width(self.old_line_num.width, self.new_line_num.width);
+        // In Left projection the old line number is the sole line-number
+        // column, so always display it whenever it fits.
+        if self.effective_projection_mode() == crate::types::ProjectionMode::Left {
+            return content_width > expanded_gutter_w;
+        }
         match self.show_old_line_gutter {
             Some(true) => content_width > expanded_gutter_w,
             Some(false) => false,
@@ -272,7 +279,7 @@ impl AppState {
     pub fn recalculate_line_num_width(&mut self) {
         let mut old_max: u32 = 0;
         let mut new_max: u32 = 0;
-        for (fi, file) in self.output.files.iter().enumerate() {
+        for (fi, file) in self.active_output().files.iter().enumerate() {
             if self.collapsed_files.contains(&fi) {
                 continue;
             }
@@ -284,11 +291,25 @@ impl AppState {
                 new_max = file_new_max;
             }
         }
+        let eff_proj = self.effective_projection_mode();
+        if eff_proj == crate::types::ProjectionMode::Left {
+            new_max = 0;
+        } else if eff_proj == crate::types::ProjectionMode::Right {
+            old_max = 0;
+        }
         self.old_line_num.max_num = old_max;
         self.new_line_num.max_num = new_max;
 
-        let new_old_width = LineNumTracking::compute_width(old_max, self.explicit_line_num_width);
-        let new_new_width = LineNumTracking::compute_width(new_max, self.explicit_line_num_width);
+        let new_old_width = if eff_proj == crate::types::ProjectionMode::Right {
+            0
+        } else {
+            LineNumTracking::compute_width(old_max, self.explicit_line_num_width)
+        };
+        let new_new_width = if eff_proj == crate::types::ProjectionMode::Left {
+            0
+        } else {
+            LineNumTracking::compute_width(new_max, self.explicit_line_num_width)
+        };
 
         if new_old_width != self.old_line_num.width || new_new_width != self.new_line_num.width {
             let cw = self.effective_content_width();
@@ -363,7 +384,7 @@ impl AppState {
     /// Visual wrapped line segment count for row `idx` at `content_width`.
     #[inline]
     pub fn row_seg_count(&self, idx: usize, content_width: usize) -> usize {
-        let common_prefix = self.output.common_directory_prefix();
+        let common_prefix = self.active_output().common_directory_prefix();
         self.row_seg_count_with_gutter(
             idx,
             content_width,
@@ -383,7 +404,7 @@ impl AppState {
     ) -> Option<usize> {
         match item.kind {
             FlatRowKind::FileHeader => {
-                let file_obj = self.output.files.get(item.file_idx)?;
+                let file_obj = self.active_output().files.get(item.file_idx)?;
                 if self.raw_diff {
                     let (l1, l2) = crate::render::raw_file_header_lines(file_obj);
                     let text_cols = content_width.max(1);
@@ -404,7 +425,7 @@ impl AppState {
                 }
             }
             FlatRowKind::HunkDivider { hunk_idx } => {
-                let file = self.output.files.get(item.file_idx)?;
+                let file = self.active_output().files.get(item.file_idx)?;
                 let hunks = if !file.raw_hunks.is_empty() {
                     &file.raw_hunks
                 } else {
@@ -498,7 +519,7 @@ impl AppState {
 
     /// Build width-independent visual widths for the active display mode.
     fn build_intrinsic_widths(&self, key: IntrinsicWidthsKey) -> IntrinsicWidths {
-        let output = &self.output;
+        let output = self.active_output();
         let collapsed = &self.collapsed_files;
         let flat = &self.flat;
         let hunk_starts = &self.hunk_starts;
@@ -813,6 +834,7 @@ impl AppState {
                     && g.col_offset == self.col_offset
                     && g.word_diff == self.word_diff
                     && g.side_by_side == self.is_side_by_side()
+                    && g.projection_mode == self.projection_mode
                     && g.starts.len() == self.flat.len()
             })
         }) {
@@ -824,6 +846,7 @@ impl AppState {
             raw_diff: self.raw_diff,
             word_diff: self.word_diff,
             side_by_side: self.is_side_by_side(),
+            projection_mode: self.projection_mode,
             col_offset: self.col_offset,
             is_initial_streaming: self.is_initial_streaming(),
             flat_len: self.flat.len(),
@@ -862,6 +885,7 @@ impl AppState {
             col_offset: self.col_offset,
             word_diff: self.word_diff,
             side_by_side: self.is_side_by_side(),
+            projection_mode: self.projection_mode,
             starts,
             counts,
             seg_counts,
@@ -883,7 +907,7 @@ impl AppState {
         content_width: usize,
         callouts: &HashMap<usize, Vec<ratatui::text::Line<'static>>>,
     ) -> (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>, usize) {
-        let common_prefix = self.output.common_directory_prefix();
+        let common_prefix = self.active_output().common_directory_prefix();
         self.compute_geometry_with_prefix(content_width, callouts, common_prefix.as_deref())
     }
 

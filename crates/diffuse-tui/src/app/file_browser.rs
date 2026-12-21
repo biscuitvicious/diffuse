@@ -29,13 +29,13 @@ impl AppState {
         col >= bar_col.saturating_sub(1) && col <= bar_col + 1
     }
 
-    /// Return the cached flattened file tree for `self.output.files`, building
-    /// it on first access after a content mutation.
+    /// Return the cached flattened file tree for `self.active_output().files`,
+    /// building it on first access after a content mutation.
     pub(crate) fn file_browser_tree(&mut self) -> Arc<Vec<FileTreeRow>> {
         if let Some(ref tree) = self.file_browser_tree {
             return Arc::clone(tree);
         }
-        let tree = Arc::new(build_file_tree(&self.output.files));
+        let tree = Arc::new(build_file_tree(&self.active_output().files));
         self.file_browser_tree = Some(Arc::clone(&tree));
         tree
     }
@@ -56,7 +56,7 @@ impl AppState {
         let min_diff_w = self.gutter_width() + 1;
         compute_file_browser_layout(
             &tree,
-            &self.output.files,
+            &self.active_output().files,
             self.show_file_browser,
             self.is_side_by_side(),
             avail_width,

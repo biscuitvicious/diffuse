@@ -55,7 +55,7 @@ fn test_git_stage_unstage_reload_flow() {
     )
     .with_repo_context(repo_root.clone(), Vec::new(), false);
 
-    assert_eq!(state.output.files.len(), 1);
+    assert_eq!(state.base_output.files.len(), 1);
 
     // Stage hunk
     let res = stage_action(&mut state, false);
@@ -63,7 +63,10 @@ fn test_git_stage_unstage_reload_flow() {
 
     // Reload diff for working directory - should be clean
     reload_diff(&mut state).unwrap();
-    assert!(state.output.files.is_empty(), "working tree is now clean");
+    assert!(
+        state.base_output.files.is_empty(),
+        "working tree is now clean"
+    );
 
     // Reload diff with staged: true
     let git_res_staged = load_git_repo(&repo_root, &[], &[], true, ENGINE_CONTEXT).unwrap();
@@ -77,7 +80,7 @@ fn test_git_stage_unstage_reload_flow() {
     if let Some((_, cmp)) = state.spec.git_subject_mut() {
         *cmp = crate::core::GitCompare::Staged;
     }
-    assert_eq!(state.output.files.len(), 1, "staged diff has 1 file");
+    assert_eq!(state.base_output.files.len(), 1, "staged diff has 1 file");
 
     // Unstage hunk
     let res = unstage_action(&mut state, false);
@@ -85,7 +88,7 @@ fn test_git_stage_unstage_reload_flow() {
 
     // Reload staged diff - should now be clean
     reload_diff(&mut state).unwrap();
-    assert!(state.output.files.is_empty(), "index is now clean");
+    assert!(state.base_output.files.is_empty(), "index is now clean");
 }
 
 #[test]
@@ -108,7 +111,7 @@ fn test_git_discard_flow() {
     )
     .with_repo_context(repo_root.clone(), Vec::new(), false);
 
-    assert_eq!(state.output.files.len(), 1);
+    assert_eq!(state.base_output.files.len(), 1);
 
     // Discard hunk
     let res = discard_action(&mut state, false);
@@ -117,7 +120,7 @@ fn test_git_discard_flow() {
     // Reload diff - working tree must now be clean
     reload_diff(&mut state).unwrap();
     assert!(
-        state.output.files.is_empty(),
+        state.base_output.files.is_empty(),
         "working tree is clean after discard"
     );
 }
@@ -146,12 +149,12 @@ fn test_toggle_staged_action_flow() {
     //    staged view (empty) without an error message.
     toggle_staged_action(&mut state).unwrap();
     assert!(state.spec.is_staged());
-    assert!(state.output.files.is_empty());
+    assert!(state.base_output.files.is_empty());
 
     // Toggle back to unstaged (working tree still has changes) -> success.
     toggle_staged_action(&mut state).unwrap();
     assert!(!state.spec.is_staged());
-    assert_eq!(state.output.files.len(), 1, "unstaged view has 1 file");
+    assert_eq!(state.base_output.files.len(), 1, "unstaged view has 1 file");
 
     // 2. Stage hunk
     stage_action(&mut state, false).unwrap();
@@ -159,13 +162,13 @@ fn test_toggle_staged_action_flow() {
     // Toggle to staged:
     toggle_staged_action(&mut state).unwrap();
     assert!(state.spec.is_staged());
-    assert_eq!(state.output.files.len(), 1, "staged view has 1 file");
+    assert_eq!(state.base_output.files.len(), 1, "staged view has 1 file");
 
     // 3. Now in staged view: toggle back to unstaged (which is now clean) ->
     //    switches to unstaged view (empty) without an error message.
     toggle_staged_action(&mut state).unwrap();
     assert!(!state.spec.is_staged(), "must switch to unstaged view");
-    assert!(state.output.files.is_empty());
+    assert!(state.base_output.files.is_empty());
 
     // 4. Add new unstaged change to working tree
     fs::write(
@@ -177,7 +180,7 @@ fn test_toggle_staged_action_flow() {
     // Reload to pick up the new unstaged change.
     reload_diff(&mut state).unwrap();
     assert!(!state.spec.is_staged());
-    assert_eq!(state.output.files.len(), 1, "unstaged view has 1 file");
+    assert_eq!(state.base_output.files.len(), 1, "unstaged view has 1 file");
 
     // 5. Viewing a commit range -> Err
     state.commit_range = Some("HEAD~1..HEAD".into());
@@ -222,9 +225,9 @@ fn test_reload_specific_files() {
     )
     .with_repo_context(repo_root.clone(), Vec::new(), false);
 
-    assert_eq!(state.output.files.len(), 2);
+    assert_eq!(state.base_output.files.len(), 2);
     let original_b_hunk = state
-        .output
+        .base_output
         .files
         .iter()
         .find(|f| f.path == Path::new("b.txt"))
@@ -242,10 +245,10 @@ fn test_reload_specific_files() {
     // Reload only file.rs
     let count = reload_specific_files(&mut state, &[PathBuf::from("file.rs")]).unwrap();
     assert_eq!(count, 1);
-    assert_eq!(state.output.files.len(), 2);
+    assert_eq!(state.base_output.files.len(), 2);
 
     let updated_file_rs = state
-        .output
+        .base_output
         .files
         .iter()
         .find(|f| f.path == Path::new("file.rs"))
@@ -262,7 +265,7 @@ fn test_reload_specific_files() {
     );
 
     let untouched_b = state
-        .output
+        .base_output
         .files
         .iter()
         .find(|f| f.path == Path::new("b.txt"))
@@ -279,8 +282,12 @@ fn test_reload_specific_files() {
     // output.files
     let count2 = reload_specific_files(&mut state, &[PathBuf::from("b.txt")]).unwrap();
     assert_eq!(count2, 1);
-    assert_eq!(state.output.files.len(), 1, "clean b.txt must be removed");
-    assert_eq!(state.output.files[0].path, Path::new("file.rs"));
+    assert_eq!(
+        state.base_output.files.len(),
+        1,
+        "clean b.txt must be removed"
+    );
+    assert_eq!(state.base_output.files[0].path, Path::new("file.rs"));
 
     // 3. Reload empty list
     assert_eq!(reload_specific_files(&mut state, &[]).unwrap(), 0);
@@ -338,13 +345,13 @@ fn test_reload_diff_and_toggle_staged_preserve_pathspecs() {
 
     reload_diff(&mut state).unwrap();
     assert_eq!(
-        state.output.files.len(),
+        state.base_output.files.len(),
         1,
         "reload_diff must not leak unrelated dirty files when pathspecs are set"
     );
-    assert_eq!(state.output.files[0].path, Path::new("clean.rs"));
+    assert_eq!(state.base_output.files[0].path, Path::new("clean.rs"));
     assert_eq!(
-        state.output.files[0].status,
+        state.base_output.files[0].status,
         diffuse_core::FileStatus::Unmodified
     );
 
@@ -352,13 +359,13 @@ fn test_reload_diff_and_toggle_staged_preserve_pathspecs() {
     toggle_staged_action(&mut state).unwrap();
     assert!(state.spec.is_staged());
     assert_eq!(
-        state.output.files.len(),
+        state.base_output.files.len(),
         1,
         "toggle_staged_action must preserve pathspecs"
     );
-    assert_eq!(state.output.files[0].path, Path::new("clean.rs"));
+    assert_eq!(state.base_output.files[0].path, Path::new("clean.rs"));
     assert_eq!(
-        state.output.files[0].status,
+        state.base_output.files[0].status,
         diffuse_core::FileStatus::Unmodified
     );
 
@@ -380,9 +387,9 @@ fn test_reload_diff_and_toggle_staged_preserve_pathspecs() {
         crate::render::DiffuseTheme::dark(),
     );
     reload_diff(&mut state2).unwrap();
-    assert_eq!(state2.output.files.len(), 1);
+    assert_eq!(state2.base_output.files.len(), 1);
     assert_eq!(
-        state2.output.files[0].status,
+        state2.base_output.files[0].status,
         diffuse_core::FileStatus::Modified
     );
 
@@ -390,10 +397,10 @@ fn test_reload_diff_and_toggle_staged_preserve_pathspecs() {
     let head_bytes = repo.load_blob("HEAD", "file.rs").unwrap().data;
     fs::write(repo_root.join("file.rs"), head_bytes).unwrap();
     reload_specific_files(&mut state2, &[PathBuf::from("file.rs")]).unwrap();
-    assert_eq!(state2.output.files.len(), 1);
-    assert_eq!(state2.output.files[0].path, Path::new("file.rs"));
+    assert_eq!(state2.base_output.files.len(), 1);
+    assert_eq!(state2.base_output.files[0].path, Path::new("file.rs"));
     assert_eq!(
-        state2.output.files[0].status,
+        state2.base_output.files[0].status,
         diffuse_core::FileStatus::Unmodified
     );
 }

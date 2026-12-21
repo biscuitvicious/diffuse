@@ -899,7 +899,7 @@ impl AppState {
                     matches,
                 } => {
                     let current = self
-                        .output
+                        .active_output()
                         .files
                         .get(file_idx)
                         .is_some_and(|f| f.path == file_path);
@@ -988,7 +988,7 @@ impl AppState {
             let pending = s.pending_jump.as_ref().and_then(|pj| {
                 let matches_fi = pj.file_idx == fi
                     || self
-                        .output
+                        .active_output()
                         .files
                         .get(fi)
                         .is_some_and(|f| f.path == pj.file_path);
@@ -1173,7 +1173,7 @@ impl AppState {
     fn scan_matches_and_spawn_unloaded(&mut self, query: &str) -> (Vec<SearchMatch>, bool) {
         let mut matches = self.collect_loaded_search_matches(query);
         let unloaded: Vec<(usize, PathBuf, RawFileSource)> = self
-            .output
+            .active_output()
             .files
             .iter()
             .enumerate()
@@ -1342,7 +1342,7 @@ impl AppState {
     }
 
     fn collect_loaded_search_matches(&self, query: &str) -> Vec<SearchMatch> {
-        if query.is_empty() || self.output.files.is_empty() {
+        if query.is_empty() || self.active_output().files.is_empty() {
             return Vec::new();
         }
         // Build an uncollapsed flat sequence only when at least one file is
@@ -1354,12 +1354,12 @@ impl AppState {
         } else {
             let empty_collapsed = HashSet::new();
             owned_flat = if self.raw_diff {
-                Self::build_raw_flat(&self.output, &empty_collapsed).0
+                Self::build_raw_flat(self.active_output(), &empty_collapsed).0
             } else if self.side_by_side {
                 let empty_mods = HashSet::new();
-                Self::build_flat(&self.output, &empty_collapsed, &empty_mods)
+                Self::build_flat(self.active_output(), &empty_collapsed, &empty_mods)
             } else {
-                Self::build_flat(&self.output, &empty_collapsed, &self.expanded_mods)
+                Self::build_flat(self.active_output(), &empty_collapsed, &self.expanded_mods)
             };
             &owned_flat
         };
@@ -1368,7 +1368,7 @@ impl AppState {
     }
 
     fn collect_loaded_file_search_matches(&self, fi: usize, query: &str) -> Vec<SearchMatch> {
-        if query.is_empty() || fi >= self.output.files.len() || !self.is_file_loaded(fi) {
+        if query.is_empty() || fi >= self.active_output().files.len() || !self.is_file_loaded(fi) {
             return Vec::new();
         }
         if !self.collapsed_files.contains(&fi) {
@@ -1378,12 +1378,12 @@ impl AppState {
         }
         let empty_collapsed = HashSet::new();
         let all = if self.raw_diff {
-            Self::build_raw_flat(&self.output, &empty_collapsed).0
+            Self::build_raw_flat(self.active_output(), &empty_collapsed).0
         } else if self.side_by_side {
             let empty_mods = HashSet::new();
-            Self::build_flat(&self.output, &empty_collapsed, &empty_mods)
+            Self::build_flat(self.active_output(), &empty_collapsed, &empty_mods)
         } else {
-            Self::build_flat(&self.output, &empty_collapsed, &self.expanded_mods)
+            Self::build_flat(self.active_output(), &empty_collapsed, &self.expanded_mods)
         };
         let start = all.partition_point(|r| r.file_idx < fi);
         let end = all.partition_point(|r| r.file_idx <= fi);
@@ -1399,7 +1399,7 @@ impl AppState {
         let mut matches = Vec::new();
 
         for item in rows_to_scan {
-            let Some(row) = Self::row_from_output(&self.output, self.raw_diff, item) else {
+            let Some(row) = Self::row_from_output(self.active_output(), self.raw_diff, item) else {
                 continue;
             };
             match item.kind {
@@ -1496,7 +1496,11 @@ impl AppState {
                 }
                 return;
             }
-            if let Some(file_path) = self.output.files.get(m.file_idx).map(|f| f.path.clone())
+            if let Some(file_path) = self
+                .active_output()
+                .files
+                .get(m.file_idx)
+                .map(|f| f.path.clone())
                 && let Some(ref mut search) = self.search
             {
                 search.pending_jump = Some(PendingSearchJump {

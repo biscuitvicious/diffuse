@@ -26,10 +26,10 @@ impl AppState {
         let notes_path = notes_scope.db_path;
         if let Some(sel) = self.compute_selection() {
             let file = self
-                .output
+                .active_output()
                 .files
                 .get(sel.file_idx)
-                .expect("selection file_idx out of bounds in output.files");
+                .expect("selection file_idx out of bounds in active_output.files");
             let file_path = file.path.clone();
             let rev_key = notes_scope.rev_key.as_deref().unwrap_or("");
             let removed = remove_notes_in_range(
@@ -47,7 +47,12 @@ impl AppState {
                     .map_or(0, |n| n.get()),
             );
             let _ = save_notes(&notes_path, &self.notes);
-            if let Some(fi) = self.output.files.iter().position(|f| f.path == file_path) {
+            if let Some(fi) = self
+                .base_output
+                .files
+                .iter()
+                .position(|f| f.path == file_path)
+            {
                 self.sync_file_notes(fi);
             }
             self.bump_notes();
@@ -77,7 +82,8 @@ impl AppState {
                         remove_note_by_id(&mut self.notes, &repo_key, &rev, &file, &note_id);
                     if removed {
                         let _ = save_notes(&notes_path, &self.notes);
-                        if let Some(fi) = self.output.files.iter().position(|f| f.path == file) {
+                        if let Some(fi) = self.base_output.files.iter().position(|f| f.path == file)
+                        {
                             self.sync_file_notes(fi);
                         }
                         self.bump_notes();
@@ -127,7 +133,7 @@ impl AppState {
         let (_file_path, note_id) = if let Some(info) = focused_note {
             info
         } else if let Some(sel) = self.compute_selection() {
-            let file = &self.output.files[sel.file_idx];
+            let file = &self.active_output().files[sel.file_idx];
             let sel_start = sel
                 .start
                 .new_line_num
@@ -191,7 +197,12 @@ impl AppState {
 
         if updated {
             let _ = save_notes(&notes_path, &self.notes);
-            if let Some(fi) = self.output.files.iter().position(|f| f.path == file_path) {
+            if let Some(fi) = self
+                .base_output
+                .files
+                .iter()
+                .position(|f| f.path == file_path)
+            {
                 self.sync_file_notes(fi);
             }
             self.bump_notes();

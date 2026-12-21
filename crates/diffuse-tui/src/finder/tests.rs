@@ -30,6 +30,7 @@ fn sample_file(path: &str) -> OutputFile {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     }
 }
 

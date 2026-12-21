@@ -15,7 +15,7 @@ use crate::{
 
 /// The output row at a new-side line number in the given file.
 fn row_at_new(state: &AppState, file_idx: usize, n: u32) -> &crate::core::wire::OutputRow {
-    let f = &state.output.files[file_idx];
+    let f = &state.base_output.files[file_idx];
     f.rows
         .iter()
         .chain(f.hunks.iter().flat_map(|h| h.rows.iter()))
@@ -388,16 +388,16 @@ fn test_notes_dynamic_sync_updates_counts_and_preserves_banner_notes() {
     let banner_idx = state.first_row_of_file(state.current_file_idx());
 
     // Initially zero notes
-    assert_eq!(state.output.files[0].counts.notes, 0);
-    assert_eq!(state.output.total_counts().notes, 0);
+    assert_eq!(state.base_output.files[0].counts.notes, 0);
+    assert_eq!(state.base_output.total_counts().notes, 0);
 
     // Commit note via draft -> file counts and total counts dynamically update
     // to 1
     state.note_draft = Some("first dynamic note".into());
     state.commit_note_draft().expect("note commit must succeed");
-    assert_eq!(state.output.files[0].counts.notes, 1);
-    assert_eq!(state.output.total_counts().notes, 1);
-    assert_eq!(state.output.files[0].notes.len(), 1);
+    assert_eq!(state.base_output.files[0].counts.notes, 1);
+    assert_eq!(state.base_output.total_counts().notes, 1);
+    assert_eq!(state.base_output.files[0].notes.len(), 1);
 
     // Add an unanchored note (mismatched hash) directly to notes DB and sync
     add_note(
@@ -419,9 +419,9 @@ fn test_notes_dynamic_sync_updates_counts_and_preserves_banner_notes() {
     state.sync_all_notes();
 
     // Both notes count towards the file total and global total
-    assert_eq!(state.output.files[0].counts.notes, 2);
-    assert_eq!(state.output.total_counts().notes, 2);
-    assert_eq!(state.output.files[0].notes.len(), 2);
+    assert_eq!(state.base_output.files[0].counts.notes, 2);
+    assert_eq!(state.base_output.total_counts().notes, 2);
+    assert_eq!(state.base_output.files[0].notes.len(), 2);
 
     // The unanchored note displays attached to the file banner
     let callouts = state.note_callouts(100);
@@ -434,8 +434,8 @@ fn test_notes_dynamic_sync_updates_counts_and_preserves_banner_notes() {
     // Delete the first note -> counts dynamically decrease to 1
     state.move_down();
     state.delete_note();
-    assert_eq!(state.output.files[0].counts.notes, 1);
-    assert_eq!(state.output.total_counts().notes, 1);
+    assert_eq!(state.base_output.files[0].counts.notes, 1);
+    assert_eq!(state.base_output.total_counts().notes, 1);
 }
 
 #[test]
@@ -1220,9 +1220,9 @@ fn test_note_status_cycling_open_progress_resolved() {
         notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").collect();
     assert_eq!(file_notes.len(), 1);
     assert_eq!(file_notes[0].status, NoteStatus::Open);
-    assert_eq!(state.output.files[0].counts.notes, 1);
-    assert_eq!(state.output.files[0].counts.in_progress_notes, 0);
-    assert_eq!(state.output.files[0].counts.resolved_notes, 0);
+    assert_eq!(state.base_output.files[0].counts.notes, 1);
+    assert_eq!(state.base_output.files[0].counts.in_progress_notes, 0);
+    assert_eq!(state.base_output.files[0].counts.resolved_notes, 0);
 
     // Position cursor on the note
     state.vis_line = 2;
@@ -1234,9 +1234,9 @@ fn test_note_status_cycling_open_progress_resolved() {
         .next()
         .unwrap();
     assert_eq!(n.status, NoteStatus::InProgress);
-    assert_eq!(state.output.files[0].counts.notes, 0);
-    assert_eq!(state.output.files[0].counts.in_progress_notes, 1);
-    assert_eq!(state.output.files[0].counts.resolved_notes, 0);
+    assert_eq!(state.base_output.files[0].counts.notes, 0);
+    assert_eq!(state.base_output.files[0].counts.in_progress_notes, 1);
+    assert_eq!(state.base_output.files[0].counts.resolved_notes, 0);
     assert!(
         state
             .status_message
@@ -1258,9 +1258,9 @@ fn test_note_status_cycling_open_progress_resolved() {
         .next()
         .unwrap();
     assert_eq!(n.status, NoteStatus::Resolved);
-    assert_eq!(state.output.files[0].counts.notes, 0);
-    assert_eq!(state.output.files[0].counts.in_progress_notes, 0);
-    assert_eq!(state.output.files[0].counts.resolved_notes, 1);
+    assert_eq!(state.base_output.files[0].counts.notes, 0);
+    assert_eq!(state.base_output.files[0].counts.in_progress_notes, 0);
+    assert_eq!(state.base_output.files[0].counts.resolved_notes, 1);
     assert!(
         state
             .status_message
@@ -1285,9 +1285,9 @@ fn test_note_status_cycling_open_progress_resolved() {
         .next()
         .unwrap();
     assert_eq!(n.status, NoteStatus::Open);
-    assert_eq!(state.output.files[0].counts.notes, 1);
-    assert_eq!(state.output.files[0].counts.in_progress_notes, 0);
-    assert_eq!(state.output.files[0].counts.resolved_notes, 0);
+    assert_eq!(state.base_output.files[0].counts.notes, 1);
+    assert_eq!(state.base_output.files[0].counts.in_progress_notes, 0);
+    assert_eq!(state.base_output.files[0].counts.resolved_notes, 0);
     assert!(state.status_message.as_ref().unwrap().0.contains("open"));
 
     let callouts_reopened = state.note_callouts(80);
@@ -1346,7 +1346,9 @@ fn test_toggle_show_note_source() {
     );
     // Create an unanchored note on the banner (with original_source_rows)
     let banner_idx = state.first_row_of_file(state.current_file_idx());
-    let file = state.output.files[state.current_file_idx()].path.clone();
+    let file = state.base_output.files[state.current_file_idx()]
+        .path
+        .clone();
     let unanchored_note = ReviewNote {
         id: "unanchored-src-1".into(),
         file: file.clone(),
@@ -1436,7 +1438,9 @@ fn test_show_source_only_on_unanchored_notes() {
 
     // Also create an unanchored note on the banner (with original_source_rows)
     let banner_idx = state.first_row_of_file(state.current_file_idx());
-    let file = state.output.files[state.current_file_idx()].path.clone();
+    let file = state.base_output.files[state.current_file_idx()]
+        .path
+        .clone();
     let unanchored_note = ReviewNote {
         id: "unanchored-note-1".into(),
         file: file.clone(),
@@ -1568,7 +1572,9 @@ fn test_sticky_banner_note_scrolls_line_by_line_beneath_sticky_header() {
         crate::render::DiffuseTheme::dark(),
     );
     let banner_idx = state.first_row_of_file(state.current_file_idx());
-    let file = state.output.files[state.current_file_idx()].path.clone();
+    let file = state.base_output.files[state.current_file_idx()]
+        .path
+        .clone();
 
     // Add a multi-line note on the banner (unanchored)
     let note = ReviewNote {
@@ -1917,9 +1923,9 @@ fn test_reload_notes_from_disk_updates_counts_and_hides_resolved() {
     state.notes = db.clone();
     state.sync_all_notes();
 
-    assert_eq!(state.output.files[0].counts.notes, 1);
-    assert_eq!(state.output.files[0].counts.resolved_notes, 0);
-    assert_eq!(state.output.total_counts().notes, 1);
+    assert_eq!(state.base_output.files[0].counts.notes, 1);
+    assert_eq!(state.base_output.files[0].counts.resolved_notes, 0);
+    assert_eq!(state.base_output.total_counts().notes, 1);
 
     // Callout visible when not resolved
     let callouts = state.note_callouts(80);
@@ -1950,8 +1956,8 @@ fn test_reload_notes_from_disk_updates_counts_and_hides_resolved() {
     );
 
     // Verify file counts updated correctly (-1 active, +1 resolved)
-    assert_eq!(state.output.files[0].counts.notes, 0);
-    assert_eq!(state.output.files[0].counts.resolved_notes, 1);
+    assert_eq!(state.base_output.files[0].counts.notes, 0);
+    assert_eq!(state.base_output.files[0].counts.resolved_notes, 1);
 
     // When show_resolved_notes is false (default), resolved note is
     // hidden/removed

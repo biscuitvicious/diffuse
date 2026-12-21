@@ -16,13 +16,27 @@ use crate::{
     counts::FileCounts,
     merge::RunKind,
     parse::{
-        DiffFile, FileStatus, RowKind, path_display, path_is_empty, serde_opt_path, serde_path,
+        DiffFile, FileStatus, GroupId, RowKind, path_display, path_is_empty, serde_opt_path,
+        serde_path,
     },
 };
 
 pub const NON_EXISTENT_SYMBOL: &str = "×";
 pub const UNKNOWN_SYMBOL: &str = "?";
 pub const ARROW_SYMBOL: &str = "➞";
+
+/// Explicit load state of an [`OutputFile`], avoiding ambiguous heuristics
+/// based on empty hunk vectors or zero change counts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum FileLoadState {
+    /// Diff rows and metadata are materialized in memory (may legitimately have
+    /// zero hunks, e.g. binary files or metadata-only renames/mode changes).
+    #[default]
+    Loaded,
+    /// Lightweight stub or memory-released collapsed entry awaiting on-demand
+    /// rendering from `raw_source`.
+    Unloaded,
+}
 
 /// The engine's complete, rendered output for a single changed file.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -76,6 +90,10 @@ pub struct OutputFile {
     /// only).
     #[serde(default, skip_serializing)]
     pub raw_source: Option<RawFileSource>,
+    /// Explicit load state (internal runtime tracking; omitted from wire JSON
+    /// so serialized output remains byte-identical).
+    #[serde(skip)]
+    pub load_state: FileLoadState,
 }
 
 /// Source information to allow on-demand rendering of an `OutputFile`.
@@ -107,6 +125,107 @@ pub enum RawFileSource {
     },
 }
 
+/// Adapt peer-group metadata in a projected row slice: drop removed (opposing)
+/// members, renumber slots, and update N/M counts so the group reflects the
+/// surviving side.
+fn adjust_peer_groups(rows: &mut [OutputRow], left: bool) {
+    use rustc_hash::FxHashMap;
+    // Collect indices per group id, preserving row order.
+    let mut group_indices: FxHashMap<GroupId, Vec<usize>> = FxHashMap::default();
+    for (i, r) in rows.iter().enumerate() {
+        if let Some(g) = &r.group {
+            group_indices.entry(g.id).or_default().push(i);
+        }
+    }
+    for (_id, indices) in group_indices {
+        let count = indices.len();
+        if count == 0 {
+            continue;
+        }
+        if count == 1 {
+            // A single surviving member is no longer a peer group.
+            for &i in &indices {
+                rows[i].group = None;
+            }
+            continue;
+        }
+        for (pos, &i) in indices.iter().enumerate() {
+            if let Some(g) = &mut rows[i].group {
+                g.slots = count;
+                g.slot = pos;
+                if left {
+                    g.n = count;
+                    g.m = 0;
+                } else {
+                    g.n = 0;
+                    g.m = count;
+                }
+            }
+        }
+    }
+}
+
+/// Filter, project runs, adjust peer groups, and re-slice a slice of hunks
+/// onto either the left (`left == true`) or right (`left == false`) side.
+fn project_hunks(hunks: &[OutputHunk], context: usize, left: bool) -> Vec<OutputHunk> {
+    let mut projected = Vec::new();
+    for h in hunks {
+        let mut filtered_rows = Vec::new();
+        for r in &h.rows {
+            let keep_row = if left {
+                r.is_del_like_row()
+            } else {
+                r.is_add_like_row()
+            };
+            if !keep_row {
+                continue;
+            }
+            let mut nr = r.clone();
+            nr.runs = r
+                .runs
+                .iter()
+                .filter(|run| {
+                    if left {
+                        !run.kind.is_add_like()
+                    } else {
+                        !run.kind.is_del_like()
+                    }
+                })
+                .cloned()
+                .collect();
+            // Keep both `old_line` and `new_line` metadata intact so review
+            // notes, context resets, and cursor snapshots remain anchored
+            // across projections. The TUI hides the irrelevant gutter column
+            // at render time.
+            filtered_rows.push(nr);
+        }
+        if filtered_rows.is_empty() {
+            continue;
+        }
+        // Drop hunks that contain no change rows after projection.
+        let has_change = filtered_rows
+            .iter()
+            .any(|r| r.kind != RowKind::Ctx || r.has_edit_runs());
+        if !has_change {
+            continue;
+        }
+        adjust_peer_groups(&mut filtered_rows, left);
+        let filtered_hunk = OutputHunk {
+            old_start: h.old_start,
+            old_count: h.old_count,
+            new_start: h.new_start,
+            new_count: h.new_count,
+            rows: filtered_rows,
+        };
+        for sh in OutputHunk::reset_slices(&filtered_hunk, context) {
+            if !sh.rows.is_empty() {
+                projected.push(sh);
+            }
+        }
+    }
+    projected
+}
+
 impl OutputFile {
     /// Create a lightweight collapsed stub that skips pipeline execution.
     pub fn collapsed_stub(
@@ -114,6 +233,12 @@ impl OutputFile {
         counts: FileCounts,
         raw_source: Option<RawFileSource>,
     ) -> Self {
+        let load_state =
+            if f.is_binary || (counts.adds == 0 && counts.dels == 0 && counts.mods == 0) {
+                FileLoadState::Loaded
+            } else {
+                FileLoadState::Unloaded
+            };
         Self {
             path: f.path.clone(),
             old_path: f.old_path.clone(),
@@ -135,16 +260,95 @@ impl OutputFile {
             content_runs: Vec::new(),
             rows: Vec::new(),
             raw_source,
+            load_state,
         }
     }
 
     /// Whether this file's full diff rows and hunks are currently loaded in
     /// memory.
+    #[inline]
     pub fn is_loaded(&self) -> bool {
-        !self.hunks.is_empty()
-            || !self.rows.is_empty()
-            || self.is_binary
-            || (self.counts.adds == 0 && self.counts.dels == 0 && self.counts.mods == 0)
+        self.load_state == FileLoadState::Loaded
+    }
+
+    /// Project this file to the left (deletion) side: drop added files, filter
+    /// rows and runs to deletion-like content, trim/split hunks, and recompute
+    /// counts. Returns `None` when no hunks survive.
+    pub fn project_left(&self, context: usize) -> Option<Self> {
+        self.project(context, true)
+    }
+
+    /// Project this file to the right (addition) side: drop deleted files,
+    /// filter rows and runs to addition-like content, trim/split hunks, and
+    /// recompute counts. Returns `None` when no hunks survive.
+    pub fn project_right(&self, context: usize) -> Option<Self> {
+        self.project(context, false)
+    }
+
+    fn project(&self, context: usize, left: bool) -> Option<Self> {
+        use crate::parse::FileStatus;
+        if left && self.status == FileStatus::Added {
+            return None;
+        }
+        if !left && self.status == FileStatus::Deleted {
+            return None;
+        }
+
+        // Preserve unloaded/lazy-collapsed stubs when metadata indicates
+        // surviving changes on the requested side so toggling projection does
+        // not silently drop collapsed files before they are expanded.
+        if !self.is_loaded() {
+            let has_side_changes = if left {
+                self.counts.dels > 0 || self.counts.mods > 0 || self.counts.movs > 0
+            } else {
+                self.counts.adds > 0 || self.counts.mods > 0 || self.counts.movs > 0
+            };
+            return has_side_changes.then(|| self.clone());
+        }
+
+        let new_hunks = project_hunks(&self.hunks, context, left);
+        if new_hunks.is_empty() {
+            return None;
+        }
+        let new_raw = project_hunks(&self.raw_hunks, context, left);
+
+        let mut counts = crate::counts::FileCounts::default();
+        for h in &new_hunks {
+            let hc = h.counts();
+            counts.adds += hc.adds;
+            counts.dels += hc.dels;
+            counts.mods += hc.mods;
+            counts.movs += hc.movs;
+        }
+        counts.notes = self.counts.notes;
+        counts.in_progress_notes = self.counts.in_progress_notes;
+        counts.resolved_notes = self.counts.resolved_notes;
+
+        let rows = new_hunks.iter().flat_map(|h| h.rows.clone()).collect();
+
+        Some(OutputFile {
+            path: self.path.clone(),
+            old_path: self.old_path.clone(),
+            old_mode: self.old_mode.clone(),
+            new_mode: self.new_mode.clone(),
+            status: self.status,
+            is_binary: self.is_binary,
+            old_bytes: self.old_bytes,
+            new_bytes: self.new_bytes,
+            new_line_count: self.new_line_count,
+            old_line_count: self.old_line_count,
+            new_content: self.new_content.clone(),
+            old_content: self.old_content.clone(),
+            hunks: new_hunks,
+            raw_hunks: new_raw,
+            counts,
+            fences: self.fences.clone(),
+            notes: self.notes.clone(),
+            content_runs: self.content_runs.clone(),
+            rows,
+            raw_source: self.raw_source.clone(),
+            load_state: self.load_state,
+        })
     }
 
     /// Release heavy row and syntax allocations when collapsed, keeping only
@@ -164,6 +368,7 @@ impl OutputFile {
         self.content_runs.shrink_to_fit();
         self.fences.clear();
         self.fences.shrink_to_fit();
+        self.load_state = FileLoadState::Unloaded;
     }
 
     pub fn reverse(mut self) -> Self {

@@ -91,7 +91,7 @@ impl AppState {
                 let updated = update_note_text(&mut self.notes, &repo_key, &rev, &file, &id, text);
                 if updated {
                     let _ = save_notes(&notes_path, &self.notes);
-                    if let Some(fi) = self.output.files.iter().position(|f| f.path == file) {
+                    if let Some(fi) = self.base_output.files.iter().position(|f| f.path == file) {
                         self.sync_file_notes(fi);
                     }
                     self.bump_notes();
@@ -104,10 +104,10 @@ impl AppState {
         }
         let (file, selected_rows) = if let Some(sel) = self.compute_selection() {
             let file = self
-                .output
+                .active_output()
                 .files
                 .get(sel.file_idx)
-                .expect("selection file_idx out of bounds in output.files");
+                .expect("selection file_idx out of bounds in active_output.files");
             let selected_rows: Vec<_> = self
                 .flat
                 .iter()
@@ -182,7 +182,12 @@ impl AppState {
         let rev_key = notes_scope.rev_key.as_deref().unwrap_or("");
         add_note(&mut self.notes, &repo_key, rev_key, note);
         let _ = save_notes(&notes_path, &self.notes);
-        if let Some(fi) = self.output.files.iter().position(|f| f.path == note_file) {
+        if let Some(fi) = self
+            .base_output
+            .files
+            .iter()
+            .position(|f| f.path == note_file)
+        {
             self.sync_file_notes(fi);
         }
         self.bump_notes();

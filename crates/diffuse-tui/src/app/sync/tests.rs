@@ -42,21 +42,21 @@ fn test_incremental_file_append_and_streaming_navigation() {
         crate::render::DiffuseTheme::dark(),
     );
     state.is_streaming = true;
-    assert_eq!(state.output.files.len(), 0);
+    assert_eq!(state.base_output.files.len(), 0);
 
     let files: Vec<OutputFile> = consumer.collect();
     assert_eq!(files.len(), 2);
 
     // Ingest file 0
     state.append_file(files[0].clone());
-    assert_eq!(state.output.files.len(), 1);
+    assert_eq!(state.base_output.files.len(), 1);
     assert_eq!(state.current_file_idx(), 0);
-    assert_eq!(state.output.files[0].path, Path::new("file1.rs"));
+    assert_eq!(state.base_output.files[0].path, Path::new("file1.rs"));
 
     // Ingest file 1
     state.append_file(files[1].clone());
-    assert_eq!(state.output.files.len(), 2);
-    assert_eq!(state.output.files[1].path, Path::new("file2.rs"));
+    assert_eq!(state.base_output.files.len(), 2);
+    assert_eq!(state.base_output.files[1].path, Path::new("file2.rs"));
 
     // Navigate to next file
     state.next_file();
@@ -101,7 +101,7 @@ fn test_streaming_append_file_multi_hunk_with_gap() {
 
     // Find PLAN.md file index
     let fi = state
-        .output
+        .base_output
         .files
         .iter()
         .position(|f| f.path.to_string_lossy().contains("PLAN.md"))
@@ -122,7 +122,7 @@ fn test_streaming_append_file_multi_hunk_with_gap() {
         .collect();
     assert_eq!(
         plan_hunks.len(),
-        state.output.files[fi].hunks.len(),
+        state.base_output.files[fi].hunks.len(),
         "streaming append_file must register hunk starts for all hunks in PLAN.md"
     );
 
@@ -155,13 +155,13 @@ fn test_reset_for_streaming_reload() {
         temp_notes_path(),
         crate::render::DiffuseTheme::dark(),
     );
-    assert_eq!(state.output.files.len(), 1);
+    assert_eq!(state.base_output.files.len(), 1);
     assert!(!state.flat.is_empty());
     assert!(!state.hunk_starts.is_empty());
 
     state.reset_for_streaming_reload();
 
-    assert!(state.output.files.is_empty());
+    assert!(state.base_output.files.is_empty());
     assert!(state.flat.is_empty());
     assert!(state.hunk_starts.is_empty());
     assert!(state.hunk_meta.is_empty());
@@ -253,10 +253,10 @@ fn test_replace_or_insert_file_preserves_cursor() {
     let snapshot = state.capture_cursor_snapshot();
 
     // Replace file in-place
-    let same_file = state.output.files[0].clone();
+    let same_file = state.base_output.files[0].clone();
     state.replace_or_insert_file(same_file, &snapshot);
     assert_eq!(state.row_idx, 1);
-    assert_eq!(state.output.files.len(), 1);
+    assert_eq!(state.base_output.files.len(), 1);
 }
 
 #[test]
@@ -287,7 +287,7 @@ fn test_reload_insert_remove_retain_and_on_demand_preserve_tree_order_and_indice
     );
     // Initial from_spec sorts files-first: dir/a.rs before dir/sub/z.rs.
     let paths = |s: &AppState| -> Vec<String> {
-        s.output
+        s.base_output
             .files
             .iter()
             .map(|f| f.path.to_string_lossy().into_owned())
@@ -318,7 +318,7 @@ fn test_reload_insert_remove_retain_and_on_demand_preserve_tree_order_and_indice
         make_file("dir/sub/z.rs", crate::core::parse::FileStatus::Modified),
     );
     assert!(!state.loading_files.contains(&2));
-    assert_eq!(state.output.files[2].path, Path::new("dir/sub/z.rs"));
+    assert_eq!(state.base_output.files[2].path, Path::new("dir/sub/z.rs"));
 
     // reload_files inserts a root file and removes dir/a.rs, shifting indices.
     state.collapsed_files.insert(2);

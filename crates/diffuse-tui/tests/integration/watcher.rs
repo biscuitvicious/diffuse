@@ -129,8 +129,8 @@ fn test_fs_watcher_live_notification_and_reload() {
     )
     .with_repo_context(root.clone(), Vec::new(), false);
 
-    assert_eq!(state.output.files.len(), 1);
-    let original_text = state.output.files[0].hunks[0]
+    assert_eq!(state.base_output.files.len(), 1);
+    let original_text = state.base_output.files[0].hunks[0]
         .rows
         .iter()
         .map(|r| r.text())
@@ -163,7 +163,7 @@ fn test_fs_watcher_live_notification_and_reload() {
     let count = reload_specific_files(&mut state, &[PathBuf::from("file1.txt")]).unwrap();
     assert_eq!(count, 1);
 
-    let updated_text = state.output.files[0].hunks[0]
+    let updated_text = state.base_output.files[0].hunks[0]
         .rows
         .iter()
         .map(|r| r.text())
@@ -197,7 +197,7 @@ fn test_force_reload_state_transition() {
     )
     .with_repo_context(root, Vec::new(), false);
 
-    assert_eq!(state.output.files.len(), 1);
+    assert_eq!(state.base_output.files.len(), 1);
     assert!(!state.is_streaming);
 
     // Dispatch ForceReload command
@@ -209,9 +209,9 @@ fn test_force_reload_state_transition() {
     assert_eq!(snapshot.file_path, Path::new("file1.txt"));
 
     // In-place replacement preserves content and flat rows without blanking
-    let updated_file = state.output.files[0].clone();
+    let updated_file = state.base_output.files[0].clone();
     state.replace_or_insert_file(updated_file, &snapshot);
-    assert_eq!(state.output.files.len(), 1);
+    assert_eq!(state.base_output.files.len(), 1);
     assert!(!state.flat.is_empty());
 }
 
@@ -340,7 +340,7 @@ fn test_fs_watcher_submodule_live_reload_worktree_and_commit() {
     )
     .with_repo_context(root.clone(), Vec::new(), false);
     assert!(
-        state.output.files.is_empty(),
+        state.base_output.files.is_empty(),
         "clean submodule must start with empty diff"
     );
 
@@ -367,9 +367,9 @@ fn test_fs_watcher_submodule_live_reload_worktree_and_commit() {
     wait_for_submodule(&rx, "submodule worktree file edit");
 
     reload_specific_files(&mut state, &[PathBuf::from("my_sub")]).unwrap();
-    assert_eq!(state.output.files.len(), 1);
-    assert_eq!(state.output.files[0].path, Path::new("my_sub"));
-    let dirty_text: String = state.output.files[0].hunks[0]
+    assert_eq!(state.base_output.files.len(), 1);
+    assert_eq!(state.base_output.files[0].path, Path::new("my_sub"));
+    let dirty_text: String = state.base_output.files[0].hunks[0]
         .rows
         .iter()
         .map(|r| r.text())
@@ -389,7 +389,7 @@ fn test_fs_watcher_submodule_live_reload_worktree_and_commit() {
     wait_for_submodule(&rx, "submodule worktree revert");
     reload_specific_files(&mut state, &[PathBuf::from("my_sub")]).unwrap();
     assert!(
-        state.output.files.is_empty(),
+        state.base_output.files.is_empty(),
         "reverted submodule must disappear after targeted reload"
     );
 
@@ -406,9 +406,9 @@ fn test_fs_watcher_submodule_live_reload_worktree_and_commit() {
     wait_for_submodule(&rx, "submodule git metadata commit");
 
     reload_specific_files(&mut state, &[PathBuf::from("my_sub")]).unwrap();
-    assert_eq!(state.output.files.len(), 1);
-    assert_eq!(state.output.files[0].path, Path::new("my_sub"));
-    let clean_bumped_text: String = state.output.files[0].hunks[0]
+    assert_eq!(state.base_output.files.len(), 1);
+    assert_eq!(state.base_output.files[0].path, Path::new("my_sub"));
+    let clean_bumped_text: String = state.base_output.files[0].hunks[0]
         .rows
         .iter()
         .map(|r| r.text())

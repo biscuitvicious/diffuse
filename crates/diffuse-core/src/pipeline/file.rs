@@ -809,6 +809,7 @@ pub fn process_single_diff_file(
         content_runs: Vec::new(),
         rows,
         raw_source,
+        load_state: crate::wire::FileLoadState::Loaded,
     };
     let t6 = Instant::now();
     T_STAGE[5].fetch_add(

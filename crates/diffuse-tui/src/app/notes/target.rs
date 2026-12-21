@@ -40,7 +40,7 @@ impl AppState {
     /// header banner row.
     pub fn note_target_row(&self, file_idx: usize, note: &ReviewNote) -> usize {
         let banner_idx = self.first_row_of_file(file_idx);
-        let Some(f) = self.output.files.get(file_idx) else {
+        let Some(f) = self.active_output().files.get(file_idx) else {
             return banner_idx;
         };
         // The end coordinate of the location: where the callout attaches.
@@ -49,14 +49,23 @@ impl AppState {
             NoteLocation::Line { coord } => *coord,
             NoteLocation::Range { end, .. } => *end,
         };
-        // Collect the file's visible output rows for anchor verification —
-        // the same side-projected rows the user sees and the note's rows
-        // were captured from (render's `partition_file_notes` uses the same
-        // view). Hunks are the fallback when no visible rows exist.
-        let file_rows: Vec<_> = if f.rows.is_empty() {
-            f.hunks.iter().flat_map(|h| h.rows.iter()).collect()
+        // Verify note anchoring against the unified master file (`base_output`)
+        // so content-hash checks remain valid even when `active_output()` is a
+        // Left/Right projection whose `Mod` rows carry only one side's runs.
+        let anchor_file = self
+            .base_output
+            .files
+            .iter()
+            .find(|bf| bf.path == f.path)
+            .unwrap_or(f);
+        let file_rows: Vec<_> = if anchor_file.rows.is_empty() {
+            anchor_file
+                .hunks
+                .iter()
+                .flat_map(|h| h.rows.iter())
+                .collect()
         } else {
-            f.rows.iter().collect()
+            anchor_file.rows.iter().collect()
         };
         if !note_anchors_in_rows(note, file_rows.iter().copied()) {
             return banner_idx;

@@ -1171,6 +1171,7 @@ index 1111111..2222222 100644
             old_bytes: None,
             new_bytes: None,
             raw_source: None,
+            load_state: diffuse_core::wire::FileLoadState::Loaded,
         },
     );
 

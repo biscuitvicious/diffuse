@@ -38,6 +38,7 @@ fn dummy_file() -> OutputFile {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     }
 }
 
@@ -636,6 +637,7 @@ fn test_ratatui_diff_grid_lines() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     let f_line = file_header_line(
@@ -702,6 +704,7 @@ fn test_render_file_header_segment_narrow_width() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     let rendered_seg0 = file_header_segment_line(
@@ -783,6 +786,7 @@ fn test_file_header_wrapping_preserves_common_prefix_and_underline() {
         old_bytes: Some(100),
         new_bytes: Some(100),
         raw_source: None,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
     };
 
     let theme = DiffuseTheme::dark();

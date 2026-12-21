@@ -97,6 +97,7 @@ fn sample_output_file() -> OutputFile {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: crate::wire::FileLoadState::Loaded,
     }
 }
 
@@ -234,6 +235,7 @@ fn test_common_directory_prefix_and_display() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: crate::wire::FileLoadState::Loaded,
     };
     let file2 = OutputFile {
         path: PathBuf::from("crates/diffuse-core/src/apply.rs"),
@@ -256,6 +258,7 @@ fn test_common_directory_prefix_and_display() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: crate::wire::FileLoadState::Loaded,
     };
 
     let output = PipelineOutput {
@@ -306,6 +309,7 @@ fn test_common_directory_prefix_and_display() {
         old_bytes: None,
         new_bytes: None,
         raw_source: None,
+        load_state: crate::wire::FileLoadState::Loaded,
     };
     let root_output = PipelineOutput {
         files: vec![file1.clone(), root_file.clone()],
@@ -406,6 +410,7 @@ fn test_display_status_mode_change_and_renames() {
         old_bytes: Some(1024),
         new_bytes: Some(1024),
         raw_source: None,
+        load_state: crate::wire::FileLoadState::Loaded,
     };
     assert_eq!(file.display_status(), "mode 100644 ➞ 100755, 1kB");
 
@@ -1145,6 +1150,7 @@ fn test_emit_file_jsonl_borrowed_matches_owned_wire_records() {
         content_runs: vec![],
         rows: vec![],
         raw_source: None,
+        load_state: crate::wire::FileLoadState::Loaded,
     };
 
     let mut emitted = Vec::new();

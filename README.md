@@ -193,6 +193,8 @@ File (`n`/`p`) and hunk (`j`/`k`) jumps wrap as well.
 | `w` | Toggle sub-word diff styling |
 | `y` | Toggle syntax highlighting |
 | `R` | Toggle raw unified view versus aligned view |
+| `Ctrl-l` / `Ctrl-r` | Toggle left (old) / right (new) projection |
+| `r` | Force reload diff |
 | `a`, `A`, `+`, `E` | Expand all hidden context |
 | `c`, `z` | Reset current hunk to default context |
 | `C`, `Z` | Reset all hunks to default context |

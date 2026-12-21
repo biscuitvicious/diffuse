@@ -397,10 +397,10 @@ fn handle_paste_event(state: &mut AppState, text: &str) {
     if let Some(ref mut editor) = state.note_editor {
         editor.insert_str(&normalized);
         state.note_draft = Some(editor.text());
-    } else if let Some(ref mut finder) = state.file_finder {
+    } else if let Some(mut finder) = state.file_finder.take() {
         finder.query.push_str(&normalized);
-        let files = state.output.files.clone();
-        finder.update_matches(&files);
+        finder.update_matches(&state.active_output().files);
+        state.file_finder = Some(finder);
     }
 }
 
@@ -454,14 +454,14 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
                 }
             }
             (_, KeyCode::Backspace) => {
-                let files = state.output.files.clone();
+                let files = state.active_output().files.clone();
                 if let Some(finder) = &mut state.file_finder {
                     finder.query.pop();
                     finder.update_matches(&files);
                 }
             }
             (KeyModifiers::NONE, KeyCode::Char(c)) | (KeyModifiers::SHIFT, KeyCode::Char(c)) => {
-                let files = state.output.files.clone();
+                let files = state.active_output().files.clone();
                 if let Some(finder) = &mut state.file_finder {
                     finder.query.push(c);
                     finder.update_matches(&files);
@@ -678,9 +678,9 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
         | (KeyModifiers::NONE, KeyCode::Char('b'))
         | (KeyModifiers::SHIFT, KeyCode::Char('B'))
         | (_, KeyCode::F(3)) => Some(TuiCommand::ToggleSideBySide),
-        (KeyModifiers::NONE, KeyCode::Char('r')) | (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
-            Some(TuiCommand::ForceReload)
-        }
+        (KeyModifiers::NONE, KeyCode::Char('r')) => Some(TuiCommand::ForceReload),
+        (KeyModifiers::CONTROL, KeyCode::Char('l')) => Some(TuiCommand::ToggleProjectionLeft),
+        (KeyModifiers::CONTROL, KeyCode::Char('r')) => Some(TuiCommand::ToggleProjectionRight),
         (KeyModifiers::NONE, KeyCode::Char('h')) | (_, KeyCode::F(1)) => {
             Some(TuiCommand::ToggleHelp)
         }
