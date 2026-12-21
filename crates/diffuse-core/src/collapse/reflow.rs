@@ -33,8 +33,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
     collapse::prose::{is_prose_boundary_wrap, is_prose_or_comment_line, prose_prefix_sig},
     lcs::{
-        merged_runs_for_evidence_with_profile, token_is_salient, tokenize_line,
-        tokenizer::is_common_keyword,
+        DEFAULT_TOKEN_PRODUCT_CAP, merged_runs_for_evidence_with_profile_and_cap, token_is_salient,
+        tokenize_line, tokenizer::is_common_keyword,
     },
     merge::RunKind,
     parse::Row,
@@ -65,7 +65,17 @@ pub fn segment_path(
     new_rows: &[Row],
     profile: Option<&LangProfile>,
 ) -> Vec<Segment> {
-    PathSegmenter::new(path, old_rows, new_rows, profile).segment()
+    segment_path_with_cap(path, old_rows, new_rows, profile, DEFAULT_TOKEN_PRODUCT_CAP)
+}
+
+pub(crate) fn segment_path_with_cap(
+    path: &ClusterPath,
+    old_rows: &[Row],
+    new_rows: &[Row],
+    profile: Option<&LangProfile>,
+    token_product_cap: usize,
+) -> Vec<Segment> {
+    PathSegmenter::new(path, old_rows, new_rows, profile, token_product_cap).segment()
 }
 
 /// Two independent ordered skip queues between consecutive `Diag` anchors.
@@ -203,6 +213,7 @@ struct PathSegmenter<'a> {
     old_rows: &'a [Row],
     new_rows: &'a [Row],
     profile: Option<&'a LangProfile>,
+    token_product_cap: usize,
     old_tokens: Vec<FxHashMap<&'a str, usize>>,
     new_tokens: Vec<FxHashMap<&'a str, usize>>,
     old_delims: Vec<LineDelims>,
@@ -229,6 +240,7 @@ impl<'a> PathSegmenter<'a> {
         old_rows: &'a [Row],
         new_rows: &'a [Row],
         profile: Option<&'a LangProfile>,
+        token_product_cap: usize,
     ) -> Self {
         let (diags, gaps) = decompose_path(path, old_rows.len(), new_rows.len());
         Self {
@@ -237,6 +249,7 @@ impl<'a> PathSegmenter<'a> {
             old_rows,
             new_rows,
             profile,
+            token_product_cap,
             old_tokens: whole_salient_tokens(old_rows, profile),
             new_tokens: whole_salient_tokens(new_rows, profile),
             old_delims: old_rows.iter().map(LineDelims::of).collect(),
@@ -344,6 +357,7 @@ impl<'a> PathSegmenter<'a> {
             self.new_rows[an].text(),
             &candidates,
             self.profile,
+            self.token_product_cap,
         )
     }
 
@@ -1100,13 +1114,19 @@ fn has_unexplained_whole_identifier(
     new_anchor: &str,
     candidates: &FxHashSet<&str>,
     profile: Option<&LangProfile>,
+    token_product_cap: usize,
 ) -> bool {
     let (donor_text, target_kind, on_donor_side): (&str, RunKind, fn(RunKind) -> bool) = match side
     {
         Side::Old => (new_anchor, RunKind::Add, |k| !k.is_del_like()),
         Side::New => (old_anchor, RunKind::Del, |k| !k.is_add_like()),
     };
-    let runs = merged_runs_for_evidence_with_profile(old_anchor, new_anchor, profile);
+    let runs = merged_runs_for_evidence_with_profile_and_cap(
+        old_anchor,
+        new_anchor,
+        profile,
+        token_product_cap,
+    );
     let mut covered = vec![false; donor_text.len()];
     let mut off = 0usize;
     for r in &runs {

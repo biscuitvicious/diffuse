@@ -15,7 +15,10 @@ use crate::{
         project::align_window_2d_tape,
         relocate::{relocate_cross_slot_tokens, relocate_leftover_frames},
     },
-    lcs::{line_has_salient_token, owned_runs_for_texts_with_profile},
+    lcs::{
+        DEFAULT_TOKEN_PRODUCT_CAP, line_has_salient_token,
+        owned_runs_for_texts_with_profile_and_cap,
+    },
     merge::RunKind,
     parse::{GroupId, PeerGroup, Row, RowKind, Spans},
 };
@@ -136,6 +139,24 @@ pub fn type_window(
     pairs: &[(usize, usize)],
     profile: Option<&LangProfile>,
 ) -> PeerGroupRows {
+    type_window_with_cap(
+        group_id,
+        old_rows,
+        new_rows,
+        pairs,
+        profile,
+        DEFAULT_TOKEN_PRODUCT_CAP,
+    )
+}
+
+pub(crate) fn type_window_with_cap(
+    group_id: GroupId,
+    old_rows: &[Row],
+    new_rows: &[Row],
+    pairs: &[(usize, usize)],
+    profile: Option<&LangProfile>,
+    token_product_cap: usize,
+) -> PeerGroupRows {
     let mut window_slots: Vec<WindowSlot<'_>> = Vec::with_capacity(old_rows.len() + new_rows.len());
     let (mut o, mut n) = (0usize, 0usize);
     let mut pi = 0usize;
@@ -173,6 +194,7 @@ pub fn type_window(
         old_rows.len(),
         new_rows.len(),
         profile,
+        token_product_cap,
     )
 }
 
@@ -312,6 +334,7 @@ fn type_window_slots(
     n: usize,
     m: usize,
     profile: Option<&LangProfile>,
+    token_product_cap: usize,
 ) -> PeerGroupRows {
     let total_slots = window_slots.len();
     let is_moved_slot: Vec<bool> = window_slots.iter().map(|s| s.is_moved()).collect();
@@ -320,7 +343,7 @@ fn type_window_slots(
     //    windows (`1 × m`, `n × 1`, and general `n × m`), falling back cleanly
     //    to per-slot alignment on cap overflow or wholesale `Mod` slots.
     let mut slot_runs: Vec<Runs> = if total_slots > 1
-        && let Some(runs_2d) = align_window_2d_tape(&window_slots, profile)
+        && let Some(runs_2d) = align_window_2d_tape(&window_slots, profile, token_product_cap)
     {
         runs_2d
     } else {
@@ -331,10 +354,11 @@ fn type_window_slots(
                     if u.text() == v.text() {
                         fallback.push(vec![(RunKind::Ctx, u.text().to_string())]);
                     } else {
-                        fallback.push(owned_runs_for_texts_with_profile(
+                        fallback.push(owned_runs_for_texts_with_profile_and_cap(
                             u.text(),
                             v.text(),
                             profile,
+                            token_product_cap,
                         ));
                     }
                 }
@@ -356,7 +380,13 @@ fn type_window_slots(
     //    moves over leftover `Del` and `Add` runs (when `total_slots > 1`).
     if total_slots > 1 {
         let is_pure_add: Vec<bool> = window_slots.iter().map(|s| s.is_pure_add()).collect();
-        relocate_cross_slot_tokens(&mut slot_runs, &is_moved_slot, &is_pure_add, profile);
+        relocate_cross_slot_tokens(
+            &mut slot_runs,
+            &is_moved_slot,
+            &is_pure_add,
+            profile,
+            token_product_cap,
+        );
         relocate_leftover_frames(&mut slot_runs, &is_moved_slot, &is_pure_add, profile);
     }
 

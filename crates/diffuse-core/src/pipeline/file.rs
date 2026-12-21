@@ -20,7 +20,7 @@ use crate::{
         SnapshotTrimSets, collapse_hunk_rows_with_snapshots, normalize::recalibrate_peer_groups,
     },
     counts::file_counts,
-    lcs::word_spans_and_runs_with_profile,
+    lcs::word_spans_and_runs_with_profile_and_cap,
     merge::{RunKind, is_wholesale_replacement},
     moves::{
         absorb_mov_tails_with_lines, collapse_touching_moves,
@@ -161,8 +161,6 @@ pub fn process_single_diff_file(
         return OutputFile::collapsed_stub(&f, counts, raw_source);
     }
 
-    crate::lcs::set_token_product_cap(opts.token_product_cap);
-    crate::cluster::dp::set_cluster_product_cap(opts.cluster_product_cap);
     let t_start = Instant::now();
     if new_content.is_none() && old_content.is_none() {
         f.no_content = true;
@@ -292,7 +290,13 @@ pub fn process_single_diff_file(
         let snapshots =
             SnapshotTrimSets::new(Some(old_lines.as_slice()), Some(new_lines.as_slice()));
         let collapse_hunk = |h: &mut crate::parse::Hunk| {
-            h.rows = collapse_hunk_rows_with_snapshots(h, &snapshots, profile);
+            h.rows = collapse_hunk_rows_with_snapshots(
+                h,
+                &snapshots,
+                profile,
+                opts.cluster_product_cap,
+                opts.token_product_cap,
+            );
         };
         if f.hunks.len() > 1 {
             f.hunks.par_iter_mut().for_each(collapse_hunk);
@@ -375,8 +379,12 @@ pub fn process_single_diff_file(
                 && spans.is_empty()
                 && cached_runs.is_empty()
             {
-                let (s, runs) =
-                    word_spans_and_runs_with_profile(&old_line.text, &new_line.text, profile);
+                let (s, runs) = word_spans_and_runs_with_profile_and_cap(
+                    &old_line.text,
+                    &new_line.text,
+                    profile,
+                    opts.token_product_cap,
+                );
                 *spans = s;
                 *cached_runs = runs;
             }

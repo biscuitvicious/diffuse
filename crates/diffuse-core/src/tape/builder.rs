@@ -5,9 +5,9 @@ use diffuse_syntax::profile::LangProfile;
 
 use crate::{
     lcs::{
-        PrecomputedLcsContext, TokenContainerContext, char_len, char_slice,
-        filter_container_and_subword_pairs, lcs_pairs_anchored_vec_with_ctx,
-        raw_lcs_pairs_into_with_ctx, token_is_ws, token_product_cap, tokenize_line,
+        DEFAULT_TOKEN_PRODUCT_CAP, PrecomputedLcsContext, TokenContainerContext, char_len,
+        char_slice, filter_container_and_subword_pairs, lcs_pairs_anchored_vec_with_ctx,
+        raw_lcs_pairs_into_with_ctx, token_is_ws, tokenize_line,
     },
     tape::{AlignmentTape, TapeChunk},
     token::{
@@ -27,7 +27,7 @@ fn truncate_for_trace(s: &str, max_len: usize) -> &str {
 impl<'a> AlignmentTape<'a> {
     /// Construct an alignment tape from old and new line text.
     pub fn from_texts(old_text: &'a str, new_text: &'a str, profile: Option<&LangProfile>) -> Self {
-        Self::from_texts_with_cap(old_text, new_text, profile, token_product_cap())
+        Self::from_texts_with_cap(old_text, new_text, profile, DEFAULT_TOKEN_PRODUCT_CAP)
     }
 
     /// Construct an alignment tape from old and new line text with explicit

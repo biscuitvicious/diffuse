@@ -741,7 +741,7 @@ fn profiled_unprofiled_merged_runs_diverge_on_comment_tail_numbers() {
     let del = "    assert_eq!(f.hunks[0].rows.len(), 8); // lines 10..=17";
     let add = "    assert_eq!(f.hunks[0].rows.len(), 18); // lines 5..=22 (6 above + mod11 + ctx12..15 + mod16 + 6 below)";
     let evidence_runs = |p| {
-        AlignmentTape::from_texts_for_evidence(del, add, p, crate::lcs::token_product_cap())
+        AlignmentTape::from_texts_for_evidence(del, add, p, crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP)
             .to_merged_runs()
             .iter()
             .map(|r| (r.kind, r.text))

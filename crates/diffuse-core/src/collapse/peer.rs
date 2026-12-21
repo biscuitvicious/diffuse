@@ -7,7 +7,7 @@ use diffuse_syntax::profile::LangProfile;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-    cluster::dp::cluster_budget,
+    cluster::dp::DEFAULT_CLUSTER_BUDGET,
     collapse::{
         formation::Formation,
         invariants::{
@@ -16,10 +16,10 @@ use crate::{
         },
         lattice::{SnapshotTrimSets, solve_cluster_path_with_snapshots},
         normalize::{pass_normalize_identical_mods, recalibrate_peer_groups},
-        reflow::{Segment, segment_path},
-        slot::{PeerGroupRows, compute_slot_spans, has_salient_moved_link, type_window},
+        reflow::{Segment, segment_path_with_cap},
+        slot::{PeerGroupRows, compute_slot_spans, has_salient_moved_link, type_window_with_cap},
     },
-    lcs::owned_runs_for_texts_with_profile,
+    lcs::{DEFAULT_TOKEN_PRODUCT_CAP, owned_runs_for_texts_with_profile_and_cap},
     merge::{RunKind, is_wholesale_replacement},
     parse::{AddLine, DelLine, GroupId, Hunk, PeerGroup, Row, Spans},
     shift::pass_shift_hunk,
@@ -212,13 +212,21 @@ pub fn peer_reflow_pipeline(
     profile: Option<&LangProfile>,
 ) -> Vec<Row> {
     let snapshots = SnapshotTrimSets::new(old_content, new_content);
-    peer_reflow_pipeline_with_snapshots(h, &snapshots, profile)
+    peer_reflow_pipeline_with_snapshots(
+        h,
+        &snapshots,
+        profile,
+        DEFAULT_CLUSTER_BUDGET,
+        DEFAULT_TOKEN_PRODUCT_CAP,
+    )
 }
 
 pub(crate) fn peer_reflow_pipeline_with_snapshots(
     h: &Hunk,
     snapshots: &SnapshotTrimSets<'_>,
     profile: Option<&LangProfile>,
+    cluster_budget: usize,
+    token_product_cap: usize,
 ) -> Vec<Row> {
     let has_dels = h
         .rows
@@ -302,14 +310,26 @@ pub(crate) fn peer_reflow_pipeline_with_snapshots(
                     for r in old_rows {
                         out.push(r);
                     }
-                } else if old_rows.len() * new_rows.len() > cluster_budget() {
+                } else if old_rows.len() * new_rows.len() > cluster_budget {
                     out.extend(old_rows);
                     out.extend(new_rows);
                 } else {
                     let mut cluster_out = Vec::new();
-                    let path =
-                        solve_cluster_path_with_snapshots(&old_rows, &new_rows, snapshots, profile);
-                    let segments = segment_path(&path, &old_rows, &new_rows, profile);
+                    let path = solve_cluster_path_with_snapshots(
+                        &old_rows,
+                        &new_rows,
+                        snapshots,
+                        profile,
+                        cluster_budget,
+                        token_product_cap,
+                    );
+                    let segments = segment_path_with_cap(
+                        &path,
+                        &old_rows,
+                        &new_rows,
+                        profile,
+                        token_product_cap,
+                    );
 
                     // Each segment is emitted or typed on its own, with the
                     // correspondences the path already chose. Plain single rows
@@ -342,6 +362,7 @@ pub(crate) fn peer_reflow_pipeline_with_snapshots(
                                     &old_rows[old],
                                     &new_rows[new],
                                     profile,
+                                    token_product_cap,
                                     &mut cluster_out,
                                 );
                             }
@@ -373,6 +394,7 @@ pub(crate) fn peer_reflow_pipeline_with_snapshots(
                                     &new_rows,
                                     &pairs,
                                     profile,
+                                    token_product_cap,
                                     &mut cluster_out,
                                 );
                             }
@@ -448,7 +470,13 @@ pub(crate) fn peer_reflow_pipeline_with_snapshots(
     res
 }
 
-fn emit_plain_pair(u: &Row, v: &Row, profile: Option<&LangProfile>, cluster_out: &mut Vec<Row>) {
+fn emit_plain_pair(
+    u: &Row,
+    v: &Row,
+    profile: Option<&LangProfile>,
+    token_product_cap: usize,
+    cluster_out: &mut Vec<Row>,
+) {
     let (Some(u_num), Some(v_num)) = (u.old_line(), v.new_line()) else {
         cluster_out.push(u.clone());
         cluster_out.push(v.clone());
@@ -464,7 +492,8 @@ fn emit_plain_pair(u: &Row, v: &Row, profile: Option<&LangProfile>, cluster_out:
         });
         return;
     }
-    let runs = owned_runs_for_texts_with_profile(u.text(), v.text(), profile);
+    let runs =
+        owned_runs_for_texts_with_profile_and_cap(u.text(), v.text(), profile, token_product_cap);
     if crate::collapse::project::slot_runs_are_wholesale(&runs, u.text(), v.text()) {
         cluster_out.push(u.clone());
         cluster_out.push(v.clone());
@@ -486,11 +515,19 @@ fn emit_window_segment(
     new_rows: &[Row],
     pairs: &[(usize, usize)],
     profile: Option<&LangProfile>,
+    token_product_cap: usize,
     cluster_out: &mut Vec<Row>,
 ) {
     let old_slice = &old_rows[formation.old_range.clone()];
     let new_slice = &new_rows[formation.new_range.clone()];
-    let mut group_rows = type_window(formation.id, old_slice, new_slice, pairs, profile);
+    let mut group_rows = type_window_with_cap(
+        formation.id,
+        old_slice,
+        new_slice,
+        pairs,
+        profile,
+        token_product_cap,
+    );
     group_rows.repair_unmatched_moves();
     group_rows.assert_token_conservation();
 
@@ -516,7 +553,7 @@ fn emit_window_segment(
                 (Some(u), Some(v)) => {
                     let u_row = Row::del(DelLine::new(u, slot.old_text.unwrap_or_default()));
                     let v_row = Row::add(AddLine::new(v, slot.new_text.unwrap_or_default()));
-                    emit_plain_pair(&u_row, &v_row, profile, cluster_out);
+                    emit_plain_pair(&u_row, &v_row, profile, token_product_cap, cluster_out);
                 }
                 (None, Some(v)) => {
                     cluster_out.push(Row::add(AddLine::new(v, slot.new_text.unwrap_or_default())));
@@ -611,7 +648,11 @@ fn emit_window_segment(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse::{CtxLine, RowKind};
+    use crate::{
+        collapse::slot::type_window,
+        lcs::owned_runs_for_texts_with_profile,
+        parse::{CtxLine, RowKind},
+    };
 
     fn make_ctx(old: u32, new: u32, text: &str) -> Row {
         Row::ctx(CtxLine::new(old, new, text))

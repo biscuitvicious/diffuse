@@ -23,8 +23,8 @@ use crate::{
         residual::{declaration_role, has_verbatim_rival},
     },
     lcs::{
-        for_each_token, is_affix_pair, is_token_salient_in_context, line_has_salient_token,
-        merged_runs_for_evidence_with_profile, tokenize_line,
+        DEFAULT_TOKEN_PRODUCT_CAP, for_each_token, is_affix_pair, is_token_salient_in_context,
+        line_has_salient_token, merged_runs_for_evidence_with_profile_and_cap, tokenize_line,
     },
     merge::{Run, RunKind},
     tape::mdl::{
@@ -210,7 +210,7 @@ pub fn pair_evidence(
 ) -> Option<i64> {
     let u = PreparedRow::from_single_text(u_text, new_content, profile);
     let v = PreparedRow::from_single_text(v_text, old_content, profile);
-    pair_evidence_prepared(&u, &v, profile)
+    pair_evidence_prepared(&u, &v, profile, DEFAULT_TOKEN_PRODUCT_CAP)
 }
 
 /// Scores a pair of precomputed cluster rows using a single borrowed alignment
@@ -219,6 +219,7 @@ pub(crate) fn pair_evidence_prepared(
     u: &PreparedRow<'_>,
     v: &PreparedRow<'_>,
     profile: Option<&LangProfile>,
+    token_product_cap: usize,
 ) -> Option<i64> {
     if u.trimmed.is_empty() && v.trimmed.is_empty() {
         return Some(BLANK_PAIR_WEIGHT);
@@ -287,7 +288,8 @@ pub(crate) fn pair_evidence_prepared(
     // Build one borrowed profiled alignment tape (no `WordSpans`, no per-run
     // `String` clones) and reuse it for wholesale rejection, admissibility,
     // matched-character scoring, and salient context checks.
-    let runs = merged_runs_for_evidence_with_profile(u.text, v.text, profile);
+    let runs =
+        merged_runs_for_evidence_with_profile_and_cap(u.text, v.text, profile, token_product_cap);
     let matched = matched_chars(&runs);
     if matched == 0 {
         return None;
@@ -503,7 +505,12 @@ pub(crate) fn is_admissible_mod_pair(
         return true;
     }
 
-    let runs = merged_runs_for_evidence_with_profile(del_text, add_text, profile);
+    let runs = merged_runs_for_evidence_with_profile_and_cap(
+        del_text,
+        add_text,
+        profile,
+        DEFAULT_TOKEN_PRODUCT_CAP,
+    );
     admissible_from_runs(del_text, add_text, &runs, profile)
 }
 
@@ -874,7 +881,7 @@ mod tests {
             let direct = pair_evidence(u_text, v_text, Some(&old_snap), Some(&new_snap), rs);
             let u = PreparedRow::from_cluster_row(u_text, Some(&new_set), rs);
             let v = PreparedRow::from_cluster_row(v_text, Some(&old_set), rs);
-            let prepared = pair_evidence_prepared(&u, &v, rs);
+            let prepared = pair_evidence_prepared(&u, &v, rs, DEFAULT_TOKEN_PRODUCT_CAP);
             assert_eq!(
                 prepared, direct,
                 "PreparedRow score must match pair_evidence for ({u_text:?}, {v_text:?})"

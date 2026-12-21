@@ -192,18 +192,3 @@ thread_local! {
 /// Default maximum token product cap (old tokens × new tokens) allowed for
 /// word-level diffing before falling back.
 pub const DEFAULT_TOKEN_PRODUCT_CAP: usize = 250_000;
-
-thread_local! {
-    static TOKEN_PRODUCT_CAP: std::cell::Cell<usize> = const { std::cell::Cell::new(DEFAULT_TOKEN_PRODUCT_CAP) };
-}
-
-/// Set the maximum token product cap (old tokens × new tokens) allowed for
-/// word-level diffing before falling back.
-pub fn set_token_product_cap(cap: usize) {
-    TOKEN_PRODUCT_CAP.with(|c| c.set(cap));
-}
-
-/// Get the current token product cap.
-pub fn token_product_cap() -> usize {
-    TOKEN_PRODUCT_CAP.with(|c| c.get())
-}

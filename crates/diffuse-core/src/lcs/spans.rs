@@ -8,7 +8,7 @@ use crate::{
 use diffuse_syntax::profile::LangProfile;
 use rustc_hash::FxHashSet;
 
-use super::{arena::token_product_cap, tokenizer::char_len};
+use super::{arena::DEFAULT_TOKEN_PRODUCT_CAP, tokenizer::char_len};
 
 /// Affix overlap: both sides are long enough (>= 8 bytes) and one is a
 /// prefix or suffix of the other. Shared by cluster factorization edges
@@ -70,7 +70,7 @@ pub fn word_spans_with_profile(
     new_text: &str,
     profile: Option<&LangProfile>,
 ) -> WordSpans {
-    word_spans_with_profile_and_cap(old_text, new_text, profile, token_product_cap())
+    word_spans_with_profile_and_cap(old_text, new_text, profile, DEFAULT_TOKEN_PRODUCT_CAP)
 }
 
 /**
@@ -83,7 +83,7 @@ pub fn word_spans_and_runs_with_profile(
     new_text: &str,
     profile: Option<&LangProfile>,
 ) -> (WordSpans, Vec<(RunKind, String)>) {
-    word_spans_and_runs_with_profile_and_cap(old_text, new_text, profile, token_product_cap())
+    word_spans_and_runs_with_profile_and_cap(old_text, new_text, profile, DEFAULT_TOKEN_PRODUCT_CAP)
 }
 
 /// Borrowed merged runs from a single profiled alignment tape without
@@ -93,17 +93,40 @@ pub fn merged_runs_for_texts_with_profile<'a>(
     new_text: &'a str,
     profile: Option<&LangProfile>,
 ) -> Vec<Run<'a>> {
-    merged_runs_for_texts_with_profile_and_cap(old_text, new_text, profile, token_product_cap())
+    merged_runs_for_texts_with_profile_and_cap(
+        old_text,
+        new_text,
+        profile,
+        DEFAULT_TOKEN_PRODUCT_CAP,
+    )
 }
 
 /// Borrowed merged runs from a single profiled alignment tape for
 /// pair-evidence evaluation (rescue-only MDL, without display polish).
+#[cfg(test)]
 pub(crate) fn merged_runs_for_evidence_with_profile<'a>(
     old_text: &'a str,
     new_text: &'a str,
     profile: Option<&LangProfile>,
 ) -> Vec<Run<'a>> {
-    merged_runs_for_texts_impl(old_text, new_text, profile, token_product_cap(), true)
+    merged_runs_for_evidence_with_profile_and_cap(
+        old_text,
+        new_text,
+        profile,
+        DEFAULT_TOKEN_PRODUCT_CAP,
+    )
+}
+
+/// Borrowed merged runs from a single profiled alignment tape for
+/// pair-evidence evaluation (rescue-only MDL, without display polish) with an
+/// explicit token product cap.
+pub(crate) fn merged_runs_for_evidence_with_profile_and_cap<'a>(
+    old_text: &'a str,
+    new_text: &'a str,
+    profile: Option<&LangProfile>,
+    cap: usize,
+) -> Vec<Run<'a>> {
+    merged_runs_for_texts_impl(old_text, new_text, profile, cap, true)
 }
 
 /// Borrowed merged runs from a single profiled alignment tape with explicit
@@ -192,13 +215,29 @@ fn merged_runs_for_texts_impl<'a>(
 }
 
 /// Owned merged runs from a single profiled alignment tape without constructing
-/// `WordSpans`.
+/// `WordSpans`, using [`DEFAULT_TOKEN_PRODUCT_CAP`].
 pub fn owned_runs_for_texts_with_profile(
     old_text: &str,
     new_text: &str,
     profile: Option<&LangProfile>,
 ) -> Vec<(RunKind, String)> {
-    merged_runs_for_texts_with_profile(old_text, new_text, profile)
+    owned_runs_for_texts_with_profile_and_cap(
+        old_text,
+        new_text,
+        profile,
+        DEFAULT_TOKEN_PRODUCT_CAP,
+    )
+}
+
+/// Owned merged runs from a single profiled alignment tape with an explicit
+/// token product cap.
+pub fn owned_runs_for_texts_with_profile_and_cap(
+    old_text: &str,
+    new_text: &str,
+    profile: Option<&LangProfile>,
+    cap: usize,
+) -> Vec<(RunKind, String)> {
+    merged_runs_for_texts_with_profile_and_cap(old_text, new_text, profile, cap)
         .into_iter()
         .map(|r| (r.kind, r.text.to_string()))
         .collect()

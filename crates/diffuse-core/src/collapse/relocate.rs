@@ -20,8 +20,9 @@ use crate::{
         tokens::is_salient_word_match,
     },
     lcs::{
-        DEFAULT_MAX_SLOT_DISTANCE, line_has_salient_token, merged_runs_for_evidence_with_profile,
-        token_is_salient, tokenize_line, tokenizer::is_common_keyword,
+        DEFAULT_MAX_SLOT_DISTANCE, line_has_salient_token,
+        merged_runs_for_evidence_with_profile_and_cap, token_is_salient, tokenize_line,
+        tokenizer::is_common_keyword,
     },
     merge::RunKind,
 };
@@ -35,6 +36,7 @@ pub(crate) fn relocate_cross_slot_tokens(
     is_moved_slot: &[bool],
     is_pure_add: &[bool],
     profile: Option<&LangProfile>,
+    token_product_cap: usize,
 ) {
     let num_slots = slot_runs.len();
     let mut candidates = Vec::new();
@@ -84,7 +86,12 @@ pub(crate) fn relocate_cross_slot_tokens(
                 .split_whitespace()
                 .any(|w| w.len() >= 3 && a_trim.contains(w))
             {
-                let runs = merged_runs_for_evidence_with_profile(del_text, add_text, profile);
+                let runs = merged_runs_for_evidence_with_profile_and_cap(
+                    del_text,
+                    add_text,
+                    profile,
+                    token_product_cap,
+                );
                 let has_non_ws_ctx = runs
                     .iter()
                     .any(|r| r.kind == RunKind::Ctx && !trim_ascii_fast(r.text).is_empty());
@@ -1366,7 +1373,13 @@ mod tests {
         ];
         let is_moved_slot = vec![false; 8];
         let is_pure_add = vec![false; 8];
-        relocate_cross_slot_tokens(&mut slot_runs, &is_moved_slot, &is_pure_add, None);
+        relocate_cross_slot_tokens(
+            &mut slot_runs,
+            &is_moved_slot,
+            &is_pure_add,
+            None,
+            crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP,
+        );
         // The nearby pair still relocates.
         assert!(
             slot_runs[0]
@@ -1416,7 +1429,13 @@ mod tests {
         ];
         let is_moved_slot = vec![false; 4];
         let is_pure_add = vec![false; 4];
-        relocate_cross_slot_tokens(&mut slot_runs, &is_moved_slot, &is_pure_add, None);
+        relocate_cross_slot_tokens(
+            &mut slot_runs,
+            &is_moved_slot,
+            &is_pure_add,
+            None,
+            crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP,
+        );
         // Salient exchange links slots 0/1, so the bracket travels with
         // it (inside the shared `alpha (` span).
         assert!(
@@ -1458,7 +1477,13 @@ mod tests {
         ];
         let is_moved_slot = vec![false; 2];
         let is_pure_add = vec![false, true];
-        relocate_cross_slot_tokens(&mut slot_runs, &is_moved_slot, &is_pure_add, None);
+        relocate_cross_slot_tokens(
+            &mut slot_runs,
+            &is_moved_slot,
+            &is_pure_add,
+            None,
+            crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP,
+        );
         assert!(
             slot_runs[0]
                 .iter()
@@ -1497,7 +1522,13 @@ mod tests {
         ];
         let is_moved_slot = vec![false; 4];
         let is_pure_add = vec![false; 4];
-        relocate_cross_slot_tokens(&mut slot_runs, &is_moved_slot, &is_pure_add, profile);
+        relocate_cross_slot_tokens(
+            &mut slot_runs,
+            &is_moved_slot,
+            &is_pure_add,
+            profile,
+            crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP,
+        );
 
         assert!(
             !slot_runs[2]
@@ -1531,7 +1562,13 @@ mod tests {
         ];
         let is_moved_slot = vec![false; 4];
         let is_pure_add = vec![false, false, false, true];
-        relocate_cross_slot_tokens(&mut slot_runs, &is_moved_slot, &is_pure_add, profile);
+        relocate_cross_slot_tokens(
+            &mut slot_runs,
+            &is_moved_slot,
+            &is_pure_add,
+            profile,
+            crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP,
+        );
 
         assert!(
             !slot_runs[3]
@@ -1560,7 +1597,13 @@ mod tests {
         let is_moved_slot = vec![false; 2];
         let is_pure_add = vec![false, true];
         // calculate() is ~11 chars out of 76 chars (14% < 35% threshold)
-        relocate_cross_slot_tokens(&mut slot_runs, &is_moved_slot, &is_pure_add, profile);
+        relocate_cross_slot_tokens(
+            &mut slot_runs,
+            &is_moved_slot,
+            &is_pure_add,
+            profile,
+            crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP,
+        );
 
         assert!(
             !slot_runs[1]
@@ -1597,7 +1640,13 @@ mod tests {
         ];
         let is_moved_slot = vec![false; 4];
         let is_pure_add = vec![false, false, false, true];
-        relocate_cross_slot_tokens(&mut slot_runs, &is_moved_slot, &is_pure_add, profile);
+        relocate_cross_slot_tokens(
+            &mut slot_runs,
+            &is_moved_slot,
+            &is_pure_add,
+            profile,
+            crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP,
+        );
 
         // Under single-donor rule: pure Add slot 3 cannot accept tokens from
         // both slot 0 and slot 2 (which are disjoint). It may accept from slot

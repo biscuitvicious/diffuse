@@ -14,7 +14,7 @@ use rustc_hash::FxHashMap;
 use crate::token::ContainerKind;
 
 use super::{
-    arena::token_product_cap,
+    arena::DEFAULT_TOKEN_PRODUCT_CAP,
     pairs::{TokenContainerContext, expand_anchor_span, filter_container_and_subword_pairs},
     raw::{Side2D, SlotAffinity, raw_lcs_pairs_with_slots},
     tokenizer::{token_is_ws, tokenize_line, unique_token_anchors},
@@ -49,7 +49,7 @@ impl Default for MultiLineConfig {
     fn default() -> Self {
         Self {
             max_slot_distance: DEFAULT_MAX_SLOT_DISTANCE,
-            token_product_cap: token_product_cap(),
+            token_product_cap: DEFAULT_TOKEN_PRODUCT_CAP,
             same_slot_alnum_bonus: SAME_SLOT_ALNUM_BONUS,
             same_slot_punct_bonus: SAME_SLOT_PUNCT_BONUS,
         }

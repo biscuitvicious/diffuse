@@ -309,8 +309,6 @@ pub fn run_pipeline_full(
     old_content: Option<HashMap<PathBuf, String>>,
     opts: PipelineOptions,
 ) -> PipelineOutput {
-    crate::lcs::set_token_product_cap(opts.token_product_cap);
-    crate::cluster::dp::set_cluster_product_cap(opts.cluster_product_cap);
     let out_files: Vec<OutputFile> =
         crate::streaming::stream_diff_pipeline(diff, new_content, old_content, opts, None)
             .collect();

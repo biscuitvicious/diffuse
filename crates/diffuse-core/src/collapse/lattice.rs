@@ -25,9 +25,10 @@ use rustc_hash::FxHashSet;
 
 use crate::{
     cluster::dp::{
-        config::{PATH_GAP_COST, cluster_budget},
+        config::{DEFAULT_CLUSTER_BUDGET, PATH_GAP_COST},
         with_tls_arena,
     },
+    lcs::DEFAULT_TOKEN_PRODUCT_CAP,
     parse::Row,
     text::trim_ascii_fast,
 };
@@ -147,7 +148,14 @@ pub fn solve_cluster_path(
     profile: Option<&LangProfile>,
 ) -> ClusterPath {
     let snapshots = SnapshotTrimSets::new(old_content, new_content);
-    solve_cluster_path_with_snapshots(old_rows, new_rows, &snapshots, profile)
+    solve_cluster_path_with_snapshots(
+        old_rows,
+        new_rows,
+        &snapshots,
+        profile,
+        DEFAULT_CLUSTER_BUDGET,
+        DEFAULT_TOKEN_PRODUCT_CAP,
+    )
 }
 
 pub(crate) fn solve_cluster_path_with_snapshots(
@@ -155,6 +163,8 @@ pub(crate) fn solve_cluster_path_with_snapshots(
     new_rows: &[Row],
     snapshots: &SnapshotTrimSets<'_>,
     profile: Option<&LangProfile>,
+    cluster_budget: usize,
+    token_product_cap: usize,
 ) -> ClusterPath {
     let n = old_rows.len();
     let m = new_rows.len();
@@ -177,7 +187,7 @@ pub(crate) fn solve_cluster_path_with_snapshots(
             score: -(n as i64) * PATH_GAP_COST,
         };
     }
-    if n.saturating_mul(m) > cluster_budget() {
+    if n.saturating_mul(m) > cluster_budget {
         return degenerate_path(n, m);
     }
 
@@ -212,11 +222,16 @@ pub(crate) fn solve_cluster_path_with_snapshots(
         .collect();
 
     solve_in_corridor(
-        old_rows,
-        new_rows,
-        &old_prepared,
-        &new_prepared,
+        ClusterSide {
+            rows: old_rows,
+            prepared: &old_prepared,
+        },
+        ClusterSide {
+            rows: new_rows,
+            prepared: &new_prepared,
+        },
         profile,
+        token_product_cap,
         &bounds,
         prefilter,
     )
@@ -348,18 +363,22 @@ fn plausible_pair(u: &PreparedRow<'_>, v: &PreparedRow<'_>) -> bool {
     smaller.iter().any(|token| larger.contains(token))
 }
 
+struct ClusterSide<'a, 'b> {
+    rows: &'a [Row],
+    prepared: &'a [PreparedRow<'b>],
+}
+
 /// Solve the cluster inside the corridor given by `bounds`.
 fn solve_in_corridor(
-    old_rows: &[Row],
-    new_rows: &[Row],
-    old_prepared: &[PreparedRow<'_>],
-    new_prepared: &[PreparedRow<'_>],
+    old: ClusterSide<'_, '_>,
+    new: ClusterSide<'_, '_>,
     profile: Option<&LangProfile>,
+    token_product_cap: usize,
     bounds: &[(usize, usize)],
     prefilter: bool,
 ) -> Option<ClusterPath> {
-    let n = old_rows.len();
-    let m = new_rows.len();
+    let n = old.rows.len();
+    let m = new.rows.len();
     const NEG: i64 = i64::MIN / 4;
     with_tls_arena(|arena| {
         arena.prepare_stripes(m + 1, NEG);
@@ -384,15 +403,20 @@ fn solve_in_corridor(
                     row_dirs[slot] = 2;
                     continue;
                 }
-                let old_row = &old_rows[i - 1];
-                let new_row = &new_rows[j - 1];
+                let old_row = &old.rows[i - 1];
+                let new_row = &new.rows[j - 1];
                 let skipped = old_row.is_moved()
                     || new_row.is_moved()
-                    || (prefilter && !plausible_pair(&old_prepared[i - 1], &new_prepared[j - 1]));
+                    || (prefilter && !plausible_pair(&old.prepared[i - 1], &new.prepared[j - 1]));
                 let pair = if skipped {
                     None
                 } else {
-                    pair_evidence_prepared(&old_prepared[i - 1], &new_prepared[j - 1], profile)
+                    pair_evidence_prepared(
+                        &old.prepared[i - 1],
+                        &new.prepared[j - 1],
+                        profile,
+                        token_product_cap,
+                    )
                 };
 
                 let diag = match pair {
@@ -467,7 +491,7 @@ fn solve_in_corridor(
 mod tests {
     use super::*;
     use crate::{
-        cluster::dp::config::{DEFAULT_CLUSTER_BUDGET, set_cluster_budget},
+        cluster::dp::config::DEFAULT_CLUSTER_BUDGET,
         parse::{AddLine, DelLine},
     };
 
@@ -584,12 +608,23 @@ mod tests {
 
     #[test]
     fn budget_fallback_emits_all_deletions_then_additions() {
-        set_cluster_budget(2);
-        let path = solve(
-            &["let alpha = 1;", "let beta = 2;"],
-            &["let alpha = 1;", "let beta = 2;"],
+        let old = [
+            Row::del(DelLine::new(1, "let alpha = 1;")),
+            Row::del(DelLine::new(2, "let beta = 2;")),
+        ];
+        let new = [
+            Row::add(AddLine::new(1, "let alpha = 1;")),
+            Row::add(AddLine::new(2, "let beta = 2;")),
+        ];
+        let snapshots = SnapshotTrimSets::new(None, None);
+        let path = solve_cluster_path_with_snapshots(
+            &old,
+            &new,
+            &snapshots,
+            None,
+            2,
+            DEFAULT_TOKEN_PRODUCT_CAP,
         );
-        set_cluster_budget(DEFAULT_CLUSTER_BUDGET);
         assert_eq!(
             path.steps,
             vec![
@@ -844,7 +879,14 @@ mod tests {
         // set.
         let expr_old = [Row::del(DelLine::new(2, "    x += 1;"))];
         let expr_new = [Row::add(AddLine::new(2, "    x += 2;"))];
-        let p1 = solve_cluster_path_with_snapshots(&expr_old, &expr_new, &snapshots, rs);
+        let p1 = solve_cluster_path_with_snapshots(
+            &expr_old,
+            &expr_new,
+            &snapshots,
+            rs,
+            DEFAULT_CLUSTER_BUDGET,
+            DEFAULT_TOKEN_PRODUCT_CAP,
+        );
         let p1_direct =
             solve_cluster_path(&expr_old, &expr_new, Some(&old_snap), Some(&new_snap), rs);
         assert_eq!(p1, p1_direct);
@@ -855,7 +897,14 @@ mod tests {
         // clusters.
         let decl_old = [Row::del(DelLine::new(1, "fn keep_me() {"))];
         let decl_new = [Row::add(AddLine::new(3, "fn beta() {"))];
-        let p2 = solve_cluster_path_with_snapshots(&decl_old, &decl_new, &snapshots, rs);
+        let p2 = solve_cluster_path_with_snapshots(
+            &decl_old,
+            &decl_new,
+            &snapshots,
+            rs,
+            DEFAULT_CLUSTER_BUDGET,
+            DEFAULT_TOKEN_PRODUCT_CAP,
+        );
         let p2_direct =
             solve_cluster_path(&decl_old, &decl_new, Some(&old_snap), Some(&new_snap), rs);
         assert_eq!(p2, p2_direct);
@@ -866,7 +915,14 @@ mod tests {
         let new_ptr = snapshots.new_trimmed.get().unwrap() as *const _;
         let decl2_old = [Row::del(DelLine::new(3, "fn alpha() {"))];
         let decl2_new = [Row::add(AddLine::new(1, "fn keep_me() {"))];
-        let p3 = solve_cluster_path_with_snapshots(&decl2_old, &decl2_new, &snapshots, rs);
+        let p3 = solve_cluster_path_with_snapshots(
+            &decl2_old,
+            &decl2_new,
+            &snapshots,
+            rs,
+            DEFAULT_CLUSTER_BUDGET,
+            DEFAULT_TOKEN_PRODUCT_CAP,
+        );
         let p3_direct =
             solve_cluster_path(&decl2_old, &decl2_new, Some(&old_snap), Some(&new_snap), rs);
         assert_eq!(p3, p3_direct);

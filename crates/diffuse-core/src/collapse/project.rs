@@ -41,6 +41,7 @@ use crate::{
 pub(crate) fn align_window_2d_tape(
     window_slots: &[WindowSlot<'_>],
     profile: Option<&LangProfile>,
+    token_product_cap: usize,
 ) -> Option<Vec<Runs>> {
     let window = extract_window_lines(window_slots)?;
 
@@ -50,11 +51,12 @@ pub(crate) fn align_window_2d_tape(
     // height (`m` or `n`). Multi-row `n × m` windows keep
     // `DEFAULT_MAX_SLOT_DISTANCE`.
     let is_single_construct = window.old_lines.len() == 1 || window.new_lines.len() == 1;
-    let config = if is_single_construct {
+    let mut config = if is_single_construct {
         MultiLineConfig::single_construct()
     } else {
         MultiLineConfig::default()
     };
+    config.token_product_cap = token_product_cap;
 
     let aln = align_lines_2d(
         &window.old_lines,
@@ -102,6 +104,7 @@ pub(crate) fn align_window_2d_tape(
                         window.old_lines[ol],
                         window.new_lines[nl],
                         profile,
+                        token_product_cap,
                     )
                 {
                     return None;
@@ -171,6 +174,7 @@ fn mod_slot_evicts_same_slot_ctx(
     old_text: &str,
     new_text: &str,
     profile: Option<&LangProfile>,
+    token_product_cap: usize,
 ) -> bool {
     let has_move = runs
         .iter()
@@ -211,7 +215,12 @@ fn mod_slot_evicts_same_slot_ctx(
             .filter(|&w| w == word)
             .count()
     };
-    let runs_1d = crate::lcs::owned_runs_for_texts_with_profile(old_text, new_text, profile);
+    let runs_1d = crate::lcs::owned_runs_for_texts_with_profile_and_cap(
+        old_text,
+        new_text,
+        profile,
+        token_product_cap,
+    );
     shared
         .iter()
         .any(|&w| count_ctx_words(&runs_1d, w) > count_ctx_words(runs, w))
@@ -1162,7 +1171,8 @@ mod tests {
             WindowSlot::Add(&new3),
         ];
 
-        let runs = align_window_2d_tape(&slots, rs).expect("2D tape succeeds");
+        let runs = align_window_2d_tape(&slots, rs, crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP)
+            .expect("2D tape succeeds");
         assert_2d_conservation_and_projection(&slots, &runs);
 
         // Slot 0 receives `assert_eq!(` as MovedTgt, Slot 2 receives
@@ -1214,7 +1224,8 @@ mod tests {
             WindowSlot::Del(&o3),
         ];
 
-        let runs = align_window_2d_tape(&slots, rs).expect("2D collapse succeeds");
+        let runs = align_window_2d_tape(&slots, rs, crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP)
+            .expect("2D collapse succeeds");
         assert_2d_conservation_and_projection(&slots, &runs);
 
         // Interior spaces inside `tag = "kind",` bridge into one clean moved
@@ -1258,7 +1269,8 @@ mod tests {
             WindowSlot::Add(&n2),
             WindowSlot::Mod(&o1, &n3),
         ];
-        let runs = align_window_2d_tape(&slots, rs).expect("2x4 2D alignment succeeds");
+        let runs = align_window_2d_tape(&slots, rs, crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP)
+            .expect("2x4 2D alignment succeeds");
         assert_2d_conservation_and_projection(&slots, &runs);
         // Slot 3 has dedented leading spaces (`Del("    ")` followed by
         // coalesced `Ctx("    let beta = finish(alpha);")`).
@@ -1278,13 +1290,18 @@ mod tests {
 
         // Single-sided window returns None.
         let del_only = vec![WindowSlot::Del(&o0)];
-        assert!(align_window_2d_tape(&del_only, rs).is_none());
+        assert!(
+            align_window_2d_tape(&del_only, rs, crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP).is_none()
+        );
 
         // Wholesale Mod slot triggers clean None fallback.
         let w_old = make_del(1, "    alpha_one");
         let w_new = make_add(1, "    beta_two");
         let wholesale_slots = vec![WindowSlot::Mod(&w_old, &w_new)];
-        assert!(align_window_2d_tape(&wholesale_slots, rs).is_none());
+        assert!(
+            align_window_2d_tape(&wholesale_slots, rs, crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP)
+                .is_none()
+        );
 
         // Pre-moved slot retains cached_runs untouched alongside normal slots.
         let mov_src = Row::MovSrc {
@@ -1294,7 +1311,9 @@ mod tests {
             group: None,
         };
         let with_moved = vec![WindowSlot::Mod(&o0, &n0), WindowSlot::MovSrc(&mov_src)];
-        let moved_runs = align_window_2d_tape(&with_moved, rs).expect("preserves MovSrc slot");
+        let moved_runs =
+            align_window_2d_tape(&with_moved, rs, crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP)
+                .expect("preserves MovSrc slot");
         assert_eq!(
             moved_runs[1],
             vec![(RunKind::Ctx, "    moved_line();".to_string())]
@@ -1317,7 +1336,7 @@ mod tests {
         let d1 = make_del(30, "            RowKind::Sep => RowKind::Sep,");
         let crossing = vec![WindowSlot::Mod(&o0, &n0), WindowSlot::Del(&d1)];
         assert!(
-            align_window_2d_tape(&crossing, rs).is_none(),
+            align_window_2d_tape(&crossing, rs, crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP).is_none(),
             "Stage 1 must fall back when a crossing move evicts a Mod slot's 1D Ctx word"
         );
 
@@ -1328,7 +1347,8 @@ mod tests {
         let n_mod = make_add(270, "        1 + (t * span as f64).round() as usize");
         let non_evicting = vec![WindowSlot::Add(&a0), WindowSlot::Mod(&o_mod, &n_mod)];
         assert!(
-            align_window_2d_tape(&non_evicting, rs).is_some(),
+            align_window_2d_tape(&non_evicting, rs, crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP)
+                .is_some(),
             "pre-existing 1D Del/Add word overlap must not trigger eviction fallback"
         );
     }

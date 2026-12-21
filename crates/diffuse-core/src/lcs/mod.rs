@@ -11,9 +11,7 @@ pub mod tokenizer;
 #[cfg(test)]
 mod tests;
 
-pub use arena::{
-    DEFAULT_TOKEN_PRODUCT_CAP, LcsScratchArena, Weights, set_token_product_cap, token_product_cap,
-};
+pub use arena::{DEFAULT_TOKEN_PRODUCT_CAP, LcsScratchArena, Weights};
 pub use multiline::{
     DEFAULT_MAX_SLOT_DISTANCE, MultiLineAlignment, MultiLineConfig, MultiLineTokens,
     SAME_SLOT_ALNUM_BONUS, SAME_SLOT_PUNCT_BONUS, Token2D, WindowSlotMap, align_lines_2d,
@@ -31,11 +29,14 @@ pub use raw::{
     is_container_delim, raw_lcs_pairs, raw_lcs_pairs_with_arena,
     raw_lcs_pairs_with_arena_and_weights, raw_lcs_pairs_with_context, raw_lcs_pairs_with_lookahead,
 };
+#[cfg(test)]
 pub(crate) use spans::merged_runs_for_evidence_with_profile;
+pub(crate) use spans::merged_runs_for_evidence_with_profile_and_cap;
 pub use spans::{
     WordSpans, is_affix_pair, merged_runs_for_texts_with_profile,
-    merged_runs_for_texts_with_profile_and_cap, owned_runs_for_texts_with_profile, spans_from,
-    word_spans, word_spans_and_runs_with_profile, word_spans_and_runs_with_profile_and_cap,
+    merged_runs_for_texts_with_profile_and_cap, owned_runs_for_texts_with_profile,
+    owned_runs_for_texts_with_profile_and_cap, spans_from, word_spans,
+    word_spans_and_runs_with_profile, word_spans_and_runs_with_profile_and_cap,
     word_spans_with_profile, word_spans_with_profile_and_cap,
 };
 pub use tokenizer::{

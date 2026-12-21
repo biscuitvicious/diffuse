@@ -776,6 +776,56 @@ fn test_pipeline_options_cluster_product_cap_controls_wholesale_fallback() {
 }
 
 #[test]
+fn test_pipeline_low_caps_do_not_leak_across_multi_hunk_rayon_runs() {
+    let mut low_diff = String::from(
+        "diff --git a/low.rs b/low.rs\n--- a/low.rs\n+++ b/low.rs\n@@ -1,15 +1,15 @@\n",
+    );
+    for i in 1..=15 {
+        low_diff.push_str(&format!("-fn low_{i}() {{ let val = {i}; }}\n"));
+    }
+    for i in 1..=15 {
+        low_diff.push_str(&format!("+fn low_{i}() {{ let val = {i} + 1; }}\n"));
+    }
+    let opts_low = PipelineOptions::default()
+        .with_cluster_product_cap(50)
+        .with_token_product_cap(10);
+    for _ in 0..8 {
+        let low_out = run_pipeline_full(&low_diff, None, None, opts_low.clone());
+        assert!(
+            low_out.files[0]
+                .rows
+                .iter()
+                .all(|r| r.kind != crate::parse::RowKind::Mod)
+        );
+    }
+
+    // Subsequent multi-hunk diff with default caps must pair every hunk into
+    // Mod rows even when inner Rayon workers previously ran the low-cap job.
+    let mut multi =
+        String::from("diff --git a/multi.rs b/multi.rs\n--- a/multi.rs\n+++ a/multi.rs\n");
+    for h in 0..6 {
+        let start = h * 40 + 1;
+        multi.push_str(&format!("@@ -{start},12 +{start},12 @@\n"));
+        for i in 0..12 {
+            multi.push_str(&format!("-fn f_{h}_{i}() {{ let value_{i} = {i}; }}\n"));
+        }
+        for i in 0..12 {
+            multi.push_str(&format!("+fn f_{h}_{i}() {{ let value_{i} = {i} + 1; }}\n"));
+        }
+    }
+    let out = run_pipeline_full(&multi, None, None, PipelineOptions::default());
+    assert_eq!(out.files[0].hunks.len(), 6);
+    for (hi, hunk) in out.files[0].hunks.iter().enumerate() {
+        assert!(
+            hunk.rows
+                .iter()
+                .any(|r| r.kind == crate::parse::RowKind::Mod),
+            "hunk {hi} must not inherit a stale low cluster cap from a Rayon worker"
+        );
+    }
+}
+
+#[test]
 fn test_binary_file_preserves_new_bytes_and_calculates_size() {
     let diff = r#"diff --git a/logo.png b/logo.png
 index 0000000..abcdef1 100644

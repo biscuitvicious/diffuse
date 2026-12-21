@@ -52,6 +52,8 @@ pub(crate) fn collapse_hunk_rows_with_snapshots(
     h: &Hunk,
     snapshots: &SnapshotTrimSets<'_>,
     profile: Option<&LangProfile>,
+    cluster_budget: usize,
+    token_product_cap: usize,
 ) -> Vec<Row> {
-    peer_reflow_pipeline_with_snapshots(h, snapshots, profile)
+    peer_reflow_pipeline_with_snapshots(h, snapshots, profile, cluster_budget, token_product_cap)
 }

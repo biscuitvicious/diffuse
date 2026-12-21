@@ -533,18 +533,6 @@ fn test_lcs_symmetric_tie_breaker_json_runs() {
 }
 
 #[test]
-fn test_token_product_cap_get_set() {
-    assert_eq!(token_product_cap(), DEFAULT_TOKEN_PRODUCT_CAP);
-    assert_eq!(DEFAULT_TOKEN_PRODUCT_CAP, 250_000);
-
-    set_token_product_cap(50_000);
-    assert_eq!(token_product_cap(), 50_000);
-
-    set_token_product_cap(DEFAULT_TOKEN_PRODUCT_CAP);
-    assert_eq!(token_product_cap(), DEFAULT_TOKEN_PRODUCT_CAP);
-}
-
-#[test]
 fn test_word_spans_empty_inputs() {
     let ws_both_empty = word_spans("", "");
     assert_eq!(ws_both_empty.del, vec![(0, 0)]);
