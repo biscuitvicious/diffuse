@@ -3674,6 +3674,111 @@ fn test_cli_side_by_side_and_unified_args() {
     assert!(help.contains("--side-by-side"));
     assert!(help.contains("--split"));
     assert!(help.contains("--unified"));
+    assert!(help.contains("--left"));
+    assert!(help.contains("--right"));
+}
+
+#[test]
+fn test_cli_pager_left_and_right_projection() {
+    let diff_input = "\
+diff --git a/added.rs b/added.rs
+new file mode 100644
+--- /dev/null
++++ b/added.rs
+@@ -0,0 +1 @@
++pub fn added_only() {}
+diff --git a/deleted.rs b/deleted.rs
+deleted file mode 100644
+--- a/deleted.rs
++++ /dev/null
+@@ -1 +0,0 @@
+-pub fn deleted_only() {}
+diff --git a/mod.rs b/mod.rs
+--- a/mod.rs
++++ b/mod.rs
+@@ -10,3 +40,3 @@
+ fn keep() {}
+-let x = old_value;
++let x = new_value;
+ }
+";
+
+    let run = |extra_args: &[&str]| -> String {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .args(extra_args)
+            .arg("--no-color")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(diff_input.as_bytes())
+            .unwrap();
+        drop(child.stdin.take());
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "diffuse {extra_args:?} failed, stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        diffuse_render::ansi::strip_ansi(&String::from_utf8_lossy(&out.stdout))
+    };
+
+    // --left implies pager mode, overrides --side-by-side, drops added-only
+    // files/runs, and prints old-side line numbers (including on Mod rows).
+    let left = run(&["--left", "--side-by-side"]);
+    assert!(
+        !left.contains("added.rs"),
+        "added file must be dropped: {left}"
+    );
+    assert!(
+        left.contains("deleted.rs"),
+        "deleted file must survive: {left}"
+    );
+    assert!(left.contains("old_value"), "old run must survive: {left}");
+    assert!(
+        !left.contains("new_value"),
+        "new run must be dropped: {left}"
+    );
+    assert!(
+        !left.contains('│'),
+        "projection must stay single-pane: {left}"
+    );
+    assert!(
+        left.lines()
+            .any(|l| l.contains("11") && l.contains("old_value")),
+        "left projection must display old line 11 on Mod row: {left}"
+    );
+
+    // --right drops deleted-only files/runs and prints new-side line numbers.
+    let right = run(&["--right"]);
+    assert!(
+        right.contains("added.rs"),
+        "added file must survive: {right}"
+    );
+    assert!(
+        !right.contains("deleted.rs"),
+        "deleted file must be dropped: {right}"
+    );
+    assert!(right.contains("new_value"), "new run must survive: {right}");
+    assert!(
+        !right.contains("old_value"),
+        "old run must be dropped: {right}"
+    );
+    assert!(
+        right
+            .lines()
+            .any(|l| l.contains("41") && l.contains("new_value")),
+        "right projection must display new line 41 on Mod row: {right}"
+    );
+
+    // Last flag wins when both --left and --right are passed.
+    let last_wins = run(&["--left", "--right"]);
+    assert_eq!(last_wins, right);
 }
 
 #[test]

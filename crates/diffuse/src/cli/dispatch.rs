@@ -20,8 +20,8 @@ use diffuse::{
     notes::{default_notes_path, load_notes},
     prelude::*,
     render::{
-        Badge, MarkdownFileSummary, render_file_markdown, render_markdown_summary,
-        render_raw_file_diff_with_width, summarize_file_markdown,
+        Badge, GutterSide, MarkdownFileSummary, render_file_diff_projected, render_file_markdown,
+        render_markdown_summary, render_raw_file_diff_with_width, summarize_file_markdown,
     },
     streaming::{
         self, GitRepoMeta, StreamParseOutcome, spawn_git_compare_stream_pipeline,
@@ -201,7 +201,14 @@ pub fn dispatch(args: &Args) -> io::Result<()> {
         _ => args.show_source,
     };
 
-    let no_tui = args.no_tui || args.pager || is_markdown || is_raw || is_json || is_jsonl;
+    let no_tui = args.no_tui
+        || args.pager
+        || args.left
+        || args.right
+        || is_markdown
+        || is_raw
+        || is_json
+        || is_jsonl;
 
     // Direct path diffing: `diffuse <file1> <file2>` or `diffuse <dir1>
     // <dir2>`.
@@ -731,6 +738,8 @@ struct OneShotPlan {
     expand_mods: Option<bool>,
     line_number_width: Option<usize>,
     side_by_side: bool,
+    projection: Option<GutterSide>,
+    context: usize,
     md_opts: MarkdownOptions,
 }
 
@@ -770,7 +779,12 @@ impl OneShotPlan {
             0
         };
         let expand_mods = args.resolved_expand_mods(true);
-        let side_by_side = args.resolved_side_by_side(term_width);
+        let projection = args.explicit_projection();
+        let side_by_side = if projection.is_some() {
+            false
+        } else {
+            args.resolved_side_by_side(term_width)
+        };
         let md_colorize = if colorize {
             if args.color == "always" {
                 true
@@ -795,6 +809,8 @@ impl OneShotPlan {
             expand_mods,
             line_number_width: args.line_number_width,
             side_by_side,
+            projection,
+            context: args.context,
             md_opts,
         }
     }
@@ -809,6 +825,8 @@ impl OneShotPlan {
         let expand_mods = self.expand_mods;
         let line_number_width = self.line_number_width;
         let side_by_side = self.side_by_side;
+        let projection = self.projection;
+        let context = self.context;
         let md_opts = self.md_opts.clone();
 
         move |idx: usize, file: OutputFile| match mode {
@@ -840,16 +858,38 @@ impl OneShotPlan {
                 // once the stream ends, so the banner carries the position
                 // alone, exactly as the TUI does before the total is known.
                 let badge = Badge { idx, total: None };
-                let mut rendered = render_file_diff_with_all_options(
-                    &file,
-                    Some(badge),
-                    &theme,
-                    true,
-                    term_width,
-                    expand_mods,
-                    line_number_width,
-                    side_by_side,
-                );
+                let mut rendered = match projection {
+                    Some(side) => {
+                        let projected = match side {
+                            GutterSide::Left => file.project_left(context),
+                            GutterSide::Right => file.project_right(context),
+                            GutterSide::Auto => unreachable!(),
+                        };
+                        let Some(projected_file) = projected else {
+                            return OneShotItem::Bytes(Vec::new());
+                        };
+                        render_file_diff_projected(
+                            &projected_file,
+                            Some(badge),
+                            &theme,
+                            true,
+                            term_width,
+                            expand_mods,
+                            line_number_width,
+                            side,
+                        )
+                    }
+                    None => render_file_diff_with_all_options(
+                        &file,
+                        Some(badge),
+                        &theme,
+                        true,
+                        term_width,
+                        expand_mods,
+                        line_number_width,
+                        side_by_side,
+                    ),
+                };
                 if !colorize {
                     rendered = strip_ansi(&rendered);
                 }

@@ -143,6 +143,20 @@ fn push_spaces(out: &mut String, mut count: usize) {
     }
 }
 
+/// Selects which coordinate side a single-gutter row prefix displays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GutterSide {
+    /// Unified default: prefer `new_line`, falling back to `old_line` on
+    /// deletions and pure-deletion hunks.
+    #[default]
+    Auto,
+    /// Left projection: display `old_line` on every row (including `Mod` and
+    /// `Ctx`).
+    Left,
+    /// Right projection: display `new_line` on every row.
+    Right,
+}
+
 fn make_prefix(
     r: &OutputRow,
     mod_side: Option<ModSide>,
@@ -150,12 +164,12 @@ fn make_prefix(
     styled_prefixes: bool,
     theme: &DiffuseTheme,
     line_num_width: usize,
-    pure_del_hunk: bool,
+    gutter_side: GutterSide,
 ) -> Vec<StyledSpan> {
-    let new_line = if pure_del_hunk && r.kind == RowKind::Ctx {
-        None
-    } else {
-        r.new_line
+    let (new_line, old_line) = match gutter_side {
+        GutterSide::Auto => (r.new_line, r.old_line),
+        GutterSide::Left => (r.old_line, r.old_line),
+        GutterSide::Right => (r.new_line, None),
     };
     if styled_prefixes {
         styled_prefix_spans_with_width(
@@ -165,7 +179,7 @@ fn make_prefix(
             group_glyph,
             r.group,
             new_line,
-            r.old_line,
+            old_line,
             &r.runs,
             false,
             None,
@@ -180,7 +194,7 @@ fn make_prefix(
             group_glyph,
             r.group,
             new_line,
-            r.old_line,
+            old_line,
             &r.runs,
             line_num_width,
         );
@@ -221,7 +235,7 @@ pub(crate) fn render_row_line(
     group_glyph: Option<GroupGlyph>,
     line_num_width: usize,
     dedup_bg: bool,
-    pure_del_hunk: bool,
+    gutter_side: GutterSide,
 ) {
     let needs_text = is_plain_old_side(r.kind, r.mov_side, mod_side, &r.runs)
         || r.runs.is_empty()
@@ -243,7 +257,7 @@ pub(crate) fn render_row_line(
             styled_prefixes,
             theme,
             line_num_width,
-            pure_del_hunk,
+            gutter_side,
         );
         let _ = write_row_segment_with_width(
             out,
@@ -283,7 +297,7 @@ pub(crate) fn render_row_line(
             styled_prefixes,
             theme,
             line_num_width,
-            pure_del_hunk,
+            gutter_side,
         );
         let vis_w = write_row_segment_with_width(
             out,
@@ -325,7 +339,7 @@ pub(crate) fn render_row_line(
         styled_prefixes,
         theme,
         line_num_width,
-        pure_del_hunk,
+        gutter_side,
     );
     let cont_mid_pfx = make_cont_prefix(mid_glyph, styled_prefixes, theme, line_num_width);
     let cont_bottom_pfx = if last_glyph == mid_glyph {
@@ -488,7 +502,7 @@ pub fn render_source_rows(
             group_glyph,
             crate::row::DEFAULT_PAGER_LINE_NUM_WIDTH,
             false,
-            false,
+            GutterSide::Auto,
         );
     }
     out.trim_end_matches('\n')

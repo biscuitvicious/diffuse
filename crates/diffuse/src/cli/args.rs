@@ -311,6 +311,32 @@ the left and post-image on the right separated by a vertical border."
     )]
     pub unified: bool,
 
+    /// Render the left (pre-image / deletion) projection in pager mode.
+    #[arg(
+        long = "left",
+        action = clap::ArgAction::SetTrue,
+        overrides_with = "right",
+        global = true,
+        help_heading = "Execution Modes",
+        help = "Render left (pre-image) projection in pager mode",
+        long_help = "Project the diff onto the left (pre-image / deletion) side and print \
+it in non-interactive pager mode, dropping purely added files and addition runs."
+    )]
+    pub left: bool,
+
+    /// Render the right (post-image / addition) projection in pager mode.
+    #[arg(
+        long = "right",
+        action = clap::ArgAction::SetTrue,
+        overrides_with = "left",
+        global = true,
+        help_heading = "Execution Modes",
+        help = "Render right (post-image) projection in pager mode",
+        long_help = "Project the diff onto the right (post-image / addition) side and print \
+it in non-interactive pager mode, dropping purely deleted files and deletion runs."
+    )]
+    pub right: bool,
+
     /// View staged (cached) index changes against HEAD.
     #[arg(
         short = 's',
@@ -480,6 +506,18 @@ impl Args {
     pub fn resolved_side_by_side(&self, width: usize) -> bool {
         self.explicit_side_by_side()
             .unwrap_or_else(|| diffuse_render::is_wide_enough_for_side_by_side(width))
+    }
+
+    /// Returns the explicit pager projection side requested via `--left` or
+    /// `--right`, or `None` for the default unified/split diff.
+    pub fn explicit_projection(&self) -> Option<diffuse::render::GutterSide> {
+        if self.left {
+            Some(diffuse::render::GutterSide::Left)
+        } else if self.right {
+            Some(diffuse::render::GutterSide::Right)
+        } else {
+            None
+        }
     }
 }
 

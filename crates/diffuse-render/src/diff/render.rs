@@ -19,7 +19,7 @@ use crate::{
 use super::{
     header::{write_file_header_bar_with_split, write_raw_file_header},
     hunk::render_hunk_divider_with_split,
-    row::{render_row_line, render_side_by_side_row_line},
+    row::{GutterSide, render_row_line, render_side_by_side_row_line},
 };
 
 fn is_pure_deletion_hunk(h: &OutputHunk) -> bool {
@@ -256,6 +256,57 @@ pub fn render_file_diff_with_all_options(
     line_num_width: Option<usize>,
     side_by_side: bool,
 ) -> String {
+    render_file_diff_with_gutter_side(
+        file,
+        badge,
+        theme,
+        styled_prefixes,
+        width,
+        expand_mods,
+        line_num_width,
+        side_by_side,
+        GutterSide::Auto,
+    )
+}
+
+/// Render a projected single-pane file diff (`--left` or `--right`), showing
+/// only the requested side's line coordinates in the gutter.
+#[allow(clippy::too_many_arguments)]
+pub fn render_file_diff_projected(
+    file: &OutputFile,
+    badge: Option<Badge>,
+    theme: &DiffuseTheme,
+    styled_prefixes: bool,
+    width: usize,
+    expand_mods: Option<bool>,
+    line_num_width: Option<usize>,
+    side: GutterSide,
+) -> String {
+    render_file_diff_with_gutter_side(
+        file,
+        badge,
+        theme,
+        styled_prefixes,
+        width,
+        expand_mods,
+        line_num_width,
+        false,
+        side,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_file_diff_with_gutter_side(
+    file: &OutputFile,
+    badge: Option<Badge>,
+    theme: &DiffuseTheme,
+    styled_prefixes: bool,
+    width: usize,
+    expand_mods: Option<bool>,
+    line_num_width: Option<usize>,
+    side_by_side: bool,
+    gutter_side: GutterSide,
+) -> String {
     let ln_w = line_num_width.unwrap_or(crate::row::DEFAULT_PAGER_LINE_NUM_WIDTH);
     let total_rows: usize = file.hunks.iter().map(|h| h.rows.len()).sum();
     let mut out = String::with_capacity(total_rows * 128 + 256);
@@ -301,7 +352,7 @@ pub fn render_file_diff_with_all_options(
 
     let emit_slice = |rows: &[OutputRow],
                       start_idx: usize,
-                      pure_del_hunk: bool,
+                      row_gutter_side: GutterSide,
                       line_buf: &mut String,
                       out: &mut String| {
         if side_by_side {
@@ -340,7 +391,7 @@ pub fn render_file_diff_with_all_options(
                 item.group_glyph,
                 ln_w,
                 true,
-                pure_del_hunk,
+                row_gutter_side,
             );
             flush_optimized_lines(line_buf, out);
             if item.mod_side != Some(ModSide::Del)
@@ -360,8 +411,11 @@ pub fn render_file_diff_with_all_options(
     let mut row_idx = 0;
     for (hi, h) in file.hunks.iter().enumerate() {
         emit_hunk_divider(hi, h, &mut line_buf, &mut out);
-        let pure_del_hunk = is_pure_deletion_hunk(h);
-        emit_slice(&h.rows, row_idx, pure_del_hunk, &mut line_buf, &mut out);
+        let row_gutter_side = match gutter_side {
+            GutterSide::Auto if is_pure_deletion_hunk(h) => GutterSide::Left,
+            other => other,
+        };
+        emit_slice(&h.rows, row_idx, row_gutter_side, &mut line_buf, &mut out);
         row_idx += h.rows.len();
     }
 
