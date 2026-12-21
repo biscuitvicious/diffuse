@@ -162,13 +162,36 @@ fn adjust_peer_groups(rows: &mut [OutputRow], left: bool) {
     }
 }
 
-/// Filter, project runs, adjust peer groups, and re-slice a slice of hunks
-/// onto either the left (`left == true`) or right (`left == false`) side.
+/// Whether `r` still carries any non-`Ctx` run after projecting onto the left
+/// or right side (so pass 1 of `project_hunks` matches `has_edit_runs()` after
+/// filtering without cloning runs).
+#[inline]
+fn row_has_surviving_edit_runs(r: &OutputRow, left: bool) -> bool {
+    r.runs.iter().any(|run| {
+        run.kind != RunKind::Ctx
+            && if left {
+                !run.kind.is_add_like()
+            } else {
+                !run.kind.is_del_like()
+            }
+    })
+}
+
+/// Filter, slice around surviving changes, project runs, and adjust peer
+/// groups for a slice of hunks onto either the left (`left == true`) or right
+/// (`left == false`) side. Slicing runs on borrowed row indices before any
+/// `OutputRow` or `OutputRun` is cloned so expanded context outside
+/// `±context` is never allocated.
 fn project_hunks(hunks: &[OutputHunk], context: usize, left: bool) -> Vec<OutputHunk> {
     let mut projected = Vec::new();
+    let mut surviving: Vec<usize> = Vec::new();
+    let mut change_positions: Vec<usize> = Vec::new();
+
     for h in hunks {
-        let mut filtered_rows = Vec::new();
-        for r in &h.rows {
+        surviving.clear();
+        change_positions.clear();
+
+        for (i, r) in h.rows.iter().enumerate() {
             let keep_row = if left {
                 r.is_del_like_row()
             } else {
@@ -177,47 +200,50 @@ fn project_hunks(hunks: &[OutputHunk], context: usize, left: bool) -> Vec<Output
             if !keep_row {
                 continue;
             }
-            let mut nr = r.clone();
-            nr.runs = r
-                .runs
-                .iter()
-                .filter(|run| {
-                    if left {
-                        !run.kind.is_add_like()
-                    } else {
-                        !run.kind.is_del_like()
-                    }
-                })
-                .cloned()
-                .collect();
-            // Keep both `old_line` and `new_line` metadata intact so review
-            // notes, context resets, and cursor snapshots remain anchored
-            // across projections. The TUI hides the irrelevant gutter column
-            // at render time.
-            filtered_rows.push(nr);
-        }
-        if filtered_rows.is_empty() {
-            continue;
-        }
-        // Drop hunks that contain no change rows after projection.
-        let has_change = filtered_rows
-            .iter()
-            .any(|r| r.kind != RowKind::Ctx || r.has_edit_runs());
-        if !has_change {
-            continue;
-        }
-        adjust_peer_groups(&mut filtered_rows, left);
-        let filtered_hunk = OutputHunk {
-            old_start: h.old_start,
-            old_count: h.old_count,
-            new_start: h.new_start,
-            new_count: h.new_count,
-            rows: filtered_rows,
-        };
-        for sh in OutputHunk::reset_slices(&filtered_hunk, context) {
-            if !sh.rows.is_empty() {
-                projected.push(sh);
+            if r.kind != RowKind::Ctx || row_has_surviving_edit_runs(r, left) {
+                change_positions.push(surviving.len());
             }
+            surviving.push(i);
+        }
+
+        // Drop hunks that contain no change rows after projection.
+        if change_positions.is_empty() {
+            continue;
+        }
+
+        // Compute peer-group adjustments only across rows that land in each
+        // sliced output window; peer rows are always change rows, so adjacent
+        // members never sit across a context gap wider than `2 * context`.
+        for (s_pos, e_pos) in
+            super::hunk::slice_windows(&change_positions, surviving.len(), context)
+        {
+            let mut rows = Vec::with_capacity(e_pos - s_pos + 1);
+            for &row_idx in &surviving[s_pos..=e_pos] {
+                let r = &h.rows[row_idx];
+                let mut nr = r.clone();
+                nr.runs = r
+                    .runs
+                    .iter()
+                    .filter(|run| {
+                        if left {
+                            !run.kind.is_add_like()
+                        } else {
+                            !run.kind.is_del_like()
+                        }
+                    })
+                    .cloned()
+                    .collect();
+                // Keep both `old_line` and `new_line` metadata intact so review
+                // notes, context resets, and cursor snapshots remain anchored
+                // across projections. The TUI hides the irrelevant gutter
+                // column at render time.
+                rows.push(nr);
+            }
+            if rows.is_empty() {
+                continue;
+            }
+            adjust_peer_groups(&mut rows, left);
+            projected.push(super::hunk::hunk_from_rows(rows, h.old_start, h.new_start));
         }
     }
     projected
@@ -278,17 +304,31 @@ impl OutputFile {
     /// rows and runs to deletion-like content, trim/split hunks, and recompute
     /// counts. Returns `None` when no hunks survive.
     pub fn project_left(&self, context: usize) -> Option<Self> {
-        self.project(context, true)
+        self.project(context, true, true)
     }
 
     /// Project this file to the right (addition) side: drop deleted files,
     /// filter rows and runs to addition-like content, trim/split hunks, and
     /// recompute counts. Returns `None` when no hunks survive.
     pub fn project_right(&self, context: usize) -> Option<Self> {
-        self.project(context, false)
+        self.project(context, false, true)
     }
 
-    fn project(&self, context: usize, left: bool) -> Option<Self> {
+    /// Same as [`Self::project_left`], omitting `raw_hunks`, `old_content`,
+    /// `new_content`, and `content_runs` so TUI projection caches avoid
+    /// duplicating large buffers already held in the master output.
+    pub fn project_left_slim(&self, context: usize) -> Option<Self> {
+        self.project(context, true, false)
+    }
+
+    /// Same as [`Self::project_right`], omitting `raw_hunks`, `old_content`,
+    /// `new_content`, and `content_runs` so TUI projection caches avoid
+    /// duplicating large buffers already held in the master output.
+    pub fn project_right_slim(&self, context: usize) -> Option<Self> {
+        self.project(context, false, false)
+    }
+
+    fn project(&self, context: usize, left: bool, retain_ancillary: bool) -> Option<Self> {
         use crate::parse::FileStatus;
         if left && self.status == FileStatus::Added {
             return None;
@@ -313,7 +353,11 @@ impl OutputFile {
         if new_hunks.is_empty() {
             return None;
         }
-        let new_raw = project_hunks(&self.raw_hunks, context, left);
+        let new_raw = if retain_ancillary {
+            project_hunks(&self.raw_hunks, context, left)
+        } else {
+            Vec::new()
+        };
 
         let mut counts = crate::counts::FileCounts::default();
         for h in &new_hunks {
@@ -338,14 +382,26 @@ impl OutputFile {
             new_bytes: self.new_bytes,
             new_line_count: self.new_line_count,
             old_line_count: self.old_line_count,
-            new_content: self.new_content.clone(),
-            old_content: self.old_content.clone(),
+            new_content: if retain_ancillary {
+                self.new_content.clone()
+            } else {
+                Vec::new()
+            },
+            old_content: if retain_ancillary {
+                self.old_content.clone()
+            } else {
+                Vec::new()
+            },
             hunks: new_hunks,
             raw_hunks: new_raw,
             counts,
             fences: self.fences.clone(),
             notes: self.notes.clone(),
-            content_runs: self.content_runs.clone(),
+            content_runs: if retain_ancillary {
+                self.content_runs.clone()
+            } else {
+                Vec::new()
+            },
             raw_source: self.raw_source.clone(),
             load_state: self.load_state,
         })

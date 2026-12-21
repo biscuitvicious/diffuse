@@ -212,7 +212,11 @@ fn gap_line_spec(
     }
 }
 
-fn build_file_gap_job(f: &OutputFile, mode: ProjectionMode) -> Option<FileGapJob> {
+fn build_file_gap_job(
+    f: &OutputFile,
+    src: &OutputFile,
+    mode: ProjectionMode,
+) -> Option<FileGapJob> {
     let bounds = compute_file_gap_bounds(f, mode)?;
     let ext = diffuse_syntax::registry::lang_ext_for_path(&f.path)
         .unwrap_or("")
@@ -223,7 +227,7 @@ fn build_file_gap_job(f: &OutputFile, mode: ProjectionMode) -> Option<FileGapJob
     for k in 0..bounds.lead_count {
         let old_num = (mode != ProjectionMode::Right).then_some(bounds.merged_old_start + k as u32);
         let new_num = (mode != ProjectionMode::Left).then_some(bounds.merged_new_start + k as u32);
-        lead.push(gap_line_spec(f, mode, old_num, new_num));
+        lead.push(gap_line_spec(src, mode, old_num, new_num));
     }
     gaps.push(lead);
 
@@ -232,7 +236,7 @@ fn build_file_gap_job(f: &OutputFile, mode: ProjectionMode) -> Option<FileGapJob
         for k in 0..gap_count {
             let old_num = (mode != ProjectionMode::Right).then_some(old_start + k as u32);
             let new_num = (mode != ProjectionMode::Left).then_some(new_start + k as u32);
-            inter.push(gap_line_spec(f, mode, old_num, new_num));
+            inter.push(gap_line_spec(src, mode, old_num, new_num));
         }
         gaps.push(inter);
     }
@@ -241,7 +245,7 @@ fn build_file_gap_job(f: &OutputFile, mode: ProjectionMode) -> Option<FileGapJob
     for k in 0..bounds.trail_count {
         let old_num = (mode != ProjectionMode::Right).then_some(bounds.last_old + 1 + k as u32);
         let new_num = (mode != ProjectionMode::Left).then_some(bounds.last_new + 1 + k as u32);
-        trail.push(gap_line_spec(f, mode, old_num, new_num));
+        trail.push(gap_line_spec(src, mode, old_num, new_num));
     }
     gaps.push(trail);
 
@@ -403,18 +407,23 @@ fn trailing_gap(f: &OutputFile, mode: ProjectionMode) -> (u32, u32, usize) {
 /// Expand every hidden leading, inter-hunk, and trailing context gap in `f` in
 /// a single linear pass, merging all hunks into one without intermediate clones
 /// of existing rows. Returns `false` if `f` already has no hidden context.
-fn expand_file_all_hidden(f: &mut OutputFile, mode: ProjectionMode) -> bool {
+fn expand_file_all_hidden(
+    f: &mut OutputFile,
+    source: Option<&OutputFile>,
+    mode: ProjectionMode,
+) -> bool {
     let Some(bounds) = compute_file_gap_bounds(f, mode) else {
         return false;
     };
     let mut gap_rows = Vec::with_capacity(bounds.inter_gaps.len() + 2);
+    let src = source.unwrap_or(f);
 
     // 1. Leading context gap above hunk 0.
     let mut lead = Vec::with_capacity(bounds.lead_count);
     for k in 0..bounds.lead_count {
         let old_num = (mode != ProjectionMode::Right).then_some(bounds.merged_old_start + k as u32);
         let new_num = (mode != ProjectionMode::Left).then_some(bounds.merged_new_start + k as u32);
-        lead.push(build_context_row(f, mode, old_num, new_num));
+        lead.push(build_context_row(src, mode, old_num, new_num));
     }
     gap_rows.push(lead);
 
@@ -424,7 +433,7 @@ fn expand_file_all_hidden(f: &mut OutputFile, mode: ProjectionMode) -> bool {
         for k in 0..gap_count {
             let old_num = (mode != ProjectionMode::Right).then_some(old_start + k as u32);
             let new_num = (mode != ProjectionMode::Left).then_some(new_start + k as u32);
-            inter.push(build_context_row(f, mode, old_num, new_num));
+            inter.push(build_context_row(src, mode, old_num, new_num));
         }
         gap_rows.push(inter);
     }
@@ -434,7 +443,7 @@ fn expand_file_all_hidden(f: &mut OutputFile, mode: ProjectionMode) -> bool {
     for k in 0..bounds.trail_count {
         let old_num = (mode != ProjectionMode::Right).then_some(bounds.last_old + 1 + k as u32);
         let new_num = (mode != ProjectionMode::Left).then_some(bounds.last_new + 1 + k as u32);
-        trail.push(build_context_row(f, mode, old_num, new_num));
+        trail.push(build_context_row(src, mode, old_num, new_num));
     }
     gap_rows.push(trail);
 
@@ -443,11 +452,7 @@ fn expand_file_all_hidden(f: &mut OutputFile, mode: ProjectionMode) -> bool {
 
 impl AppState {
     fn cursor_screen_y(&mut self) -> isize {
-        let cw = self.effective_content_width();
-        let geo = self.cached_geometry(cw);
-        let min_vis = geo.starts.get(self.row_idx).copied().unwrap_or(0);
-        let cur_row_nav = geo.nav_counts.get(self.row_idx).copied().unwrap_or(1);
-        let cursor_vis = min_vis + self.vis_line.min(cur_row_nav.saturating_sub(1));
+        let cursor_vis = self.cached_cursor_visual_line();
         (cursor_vis as isize) - (self.scroll as isize)
     }
 
@@ -535,7 +540,18 @@ impl AppState {
             .active_output()
             .files
             .iter()
-            .filter_map(|f| build_file_gap_job(f, mode))
+            .filter_map(|f| {
+                let src = if mode == ProjectionMode::Unified {
+                    f
+                } else {
+                    self.base_output
+                        .files
+                        .iter()
+                        .find(|bf| bf.path == f.path)
+                        .unwrap_or(f)
+                };
+                build_file_gap_job(f, src, mode)
+            })
             .collect();
         if jobs.is_empty() {
             return;
@@ -657,8 +673,10 @@ impl AppState {
         let file_count = self.active_output().files.len();
         for fi in 0..file_count {
             let changed = {
-                let f = &mut self.active_output_mut().files[fi];
-                expand_file_all_hidden(f, mode)
+                match self.active_file_mut_and_source(fi) {
+                    Some((f, source)) => expand_file_all_hidden(f, source, mode),
+                    None => false,
+                }
             };
             if changed {
                 any_changed = true;

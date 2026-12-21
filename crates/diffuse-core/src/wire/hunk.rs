@@ -311,53 +311,77 @@ impl OutputHunk {
             }];
         }
 
-        let mut hunk_slices: Vec<(usize, usize)> = Vec::new();
-        let first_change = change_indices[0];
-        let mut current_hunk_start = first_change.saturating_sub(default_ctx);
-
-        for pair in change_indices.windows(2) {
-            let prev_change = pair[0];
-            let next_change = pair[1];
-            let ctx_between = next_change.saturating_sub(prev_change + 1);
-
-            if ctx_between > 2 * default_ctx {
-                let current_hunk_end = (prev_change + default_ctx).min(next_change - 1);
-                hunk_slices.push((current_hunk_start, current_hunk_end));
-                current_hunk_start = next_change.saturating_sub(default_ctx);
-            }
-        }
-
-        let last_change = *change_indices.last().unwrap();
-        let last_hunk_end = (last_change + default_ctx).min(hunk.rows.len().saturating_sub(1));
-        hunk_slices.push((current_hunk_start, last_hunk_end));
-
-        let mut new_hunks = Vec::new();
+        let hunk_slices = slice_windows(&change_indices, hunk.rows.len(), default_ctx);
+        let mut new_hunks = Vec::with_capacity(hunk_slices.len());
         for (s_idx, e_idx) in hunk_slices {
             let rows = hunk.rows[s_idx..=e_idx].to_vec();
             if rows.is_empty() {
                 continue;
             }
-            let first_row = rows.first().unwrap();
-            let last_row = rows.last().unwrap();
-            let old_start = first_row.old_line.unwrap_or(hunk.old_start);
-            let new_start = first_row.new_line.unwrap_or(hunk.new_start);
-            let old_end = last_row.old_line.unwrap_or(old_start);
-            let new_end = last_row.new_line.unwrap_or(new_start);
-            let old_count = old_end.saturating_sub(old_start) + 1;
-            let new_count = new_end.saturating_sub(new_start) + 1;
-
-            new_hunks.push(OutputHunk {
-                old_start,
-                old_count,
-                new_start,
-                new_count,
-                rows,
-            });
+            new_hunks.push(hunk_from_rows(rows, hunk.old_start, hunk.new_start));
         }
 
         new_hunks
     }
+}
 
+/// Compute inclusive `(start, end)` slice windows around `change_indices`
+/// within a row sequence of length `total` using `default_ctx` lines of
+/// surrounding context. Gaps strictly larger than `2 * default_ctx` split into
+/// separate windows.
+pub(crate) fn slice_windows(
+    change_indices: &[usize],
+    total: usize,
+    default_ctx: usize,
+) -> Vec<(usize, usize)> {
+    debug_assert!(!change_indices.is_empty());
+    let mut windows = Vec::new();
+    let mut current_start = change_indices[0].saturating_sub(default_ctx);
+
+    for pair in change_indices.windows(2) {
+        let prev_change = pair[0];
+        let next_change = pair[1];
+        let ctx_between = next_change.saturating_sub(prev_change + 1);
+        if ctx_between > 2 * default_ctx {
+            let current_end = (prev_change + default_ctx).min(next_change - 1);
+            windows.push((current_start, current_end));
+            current_start = next_change.saturating_sub(default_ctx);
+        }
+    }
+
+    let last_change = *change_indices.last().unwrap();
+    let last_end = (last_change + default_ctx).min(total.saturating_sub(1));
+    windows.push((current_start, last_end));
+    windows
+}
+
+/// Construct an [`OutputHunk`] from a non-empty sliced row vector, deriving
+/// header spans from the first and last rows with fallback start coordinates.
+pub(crate) fn hunk_from_rows(
+    rows: Vec<OutputRow>,
+    fallback_old_start: u32,
+    fallback_new_start: u32,
+) -> OutputHunk {
+    let first_row = rows
+        .first()
+        .expect("hunk_from_rows requires non-empty rows");
+    let last_row = rows.last().expect("hunk_from_rows requires non-empty rows");
+    let old_start = first_row.old_line.unwrap_or(fallback_old_start);
+    let new_start = first_row.new_line.unwrap_or(fallback_new_start);
+    let old_end = last_row.old_line.unwrap_or(old_start);
+    let new_end = last_row.new_line.unwrap_or(new_start);
+    let old_count = old_end.saturating_sub(old_start) + 1;
+    let new_count = new_end.saturating_sub(new_start) + 1;
+    OutputHunk {
+        old_start,
+        old_count,
+        new_start,
+        new_count,
+        rows,
+    }
+}
+
+impl OutputHunk {
     pub fn reverse(mut self) -> Self {
         std::mem::swap(&mut self.old_start, &mut self.new_start);
         std::mem::swap(&mut self.old_count, &mut self.new_count);

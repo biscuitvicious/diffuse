@@ -79,12 +79,14 @@ impl AppState {
             ProjectionMode::Unified => {}
             ProjectionMode::Left => {
                 if self.left_output.is_none() {
-                    self.left_output = Some(self.base_output.project_left(self.visual_context));
+                    self.left_output =
+                        Some(self.base_output.project_left_slim(self.visual_context));
                 }
             }
             ProjectionMode::Right => {
                 if self.right_output.is_none() {
-                    self.right_output = Some(self.base_output.project_right(self.visual_context));
+                    self.right_output =
+                        Some(self.base_output.project_right_slim(self.visual_context));
                 }
             }
         }
@@ -103,9 +105,9 @@ impl AppState {
             };
             let projected = base_file.and_then(|f| {
                 if left {
-                    f.project_left(ctx)
+                    f.project_left_slim(ctx)
                 } else {
-                    f.project_right(ctx)
+                    f.project_right_slim(ctx)
                 }
             });
             match (out.files.iter().position(|f| f.path == path), projected) {
@@ -206,6 +208,38 @@ impl AppState {
                 .right_output
                 .as_mut()
                 .expect("Right projection cache must be populated while Right mode is active"),
+        }
+    }
+
+    /// Split borrows for the active file at `fi` (mutable) and its matching
+    /// master entry in `base_output` (immutable, holding `old_content`,
+    /// `new_content`, and `content_runs` omitted from slim projections).
+    pub(crate) fn active_file_mut_and_source(
+        &mut self,
+        fi: usize,
+    ) -> Option<(&mut OutputFile, Option<&OutputFile>)> {
+        match self.effective_projection_mode() {
+            ProjectionMode::Unified => Some((self.base_output.files.get_mut(fi)?, None)),
+            ProjectionMode::Left => {
+                let f = self
+                    .left_output
+                    .as_mut()
+                    .expect("Left projection cache must be populated while Left mode is active")
+                    .files
+                    .get_mut(fi)?;
+                let src = self.base_output.files.iter().find(|bf| bf.path == f.path);
+                Some((f, src))
+            }
+            ProjectionMode::Right => {
+                let f = self
+                    .right_output
+                    .as_mut()
+                    .expect("Right projection cache must be populated while Right mode is active")
+                    .files
+                    .get_mut(fi)?;
+                let src = self.base_output.files.iter().find(|bf| bf.path == f.path);
+                Some((f, src))
+            }
         }
     }
 

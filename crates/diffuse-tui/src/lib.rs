@@ -1056,7 +1056,7 @@ mod stream_reload_tests {
         )
     }
 
-    fn reload_stream(state: &AppState) -> ActiveStream {
+    fn reload_stream(state: &mut AppState) -> ActiveStream {
         let (tx, rx) = mpsc::channel();
         drop(tx);
         ActiveStream::new(
@@ -1088,7 +1088,7 @@ mod stream_reload_tests {
             temp_notes_path(),
             DiffuseTheme::dark(),
         );
-        let mut stream = reload_stream(&state);
+        let mut stream = reload_stream(&mut state);
         let updated_a =
             pipeline_files(&diff_for("a.rs", "fn old_a() {}", "fn v2_a() {}")).remove(0);
         let new_c = OutputFile {
@@ -1140,7 +1140,7 @@ mod stream_reload_tests {
             DiffuseTheme::dark(),
         )
         .with_expand_mods(Some(true));
-        let mut stream = reload_stream(&state);
+        let mut stream = reload_stream(&mut state);
         stream.pending_files = pipeline_files(&diff_for("a.rs", "fn old_a() {}", "fn v3_a() {} "));
 
         assert!(stream.flush_files(&mut state));
@@ -1200,7 +1200,7 @@ mod stream_reload_tests {
     }
 
     fn reloading_stream(
-        state: &AppState,
+        state: &mut AppState,
         rx: Receiver<OutputFile>,
         started_at: Instant,
     ) -> ActiveStream {
@@ -1221,7 +1221,7 @@ mod stream_reload_tests {
         let mut state = reload_state("a.rs", "fn old_a() {}", "fn new_a() {}");
         let (tx, rx) = mpsc::channel();
         let t0 = Instant::now();
-        let mut stream = reloading_stream(&state, rx, t0);
+        let mut stream = reloading_stream(&mut state, rx, t0);
         tx.send(pipeline_files(&diff_for("a.rs", "fn old_a() {}", "fn v2_a() {}")).remove(0))
             .unwrap();
         drop(tx);
@@ -1246,7 +1246,7 @@ mod stream_reload_tests {
         let mut state = reload_state("a.rs", "fn old_a() {}", "fn new_a() {}");
         let (tx, rx) = mpsc::channel();
         let t0 = Instant::now();
-        let mut stream = reloading_stream(&state, rx, t0);
+        let mut stream = reloading_stream(&mut state, rx, t0);
 
         // Inside the grace window nothing surfaces.
         assert!(matches!(

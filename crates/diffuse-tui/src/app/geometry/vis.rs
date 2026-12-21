@@ -984,4 +984,14 @@ impl AppState {
         let cur_row_nav = nav_counts.get(self.row_idx).copied().unwrap_or(1);
         min_vis + self.vis_line.min(cur_row_nav.saturating_sub(1))
     }
+
+    /// Cached counterpart to [`Self::cursor_visual_line`], reusing
+    /// [`Self::cached_geometry`] to avoid rescanning all rows on hot paths.
+    pub(crate) fn cached_cursor_visual_line(&mut self) -> usize {
+        let cw = self.effective_content_width();
+        let geo = self.cached_geometry(cw);
+        let min_vis = geo.starts.get(self.row_idx).copied().unwrap_or(0);
+        let cur_row_nav = geo.nav_counts.get(self.row_idx).copied().unwrap_or(1);
+        min_vis + self.vis_line.min(cur_row_nav.saturating_sub(1))
+    }
 }

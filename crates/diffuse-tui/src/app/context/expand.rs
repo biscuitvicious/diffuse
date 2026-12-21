@@ -142,7 +142,7 @@ impl AppState {
         self.cancel_gap_expand();
         let mode = self.effective_projection_mode();
         let step = self.expand_lines.max(1);
-        let Some(f) = self.active_output_mut().files.get_mut(fi) else {
+        let Some((f, source)) = self.active_file_mut_and_source(fi) else {
             return false;
         };
         if hi >= f.hunks.len() {
@@ -163,13 +163,14 @@ impl AppState {
             let old_start_line = (h0.old_start.saturating_sub(down_count as u32)).max(1);
             let new_start_line = (h0.new_start.saturating_sub(down_count as u32)).max(1);
 
+            let src = source.unwrap_or(f);
             let down_rows: Vec<OutputRow> = (0..down_count)
                 .map(|k| {
                     let old_num =
                         (mode != ProjectionMode::Right).then_some(old_start_line + k as u32);
                     let new_num =
                         (mode != ProjectionMode::Left).then_some(new_start_line + k as u32);
-                    build_context_row(f, mode, old_num, new_num)
+                    build_context_row(src, mode, old_num, new_num)
                 })
                 .collect();
 
@@ -200,13 +201,14 @@ impl AppState {
         let down_count = gap_count.min(step);
         let remaining_gap = gap_count - down_count;
 
+        let src = source.unwrap_or(f);
         let down_rows: Vec<OutputRow> = (0..down_count)
             .map(|k| {
                 let old_num = (mode != ProjectionMode::Right)
                     .then(|| (gap.old_end - down_count as u32 + 1) + k as u32);
                 let new_num = (mode != ProjectionMode::Left)
                     .then(|| (gap.new_end - down_count as u32 + 1) + k as u32);
-                build_context_row(f, mode, old_num, new_num)
+                build_context_row(src, mode, old_num, new_num)
             })
             .collect();
 
@@ -255,7 +257,7 @@ impl AppState {
         self.cancel_gap_expand();
         let mode = self.effective_projection_mode();
         let step = self.expand_lines.max(1);
-        let Some(f) = self.active_output_mut().files.get_mut(fi) else {
+        let Some((f, source)) = self.active_file_mut_and_source(fi) else {
             return false;
         };
         if hi >= f.hunks.len() {
@@ -307,12 +309,13 @@ impl AppState {
                 return false;
             }
             let up_count = gap_count.min(step);
+            let src = source.unwrap_or(f);
             let up_rows: Vec<OutputRow> = (0..up_count)
                 .map(|k| {
                     let old_num =
                         (mode != ProjectionMode::Right).then_some(last_old + 1 + k as u32);
                     let new_num = (mode != ProjectionMode::Left).then_some(last_new + 1 + k as u32);
-                    build_context_row(f, mode, old_num, new_num)
+                    build_context_row(src, mode, old_num, new_num)
                 })
                 .collect();
 
@@ -337,13 +340,14 @@ impl AppState {
             let up_count = gap_count.min(step);
             let remaining_gap = gap_count - up_count;
 
+            let src = source.unwrap_or(f);
             let up_rows: Vec<OutputRow> = (0..up_count)
                 .map(|k| {
                     let old_num =
                         (mode != ProjectionMode::Right).then_some(gap.old_start + k as u32);
                     let new_num =
                         (mode != ProjectionMode::Left).then_some(gap.new_start + k as u32);
-                    build_context_row(f, mode, old_num, new_num)
+                    build_context_row(src, mode, old_num, new_num)
                 })
                 .collect();
 

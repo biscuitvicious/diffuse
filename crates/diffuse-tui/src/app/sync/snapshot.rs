@@ -35,13 +35,13 @@ impl AppState {
     }
 
     /// Capture the active cursor coordinate anchor and screen Y offset.
-    pub fn capture_cursor_snapshot(&self) -> CursorSnapshot {
+    pub fn capture_cursor_snapshot(&mut self) -> CursorSnapshot {
         let cur_fi = self.current_file_idx();
         let cur_path = self
             .current_file()
             .map(|f| f.path.clone())
             .unwrap_or_default();
-        let old_vis = self.cursor_visual_line();
+        let old_vis = self.cached_cursor_visual_line();
         let screen_y = old_vis.saturating_sub(self.scroll);
 
         let row = self.current_flat_row();
@@ -290,7 +290,7 @@ impl AppState {
         self.row_idx = target_row.min(self.flat.len().saturating_sub(1));
         self.vis_line = 0;
 
-        let new_vis = self.cursor_visual_line();
+        let new_vis = self.cached_cursor_visual_line();
         self.scroll = new_vis.saturating_sub(snapshot.screen_y);
     }
 }

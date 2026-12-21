@@ -1329,6 +1329,92 @@ fn test_project_mod_row_keeps_mod_and_projects_runs() {
 }
 
 #[test]
+fn test_project_slim_omits_ancillary_and_slices_expanded_context() {
+    let mut rows = Vec::new();
+    for line in 1..=30u32 {
+        let row = match line {
+            5 => OutputRow {
+                kind: RowKind::Del,
+                mov_side: None,
+                new_line: None,
+                old_line: Some(line),
+                runs: vec![make_run(RunKind::Del, "removed")],
+                wholesale: false,
+                group: None,
+            },
+            25 => OutputRow {
+                kind: RowKind::Add,
+                mov_side: None,
+                new_line: Some(line),
+                old_line: None,
+                runs: vec![make_run(RunKind::Add, "added")],
+                wholesale: false,
+                group: None,
+            },
+            _ => OutputRow {
+                kind: RowKind::Ctx,
+                mov_side: None,
+                new_line: Some(line),
+                old_line: Some(line),
+                runs: vec![make_run(RunKind::Ctx, "ctx")],
+                wholesale: false,
+                group: None,
+            },
+        };
+        rows.push(row);
+    }
+    let hunk = OutputHunk {
+        old_start: 1,
+        old_count: 30,
+        new_start: 1,
+        new_count: 30,
+        rows,
+    };
+    let file = OutputFile {
+        path: std::path::PathBuf::from("big.rs"),
+        status: FileStatus::Modified,
+        counts: FileCounts {
+            adds: 1,
+            dels: 1,
+            ..Default::default()
+        },
+        old_content: vec!["old".into()],
+        new_content: vec!["new".into()],
+        content_runs: vec![vec![make_run(RunKind::Ctx, "old")]],
+        raw_hunks: vec![hunk.clone()],
+        hunks: vec![hunk],
+        ..Default::default()
+    };
+    let out = PipelineOutput {
+        files: vec![file],
+        branch: String::new(),
+        untracked_skipped: Vec::new(),
+    };
+
+    let left_full = out.project_left(2);
+    let left_slim = out.project_left_slim(2);
+    assert_eq!(left_slim.files[0].hunks, left_full.files[0].hunks);
+    assert_eq!(left_slim.files[0].counts, left_full.files[0].counts);
+    assert_eq!(left_slim.files[0].hunks.len(), 1);
+    assert_eq!(left_slim.files[0].hunks[0].rows.len(), 5);
+    assert!(left_slim.files[0].old_content.is_empty());
+    assert!(left_slim.files[0].new_content.is_empty());
+    assert!(left_slim.files[0].content_runs.is_empty());
+    assert!(left_slim.files[0].raw_hunks.is_empty());
+
+    let right_full = out.project_right(2);
+    let right_slim = out.project_right_slim(2);
+    assert_eq!(right_slim.files[0].hunks, right_full.files[0].hunks);
+    assert_eq!(right_slim.files[0].counts, right_full.files[0].counts);
+    assert_eq!(right_slim.files[0].hunks.len(), 1);
+    assert_eq!(right_slim.files[0].hunks[0].rows.len(), 5);
+    assert!(right_slim.files[0].old_content.is_empty());
+    assert!(right_slim.files[0].new_content.is_empty());
+    assert!(right_slim.files[0].content_runs.is_empty());
+    assert!(right_slim.files[0].raw_hunks.is_empty());
+}
+
+#[test]
 fn test_output_file_explicit_load_state() {
     let mut loaded = OutputFile {
         path: std::path::PathBuf::from("empty.rs"),

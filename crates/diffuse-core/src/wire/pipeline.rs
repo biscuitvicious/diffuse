@@ -61,6 +61,34 @@ impl PipelineOutput {
         }
     }
 
+    /// Same as [`Self::project_left`], omitting `raw_hunks`, `old_content`,
+    /// `new_content`, and `content_runs` for TUI projection caches.
+    pub fn project_left_slim(&self, context: usize) -> Self {
+        Self {
+            files: self
+                .files
+                .iter()
+                .filter_map(|f| f.project_left_slim(context))
+                .collect(),
+            branch: self.branch.clone(),
+            untracked_skipped: self.untracked_skipped.clone(),
+        }
+    }
+
+    /// Same as [`Self::project_right`], omitting `raw_hunks`, `old_content`,
+    /// `new_content`, and `content_runs` for TUI projection caches.
+    pub fn project_right_slim(&self, context: usize) -> Self {
+        Self {
+            files: self
+                .files
+                .iter()
+                .filter_map(|f| f.project_right_slim(context))
+                .collect(),
+            branch: self.branch.clone(),
+            untracked_skipped: self.untracked_skipped.clone(),
+        }
+    }
+
     pub fn reverse(mut self) -> Self {
         self.files = self.files.into_iter().map(OutputFile::reverse).collect();
         self
