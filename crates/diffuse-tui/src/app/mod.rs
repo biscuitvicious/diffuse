@@ -174,6 +174,7 @@ pub struct AppState {
     /// Grace-delay gate for on-demand collapsed file loads; suppresses
     /// `streaming...` during [`SETTLE_GRACE_DELAY`] so fast loads do not flash.
     pub(crate) loading_gate: Option<SettleGate>,
+    pub(crate) gap_expand: Option<context::reset::GapExpandState>,
     pub on_demand_tx: Option<mpsc::Sender<(usize, OutputFile)>>,
     pub on_demand_rx: Option<mpsc::Receiver<(usize, OutputFile)>>,
     pub(crate) search_scan_gen: u64,

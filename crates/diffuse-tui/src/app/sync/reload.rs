@@ -208,6 +208,7 @@ impl AppState {
         }
         self.loading_files.clear();
         self.loading_gate = None;
+        self.cancel_gap_expand();
         self.auto_scroll_on_load = None;
         self.file_browser_last_synced_file = None;
         self.rebuild_flat_preserving_snapshot(snapshot);
@@ -218,6 +219,7 @@ impl AppState {
     /// Clear flat layout, hunk metadata, and scroll position when the active
     /// output becomes empty.
     fn clear_layout_state(&mut self) {
+        self.cancel_gap_expand();
         self.flat.clear();
         self.hunk_starts.clear();
         self.hunk_meta.clear();
@@ -243,6 +245,7 @@ impl AppState {
 
         self.loading_files.clear();
         self.loading_gate = None;
+        self.cancel_gap_expand();
         self.auto_scroll_on_load = None;
         self.file_browser_last_synced_file = None;
         self.expanded_mods.clear();

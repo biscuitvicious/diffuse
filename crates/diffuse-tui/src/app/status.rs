@@ -46,7 +46,7 @@ impl AppState {
     }
 
     pub fn streaming_dot_at(&self, now: Instant) -> &'static str {
-        if !self.is_streaming {
+        if !self.is_streaming && !self.is_expanding_gaps_visible() {
             return "●";
         }
         let Some(last_activity) = self.last_stream_activity else {

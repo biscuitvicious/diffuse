@@ -84,6 +84,7 @@ impl AppState {
             common_prefix: effective_prefix,
             width: main_width,
             is_streaming: self.is_streaming,
+            is_expanding_gaps: self.is_expanding_gaps_visible(),
             streaming_dot: self.streaming_dot(),
             status_message: status_msg,
             search_overlay: self.search_overlay_status(),

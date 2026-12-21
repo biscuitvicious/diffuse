@@ -725,6 +725,9 @@ pub fn run_session_with_clock<S: Session + ?Sized, C: Fn() -> Instant>(
         if state.poll_loading_indicator() {
             dirty = true;
         }
+        if state.poll_gap_expand() {
+            dirty = true;
+        }
         if state.poll_search_scan() {
             dirty = true;
         }
@@ -891,7 +894,7 @@ pub fn run_session_with_clock<S: Session + ?Sized, C: Fn() -> Instant>(
             dirty = true;
         }
 
-        if state.is_streaming {
+        if state.is_streaming || state.is_expanding_gaps_visible() {
             let cur_dot = state.streaming_dot();
             if cur_dot != last_dot {
                 dirty = true;
@@ -901,6 +904,7 @@ pub fn run_session_with_clock<S: Session + ?Sized, C: Fn() -> Instant>(
 
         let has_active_timers = active_stream.is_some()
             || !state.loading_files.is_empty()
+            || state.has_pending_gap_expand()
             || state.has_pending_search_work();
 
         let size = session.size();

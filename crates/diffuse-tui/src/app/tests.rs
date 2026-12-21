@@ -1311,6 +1311,170 @@ index 111..222 100644
 }
 
 #[test]
+fn test_expand_all_hidden_and_reset_all_context_one_shot_invariants() {
+    let diff = r#"diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -10,3 +10,3 @@
+ // ctx 10
+-let a = 1;
++let a = 2;
+ // ctx 12
+@@ -40,3 +40,3 @@
+ // ctx 40
+-let b = 3;
++let b = 4;
+ // ctx 42
+"#;
+    let old_lines: Vec<String> = (1..=60).map(|i| format!("// old {i}")).collect();
+    let new_lines: Vec<String> = (1..=60).map(|i| format!("// new {i}")).collect();
+    let make_state = |mode: crate::types::ProjectionMode| {
+        let old_map: HashMap<PathBuf, String> = [(PathBuf::from("a.rs"), old_lines.join("\n"))]
+            .into_iter()
+            .collect();
+        let new_map: HashMap<PathBuf, String> = [(PathBuf::from("a.rs"), new_lines.join("\n"))]
+            .into_iter()
+            .collect();
+        let out = run_pipeline_full(
+            diff,
+            Some(new_map),
+            Some(old_map),
+            PipelineOptions::default(),
+        );
+        AppState::new(
+            out,
+            "repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        )
+        .with_expand_lines(5)
+        .with_projection_mode(mode)
+    };
+
+    for mode in [
+        crate::types::ProjectionMode::Unified,
+        crate::types::ProjectionMode::Left,
+        crate::types::ProjectionMode::Right,
+    ] {
+        let mut state = make_state(mode);
+        state.expand_all_hidden();
+        let f = &state.active_output().files[0];
+        assert_eq!(f.hunks.len(), 1, "mode {mode:?} merges all hunks into 1");
+        assert_eq!(f.rows, f.hunks[0].rows, "f.rows matches merged hunk");
+        assert_eq!(f.rows.len(), 60, "all 60 lines expanded in {mode:?}");
+        if mode != crate::types::ProjectionMode::Right {
+            assert_eq!((f.hunks[0].old_start, f.hunks[0].old_count), (1, 60));
+        }
+        if mode != crate::types::ProjectionMode::Left {
+            assert_eq!((f.hunks[0].new_start, f.hunks[0].new_count), (1, 60));
+        }
+        // Calling again when already expanded is a clean no-op.
+        state.expand_all_hidden();
+        assert_eq!(state.active_output().files[0].rows.len(), 60);
+
+        state.reset_all_context();
+        let f = &state.active_output().files[0];
+        assert_eq!(f.hunks.len(), 2, "reset restores 2 hunks in {mode:?}");
+        let expected_rows: Vec<_> = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
+        assert_eq!(f.rows, expected_rows, "f.rows matches reset hunks");
+    }
+
+    // Verify single-step splice paths stay in sync with f.hunks (partial above,
+    // partial below, and merge).
+    let mut state = make_state(crate::types::ProjectionMode::Unified);
+    assert!(state.expand_hunk_above(0, 1));
+    assert!(state.expand_hunk_below(0, 0));
+    let f = &state.active_output().files[0];
+    let expected: Vec<_> = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
+    assert_eq!(f.rows, expected);
+    while state.active_output().files[0].hunks.len() > 1 {
+        assert!(state.expand_hunk_above(0, 1));
+    }
+    let f = &state.active_output().files[0];
+    assert_eq!(f.rows, f.hunks[0].rows);
+}
+
+#[test]
+fn test_expand_all_hidden_async_debounce_and_cancel() {
+    use std::time::{Duration, Instant};
+
+    let diff = r#"diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -10,3 +10,3 @@
+ // ctx 10
+-let a = 1;
++let a = 2;
+ // ctx 12
+"#;
+    let old_lines: Vec<String> = (1..=30).map(|i| format!("// old {i}")).collect();
+    let new_lines: Vec<String> = (1..=30).map(|i| format!("// new {i}")).collect();
+    let old_map: HashMap<PathBuf, String> = [(PathBuf::from("a.rs"), old_lines.join("\n"))]
+        .into_iter()
+        .collect();
+    let new_map: HashMap<PathBuf, String> = [(PathBuf::from("a.rs"), new_lines.join("\n"))]
+        .into_iter()
+        .collect();
+    let out = run_pipeline_full(
+        diff,
+        Some(new_map),
+        Some(old_map),
+        PipelineOptions::default(),
+    );
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    state.enable_async_on_demand();
+
+    // Drive a controlled channel so debounce timing and dot blinking are exact.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let t0 = Instant::now();
+    state.gap_expand = Some(crate::app::context::reset::GapExpandState::test_new(
+        crate::types::ProjectionMode::Unified,
+        cancel.clone(),
+        rx,
+        t0,
+        1,
+    ));
+
+    // Before 120ms: indicator stays hidden.
+    assert!(!state.poll_gap_expand_at(t0 + Duration::from_millis(60)));
+    assert!(!state.is_expanding_gaps_visible());
+
+    // At 120ms: indicator surfaces and blinks on backend progress.
+    assert!(state.poll_gap_expand_at(t0 + crate::app::SETTLE_GRACE_DELAY));
+    assert!(state.is_expanding_gaps_visible());
+    let _ = tx.send(crate::app::context::reset::GapExpandMsg::Progress);
+    assert!(!state.poll_gap_expand_at(t0 + crate::app::SETTLE_GRACE_DELAY));
+    assert_eq!(
+        state.last_stream_activity,
+        Some(t0 + crate::app::SETTLE_GRACE_DELAY)
+    );
+
+    // Canceling sets the flag and clears state immediately.
+    state.cancel_gap_expand();
+    assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(!state.has_pending_gap_expand());
+    assert!(!state.is_expanding_gaps_visible());
+
+    // End-to-end async execution finishes cleanly and merges all 30 lines.
+    state.expand_all_hidden();
+    assert!(state.has_pending_gap_expand());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while state.has_pending_gap_expand() && Instant::now() < deadline {
+        let _ = state.poll_gap_expand();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!state.has_pending_gap_expand());
+    assert_eq!(state.active_output().files[0].hunks.len(), 1);
+    assert_eq!(state.active_output().files[0].rows.len(), 30);
+}
+
+#[test]
 fn test_h1_divider_down_arrow_click_expands_top_and_stays_in_view() {
     let diff = r#"diff --git a/TODO.md b/TODO.md
 index 1111111..2222222 100644

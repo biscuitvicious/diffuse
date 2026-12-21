@@ -14,7 +14,7 @@ use crate::{
 /// Build a single context `OutputRow` for the given line coordinates under
 /// `mode`. In `Left`/`Right` projection modes only the surviving side's line
 /// number and source content are read.
-fn build_context_row(
+pub(super) fn build_context_row(
     f: &OutputFile,
     mode: ProjectionMode,
     old_line: Option<u32>,
@@ -58,7 +58,7 @@ fn build_context_row(
 }
 
 /// Inclusive gap size between two hunk boundaries for the active projection.
-fn range_len(start: u32, end: u32) -> usize {
+pub(super) fn range_len(start: u32, end: u32) -> usize {
     if end >= start {
         (end - start + 1) as usize
     } else {
@@ -66,15 +66,18 @@ fn range_len(start: u32, end: u32) -> usize {
     }
 }
 
-struct GapBounds {
-    old_start: u32,
-    old_end: u32,
-    new_start: u32,
-    new_end: u32,
+pub(super) struct GapBounds {
+    pub(super) old_start: u32,
+    pub(super) old_end: u32,
+    pub(super) new_start: u32,
+    pub(super) new_end: u32,
 }
 
 impl GapBounds {
-    fn between(h1: &crate::core::wire::OutputHunk, h2: &crate::core::wire::OutputHunk) -> Self {
+    pub(super) fn between(
+        h1: &crate::core::wire::OutputHunk,
+        h2: &crate::core::wire::OutputHunk,
+    ) -> Self {
         Self {
             old_start: h1.old_start.saturating_add(h1.old_count.saturating_sub(1)) + 1,
             old_end: h2.old_start.saturating_sub(1),
@@ -83,7 +86,7 @@ impl GapBounds {
         }
     }
 
-    fn count(&self, mode: ProjectionMode) -> usize {
+    pub(super) fn count(&self, mode: ProjectionMode) -> usize {
         match mode {
             ProjectionMode::Left => range_len(self.old_start, self.old_end),
             ProjectionMode::Right => range_len(self.new_start, self.new_end),
@@ -99,8 +102,29 @@ impl GapBounds {
     }
 }
 
+/// Row offset of the start of `hunks[hi]` inside `f.rows`.
+fn hunk_row_offset(f: &OutputFile, hi: usize) -> usize {
+    f.hunks[..hi].iter().map(|h| h.rows.len()).sum()
+}
+
+/// Splice newly inserted context rows into `f.rows` when flat rows are
+/// materialized; when `f.rows` is empty (e.g. wire/JSONL input loaded with
+/// `FlatRowsMode::Never`), leave it empty so readers continue to use `f.hunks`.
+fn splice_into_file_rows(f: &mut OutputFile, insert_at: usize, new_rows: &[OutputRow]) {
+    if f.rows.is_empty() {
+        return;
+    }
+    debug_assert_eq!(
+        f.rows.len(),
+        f.hunks.iter().map(|h| h.rows.len()).sum::<usize>()
+    );
+    f.rows
+        .splice(insert_at..insert_at, new_rows.iter().cloned());
+}
+
 /// Merge `hunks[next_hi]` into `hunks[prev_hi]` with `bridge_rows` between
-/// them, updating hunk line-span counts and `hunk_meta`.
+/// them, updating hunk line-span counts and splicing only the new bridge rows
+/// into `f.rows`.
 fn merge_hunks(
     f: &mut OutputFile,
     prev_hi: usize,
@@ -108,6 +132,8 @@ fn merge_hunks(
     bridge_rows: Vec<OutputRow>,
     mode: ProjectionMode,
 ) {
+    let insert_at = hunk_row_offset(f, prev_hi) + f.hunks[prev_hi].rows.len();
+    splice_into_file_rows(f, insert_at, &bridge_rows);
     let h2 = f.hunks.remove(next_hi);
     f.hunks[prev_hi].rows.extend(bridge_rows);
     f.hunks[prev_hi].rows.extend(h2.rows);
@@ -119,7 +145,6 @@ fn merge_hunks(
         f.hunks[prev_hi].new_count =
             (h2.new_start + h2.new_count).saturating_sub(f.hunks[prev_hi].new_start);
     }
-    f.rows = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
 }
 
 impl AppState {
@@ -137,6 +162,7 @@ impl AppState {
     /// Mutate-only core of [`Self::expand_hunk_above`]: no viewport capture or
     /// restore.
     fn expand_hunk_above_mutate(&mut self, fi: usize, hi: usize) -> bool {
+        self.cancel_gap_expand();
         let mode = self.effective_projection_mode();
         let step = self.expand_lines.max(1);
         let Some(f) = self.active_output_mut().files.get_mut(fi) else {
@@ -170,7 +196,8 @@ impl AppState {
                 })
                 .collect();
 
-            let mut new_h0_rows = down_rows.clone();
+            let mut new_h0_rows = down_rows;
+            splice_into_file_rows(f, 0, &new_h0_rows);
             new_h0_rows.extend(mem::take(&mut f.hunks[0].rows));
             f.hunks[0].rows = new_h0_rows;
             if mode != ProjectionMode::Right {
@@ -181,7 +208,6 @@ impl AppState {
                 f.hunks[0].new_start -= down_count as u32;
                 f.hunks[0].new_count += down_count as u32;
             }
-            f.rows.splice(0..0, down_rows);
             if fi < self.hunk_meta.len() && !self.hunk_meta[fi].is_empty() {
                 self.hunk_meta[fi][0].above += down_count;
             }
@@ -217,6 +243,8 @@ impl AppState {
                 }
             }
         } else {
+            let insert_at = hunk_row_offset(f, next_hi);
+            splice_into_file_rows(f, insert_at, &down_rows);
             let mut new_h2_rows = down_rows;
             new_h2_rows.extend(mem::take(&mut f.hunks[next_hi].rows));
             f.hunks[next_hi].rows = new_h2_rows;
@@ -228,7 +256,6 @@ impl AppState {
                 f.hunks[next_hi].new_start -= down_count as u32;
                 f.hunks[next_hi].new_count += down_count as u32;
             }
-            f.rows = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
             if fi < self.hunk_meta.len() && next_hi < self.hunk_meta[fi].len() {
                 self.hunk_meta[fi][next_hi].above += down_count;
             }
@@ -251,6 +278,7 @@ impl AppState {
     /// Mutate-only core of [`Self::expand_hunk_below`]: no viewport capture or
     /// restore.
     fn expand_hunk_below_mutate(&mut self, fi: usize, hi: usize) -> bool {
+        self.cancel_gap_expand();
         let mode = self.effective_projection_mode();
         let step = self.expand_lines.max(1);
         let Some(f) = self.active_output_mut().files.get_mut(fi) else {
@@ -314,14 +342,16 @@ impl AppState {
                 })
                 .collect();
 
-            f.hunks[hi].rows.extend(up_rows.clone());
+            if !f.rows.is_empty() {
+                f.rows.extend(up_rows.iter().cloned());
+            }
+            f.hunks[hi].rows.extend(up_rows);
             if mode != ProjectionMode::Right {
                 f.hunks[hi].old_count += up_count as u32;
             }
             if mode != ProjectionMode::Left {
                 f.hunks[hi].new_count += up_count as u32;
             }
-            f.rows.extend(up_rows);
             if fi < self.hunk_meta.len() && hi < self.hunk_meta[fi].len() {
                 self.hunk_meta[fi][hi].below += up_count;
             }
@@ -355,6 +385,8 @@ impl AppState {
                     }
                 }
             } else {
+                let insert_at = hunk_row_offset(f, prev_hi) + f.hunks[prev_hi].rows.len();
+                splice_into_file_rows(f, insert_at, &up_rows);
                 f.hunks[prev_hi].rows.extend(up_rows);
                 if mode != ProjectionMode::Right {
                     f.hunks[prev_hi].old_count += up_count as u32;
@@ -362,7 +394,6 @@ impl AppState {
                 if mode != ProjectionMode::Left {
                     f.hunks[prev_hi].new_count += up_count as u32;
                 }
-                f.rows = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
                 if fi < self.hunk_meta.len() && prev_hi < self.hunk_meta[fi].len() {
                     self.hunk_meta[fi][prev_hi].below += up_count;
                 }

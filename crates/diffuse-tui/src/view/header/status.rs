@@ -39,6 +39,7 @@ pub struct StatusBarContext<'a> {
     pub common_prefix: Option<&'a Path>,
     pub width: usize,
     pub is_streaming: bool,
+    pub is_expanding_gaps: bool,
     pub streaming_dot: &'a str,
     /// Ephemeral action feedback shown first when present.
     pub status_message: Option<(&'a str, bool)>,

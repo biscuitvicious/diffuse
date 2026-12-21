@@ -36,11 +36,16 @@ pub(crate) struct CursorAnchor {
 }
 
 impl AppState {
-    pub(crate) fn capture_divider_anchor(&self, fi: usize, hi: usize) -> DividerAnchors {
-        let cursor_screen_y: isize = (self.cursor_visual_line() as isize) - (self.scroll as isize);
+    pub(crate) fn capture_divider_anchor(&mut self, fi: usize, hi: usize) -> DividerAnchors {
         let cw = self.effective_content_width();
-        let callouts = self.note_callouts(cw);
-        let (starts, counts, seg_counts, _, _) = self.compute_geometry(cw, &callouts);
+        let geo = self.cached_geometry(cw);
+        let min_vis = geo.starts.get(self.row_idx).copied().unwrap_or(0);
+        let cur_row_nav = geo.nav_counts.get(self.row_idx).copied().unwrap_or(1);
+        let cursor_vis = min_vis + self.vis_line.min(cur_row_nav.saturating_sub(1));
+        let cursor_screen_y: isize = (cursor_vis as isize) - (self.scroll as isize);
+        let starts = &geo.starts;
+        let counts = &geo.counts;
+        let seg_counts = &geo.seg_counts;
 
         // Flat indices that carry leading hunk-divider segments.
         let div_flats: HashSet<usize> = self.hunk_starts.iter().map(|hs| hs.flat).collect();
@@ -74,8 +79,8 @@ impl AppState {
 
         let (div_vis, below, below_text_screen_y, above, above_text_screen_y) = if is_bottom {
             let div_vis = self
-                .bottom_divider_vis_line_from_layout(fi, &starts)
-                .unwrap_or_else(|| self.cursor_visual_line());
+                .bottom_divider_vis_line_from_layout(fi, starts)
+                .unwrap_or(cursor_vis);
             let bot_row = self
                 .flat
                 .iter()
@@ -95,9 +100,7 @@ impl AppState {
                 .iter()
                 .find(|hs| hs.file == fi && hs.hunk == hi)
                 .map(|hs| hs.flat);
-            let div_vis = div_start
-                .map(|flat| starts[flat])
-                .unwrap_or_else(|| self.cursor_visual_line());
+            let div_vis = div_start.map(|flat| starts[flat]).unwrap_or(cursor_vis);
             let below = div_start.and_then(coord_of);
             let below_text_screen_y = div_start
                 .map(|flat| starts[flat] + text_off(flat))
@@ -143,9 +146,11 @@ impl AppState {
         self.hunk_starts = hunk_starts;
 
         let cw = self.effective_content_width();
-        let callouts = self.note_callouts(cw);
-        let (starts, counts, seg_counts, _nav_counts, total_vis_lines) =
-            self.compute_geometry(cw, &callouts);
+        let geo = self.cached_geometry(cw);
+        let starts = &geo.starts;
+        let counts = &geo.counts;
+        let seg_counts = &geo.seg_counts;
+        let total_vis_lines = geo.total_vis_lines;
 
         let is_bottom = anchors.is_bottom;
         let divider_gone = if is_bottom {
@@ -179,12 +184,17 @@ impl AppState {
             starts[pos] + off
         };
         let div_vis = if is_bottom {
-            self.bottom_divider_vis_line_from_layout(fi, &starts)
+            self.bottom_divider_vis_line_from_layout(fi, starts)
         } else {
             self.hunk_starts
                 .iter()
                 .find(|hs| hs.file == fi && hs.hunk == hi)
                 .map(|hs| starts[hs.flat])
+        };
+        let cursor_vis = {
+            let min_vis = starts.get(self.row_idx).copied().unwrap_or(0);
+            let cur_row_nav = geo.nav_counts.get(self.row_idx).copied().unwrap_or(1);
+            min_vis + self.vis_line.min(cur_row_nav.saturating_sub(1))
         };
         let div_vis = div_vis
             .or_else(|| {
@@ -194,7 +204,7 @@ impl AppState {
                     None
                 }
             })
-            .unwrap_or_else(|| self.cursor_visual_line());
+            .unwrap_or(cursor_vis);
         let pivot_screen_y = if divider_gone {
             fallback_screen_y.unwrap_or(anchors.div_screen_y)
         } else {
@@ -216,9 +226,10 @@ impl AppState {
     /// the position is on screen, above the screen, or below the screen.
     pub(crate) fn retain_cursor_visual_position(&mut self, cursor_screen_y: isize) {
         let cw = self.effective_content_width();
-        let callouts = self.note_callouts(cw);
-        let (starts, _counts, _, nav_counts, total_vis_lines) =
-            self.compute_geometry(cw, &callouts);
+        let geo = self.cached_geometry(cw);
+        let starts = &geo.starts;
+        let nav_counts = &geo.nav_counts;
+        let total_vis_lines = geo.total_vis_lines;
 
         let max_rows = self.viewport_height.max(1);
         let max_scroll = total_vis_lines.saturating_sub(max_rows);

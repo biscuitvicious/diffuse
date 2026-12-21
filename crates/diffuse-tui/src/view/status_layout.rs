@@ -50,7 +50,8 @@ fn push_segment(
 /// Build the ordered segment list from most persistent to most ephemeral:
 /// common prefix -> search overlay -> hunk edit -> active `ViewMode` badge ->
 /// expanded diff -> col -> go -> error/status message ->
-/// persistent empty-state notice (zero files) -> streaming.
+/// persistent empty-state notice (zero files) -> streaming / expanding hunk
+/// gaps.
 fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     let p = &ctx.theme.palette.ui;
 
@@ -133,6 +134,18 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
             ctx.streaming_dot
         };
         trailing.push((Cow::Owned(format!("{dot} streaming...")), p.accent, true));
+    }
+    if ctx.is_expanding_gaps {
+        let dot = if ctx.streaming_dot.is_empty() {
+            "●"
+        } else {
+            ctx.streaming_dot
+        };
+        trailing.push((
+            Cow::Owned(format!("{dot} expanding hunk gaps...")),
+            p.accent,
+            true,
+        ));
     }
 
     let mut segs = Vec::new();
@@ -251,6 +264,7 @@ mod tests {
                 common_prefix: None,
                 width,
                 is_streaming: false,
+                is_expanding_gaps: false,
                 streaming_dot: "●",
                 status_message: None,
                 search_overlay: None,
@@ -498,6 +512,7 @@ mod empty_state_tests {
             common_prefix: None,
             width,
             is_streaming: false,
+            is_expanding_gaps: false,
             streaming_dot: "●",
             status_message: None,
             search_overlay: None,
@@ -572,5 +587,22 @@ mod empty_state_tests {
             .expect("hunk edit segment");
         assert_eq!(badge.color, c.theme.palette.ui.count_mods);
         assert!(badge.bold);
+    }
+
+    #[test]
+    fn test_layout_expanding_hunk_gaps_indicator() {
+        let mut c = empty_ctx(100);
+        c.total_files = 1;
+        c.is_expanding_gaps = true;
+        c.streaming_dot = " ";
+        let layout = status_layout(&c);
+        assert_eq!(plain(&layout), "unified ·   expanding hunk gaps...");
+        let seg = layout
+            .segments
+            .iter()
+            .find(|s| s.text.contains("expanding hunk gaps..."))
+            .expect("expanding hunk gaps segment");
+        assert_eq!(seg.color, c.theme.palette.ui.accent);
+        assert!(seg.bold);
     }
 }

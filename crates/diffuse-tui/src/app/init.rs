@@ -125,6 +125,7 @@ impl AppState {
             projection_mode: crate::types::ProjectionMode::Unified,
             loading_files: HashSet::new(),
             loading_gate: None,
+            gap_expand: None,
             on_demand_tx: None,
             on_demand_rx: None,
             search_scan_gen: 0,
