@@ -410,8 +410,13 @@ impl AppState {
                     if in_viewport && col >= diff_x {
                         let local_col = col - diff_x;
                         let row_in_viewport = row - header_offset;
-                        let target_vis = self.viewport_row_to_visual(row_in_viewport);
                         let geo = self.cached_geometry(self.last_content_width);
+                        let target_vis = self.viewport_row_to_visual_from_layout(
+                            &geo.starts,
+                            &geo.seg_counts,
+                            geo.content_width,
+                            row_in_viewport,
+                        );
                         let starts = &geo.starts;
                         let counts = &geo.counts;
                         let nav_counts = &geo.nav_counts;
@@ -680,8 +685,13 @@ impl AppState {
                         self.shift_selecting = false;
                     }
                     let row_in_viewport = row.saturating_sub(header_offset);
-                    let target_vis = self.viewport_row_to_visual(row_in_viewport);
                     let geo = self.cached_geometry(self.last_content_width);
+                    let target_vis = self.viewport_row_to_visual_from_layout(
+                        &geo.starts,
+                        &geo.seg_counts,
+                        geo.content_width,
+                        row_in_viewport,
+                    );
                     let i = geo
                         .starts
                         .partition_point(|&s| s <= target_vis)

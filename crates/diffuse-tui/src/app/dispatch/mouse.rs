@@ -107,8 +107,13 @@ impl AppState {
             return None;
         }
         let row_in_viewport = row - header_offset;
-        let target_vis = self.viewport_row_to_visual(row_in_viewport);
         let geo = self.cached_geometry(cw);
+        let target_vis = self.viewport_row_to_visual_from_layout(
+            &geo.starts,
+            &geo.seg_counts,
+            geo.content_width,
+            row_in_viewport,
+        );
         if target_vis >= geo.total_vis_lines {
             return None;
         }

@@ -159,10 +159,16 @@ impl AppState {
     }
 
     /// Translate a viewport-relative screen row (0..vh) to its corresponding
-    /// visual line offset, taking into account pinned sticky file and hunk
-    /// headers.
-    pub fn viewport_row_to_visual(&self, row_in_viewport: usize) -> usize {
-        if let Some(s) = self.sticky_header_info(self.last_content_width) {
+    /// visual line offset using precomputed layout slices, taking pinned sticky
+    /// file and hunk headers into account.
+    pub(crate) fn viewport_row_to_visual_from_layout(
+        &self,
+        starts: &[usize],
+        seg_counts: &[usize],
+        content_width: usize,
+        row_in_viewport: usize,
+    ) -> usize {
+        if let Some(s) = self.sticky_header_info_from_layout(starts, seg_counts, content_width) {
             if row_in_viewport < s.sticky_lines_count {
                 s.banner_vis + s.sticky_start_seg + row_in_viewport
             } else if let Some(h) = s.hunk
@@ -176,6 +182,19 @@ impl AppState {
         } else {
             self.scroll + row_in_viewport
         }
+    }
+
+    /// Translate a viewport-relative screen row (0..vh) to its corresponding
+    /// visual line offset, taking into account pinned sticky file and hunk
+    /// headers.
+    pub fn viewport_row_to_visual(&self, row_in_viewport: usize) -> usize {
+        let (starts, _, seg_counts, _) = self.visual_geometry(self.last_content_width);
+        self.viewport_row_to_visual_from_layout(
+            &starts,
+            &seg_counts,
+            self.last_content_width,
+            row_in_viewport,
+        )
     }
 
     /// Render the diff rows for the current viewport slice as Ratatui
