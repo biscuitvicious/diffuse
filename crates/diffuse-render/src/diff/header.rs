@@ -245,7 +245,7 @@ pub fn write_file_header_bar_with_split<W: Write>(
     // preserves the exact open/close skeleton (bold base runs emit bare
     // text, path runs drop bold around their color, count runs keep the
     // redundant bold set before their color).
-    let styled = banner_spans(&banner, None);
+    let styled = banner_spans(&banner, &[]);
 
     let write_banner_runs = |bar: &mut String| -> fmt::Result {
         for (span, styled_span) in banner.spans.iter().zip(&styled) {
@@ -345,17 +345,107 @@ pub fn write_raw_file_header<W: Write>(
     writeln!(out, "{}{line2}{FG_RESET}", header_fg.fg_code())
 }
 
+/// Styling applied to one changed side inside a `{old => new}` rename segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenameStyle {
+    /// `<old>` side inside `{old => new}`, rendered italic with
+    /// strikethrough.
+    Old,
+    /// `<new>` side inside `{old => new}`, rendered bold.
+    New,
+}
+
+/// One styled visual-column range inside a file banner's rename path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenameStyleRange {
+    pub start: usize,
+    pub end: usize,
+    pub style: RenameStyle,
+}
+
+/// Compute sorted, non-overlapping visual-column ranges styling `<old>` italic
+/// with strikethrough and `<new>` bold inside every `{old => new}` segment of
+/// `banner`'s path.
+#[must_use]
+pub fn rename_style_ranges(
+    file: &OutputFile,
+    banner: &FileHeaderBanner,
+    common_prefix: Option<&Path>,
+) -> Vec<RenameStyleRange> {
+    use crate::core::wire::{RenamePart, diff_rename_path};
+
+    let Some(old_path) = file.old_path.as_deref() else {
+        return Vec::new();
+    };
+    if old_path == file.path {
+        return Vec::new();
+    }
+
+    let (old, new) = match common_prefix {
+        Some(prefix) => (
+            old_path.strip_prefix(prefix).unwrap_or(old_path),
+            file.path.strip_prefix(prefix).unwrap_or(&file.path),
+        ),
+        None => (old_path, file.path.as_path()),
+    };
+
+    let Some(parts) = diff_rename_path(old, new) else {
+        return Vec::new();
+    };
+
+    // Path starts after the leading ruler, optional collapse caret, and badge.
+    let mut col: usize = banner
+        .spans
+        .iter()
+        .take_while(|s| s.role != HeaderRole::Path)
+        .map(|s| display_width(&s.text))
+        .sum();
+    let mut ranges = Vec::new();
+    for part in parts {
+        match part {
+            RenamePart::Common(text) => {
+                col += display_width(&text);
+            }
+            RenamePart::Changed { old, new } => {
+                // `{old => new}`
+                col += 1;
+                let old_w = display_width(&old);
+                if old_w > 0 {
+                    ranges.push(RenameStyleRange {
+                        start: col,
+                        end: col + old_w,
+                        style: RenameStyle::Old,
+                    });
+                }
+                col += old_w + 4;
+                let new_w = display_width(&new);
+                if new_w > 0 {
+                    ranges.push(RenameStyleRange {
+                        start: col,
+                        end: col + new_w,
+                        style: RenameStyle::New,
+                    });
+                }
+                col += new_w + 1;
+            }
+        }
+    }
+    ranges
+}
+
 /// Project a canonical [`FileHeaderBanner`] onto ordered [`StyledSpan`]s:
 /// the span-native twin of the ANSI banner serializer in
 /// [`write_file_header_bar_with_width`]. Base runs render bold in the
 /// surface foreground, path runs in the path color without bold, and count
 /// runs bold in their bucket color; every span rides on the banner surface
-/// background. `rename` is an optional visual-column range (the shared
-/// directory prefix) overlaid with the desaturated-purple underline the
-/// ANSI path emits, preserving each overlapped span's other flags exactly
-/// as the ANSI open sequence (which never touches bold state) does.
+/// background. `rename_ranges` overlays `<old>` with italic strikethrough and
+/// `<new>` with bold inside `{old => new}` segments, keeping the banner's path
+/// color and preserving each overlapped span's other flags.
 #[must_use]
-pub fn banner_spans(banner: &FileHeaderBanner, rename: Option<(usize, usize)>) -> Vec<StyledSpan> {
+pub fn banner_spans(
+    banner: &FileHeaderBanner,
+    rename_ranges: &[RenameStyleRange],
+) -> Vec<StyledSpan> {
     let bg = Some(banner.surface.bg);
     let mut spans = Vec::with_capacity(banner.spans.len());
     for span in &banner.spans {
@@ -372,22 +462,18 @@ pub fn banner_spans(banner: &FileHeaderBanner, rename: Option<(usize, usize)>) -
         };
         spans.push(styled);
     }
-    if let Some((start, end)) = rename {
-        spans = underline_range(spans, start, end, Color::Fixed(139));
+    if !rename_ranges.is_empty() {
+        spans = apply_rename_ranges(spans, rename_ranges);
     }
     spans
 }
 
-/// Overlay a visual-column range with an underline in `color`, splitting
+/// Overlay sorted, non-overlapping rename style ranges onto `spans`, splitting
 /// overlapped spans and preserving their other flags.
-fn underline_range(
-    spans: Vec<StyledSpan>,
-    start: usize,
-    end: usize,
-    color: Color,
-) -> Vec<StyledSpan> {
-    let mut out = Vec::with_capacity(spans.len() + 2);
+fn apply_rename_ranges(spans: Vec<StyledSpan>, ranges: &[RenameStyleRange]) -> Vec<StyledSpan> {
+    let mut out = Vec::with_capacity(spans.len() + ranges.len() * 2);
     let mut col = 0usize;
+    let mut r_idx = 0usize;
     for span in spans {
         let span_width: usize = if is_printable_ascii(&span.text) {
             span.text.len()
@@ -395,29 +481,56 @@ fn underline_range(
             span.text.graphemes(true).map(grapheme_width).sum()
         };
         let span_start = col;
-        col += span_width;
-        if col <= start || span_start >= end || span.text.is_empty() {
+        let span_end = col + span_width;
+        col = span_end;
+
+        while r_idx < ranges.len() && ranges[r_idx].end <= span_start {
+            r_idx += 1;
+        }
+        if r_idx >= ranges.len() || ranges[r_idx].start >= span_end || span.text.is_empty() {
             out.push(span);
             continue;
         }
-        let low = start.max(span_start);
-        let high = end.min(col);
-        for (from, to, over) in [
-            (span_start, low, false),
-            (low, high, true),
-            (high, col, false),
-        ] {
-            if to <= from {
-                continue;
+
+        let mut cursor = span_start;
+        while r_idx < ranges.len() && ranges[r_idx].start < span_end {
+            let range = ranges[r_idx];
+            let low = range.start.max(cursor);
+            let high = range.end.min(span_end);
+            if low > cursor {
+                out.extend(slice_spans(
+                    std::slice::from_ref(&span),
+                    cursor - span_start,
+                    low - cursor,
+                ));
             }
-            let mut pieces = slice_spans(std::slice::from_ref(&span), from - span_start, to - from);
-            if over {
+            if high > low {
+                let mut pieces =
+                    slice_spans(std::slice::from_ref(&span), low - span_start, high - low);
                 for piece in &mut pieces {
-                    piece.fg = Some(color);
-                    piece.underline = true;
+                    match range.style {
+                        RenameStyle::Old => {
+                            piece.italic = true;
+                            piece.strikethrough = true;
+                        }
+                        RenameStyle::New => piece.bold = true,
+                    }
                 }
+                out.extend(pieces);
             }
-            out.extend(pieces);
+            cursor = high;
+            if range.end <= span_end {
+                r_idx += 1;
+            } else {
+                break;
+            }
+        }
+        if cursor < span_end {
+            out.extend(slice_spans(
+                std::slice::from_ref(&span),
+                cursor - span_start,
+                span_end - cursor,
+            ));
         }
     }
     out

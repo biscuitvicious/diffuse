@@ -12,8 +12,9 @@ pub mod row;
 mod tests;
 
 pub use header::{
-    FileHeaderBanner, FileHeaderSpec, HeaderRole, HeaderSpan, banner_spans, file_header_banner,
-    file_header_banner_for_focus, file_header_text, raw_file_header_lines, write_file_header_bar,
+    FileHeaderBanner, FileHeaderSpec, HeaderRole, HeaderSpan, RenameStyle, RenameStyleRange,
+    banner_spans, file_header_banner, file_header_banner_for_focus, file_header_text,
+    raw_file_header_lines, rename_style_ranges, write_file_header_bar,
     write_file_header_bar_with_split, write_file_header_bar_with_width, write_raw_file_header,
 };
 pub use hunk::{

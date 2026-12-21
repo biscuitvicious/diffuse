@@ -168,19 +168,74 @@ fn test_jsonl_roundtrip_renamed_file() {
 
 #[test]
 fn test_format_rename_path_and_styling() {
-    use crate::wire::{format_rename_path, format_rename_path_markdown, format_rename_path_styled};
+    use crate::wire::{
+        RenamePart, diff_rename_path, format_rename_path, format_rename_path_markdown,
+        format_rename_path_styled,
+    };
+
     assert_eq!(
         format_rename_path(
             "crates/diffuse-core/src/algo/mod.rs",
             "crates/diffuse-core/src/algo.rs"
         ),
-        "crates/diffuse-core/src/algo/mod.rs -> algo.rs"
+        "crates/diffuse-core/src/{algo/mod.rs => algo.rs}"
     );
     assert_eq!(
         format_rename_path("src/old.rs", "src/new.rs"),
-        "src/old.rs -> new.rs"
+        "src/{old.rs => new.rs}"
     );
     assert_eq!(format_rename_path("same.rs", "same.rs"), "same.rs");
+
+    // Pure insertion and deletion (git-style spaces around `=>`).
+    assert_eq!(
+        format_rename_path("plan/x.md", "plan/done/x.md"),
+        "plan/{ => done}/x.md"
+    );
+    assert_eq!(
+        format_rename_path("plan/done/x.md", "plan/x.md"),
+        "plan/{done => }/x.md"
+    );
+    assert_eq!(format_rename_path("x.rs", "a/x.rs"), "{ => a}/x.rs");
+    assert_eq!(format_rename_path("a/x.rs", "x.rs"), "{a => }/x.rs");
+
+    // Shared suffix and multiple disjoint changes.
+    assert_eq!(format_rename_path("a/x.rs", "b/x.rs"), "{a => b}/x.rs");
+    assert_eq!(
+        format_rename_path("a/b/c/d/e.rs", "a/X/c/Y/e.rs"),
+        "a/{b => X}/c/{d => Y}/e.rs"
+    );
+    assert_eq!(
+        format_rename_path("src/apply.rs", "crates/diffuse-core/src/apply/mod.rs"),
+        "{ => crates/diffuse-core}/src/{apply.rs => apply/mod.rs}"
+    );
+
+    // No shared components falls back to `old -> new`.
+    assert_eq!(format_rename_path("old.rs", "new.rs"), "old.rs -> new.rs");
+    assert_eq!(format_rename_path("a/x.rs", "b/y.rs"), "a/x.rs -> b/y.rs");
+    assert_eq!(diff_rename_path("a/x.rs", "b/y.rs"), None);
+    assert_eq!(diff_rename_path("same.rs", "same.rs"), None);
+
+    // Leading root slash does not double up.
+    assert_eq!(format_rename_path("/a", "/b"), "/{a => b}");
+    assert_eq!(format_rename_path("/a/c.rs", "/b/c.rs"), "/{a => b}/c.rs");
+
+    // Structured parts include adjacent separators in Common segments.
+    assert_eq!(
+        diff_rename_path("a/b/c/d/e.rs", "a/X/c/Y/e.rs"),
+        Some(vec![
+            RenamePart::Common("a/".to_string()),
+            RenamePart::Changed {
+                old: "b".to_string(),
+                new: "X".to_string(),
+            },
+            RenamePart::Common("/c/".to_string()),
+            RenamePart::Changed {
+                old: "d".to_string(),
+                new: "Y".to_string(),
+            },
+            RenamePart::Common("/e.rs".to_string()),
+        ])
+    );
 
     let styled = format_rename_path_styled(
         "crates/diffuse-core/src/algo/mod.rs",
@@ -189,14 +244,36 @@ fn test_format_rename_path_and_styling() {
     );
     assert_eq!(
         styled,
-        "\x1b[4m\x1b[38;5;139mcrates/diffuse-core/src/\x1b[24m\x1b[39malgo/mod.rs -> algo.rs"
+        "crates/diffuse-core/src/{\x1b[3;9malgo/mod.rs\x1b[23;29m => \x1b[1malgo.rs\x1b[22m}"
+    );
+
+    // Common segments and delimiters stay plain; `<old>` is italic with
+    // strikethrough and `<new>` is bold.
+    let multi_styled = format_rename_path_styled("a/b/c/d/e.rs", "a/X/c/Y/e.rs", "\x1b[39m");
+    assert_eq!(
+        multi_styled,
+        "a/{\x1b[3;9mb\x1b[23;29m => \x1b[1mX\x1b[22m}/c/{\x1b[3;9md\x1b[23;29m => \x1b[1mY\x1b[22m}/e.rs"
+    );
+    assert_eq!(
+        format_rename_path_styled("plan/x.md", "plan/done/x.md", "\x1b[39m"),
+        "plan/{ => \x1b[1mdone\x1b[22m}/x.md"
+    );
+    assert_eq!(
+        format_rename_path_styled("plan/done/x.md", "plan/x.md", "\x1b[39m"),
+        "plan/{\x1b[3;9mdone\x1b[23;29m => }/x.md"
     );
 
     let md = format_rename_path_markdown(
         "crates/diffuse-core/src/algo/mod.rs",
         "crates/diffuse-core/src/algo.rs",
     );
-    assert_eq!(md, "<u>crates/diffuse-core/src/</u>algo/mod.rs -> algo.rs");
+    assert_eq!(
+        md,
+        "<u>crates/diffuse-core/src/</u>{algo/mod.rs => algo.rs}"
+    );
+
+    let multi_md = format_rename_path_markdown("plan/x.md", "plan/done/x.md");
+    assert_eq!(multi_md, "<u>plan/</u>{ => done}<u>/x.md</u>");
 
     // Root file rename has no common directory prefix and no
     // strikeout/underline
@@ -315,7 +392,7 @@ fn test_common_directory_prefix_and_display() {
     assert_eq!(root_output.common_directory_prefix(), None);
     assert_eq!(
         file1.display_path_with_prefix(root_output.common_directory_prefix().as_deref()),
-        "crates/diffuse-core/src/algo/mod.rs -> algo.rs"
+        "crates/diffuse-core/src/{algo/mod.rs => algo.rs}"
     );
     assert_eq!(
         root_file.display_path_with_prefix(root_output.common_directory_prefix().as_deref()),
@@ -331,7 +408,7 @@ fn test_common_directory_prefix_and_display() {
     assert_eq!(single_output.common_directory_prefix(), None);
     assert_eq!(
         file1.display_path(),
-        "crates/diffuse-core/src/algo/mod.rs -> algo.rs"
+        "crates/diffuse-core/src/{algo/mod.rs => algo.rs}"
     );
 
     // Edge cases: partial directory name overlap, file-vs-dir name clash,
@@ -1280,7 +1357,7 @@ fn test_macos_nfd_spaces_colons_and_unix_backslash_wire_paths() {
             "my dir/caf\u{0065}\u{0301}/old:1.rs",
             "my dir/caf\u{0065}\u{0301}/a:1.rs"
         ),
-        "my dir/caf\u{0065}\u{0301}/old:1.rs -> a:1.rs"
+        "my dir/caf\u{0065}\u{0301}/{old:1.rs => a:1.rs}"
     );
 
     // JSON/JSONL round-trip preserves NFD bytes verbatim.
@@ -1345,8 +1422,9 @@ fn test_windows_backslash_drive_prefix_and_lone_surrogate_wire_paths() {
     // slash right after `C:`.
     assert_eq!(
         format_rename_path(r"C:src\old.rs", r"C:src\new.rs"),
-        "C:src/old.rs -> new.rs"
+        "C:src/{old.rs => new.rs}"
     );
+    assert_eq!(format_rename_path(r"C:a.rs", r"C:b.rs"), "C:{a.rs => b.rs}");
 
     // Lone UTF-16 surrogates degrade cleanly in JSON, JSONL, and NotesDB.
     let mut wide: Vec<u16> = r"dir_".encode_utf16().collect();

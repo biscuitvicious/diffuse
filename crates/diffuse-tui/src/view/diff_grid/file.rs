@@ -1,69 +1,19 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
 use ratatui::text::Line;
 
 use crate::{
-    core::wire::{OutputFile, format_directory_prefix},
+    core::wire::OutputFile,
     render::{
-        Badge, Cursor, DiffuseTheme, FileHeaderBanner, FileHeaderSpec, FocusCategory, HeaderRole,
-        banner_spans, file_header_banner_for_focus, file_header_text as canonical_file_header_text,
+        Badge, Cursor, DiffuseTheme, FileHeaderSpec, FocusCategory, banner_spans,
+        file_header_banner_for_focus, file_header_text as canonical_file_header_text,
+        rename_style_ranges,
         span::{StyledSpan, slice_spans, spans_width},
         split_divider_span, split_header_pane_widths,
         width::display_width,
     },
     view::span::{fit_line, line_from_spans},
 };
-
-fn rename_prefix_visual_span(
-    file: &OutputFile,
-    banner: &FileHeaderBanner,
-    common_prefix: Option<&Path>,
-) -> Option<(usize, usize)> {
-    let old_path = file.old_path.as_deref()?;
-    if old_path == file.path {
-        return None;
-    }
-
-    let (old, new) = match common_prefix {
-        Some(prefix) => (
-            old_path.strip_prefix(prefix).unwrap_or(old_path),
-            file.path.strip_prefix(prefix).unwrap_or(&file.path),
-        ),
-        None => (old_path, file.path.as_path()),
-    };
-
-    let old_parts: Vec<Component<'_>> = old.components().collect();
-    let new_parts: Vec<Component<'_>> = new.components().collect();
-
-    let mut common_len = 0;
-    while common_len + 1 < old_parts.len()
-        && common_len + 1 < new_parts.len()
-        && old_parts[common_len] == new_parts[common_len]
-    {
-        common_len += 1;
-    }
-
-    if common_len > 0 {
-        let mut prefix_path = PathBuf::new();
-        for comp in &old_parts[..common_len] {
-            prefix_path.push(comp.as_os_str());
-        }
-        let prefix = format_directory_prefix(&prefix_path);
-        // Prefix starts at the `HeaderRole::Path` span (after the leading
-        // ruler, optional collapse caret, and position badge) and includes the
-        // trailing '/'.
-        let p_start: usize = banner
-            .spans
-            .iter()
-            .take_while(|s| s.role != HeaderRole::Path)
-            .map(|s| display_width(&s.text))
-            .sum();
-        let p_len = display_width(&prefix);
-        Some((p_start, p_start + p_len))
-    } else {
-        None
-    }
-}
 
 /// Char column of the collapse/expand triangle in the file banner.
 pub const FILE_HEADER_INDICATOR_COL: usize = 5;
@@ -164,8 +114,8 @@ pub fn file_header_segment_line_for_focus(
     if seg_start >= total_w {
         return line_from_spans(vec![make_ruler(content_width)]);
     }
-    let rename = rename_prefix_visual_span(file, &banner, common_prefix);
-    let spans = banner_spans(&banner, rename);
+    let rename_ranges = rename_style_ranges(file, &banner, common_prefix);
+    let spans = banner_spans(&banner, &rename_ranges);
 
     if side_by_side
         && seg_start == 0

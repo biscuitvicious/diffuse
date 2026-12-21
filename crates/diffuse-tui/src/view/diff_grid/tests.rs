@@ -789,7 +789,7 @@ fn test_file_header_wrapping_preserves_common_prefix_and_underline() {
     let common_prefix = Some(Path::new("crates/"));
 
     // Total plain text:
-    // "──── ▶ diffuse-core/src/algo/mod.rs -> algo.rs (100B) -0 +0 ~0
+    // "──── ▶ diffuse-core/src/{algo/mod.rs => algo.rs} (100B) -0 +0 ~0
     // [collapsed] "
     let full_text = file_header_text_with_prefix(
         &file,
@@ -801,7 +801,7 @@ fn test_file_header_wrapping_preserves_common_prefix_and_underline() {
         common_prefix,
     );
     assert!(
-        full_text.contains("diffuse-core/src/algo/mod.rs -> algo.rs"),
+        full_text.contains("diffuse-core/src/{algo/mod.rs => algo.rs}"),
         "full text must keep the full un-mangled rename path without initial ellipsis: {full_text}"
     );
 
@@ -822,23 +822,37 @@ fn test_file_header_wrapping_preserves_common_prefix_and_underline() {
         common_prefix,
     );
     assert_eq!(seg0.width(), 45, "segment 0 must be 45 visual columns");
-    // Underlined common prefix on segment 0 with desaturated purple 139:
-    let underlined = seg0
+    // Common prefix on segment 0 stays plain in the banner path color; inside
+    // `{old => new}`, `<old>` is italic with strikethrough and `<new>` is bold.
+    let path_fg = crate::view::to_color(
+        theme.palette[crate::render::Cursor::Rest]
+            .file_header
+            .fg_or_path(),
+    );
+    let common = seg0
         .spans
         .iter()
         .find(|s| s.content.contains("diffuse-core/src/"))
-        .expect("underlined common prefix span");
+        .expect("common prefix span");
     assert!(
-        underlined
+        !common
             .style
             .add_modifier
-            .contains(ratatui::style::Modifier::UNDERLINED),
-        "segment 0 must preserve underlined common prefix without initial ellipsis or shortening: {seg0:?}"
+            .contains(ratatui::style::Modifier::BOLD)
+            && !common
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::ITALIC)
+            && !common
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::CROSSED_OUT),
+        "segment 0 must keep common prefix plain without initial ellipsis or shortening: {seg0:?}"
     );
     assert_eq!(
-        underlined.style.fg,
-        Some(ratatui::style::Color::Indexed(139)),
-        "underlined common prefix keeps desaturated purple 139"
+        common.style.fg,
+        Some(path_fg),
+        "common prefix keeps the banner path foreground"
     );
 
     // Render segment 1 at width 45
@@ -861,6 +875,95 @@ fn test_file_header_wrapping_preserves_common_prefix_and_underline() {
     assert!(
         seg1.to_string().contains("(renamed, 100B)"),
         "segment 1 must contain the wrapped suffix: {seg1:?}"
+    );
+}
+
+#[test]
+fn test_file_header_styles_multiple_rename_segments() {
+    use ratatui::style::Modifier;
+
+    let file = OutputFile {
+        path: PathBuf::from("a/X/c/Y/e.rs"),
+        old_path: Some(PathBuf::from("a/b/c/d/e.rs")),
+        status: diffuse_core::FileStatus::Renamed,
+        load_state: diffuse_core::wire::FileLoadState::Loaded,
+        ..Default::default()
+    };
+
+    let theme = DiffuseTheme::dark();
+    let line = file_header_segment_line(
+        &file,
+        Badge {
+            idx: 0,
+            total: Some(1),
+        },
+        true,
+        false,
+        false,
+        false,
+        0,
+        80,
+        &theme,
+        None,
+    );
+    let text = line.to_string();
+    assert!(
+        text.contains("a/{b => X}/c/{d => Y}/e.rs"),
+        "banner must render compact rename path: {text}"
+    );
+
+    let path_fg = crate::view::to_color(
+        theme.palette[crate::render::Cursor::Rest]
+            .file_header
+            .fg_or_path(),
+    );
+    let common: Vec<&str> = line
+        .spans
+        .iter()
+        .filter(|s| {
+            !s.style.add_modifier.contains(Modifier::BOLD)
+                && !s.style.add_modifier.contains(Modifier::CROSSED_OUT)
+                && s.style.fg == Some(path_fg)
+        })
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert_eq!(
+        common,
+        vec!["a/{", " => ", "}/c/{", " => ", "}/e.rs", " (renamed)"],
+        "common segments, delimiters, and status tag must stay plain in the banner path color: {line:?}"
+    );
+
+    let old_parts: Vec<&str> = line
+        .spans
+        .iter()
+        .filter(|s| {
+            !s.style.add_modifier.contains(Modifier::BOLD)
+                && s.style.add_modifier.contains(Modifier::ITALIC)
+                && s.style.add_modifier.contains(Modifier::CROSSED_OUT)
+                && s.style.fg == Some(path_fg)
+        })
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert_eq!(
+        old_parts,
+        vec!["b", "d"],
+        "every `<old>` side must be italic strikethrough in the banner path color: {line:?}"
+    );
+
+    let new_parts: Vec<&str> = line
+        .spans
+        .iter()
+        .filter(|s| {
+            s.style.add_modifier.contains(Modifier::BOLD)
+                && !s.style.add_modifier.contains(Modifier::CROSSED_OUT)
+                && s.style.fg == Some(path_fg)
+        })
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert_eq!(
+        new_parts,
+        vec!["X", "Y"],
+        "every `<new>` side must be bold in the banner path color: {line:?}"
     );
 }
 
@@ -1141,15 +1244,54 @@ fn test_file_header_rename_prefix_underline_offsets_past_badge() {
         plain.starts_with("━━━━ ▼ 12/34 crates/core/"),
         "badge must precede renamed path: {plain:?}"
     );
-    let underlined: String = line
+    let theme = DiffuseTheme::dark();
+    let path_fg = crate::view::to_color(
+        theme.palette[crate::render::Cursor::Rest]
+            .file_header
+            .fg_or_path(),
+    );
+    let common: String = line
         .spans
         .iter()
-        .filter(|s| s.style.add_modifier.contains(Modifier::UNDERLINED))
+        .filter(|s| {
+            s.style.fg == Some(path_fg)
+                && !s.style.add_modifier.contains(Modifier::BOLD)
+                && !s.style.add_modifier.contains(Modifier::CROSSED_OUT)
+        })
         .map(|s| s.content.as_ref())
         .collect();
     assert_eq!(
-        underlined, "crates/core/",
-        "rename shared directory prefix must be underlined starting right after badge: {line:?}"
+        common, "crates/core/{ => }",
+        "rename shared prefix and delimiters must stay plain: {line:?}"
+    );
+    let old_part: String = line
+        .spans
+        .iter()
+        .filter(|s| {
+            s.style.fg == Some(path_fg)
+                && !s.style.add_modifier.contains(Modifier::BOLD)
+                && s.style.add_modifier.contains(Modifier::ITALIC)
+                && s.style.add_modifier.contains(Modifier::CROSSED_OUT)
+        })
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert_eq!(
+        old_part, "old.rs",
+        "rename `<old>` side must be italic strikethrough: {line:?}"
+    );
+    let new_part: String = line
+        .spans
+        .iter()
+        .filter(|s| {
+            s.style.fg == Some(path_fg)
+                && s.style.add_modifier.contains(Modifier::BOLD)
+                && !s.style.add_modifier.contains(Modifier::CROSSED_OUT)
+        })
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert_eq!(
+        new_part, "new.rs",
+        "rename `<new>` side must be bold: {line:?}"
     );
 }
 

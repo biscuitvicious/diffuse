@@ -849,33 +849,100 @@ fn join_components(parts: &[Component<'_>]) -> String {
     out
 }
 
-fn split_rename_parts(old_path: &Path, new_path: &Path) -> Option<(String, String, String)> {
-    let old_parts: Vec<Component<'_>> = old_path.components().collect();
-    let new_parts: Vec<Component<'_>> = new_path.components().collect();
+/// One segment of a component-level diff between two renamed paths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RenamePart {
+    /// Unchanged path components, including any `/` separator adjacent to a
+    /// neighboring [`RenamePart::Changed`] segment (except after a root `/`
+    /// or lone Windows drive prefix).
+    Common(String),
+    /// Differing path components rendered in git-style `{old => new}` form.
+    /// Either `old` or `new` may be empty for pure insertions or deletions.
+    Changed { old: String, new: String },
+}
 
-    let mut common_len = 0;
-    while common_len + 1 < old_parts.len()
-        && common_len + 1 < new_parts.len()
-        && old_parts[common_len] == new_parts[common_len]
-    {
-        common_len += 1;
-    }
+enum RawRenamePart<'a> {
+    Common(usize, usize),
+    Changed(&'a [Component<'a>], &'a [Component<'a>]),
+}
 
-    if common_len == 0 {
+/// Computes a component-level LCS diff between `old_path` and `new_path`.
+///
+/// Returns `None` when the paths are equal, have identical component sequences,
+/// or share zero path components (callers fall back to `old -> new`).
+pub fn diff_rename_path(
+    old_path: impl AsRef<Path>,
+    new_path: impl AsRef<Path>,
+) -> Option<Vec<RenamePart>> {
+    let old_path = old_path.as_ref();
+    let new_path = new_path.as_ref();
+    if old_path == new_path {
         return None;
     }
 
-    let mut prefix = join_components(&old_parts[..common_len]);
-    if !prefix.ends_with('/') {
-        prefix.push('/');
+    let old_parts: Vec<Component<'_>> = old_path.components().collect();
+    let new_parts: Vec<Component<'_>> = new_path.components().collect();
+    let lcs = diffuse_algo::HirschbergLcs::lcs(&old_parts, &new_parts);
+    if lcs.is_empty() {
+        return None;
     }
-    let old_rem = join_components(&old_parts[common_len..]);
-    let new_rem = join_components(&new_parts[common_len..]);
-    Some((prefix, old_rem, new_rem))
+
+    let mut raw: Vec<RawRenamePart<'_>> = Vec::new();
+    let mut oi = 0;
+    let mut ni = 0;
+    for (ao, bn) in lcs {
+        if ao > oi || bn > ni {
+            raw.push(RawRenamePart::Changed(
+                &old_parts[oi..ao],
+                &new_parts[ni..bn],
+            ));
+        }
+        if let Some(RawRenamePart::Common(_, end)) = raw.last_mut() {
+            *end = ao + 1;
+        } else {
+            raw.push(RawRenamePart::Common(ao, ao + 1));
+        }
+        oi = ao + 1;
+        ni = bn + 1;
+    }
+    if oi < old_parts.len() || ni < new_parts.len() {
+        raw.push(RawRenamePart::Changed(&old_parts[oi..], &new_parts[ni..]));
+    }
+    if !raw.iter().any(|p| matches!(p, RawRenamePart::Changed(..))) {
+        return None;
+    }
+
+    let mut parts = Vec::with_capacity(raw.len());
+    for (i, part) in raw.iter().enumerate() {
+        match *part {
+            RawRenamePart::Common(start, end) => {
+                let slice = &old_parts[start..end];
+                let mut text = join_components(slice);
+                if i > 0 && !text.starts_with('/') {
+                    text.insert(0, '/');
+                }
+                if i + 1 < raw.len()
+                    && !text.ends_with('/')
+                    && !matches!(slice, [Component::Prefix(_)])
+                {
+                    text.push('/');
+                }
+                parts.push(RenamePart::Common(text));
+            }
+            RawRenamePart::Changed(old_slice, new_slice) => {
+                parts.push(RenamePart::Changed {
+                    old: join_components(old_slice),
+                    new: join_components(new_slice),
+                });
+            }
+        }
+    }
+    Some(parts)
 }
 
-/// Formats a rename from `old_path` to `new_path`.
-/// The shared directory prefix on the `to` path does not render.
+/// Formats a rename from `old_path` to `new_path` using git-style compact
+/// component diffs (`plan/{ => done}/x.md`) when components are shared, or
+/// `old -> new` when no components match.
 pub fn format_rename_path(old_path: impl AsRef<Path>, new_path: impl AsRef<Path>) -> String {
     let old_path = old_path.as_ref();
     let new_path = new_path.as_ref();
@@ -883,21 +950,34 @@ pub fn format_rename_path(old_path: impl AsRef<Path>, new_path: impl AsRef<Path>
         return path_display(new_path).into_owned();
     }
 
-    if let Some((prefix, old_rem, new_rem)) = split_rename_parts(old_path, new_path) {
-        format!("{prefix}{old_rem} -> {new_rem}")
-    } else {
-        format!("{} -> {}", path_display(old_path), path_display(new_path))
+    let Some(parts) = diff_rename_path(old_path, new_path) else {
+        return format!("{} -> {}", path_display(old_path), path_display(new_path));
+    };
+
+    let mut out = String::new();
+    for part in parts {
+        match part {
+            RenamePart::Common(text) => out.push_str(&text),
+            RenamePart::Changed { old, new } => {
+                out.push('{');
+                out.push_str(&old);
+                out.push_str(" => ");
+                out.push_str(&new);
+                out.push('}');
+            }
+        }
     }
+    out
 }
 
 /// Formats a rename from `old_path` to `new_path` with ANSI styling:
-/// - The shared directory path and trailing slash on the *from* path are
-///   underlined and muted with a hint of desaturated purple.
-/// - The shared directory path on the *to* path does not render.
+/// - Shared path segments and `{`, ` => `, `}` delimiters render plainly.
+/// - Changed segments render `<old>` in italic strikethrough and `<new>` in
+///   bold.
 pub fn format_rename_path_styled(
     old_path: impl AsRef<Path>,
     new_path: impl AsRef<Path>,
-    fg_code: &str,
+    _fg_code: &str,
 ) -> String {
     let old_path = old_path.as_ref();
     let new_path = new_path.as_ref();
@@ -905,17 +985,38 @@ pub fn format_rename_path_styled(
         return path_display(new_path).into_owned();
     }
 
-    if let Some((prefix, old_rem, new_rem)) = split_rename_parts(old_path, new_path) {
-        format!("\x1b[4m\x1b[38;5;139m{prefix}\x1b[24m{fg_code}{old_rem} -> {new_rem}")
-    } else {
-        format!("{} -> {}", path_display(old_path), path_display(new_path))
+    let Some(parts) = diff_rename_path(old_path, new_path) else {
+        return format!("{} -> {}", path_display(old_path), path_display(new_path));
+    };
+
+    let mut out = String::new();
+    for part in parts {
+        match part {
+            RenamePart::Common(text) => out.push_str(&text),
+            RenamePart::Changed { old, new } => {
+                out.push('{');
+                if !old.is_empty() {
+                    out.push_str("\x1b[3;9m");
+                    out.push_str(&old);
+                    out.push_str("\x1b[23;29m");
+                }
+                out.push_str(" => ");
+                if !new.is_empty() {
+                    out.push_str("\x1b[1m");
+                    out.push_str(&new);
+                    out.push_str("\x1b[22m");
+                }
+                out.push('}');
+            }
+        }
     }
+    out
 }
 
 /// Formats a rename from `old_path` to `new_path` for GitHub-Flavored Markdown:
-/// - The shared directory path and trailing slash on the *from* path are
-///   underlined (`<u>.../</u>`).
-/// - The shared directory path on the *to* path does not render.
+/// - Shared path segments (and adjacent `/` separators) are underlined
+///   (`<u>...</u>`).
+/// - Changed segments render in git-style `{old => new}` form.
 pub fn format_rename_path_markdown(
     old_path: impl AsRef<Path>,
     new_path: impl AsRef<Path>,
@@ -926,9 +1027,26 @@ pub fn format_rename_path_markdown(
         return path_display(new_path).into_owned();
     }
 
-    if let Some((prefix, old_rem, new_rem)) = split_rename_parts(old_path, new_path) {
-        format!("<u>{prefix}</u>{old_rem} -> {new_rem}")
-    } else {
-        format!("{} -> {}", path_display(old_path), path_display(new_path))
+    let Some(parts) = diff_rename_path(old_path, new_path) else {
+        return format!("{} -> {}", path_display(old_path), path_display(new_path));
+    };
+
+    let mut out = String::new();
+    for part in parts {
+        match part {
+            RenamePart::Common(text) => {
+                out.push_str("<u>");
+                out.push_str(&text);
+                out.push_str("</u>");
+            }
+            RenamePart::Changed { old, new } => {
+                out.push('{');
+                out.push_str(&old);
+                out.push_str(" => ");
+                out.push_str(&new);
+                out.push('}');
+            }
+        }
     }
+    out
 }

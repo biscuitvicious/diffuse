@@ -112,7 +112,7 @@ fn test_render_renamed_file_diff() {
     };
     let visual = render_file_diff(&file, None, &DiffuseTheme::dark(), true);
     assert!(
-        crate::ansi::strip_ansi(&visual).contains("src/old.rs -> new.rs (renamed, 0B)"),
+        crate::ansi::strip_ansi(&visual).contains("src/{old.rs => new.rs} (renamed, 0B)"),
         "zero counts omitted, status parens follow the path: {visual:?}"
     );
 
@@ -1142,7 +1142,7 @@ fn test_banner_spans_carry_banner_text_and_roles() {
         &theme,
         Cursor::Rest,
     );
-    let spans = banner_spans(&banner, None);
+    let spans = banner_spans(&banner, &[]);
     let text: String = spans.iter().map(|span| span.text.as_str()).collect();
     assert_eq!(
         text, banner.text,
@@ -1190,20 +1190,48 @@ fn test_banner_spans_underline_rename_range() {
     );
     // Overlay ranges are visual columns, not byte indices: the banner
     // indicator holds multibyte rules.
-    let byte_idx = banner.text.find("src/").expect("prefix in banner");
-    let start = crate::width::display_width(&banner.text[..byte_idx]);
-    let end = start + "src/".len();
-    let spans = banner_spans(&banner, Some((start, end)));
+    let old_idx = banner.text.find("old.rs").expect("old side in banner");
+    let old_start = crate::width::display_width(&banner.text[..old_idx]);
+    let old_end = old_start + "old.rs".len();
+    let new_idx = banner.text.find("main.rs").expect("new side in banner");
+    let new_start = crate::width::display_width(&banner.text[..new_idx]);
+    let new_end = new_start + "main.rs".len();
+    let spans = banner_spans(
+        &banner,
+        &[
+            RenameStyleRange {
+                start: old_start,
+                end: old_end,
+                style: RenameStyle::Old,
+            },
+            RenameStyleRange {
+                start: new_start,
+                end: new_end,
+                style: RenameStyle::New,
+            },
+        ],
+    );
     let text: String = spans.iter().map(|span| span.text.as_str()).collect();
     assert_eq!(text, banner.text, "overlay must not change banner text");
-    let underlined: Vec<_> = spans.iter().filter(|span| span.underline).collect();
-    assert_eq!(
-        underlined.len(),
-        1,
-        "exactly the prefix range is underlined"
-    );
-    assert_eq!(underlined[0].text, "src/");
-    assert_eq!(underlined[0].fg, Some(yansi::Color::Fixed(139)));
+    let plain_path: Vec<_> = spans.iter().filter(|span| span.text == "src/{").collect();
+    assert_eq!(plain_path.len(), 1, "prefix and brace stay plain");
+    assert_eq!(plain_path[0].fg, Some(banner.surface.fg_or_path()));
+    assert!(!plain_path[0].bold && !plain_path[0].italic && !plain_path[0].strikethrough);
+    let old_span: Vec<_> = spans
+        .iter()
+        .filter(|span| span.italic && span.strikethrough)
+        .collect();
+    assert_eq!(old_span.len(), 1, "exactly `<old>` is italic strikethrough");
+    assert_eq!(old_span[0].text, "old.rs");
+    assert_eq!(old_span[0].fg, Some(banner.surface.fg_or_path()));
+    assert!(!old_span[0].bold);
+    let new_span: Vec<_> = spans
+        .iter()
+        .filter(|span| span.bold && span.fg == Some(banner.surface.fg_or_path()))
+        .collect();
+    assert_eq!(new_span.len(), 1, "exactly `<new>` is bold");
+    assert_eq!(new_span[0].text, "main.rs");
+    assert!(!new_span[0].italic && !new_span[0].strikethrough);
 }
 
 /// Raw-mode file headers use traditional unified-diff markers: `---` and `+++`

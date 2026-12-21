@@ -607,11 +607,11 @@ fn test_render_markdown_renamed_files_show_arrow_and_collapsed_by_default() {
 
     let opts = MarkdownOptions::default();
     let md = render_markdown_output(&output, &opts);
-    // Table shows old -> new path
-    assert!(md.contains("| `src/old.rs -> new.rs` | `renamed, 0B` | -0 | +0 |"));
+    // Table shows compact rename path
+    assert!(md.contains("| `src/{old.rs => new.rs}` | `renamed, 0B` | -0 | +0 |"));
     // Renamed file with 0 changes has <details> (collapsed by default) and
-    // summary with old -> new path
-    assert!(md.contains("<details>\n<summary><b>src/old.rs -> new.rs</b>"));
+    // summary with compact rename path
+    assert!(md.contains("<details>\n<summary><b>src/{old.rs => new.rs}</b>"));
 
     // Renamed file WITH content changes is open by default
     let output_with_changes = PipelineOutput {
@@ -663,7 +663,7 @@ fn test_render_markdown_renamed_files_show_arrow_and_collapsed_by_default() {
         untracked_skipped: vec![],
     };
     let md_changes = render_markdown_output(&output_with_changes, &opts);
-    assert!(md_changes.contains("<details open>\n<summary><b>src/old.rs -> new.rs</b>"));
+    assert!(md_changes.contains("<details open>\n<summary><b>src/{old.rs => new.rs}</b>"));
 }
 
 #[test]
