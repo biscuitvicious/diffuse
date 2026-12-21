@@ -57,7 +57,7 @@ The codebase is organized into discrete subcrates with strictly unidirectional d
 
 ## 7. Build, installation, and golden acceptance invariants
 
-- **Pre-release cross-platform verification**: Run `scripts/check.sh --cross` before pushing to the `release` branch or when making cross-platform sensitive changes (such as path handling, terminal/PTY I/O, filesystem watching, or platform-gated code) so the full auto-tiered cross-platform test matrix executes and passes cleanly across all supported targets.
+- **Pre-release cross-platform verification**: Cross-target checks are disabled by default in `scripts/check.sh`. Run `scripts/check.sh --cross` (shorthand for `--cross=check`) for compile-only checks across all supported targets, and run `scripts/check.sh --cross=test` before pushing to the `release` branch or when making cross-platform sensitive changes (such as path handling, terminal/PTY I/O, filesystem watching, or platform-gated code) so the full auto-tiered cross-platform test matrix executes and passes cleanly across all supported targets.
 - **Deterministic builds**: Local binary installations must enforce `--locked` (for example, `cargo install --locked --path crates/diffuse`) to ensure strict adherence to pinned dependency versions in `Cargo.lock`.
 - **Golden corpus immutability**: Acceptance corpora ([`tests/golden/`](tests/golden/)) capture frozen diffs and uncompressed snapshots pinned to absolute commit hashes. They must exclude the golden tree itself and remain byte-for-byte reproducible via `GEN_GOLDEN=1`.
 - **Dual acceptance legs**: Changes to engine semantics or wire formats must pass both the library pipeline leg and the spawned CLI binary leg byte-for-byte (see [`tests/AGENTS.md`](tests/AGENTS.md)).

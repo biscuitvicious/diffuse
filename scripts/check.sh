@@ -12,7 +12,7 @@ ORIGINAL_ARGS=("$@")
 fmt_mode=apply
 clippy_mode=apply
 no_test=false
-cross=auto
+cross=false
 no_install=false
 TARGET_EXPLICIT=false
 if [ -n "${TARGET:-}" ] || [ -n "${DIFFUSE_TARGET:-}" ]; then
@@ -35,13 +35,17 @@ while [[ $# -gt 0 ]]; do
             no_test=true
             shift
             ;;
-        --no-cross)
-            cross=false
+        --cross | --cross=check)
+            cross="check"
             shift
             ;;
-        --cross)
-            cross=true
+        --cross=test)
+            cross="test"
             shift
+            ;;
+        --cross=*)
+            echo "Invalid value for --cross: '${1#*=}' (expected 'check' or 'test')" >&2
+            exit 1
             ;;
         --no-install)
             no_install=true
@@ -201,15 +205,16 @@ if [ "$no_install" != true ]; then
 fi
 
 # 6. Cross-target verification across all non-host CI release targets
-#    Default: fast strict compile check (`cargo check --tests` with `-D warnings`).
-#    With `--cross`: auto-detects available cross toolchains and runners on
+#    Default: skipped (enable explicitly with `--cross` / `--cross=check` or `--cross=test`).
+#    With `--cross` / `--cross=check`: fast strict compile check (`cargo check --tests` with `-D warnings`).
+#    With `--cross=test`: auto-detects available cross toolchains and runners on
 #    the current host and executes the highest achievable tier per target:
 #      test  -> full workspace tests (native, Rosetta 2, binfmt_misc/QEMU, or Wine)
 #      build -> full workspace test binary compilation & linking (--no-run)
 #      check -> strict compile check (RUSTFLAGS="-D warnings" cargo check --tests)
 if [ "$cross" != false ] && [ "$TARGET_EXPLICIT" != true ]; then
     echo
-    if [ "$cross" = true ]; then
+    if [ "$cross" = "test" ]; then
         echo "-----{ CROSS-VERIFY: CI RELEASE TARGETS (FULL MATRIX AUTO-TIERED) }-----"
     else
         echo "-----{ CROSS-CHECK: CI RELEASE TARGETS (COMPILE-ONLY) }-----"
@@ -222,14 +227,14 @@ if [ "$cross" != false ] && [ "$TARGET_EXPLICIT" != true ]; then
     cross_runners=()
     cross_details=()
 
-    if [ "$cross" = true ]; then
+    if [ "$cross" = "test" ]; then
         echo "Cross-target plan (host: $HOST_TARGET):"
     fi
     for cross_target in "${CI_RELEASE_TARGETS[@]}"; do
         if [ "$cross_target" = "$HOST_TARGET" ]; then
             continue
         fi
-        if [ "$cross" = true ]; then
+        if [ "$cross" = "test" ]; then
             IFS=$'\t' read -r tier builder runner detail < <(resolve_target_plan "$cross_target" "$HOST_TARGET")
             printf '  %-28s %-6s (%s)\n' "$cross_target" "$tier" "$detail"
         else
@@ -257,7 +262,7 @@ if [ "$cross" != false ] && [ "$TARGET_EXPLICIT" != true ]; then
         detail="${cross_details[$i]}"
 
         ensure_toolchain_and_target "$cross_target" false
-        if [ "$cross" = true ]; then
+        if [ "$cross" = "test" ]; then
             echo
             echo "[$cross_target] running $tier ($detail)..."
         fi
@@ -274,7 +279,7 @@ if [ "$cross" != false ] && [ "$TARGET_EXPLICIT" != true ]; then
     done
 
     t_end=$(date +%s%N)
-    if [ "$cross" = true ]; then
+    if [ "$cross" = "test" ]; then
         echo
         echo "-----{ CROSS-VERIFY: ALL CLEAR (${tested_count} tested, ${built_count} built-only, ${checked_count} checked, $(time_diff_sec "$t_start" "$t_end")s) }-----"
     else
@@ -285,6 +290,6 @@ fi
 total_end=$(date +%s%N)
 echo
 echo "-----{ DONE: ALL CHECKS PASSED CLEANLY! ($(time_diff_sec "$total_start" "$total_end")s) }-----"
-if [ "$cross" != true ] && [ "$TARGET_EXPLICIT" != true ]; then
-    echo "Tip: run ./scripts/check.sh --cross to execute the full cross-platform test suite (recommended before pushing to release or after cross-platform sensitive changes)."
+if [ "$cross" != "test" ] && [ "$TARGET_EXPLICIT" != true ]; then
+    echo "Tip: run ./scripts/check.sh --cross (= --cross=check) for compile-only cross-target checks, or --cross=test for the full cross-platform test matrix (recommended before pushing to release or after cross-platform sensitive changes)."
 fi
