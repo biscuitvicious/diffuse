@@ -18,10 +18,8 @@ fn test_render_status_bar_styling() {
         total_files: 11,
         cur_hunk: 0,
         total_hunks: 3,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -61,10 +59,8 @@ fn test_render_status_bar_styling() {
         total_files: 5,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -193,10 +189,8 @@ fn test_ratatui_header_and_status_lines() {
         total_files: 2,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 4,
         num_buffer: "12",
@@ -306,10 +300,8 @@ fn test_header_bar_zero_notes_suppressed() {
         total_files: 1,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -409,10 +401,8 @@ fn test_header_bar_nonzero_notes_shown() {
         total_files: 1,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -496,10 +486,8 @@ fn test_status_bar_no_branch_indicator() {
         total_files: 3,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -533,10 +521,8 @@ fn test_status_bar_streaming_dot_blinking() {
         total_files: 1,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -558,10 +544,8 @@ fn test_status_bar_streaming_dot_blinking() {
         total_files: 1,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -618,10 +602,8 @@ fn test_status_bar_omits_modified_status_and_shows_others() {
         total_files: 1,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -648,10 +630,8 @@ fn test_status_bar_omits_modified_status_and_shows_others() {
         total_files: 1,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -678,10 +658,8 @@ fn test_status_bar_omits_modified_status_and_shows_others() {
         total_files: 1,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -842,10 +820,8 @@ fn test_header_bar_global_mod_counts_ratatui() {
         total_files: 1,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -946,10 +922,8 @@ fn test_header_bar_global_mod_counts_with_common_prefix_and_none_file() {
         total_files: 1,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -1240,10 +1214,8 @@ fn test_status_bar_shows_file_and_hunk_stats() {
         total_files: 41,
         cur_hunk: 0,
         total_hunks: 3,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -1306,10 +1278,8 @@ fn status_ctx<'a>(file: Option<&'a OutputFile>, width: usize) -> StatusBarContex
         total_files: 25,
         cur_hunk: 0,
         total_hunks: 1,
-        raw_diff: false,
         hunk_edit: false,
-        side_by_side: false,
-        projection_mode: crate::types::ProjectionMode::Unified,
+        view_mode: crate::types::ViewMode::Unified,
         expanded_diff: false,
         col_offset: 0,
         num_buffer: "",
@@ -1329,7 +1299,7 @@ fn status_ctx<'a>(file: Option<&'a OutputFile>, width: usize) -> StatusBarContex
 fn test_status_bar_full_badges() {
     let file = status_test_file("crates/diffuse-core/src/lib.rs");
     let mut ctx = status_ctx(Some(&file), 80);
-    ctx.raw_diff = true;
+    ctx.view_mode = crate::types::ViewMode::RawDiff;
     let line = status_bar_line(ctx);
     assert!(line.to_string().contains("raw diff"));
 }
@@ -1338,7 +1308,7 @@ fn test_status_bar_full_badges() {
 fn test_status_bar_abbreviates_badges_on_overflow() {
     let file = status_test_file("crates/diffuse-core/src/lib.rs");
     let mut ctx = status_ctx(Some(&file), 80);
-    ctx.raw_diff = true;
+    ctx.view_mode = crate::types::ViewMode::RawDiff;
     ctx.col_offset = 12;
     ctx.num_buffer = "42";
     let text = status_bar_line(ctx).to_string();
@@ -1352,7 +1322,7 @@ fn test_status_bar_abbreviates_badges_on_overflow() {
 fn test_status_bar_line_abbreviates() {
     let file = status_test_file("crates/diffuse-core/src/lib.rs");
     let mut ctx = status_ctx(Some(&file), 80);
-    ctx.raw_diff = true;
+    ctx.view_mode = crate::types::ViewMode::RawDiff;
     ctx.col_offset = 12;
     ctx.num_buffer = "42";
     let line = status_bar_line(ctx);
@@ -1405,7 +1375,7 @@ fn test_stripped_file_path_rename_and_prefix() {
 fn test_status_bar_background_styled() {
     let file = status_test_file("src/main.rs");
     let mut ctx = status_ctx(Some(&file), 80);
-    ctx.raw_diff = true;
+    ctx.view_mode = crate::types::ViewMode::RawDiff;
 
     // Dark theme
     ctx.theme = crate::render::DiffuseTheme::dark();

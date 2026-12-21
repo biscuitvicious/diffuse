@@ -82,12 +82,18 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     if ctx.hunk_edit {
         trailing.push((Cow::Borrowed("hunk edit"), p.count_mods, true));
     }
-    let view_mode =
-        crate::types::ViewMode::from_flags(ctx.raw_diff, ctx.side_by_side, ctx.projection_mode);
-    if ctx.total_files > 0 || view_mode != crate::types::ViewMode::Unified {
-        trailing.push((Cow::Borrowed(view_mode.badge()), p.status_bar_accent, true));
+    if ctx.total_files > 0 || ctx.view_mode != crate::types::ViewMode::Unified {
+        trailing.push((
+            Cow::Borrowed(ctx.view_mode.badge()),
+            p.status_bar_accent,
+            true,
+        ));
     }
-    if !ctx.raw_diff && !ctx.side_by_side && ctx.expanded_diff {
+    if !matches!(
+        ctx.view_mode,
+        crate::types::ViewMode::RawDiff | crate::types::ViewMode::SideBySide
+    ) && ctx.expanded_diff
+    {
         trailing.push((Cow::Borrowed("expanded diff"), p.status_bar_accent, true));
     }
     if ctx.col_offset > 0 {
@@ -237,10 +243,8 @@ mod tests {
                 total_files: 25,
                 cur_hunk: 0,
                 total_hunks: 1,
-                raw_diff: false,
                 hunk_edit: false,
-                side_by_side: false,
-                projection_mode: crate::types::ProjectionMode::Unified,
+                view_mode: crate::types::ViewMode::Unified,
                 expanded_diff: false,
                 col_offset: 0,
                 num_buffer: "",
@@ -301,7 +305,7 @@ mod tests {
     fn test_layout_multiple_segments_joined() {
         let (mut c, file) = ctx(80, "crates/diffuse-core/src/lib.rs");
         c.file = Some(&file);
-        c.raw_diff = true;
+        c.view_mode = crate::types::ViewMode::RawDiff;
         c.col_offset = 12;
         c.num_buffer = "42";
         let layout = status_layout(&c);
@@ -313,7 +317,7 @@ mod tests {
     fn test_layout_wraps_when_overflows() {
         let (mut c, file) = ctx(10, "crates/diffuse-core/src/lib.rs");
         c.file = Some(&file);
-        c.raw_diff = true;
+        c.view_mode = crate::types::ViewMode::RawDiff;
         c.col_offset = 12;
         let layout = status_layout(&c);
         assert!(layout.wraps, "must wrap: {}", plain(&layout));
@@ -380,7 +384,7 @@ mod tests {
     #[test]
     fn test_layout_prefix_leads_raw_diff_with_dot_separator() {
         let (mut c, _file) = ctx(80, "short.rs");
-        c.raw_diff = true;
+        c.view_mode = crate::types::ViewMode::RawDiff;
         c.common_prefix = Some(std::path::Path::new("crates/"));
         let layout = status_layout(&c);
         assert!(!layout.wraps);
@@ -405,7 +409,7 @@ mod tests {
     fn test_layout_prefix_budgeted_against_trailing_segments() {
         let (mut c, _file) = ctx(25, "short.rs");
         c.common_prefix = Some(std::path::Path::new("crates/diffuse-core/src/moves/"));
-        c.raw_diff = true;
+        c.view_mode = crate::types::ViewMode::RawDiff;
         let layout = status_layout(&c);
         let text = plain(&layout);
         assert!(
@@ -423,7 +427,7 @@ mod tests {
     fn test_layout_full_order_persistent_to_ephemeral() {
         let (mut c, _file) = ctx(120, "short.rs");
         c.common_prefix = Some(std::path::Path::new("crates/"));
-        c.raw_diff = true;
+        c.view_mode = crate::types::ViewMode::RawDiff;
         c.col_offset = 8;
         c.num_buffer = "10";
         c.status_message = Some(("note saved", true));
@@ -448,31 +452,29 @@ mod tests {
 
         // When in raw mode, expanded diff badge is suppressed in favor of raw
         // diff
-        c.raw_diff = true;
+        c.view_mode = crate::types::ViewMode::RawDiff;
         let layout = status_layout(&c);
         assert_eq!(plain(&layout), "raw diff");
 
         // When in split mode, expanded diff badge is suppressed and side by
         // side badge is shown
-        c.raw_diff = false;
-        c.side_by_side = true;
+        c.view_mode = crate::types::ViewMode::SideBySide;
         let layout = status_layout(&c);
         assert_eq!(plain(&layout), "side by side");
         assert!(!plain(&layout).contains("expanded"));
 
         // Projection badges
-        c.side_by_side = false;
         c.expanded_diff = false;
-        c.projection_mode = crate::types::ProjectionMode::Left;
+        c.view_mode = crate::types::ViewMode::ProjectLeft;
         assert_eq!(plain(&status_layout(&c)), "project left");
-        c.projection_mode = crate::types::ProjectionMode::Right;
+        c.view_mode = crate::types::ViewMode::ProjectRight;
         assert_eq!(plain(&status_layout(&c)), "project right");
     }
 
     #[test]
     fn test_status_bar_shows_side_by_side_badge() {
         let (mut c, _f) = ctx(100, "");
-        c.side_by_side = true;
+        c.view_mode = crate::types::ViewMode::SideBySide;
         let layout = status_layout(&c);
         assert_eq!(plain(&layout), "side by side");
     }
@@ -488,10 +490,8 @@ mod empty_state_tests {
             total_files: 0,
             cur_hunk: 0,
             total_hunks: 0,
-            raw_diff: false,
             hunk_edit: false,
-            side_by_side: false,
-            projection_mode: crate::types::ProjectionMode::Unified,
+            view_mode: crate::types::ViewMode::Unified,
             expanded_diff: false,
             col_offset: 0,
             num_buffer: "",
@@ -561,7 +561,7 @@ mod empty_state_tests {
         let mut c = empty_ctx(100);
         c.total_files = 1;
         c.hunk_edit = true;
-        c.raw_diff = true;
+        c.view_mode = crate::types::ViewMode::RawDiff;
         c.common_prefix = Some(std::path::Path::new("crates/diffuse-tui/"));
         let layout = status_layout(&c);
         assert_eq!(plain(&layout), "crates/diffuse-tui/ · hunk edit · raw diff");
