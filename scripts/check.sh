@@ -178,7 +178,29 @@ if [ "$no_test" != true ]; then
     fi
 fi
 
-# 5. Cross-target verification across all non-host CI release targets
+# 5. Automatic Dev Install
+if [ "$no_install" != true ]; then
+    if [ "$TARGET_EXPLICIT" = true ] && [ -n "$TARGET" ] && ! target_runs_natively "$TARGET" "$HOST_TARGET"; then
+        echo
+        echo "-----{ INSTALL: SKIPPED (NON-NATIVE TARGET $TARGET) }-----"
+    else
+        echo
+        echo "-----{ INSTALL: DEV BINARY }-----"
+        t_start=$(date +%s%N)
+        # When Step 3 ran `cargo test --no-run --workspace --all-targets`, the dev
+        # `diffuse` binary in target/debug/ is already freshly built; skip the
+        # redundant build unless --no-test was passed or INSTALL_HARVEST=1 is set.
+        install_skip_build=0
+        if [ "$no_test" != true ] && [ "$TARGET_EXPLICIT" != true ] && [ "${INSTALL_HARVEST:-}" != "1" ]; then
+            install_skip_build=1
+        fi
+        SKIP_BUILD="$install_skip_build" PROFILE=dev TARGET="$TARGET" "$SCRIPT_DIR/install.sh"
+        t_end=$(date +%s%N)
+        echo "-----{ INSTALL: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
+    fi
+fi
+
+# 6. Cross-target verification across all non-host CI release targets
 #    Default: fast strict compile check (`cargo check --tests` with `-D warnings`).
 #    With `--cross`: auto-detects available cross toolchains and runners on
 #    the current host and executes the highest achievable tier per target:
@@ -257,28 +279,6 @@ if [ "$cross" != false ] && [ "$TARGET_EXPLICIT" != true ]; then
         echo "-----{ CROSS-VERIFY: ALL CLEAR (${tested_count} tested, ${built_count} built-only, ${checked_count} checked, $(time_diff_sec "$t_start" "$t_end")s) }-----"
     else
         echo "-----{ CROSS-CHECK: ALL CLEAR (${checked_count} targets, $(time_diff_sec "$t_start" "$t_end")s) }-----"
-    fi
-fi
-
-# 6. Automatic Dev Install
-if [ "$no_install" != true ]; then
-    if [ "$TARGET_EXPLICIT" = true ] && [ -n "$TARGET" ] && ! target_runs_natively "$TARGET" "$HOST_TARGET"; then
-        echo
-        echo "-----{ INSTALL: SKIPPED (NON-NATIVE TARGET $TARGET) }-----"
-    else
-        echo
-        echo "-----{ INSTALL: DEV BINARY }-----"
-        t_start=$(date +%s%N)
-        # When Step 3 ran `cargo test --no-run --workspace --all-targets`, the dev
-        # `diffuse` binary in target/debug/ is already freshly built; skip the
-        # redundant build unless --no-test was passed or INSTALL_HARVEST=1 is set.
-        install_skip_build=0
-        if [ "$no_test" != true ] && [ "$TARGET_EXPLICIT" != true ] && [ "${INSTALL_HARVEST:-}" != "1" ]; then
-            install_skip_build=1
-        fi
-        SKIP_BUILD="$install_skip_build" PROFILE=dev TARGET="$TARGET" "$SCRIPT_DIR/install.sh"
-        t_end=$(date +%s%N)
-        echo "-----{ INSTALL: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
     fi
 fi
 
