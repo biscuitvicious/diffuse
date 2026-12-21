@@ -45,7 +45,24 @@ impl AppState {
         output: &PipelineOutput,
         collapsed_files: &HashSet<usize>,
     ) -> (Vec<FlatRow>, Vec<HunkStart>) {
-        let mut flat = Vec::new();
+        let estimated: usize = output
+            .files
+            .iter()
+            .enumerate()
+            .map(|(fi, f)| {
+                if collapsed_files.contains(&fi) {
+                    1
+                } else {
+                    let hunks = if !f.raw_hunks.is_empty() {
+                        &f.raw_hunks
+                    } else {
+                        &f.hunks
+                    };
+                    hunks.iter().map(|h| h.rows.len() + 1).sum::<usize>() + 1
+                }
+            })
+            .sum();
+        let mut flat = Vec::with_capacity(estimated);
         let mut hunk_starts = Vec::new();
 
         for (fi, f) in output.files.iter().enumerate() {
@@ -79,7 +96,19 @@ impl AppState {
         collapsed_files: &HashSet<usize>,
         expanded_mods: &HashSet<ModRowKey>,
     ) -> Vec<FlatRow> {
-        let mut flat = Vec::new();
+        let estimated: usize = output
+            .files
+            .iter()
+            .enumerate()
+            .map(|(fi, f)| {
+                if collapsed_files.contains(&fi) {
+                    1
+                } else {
+                    f.hunks.iter().map(|h| h.rows.len()).sum::<usize>() + 2
+                }
+            })
+            .sum();
+        let mut flat = Vec::with_capacity(estimated);
         for (fi, f) in output.files.iter().enumerate() {
             flat.push(FlatRow::file_header(fi));
             if collapsed_files.contains(&fi) {

@@ -211,9 +211,11 @@ impl AppState {
         self.cancel_gap_expand();
         self.auto_scroll_on_load = None;
         self.file_browser_last_synced_file = None;
+        // Update gutter widths before rebuilding so
+        // `rebuild_flat_preserving_snapshot` computes geometry once with the
+        // final widths and leaves the cache warm for the next frame.
+        self.update_line_num_width_fields();
         self.rebuild_flat_preserving_snapshot(snapshot);
-        self.recalculate_line_num_width();
-        self.bump_content();
     }
 
     /// Clear flat layout, hunk metadata, and scroll position when the active

@@ -128,6 +128,7 @@ impl AppState {
             self.row_idx = 0;
             self.scroll = 0;
             self.vis_line = 0;
+            self.bump_content();
             return;
         }
 

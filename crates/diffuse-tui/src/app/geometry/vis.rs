@@ -273,10 +273,7 @@ impl AppState {
         }
     }
 
-    /// Recalculates the maximum old and new line numbers across all
-    /// loaded/uncollapsed files in the grid by inspecting the tail of each
-    /// file (O(files)).
-    pub fn recalculate_line_num_width(&mut self) {
+    fn compute_line_num_widths(&self) -> (u32, u32, usize, usize) {
         let mut old_max: u32 = 0;
         let mut new_max: u32 = 0;
         for (fi, file) in self.active_output().files.iter().enumerate() {
@@ -297,9 +294,6 @@ impl AppState {
         } else if eff_proj == crate::types::ProjectionMode::Right {
             old_max = 0;
         }
-        self.old_line_num.max_num = old_max;
-        self.new_line_num.max_num = new_max;
-
         let new_old_width = if eff_proj == crate::types::ProjectionMode::Right {
             0
         } else {
@@ -310,18 +304,36 @@ impl AppState {
         } else {
             LineNumTracking::compute_width(new_max, self.explicit_line_num_width)
         };
+        (old_max, new_max, new_old_width, new_new_width)
+    }
+
+    /// Updates `old_line_num` and `new_line_num` widths and maxima across all
+    /// uncollapsed files in O(files) without recomputing visual geometry.
+    pub(crate) fn update_line_num_width_fields(&mut self) {
+        let (old_max, new_max, new_old_width, new_new_width) = self.compute_line_num_widths();
+        self.old_line_num.max_num = old_max;
+        self.new_line_num.max_num = new_max;
+        self.old_line_num.width = new_old_width;
+        self.new_line_num.width = new_new_width;
+    }
+
+    /// Recalculates the maximum old and new line numbers across all
+    /// loaded/uncollapsed files in the grid by inspecting the tail of each
+    /// file (O(files)), re-anchoring scroll if either gutter width changed.
+    pub fn recalculate_line_num_width(&mut self) {
+        let (old_max, new_max, new_old_width, new_new_width) = self.compute_line_num_widths();
+        self.old_line_num.max_num = old_max;
+        self.new_line_num.max_num = new_max;
 
         if new_old_width != self.old_line_num.width || new_new_width != self.new_line_num.width {
             let cw = self.effective_content_width();
-            let cursor_screen_y = if !self.flat.is_empty() {
+            let cursor_screen_y = (!self.flat.is_empty()).then(|| {
                 let old_geo = self.cached_geometry(cw);
                 let old_min_vis = old_geo.starts.get(self.row_idx).copied().unwrap_or(0);
                 let old_nav = old_geo.nav_counts.get(self.row_idx).copied().unwrap_or(1);
                 let old_cursor_vis = old_min_vis + self.vis_line.min(old_nav.saturating_sub(1));
-                Some((old_cursor_vis as isize) - (self.scroll as isize))
-            } else {
-                None
-            };
+                (old_cursor_vis as isize) - (self.scroll as isize)
+            });
             self.old_line_num.width = new_old_width;
             self.new_line_num.width = new_new_width;
             self.bump_content();
