@@ -53,4 +53,3 @@ tempfile = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = { workspace = true }
-nix = { version = "0.31", features = ["term"] }

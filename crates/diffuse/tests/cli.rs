@@ -21,14 +21,32 @@ use diffuse_git::testing::{commit_files, init_repo};
 static PTY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(unix)]
-fn open_cloexec_pty(winsize: Option<&nix::pty::Winsize>) -> (File, File) {
-    use std::os::fd::AsRawFd;
+fn open_cloexec_pty(mut winsize: Option<libc::winsize>) -> (File, File) {
+    use std::os::fd::FromRawFd;
 
     let _guard = PTY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let pty = nix::pty::openpty(winsize, None).expect("openpty failed");
-    let master = File::from(pty.master);
-    let slave = File::from(pty.slave);
-    for fd in [master.as_raw_fd(), slave.as_raw_fd()] {
+    let mut master_fd: libc::c_int = -1;
+    let mut slave_fd: libc::c_int = -1;
+    let ws_ptr = winsize
+        .as_mut()
+        .map_or(std::ptr::null_mut(), std::ptr::from_mut);
+    // SAFETY: `master_fd`/`slave_fd` are valid out-pointers, `name` and `termp`
+    // are null, and `ws_ptr` is either null or points to a live `winsize`.
+    // Passing `*mut` coerces to `*const` on Linux and matches `*mut` on macOS.
+    let rc = unsafe {
+        libc::openpty(
+            &mut master_fd,
+            &mut slave_fd,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            ws_ptr,
+        )
+    };
+    assert_eq!(rc, 0, "openpty failed: {}", std::io::Error::last_os_error());
+    // SAFETY: `openpty` succeeded and returned two freshly opened unique fds.
+    let master = unsafe { File::from_raw_fd(master_fd) };
+    let slave = unsafe { File::from_raw_fd(slave_fd) };
+    for fd in [master_fd, slave_fd] {
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
         if flags >= 0 {
             let _ = unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
@@ -2942,13 +2960,13 @@ fn piped_diff_into_diffuse_with_pty_and_pager_flag_never_enters_tui() {
 fn piped_diff_into_diffuse_with_pty_stdout_enters_tui_and_quits() {
     use std::{io::Read, os::unix::process::CommandExt};
 
-    let winsize = nix::pty::Winsize {
+    let winsize = libc::winsize {
         ws_row: 24,
         ws_col: 80,
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    let (mut master, slave) = open_cloexec_pty(Some(&winsize));
+    let (mut master, slave) = open_cloexec_pty(Some(winsize));
 
     let diff =
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-one\n+ONE\n";
@@ -3120,13 +3138,13 @@ mod pty_tests {
     fn spawn_on_pty(extra_args: &[&str], theme: Option<&str>, backend: Option<&str>) -> PtyReview {
         use std::os::{fd::AsRawFd, unix::process::CommandExt};
 
-        let winsize = nix::pty::Winsize {
+        let winsize = libc::winsize {
             ws_row: 24,
             ws_col: 80,
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
-        let (master, slave) = open_cloexec_pty(Some(&winsize));
+        let (master, slave) = open_cloexec_pty(Some(winsize));
         let raw = master.as_raw_fd();
 
         let repo = setup_repo();
@@ -3530,13 +3548,13 @@ mod pty_tests {
 fn piped_large_multi_file_diff_into_diffuse_with_pty_stdout_never_panics() {
     use std::{io::Read, os::unix::process::CommandExt};
 
-    let winsize = nix::pty::Winsize {
+    let winsize = libc::winsize {
         ws_row: 24,
         ws_col: 80,
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    let (mut master, slave) = open_cloexec_pty(Some(&winsize));
+    let (mut master, slave) = open_cloexec_pty(Some(winsize));
 
     let mut diff = String::new();
     for fi in 0..10 {

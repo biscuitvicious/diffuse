@@ -9,7 +9,6 @@ description = "Core diff engine, AST parsing, sequence alignment, DP clustering,
 doctest = false
 
 [dependencies]
-libc = { workspace = true }
 diffuse-algo = { workspace = true }
 diffuse-syntax = { workspace = true }
 diffuse-parse = { workspace = true }
@@ -25,6 +24,9 @@ rayon = { workspace = true }
 rustc-hash = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }

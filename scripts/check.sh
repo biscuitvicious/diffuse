@@ -155,15 +155,22 @@ if [ "$clippy_mode" != "no" ]; then
     echo "-----{ CLIPPY: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
 fi
 
-# 3-4. Build and run workspace tests for the primary target
+# 3-5. Build workspace, compile tests, and run workspace tests for the primary target
 if [ "$no_test" != true ]; then
     if [ "$TARGET_EXPLICIT" != true ] || [ -z "$TARGET" ]; then
         echo
-        echo "-----{ BUILD: CARGO BUILD WORKSPACE (TEST TARGETS) }-----"
+        echo "-----{ BUILD: CARGO BUILD WORKSPACE }-----"
         t_start=$(date +%s%N)
-        cargo test --no-run --workspace --all-targets --quiet
+        cargo build --workspace --quiet
         t_end=$(date +%s%N)
         echo "-----{ BUILD: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
+
+        echo
+        echo "-----{ BUILD TESTS: CARGO TEST --NO-RUN }-----"
+        t_start=$(date +%s%N)
+        cargo test --workspace --no-run --all-targets --quiet
+        t_end=$(date +%s%N)
+        echo "-----{ BUILD TESTS: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
 
         echo
         echo "-----{ TEST: CARGO TEST (WARM RUN) }-----"
@@ -182,7 +189,7 @@ if [ "$no_test" != true ]; then
     fi
 fi
 
-# 5. Automatic Dev Install
+# 6. Automatic Dev Install
 if [ "$no_install" != true ]; then
     if [ "$TARGET_EXPLICIT" = true ] && [ -n "$TARGET" ] && ! target_runs_natively "$TARGET" "$HOST_TARGET"; then
         echo
@@ -191,9 +198,9 @@ if [ "$no_install" != true ]; then
         echo
         echo "-----{ INSTALL: DEV BINARY }-----"
         t_start=$(date +%s%N)
-        # When Step 3 ran `cargo test --no-run --workspace --all-targets`, the dev
-        # `diffuse` binary in target/debug/ is already freshly built; skip the
-        # redundant build unless --no-test was passed or INSTALL_HARVEST=1 is set.
+        # When Step 3 ran `cargo build --workspace`, the dev `diffuse` binary in
+        # target/debug/ is already freshly built; skip the redundant build unless
+        # --no-test was passed or INSTALL_HARVEST=1 is set.
         install_skip_build=0
         if [ "$no_test" != true ] && [ "$TARGET_EXPLICIT" != true ] && [ "${INSTALL_HARVEST:-}" != "1" ]; then
             install_skip_build=1
@@ -204,14 +211,14 @@ if [ "$no_install" != true ]; then
     fi
 fi
 
-# 6. Cross-target verification across all non-host CI release targets
+# 7. Cross-target verification across all non-host CI release targets
 #    Default: skipped (enable explicitly with `--cross` / `--cross=check` or `--cross=test`).
-#    With `--cross` / `--cross=check`: fast strict compile check (`cargo check --tests` with `-D warnings`).
+#    With `--cross` / `--cross=check`: fast strict compile check (`cargo check` with `-D warnings`).
 #    With `--cross=test`: auto-detects available cross toolchains and runners on
 #    the current host and executes the highest achievable tier per target:
 #      test  -> full workspace tests (native, Rosetta 2, binfmt_misc/QEMU, or Wine)
 #      build -> full workspace test binary compilation & linking (--no-run)
-#      check -> strict compile check (RUSTFLAGS="-D warnings" cargo check --tests)
+#      check -> strict compile check (RUSTFLAGS="-D warnings" cargo check)
 if [ "$cross" != false ] && [ "$TARGET_EXPLICIT" != true ]; then
     echo
     if [ "$cross" = "test" ]; then
@@ -241,7 +248,7 @@ if [ "$cross" != false ] && [ "$TARGET_EXPLICIT" != true ]; then
             tier="check"
             builder="none"
             runner="none"
-            detail="cargo check --tests"
+            detail="cargo check"
         fi
         cross_targets+=("$cross_target")
         cross_tiers+=("$tier")
