@@ -29,7 +29,7 @@ use diffuse_algo::{
 };
 
 use crate::{
-    lcs::word_spans_and_runs_with_profile,
+    lcs::spans_and_runs_for_trim_equal,
     parse::{AddLine, CtxLine, DelLine, DiffFile, Row, Spans},
 };
 
@@ -257,12 +257,11 @@ fn mark_moves_internal<F>(
 where
     F: Fn(&(usize, usize), &(usize, usize)) -> bool,
 {
-    // Leading-indent-insensitive: a line reflowed to a different indentation
-    // is still a move, not a change. Trailing whitespace is NOT stripped —
-    // trimming the right side would cause trailing-space cleanup hunks (like
-    // `/// ` → `///`) to match across hunks, producing false-positive ≈ moves.
+    // Whitespace-insensitive at both line boundaries: a line reflowed to a
+    // different indentation or with trailing whitespace trimmed during a move
+    // remains part of the move block.
     fn key(t: &str) -> &str {
-        t.trim_start()
+        t.trim()
     }
 
     let mut matcher = BipartiteMatcher::new();
@@ -413,7 +412,7 @@ where
             _ => continue,
         };
         let (spans, cached_runs) = if del_line.text != add_line.text {
-            word_spans_and_runs_with_profile(&del_line.text, &add_line.text, profile)
+            spans_and_runs_for_trim_equal(&del_line.text, &add_line.text)
         } else {
             (Spans::default(), Vec::new())
         };
@@ -465,15 +464,14 @@ fn pair_delta(old_text: &str, new_text: &str) -> Option<isize> {
 }
 
 /// Whether an (old, new) trailing pair continues a tail run at the given
-/// delta: exact equality after subtracting the delta from the new side.
-/// Comparing `trim_start` slices (rather than trimmed text) means trailing
-/// whitespace differences also break the match. A blank/blank pair matches
-/// by position alone and is delta-transparent.
+/// delta: trimmed-text equality at the block's indent delta so trailing
+/// whitespace edits do not eject a line from the moved block. A blank/blank
+/// pair matches by position alone and is delta-transparent.
 fn tail_pair_matches(old_text: &str, new_text: &str, delta: isize) -> bool {
     if trim_ascii_fast(old_text).is_empty() && trim_ascii_fast(new_text).is_empty() {
         return true;
     }
-    if old_text.trim_start() != new_text.trim_start() {
+    if old_text.trim() != new_text.trim() {
         return false;
     }
     indent_width(new_text) as isize - indent_width(old_text) as isize == delta
@@ -667,7 +665,7 @@ pub fn absorb_mov_tails_with_lines<S: AsRef<str>>(
                         line: del, group, ..
                     } => {
                         let (spans, cached_runs) = if del.text != add_text {
-                            word_spans_and_runs_with_profile(&del.text, &add_text, profile)
+                            spans_and_runs_for_trim_equal(&del.text, &add_text)
                         } else {
                             (Spans::default(), Vec::new())
                         };
@@ -686,7 +684,7 @@ pub fn absorb_mov_tails_with_lines<S: AsRef<str>>(
                         line: add, group, ..
                     } => {
                         let (spans, cached_runs) = if del_text != add.text {
-                            word_spans_and_runs_with_profile(&del_text, &add.text, profile)
+                            spans_and_runs_for_trim_equal(&del_text, &add.text)
                         } else {
                             (Spans::default(), Vec::new())
                         };
@@ -704,7 +702,7 @@ pub fn absorb_mov_tails_with_lines<S: AsRef<str>>(
                     Row::Ctx { line: ctx, group } => {
                         use crate::parse::{AddLine, DelLine};
                         let (spans, cached_runs) = if ctx.text != add_text {
-                            word_spans_and_runs_with_profile(&ctx.text, &add_text, profile)
+                            spans_and_runs_for_trim_equal(&ctx.text, &add_text)
                         } else {
                             (Spans::default(), Vec::new())
                         };
@@ -730,7 +728,7 @@ pub fn absorb_mov_tails_with_lines<S: AsRef<str>>(
                     Row::Ctx { line: ctx, group } => {
                         use crate::parse::{AddLine, DelLine};
                         let (spans, cached_runs) = if del_text != ctx.text {
-                            word_spans_and_runs_with_profile(&del_text, &ctx.text, profile)
+                            spans_and_runs_for_trim_equal(&del_text, &ctx.text)
                         } else {
                             (Spans::default(), Vec::new())
                         };
@@ -1567,7 +1565,7 @@ fn next_row_with_new_line(f: &DiffFile, ah: usize, after: u32) -> Option<usize> 
 pub fn collapse_touching_moves(
     f: &mut DiffFile,
     pairs: &[(u32, u32)],
-    profile: Option<&diffuse_syntax::profile::LangProfile>,
+    _profile: Option<&diffuse_syntax::profile::LangProfile>,
 ) {
     use rustc_hash::{FxHashMap, FxHashSet};
     let mut old_to_new: FxHashMap<u32, u32> = FxHashMap::default();
@@ -1713,8 +1711,7 @@ pub fn collapse_touching_moves(
                 if old_text == new_text {
                     out.push(Row::ctx(CtxLine::new(o, n, old_text)).with_group(group));
                 } else {
-                    let (spans, cached_runs) =
-                        word_spans_and_runs_with_profile(&old_text, &new_text, profile);
+                    let (spans, cached_runs) = spans_and_runs_for_trim_equal(&old_text, &new_text);
                     out.push(
                         Row::mod_with_alignment(
                             DelLine::new(o, old_text),

@@ -142,21 +142,15 @@ pub fn merged_runs_for_texts_with_profile_and_cap<'a>(
     merged_runs_for_texts_impl(old_text, new_text, profile, cap, false)
 }
 
-fn merged_runs_for_texts_impl<'a>(
-    old_text: &'a str,
-    new_text: &'a str,
-    profile: Option<&LangProfile>,
-    cap: usize,
-    for_evidence: bool,
-) -> Vec<Run<'a>> {
+fn fast_path_prefix_suffix_runs<'a>(old_text: &'a str, new_text: &'a str) -> Option<Vec<Run<'a>>> {
     if !old_text.is_empty() && old_text == new_text {
-        return vec![Run {
+        return Some(vec![Run {
             kind: RunKind::Ctx,
             text: old_text,
-        }];
+        }]);
     }
     if !old_text.is_empty() && !new_text.is_empty() && new_text.starts_with(old_text) {
-        return vec![
+        return Some(vec![
             Run {
                 kind: RunKind::Ctx,
                 text: old_text,
@@ -165,10 +159,10 @@ fn merged_runs_for_texts_impl<'a>(
                 kind: RunKind::Add,
                 text: &new_text[old_text.len()..],
             },
-        ];
+        ]);
     }
     if !old_text.is_empty() && !new_text.is_empty() && old_text.starts_with(new_text) {
-        return vec![
+        return Some(vec![
             Run {
                 kind: RunKind::Ctx,
                 text: new_text,
@@ -177,11 +171,11 @@ fn merged_runs_for_texts_impl<'a>(
                 kind: RunKind::Del,
                 text: &old_text[new_text.len()..],
             },
-        ];
+        ]);
     }
     if !old_text.is_empty() && !new_text.is_empty() && new_text.ends_with(old_text) {
         let prefix_len = new_text.len() - old_text.len();
-        return vec![
+        return Some(vec![
             Run {
                 kind: RunKind::Add,
                 text: &new_text[..prefix_len],
@@ -190,11 +184,11 @@ fn merged_runs_for_texts_impl<'a>(
                 kind: RunKind::Ctx,
                 text: old_text,
             },
-        ];
+        ]);
     }
     if !old_text.is_empty() && !new_text.is_empty() && old_text.ends_with(new_text) {
         let prefix_len = old_text.len() - new_text.len();
-        return vec![
+        return Some(vec![
             Run {
                 kind: RunKind::Del,
                 text: &old_text[..prefix_len],
@@ -203,7 +197,206 @@ fn merged_runs_for_texts_impl<'a>(
                 kind: RunKind::Ctx,
                 text: new_text,
             },
-        ];
+        ]);
+    }
+    None
+}
+
+fn spans_and_owned_runs(runs: &[Run<'_>]) -> (WordSpans, Vec<(RunKind, String)>) {
+    let mut del = Vec::new();
+    let mut add = Vec::new();
+    let mut owned = Vec::with_capacity(runs.len());
+    let mut old_pos = 0usize;
+    let mut new_pos = 0usize;
+    for r in runs {
+        let len = char_len(r.text);
+        match r.kind {
+            RunKind::Ctx => {
+                old_pos += len;
+                new_pos += len;
+            }
+            RunKind::Del | RunKind::MovedSrc => {
+                del.push((old_pos, old_pos + len));
+                old_pos += len;
+            }
+            RunKind::Add | RunKind::MovedTgt => {
+                add.push((new_pos, new_pos + len));
+                new_pos += len;
+            }
+        }
+        owned.push((r.kind, r.text.to_string()));
+    }
+    if old_pos == 0 && del.is_empty() {
+        del.push((0, 0));
+    }
+    if new_pos == 0 && add.is_empty() {
+        add.push((0, 0));
+    }
+    (WordSpans { del, add }, owned)
+}
+
+fn split_ws_around_trim(s: &str) -> (&str, &str, &str) {
+    let after_lead = s.trim_start();
+    let lead_len = s.len() - after_lead.len();
+    let body = after_lead.trim_end();
+    let trail_start = lead_len + body.len();
+    (&s[..lead_len], body, &s[trail_start..])
+}
+
+fn push_leading_ws_runs<'a>(out: &mut Vec<Run<'a>>, old_ws: &'a str, new_ws: &'a str) {
+    use crate::tape::spans::{LeadingIndentSplit, split_leading_indent};
+
+    if old_ws.is_empty() && new_ws.is_empty() {
+        return;
+    }
+    match split_leading_indent(old_ws, new_ws) {
+        Some(LeadingIndentSplit::Same(shared)) => {
+            out.push(Run {
+                kind: RunKind::Ctx,
+                text: shared,
+            });
+        }
+        Some(LeadingIndentSplit::Indented { added, shared }) => {
+            out.push(Run {
+                kind: RunKind::Add,
+                text: added,
+            });
+            if !shared.is_empty() {
+                out.push(Run {
+                    kind: RunKind::Ctx,
+                    text: shared,
+                });
+            }
+        }
+        Some(LeadingIndentSplit::Dedented { removed, shared }) => {
+            out.push(Run {
+                kind: RunKind::Del,
+                text: removed,
+            });
+            if !shared.is_empty() {
+                out.push(Run {
+                    kind: RunKind::Ctx,
+                    text: shared,
+                });
+            }
+        }
+        None => {
+            if !old_ws.is_empty() {
+                out.push(Run {
+                    kind: RunKind::Del,
+                    text: old_ws,
+                });
+            }
+            if !new_ws.is_empty() {
+                out.push(Run {
+                    kind: RunKind::Add,
+                    text: new_ws,
+                });
+            }
+        }
+    }
+}
+
+fn push_trailing_ws_runs<'a>(out: &mut Vec<Run<'a>>, old_ws: &'a str, new_ws: &'a str) {
+    if old_ws.is_empty() && new_ws.is_empty() {
+        return;
+    }
+    if old_ws == new_ws {
+        out.push(Run {
+            kind: RunKind::Ctx,
+            text: new_ws,
+        });
+    } else if !old_ws.is_empty()
+        && let Some(added) = new_ws.strip_prefix(old_ws)
+    {
+        out.push(Run {
+            kind: RunKind::Ctx,
+            text: old_ws,
+        });
+        out.push(Run {
+            kind: RunKind::Add,
+            text: added,
+        });
+    } else if !new_ws.is_empty()
+        && let Some(removed) = old_ws.strip_prefix(new_ws)
+    {
+        out.push(Run {
+            kind: RunKind::Ctx,
+            text: new_ws,
+        });
+        out.push(Run {
+            kind: RunKind::Del,
+            text: removed,
+        });
+    } else {
+        if !old_ws.is_empty() {
+            out.push(Run {
+                kind: RunKind::Del,
+                text: old_ws,
+            });
+        }
+        if !new_ws.is_empty() {
+            out.push(Run {
+                kind: RunKind::Add,
+                text: new_ws,
+            });
+        }
+    }
+}
+
+/// Spans and owned runs for a whitespace-only change (`old_text.trim() ==
+/// new_text.trim()`), sharing the exact prefix/suffix placement rules of
+/// [`word_spans_and_runs_with_profile_and_cap`] and
+/// [`merged_runs_for_texts_with_profile_and_cap`] without invoking the
+/// tokenizer, LCS DP, or `token_product_cap`.
+///
+/// When both leading and trailing whitespace differ, leading indentation is
+/// suffix-aligned via [`crate::tape::spans::split_leading_indent`] and
+/// trailing whitespace is prefix-aligned so shared whitespace stays attached
+/// to the identical trimmed core on both sides.
+pub(crate) fn spans_and_runs_for_trim_equal(
+    old_text: &str,
+    new_text: &str,
+) -> (WordSpans, Vec<(RunKind, String)>) {
+    debug_assert_eq!(old_text.trim(), new_text.trim());
+    if let Some(runs) = fast_path_prefix_suffix_runs(old_text, new_text) {
+        return spans_and_owned_runs(&runs);
+    }
+    let (old_lead, body, old_trail) = split_ws_around_trim(old_text);
+    let (new_lead, _, new_trail) = split_ws_around_trim(new_text);
+    let mut raw_runs = Vec::with_capacity(5);
+    push_leading_ws_runs(&mut raw_runs, old_lead, new_lead);
+    if !body.is_empty() {
+        raw_runs.push(Run {
+            kind: RunKind::Ctx,
+            text: body,
+        });
+    }
+    push_trailing_ws_runs(&mut raw_runs, old_trail, new_trail);
+
+    let (spans, raw_owned) = spans_and_owned_runs(&raw_runs);
+    let mut owned: Vec<(RunKind, String)> = Vec::with_capacity(raw_owned.len());
+    for (kind, text) in raw_owned {
+        if let Some((last_kind, last_text)) = owned.last_mut()
+            && *last_kind == kind
+        {
+            last_text.push_str(&text);
+        } else {
+            owned.push((kind, text));
+        }
+    }
+    (spans, owned)
+}
+
+fn merged_runs_for_texts_impl<'a>(
+    old_text: &'a str,
+    new_text: &'a str,
+    profile: Option<&LangProfile>,
+    cap: usize,
+    for_evidence: bool,
+) -> Vec<Run<'a>> {
+    if let Some(runs) = fast_path_prefix_suffix_runs(old_text, new_text) {
+        return runs;
     }
 
     let tape = if for_evidence {
@@ -302,63 +495,8 @@ pub fn word_spans_and_runs_with_profile_and_cap(
     profile: Option<&LangProfile>,
     cap: usize,
 ) -> (WordSpans, Vec<(RunKind, String)>) {
-    if !old_text.is_empty() && old_text == new_text {
-        return (
-            WordSpans::default(),
-            vec![(RunKind::Ctx, old_text.to_string())],
-        );
-    }
-    if !old_text.is_empty() && !new_text.is_empty() && new_text.starts_with(old_text) {
-        let old_char_len = char_len(old_text);
-        let new_char_len = char_len(new_text);
-        let spans = WordSpans {
-            del: Vec::new(),
-            add: vec![(old_char_len, new_char_len)],
-        };
-        let runs = vec![
-            (RunKind::Ctx, old_text.to_string()),
-            (RunKind::Add, new_text[old_text.len()..].to_string()),
-        ];
-        return (spans, runs);
-    }
-    if !old_text.is_empty() && !new_text.is_empty() && old_text.starts_with(new_text) {
-        let new_char_len = char_len(new_text);
-        let old_char_len = char_len(old_text);
-        let spans = WordSpans {
-            del: vec![(new_char_len, old_char_len)],
-            add: Vec::new(),
-        };
-        let runs = vec![
-            (RunKind::Ctx, new_text.to_string()),
-            (RunKind::Del, old_text[new_text.len()..].to_string()),
-        ];
-        return (spans, runs);
-    }
-    if !old_text.is_empty() && !new_text.is_empty() && new_text.ends_with(old_text) {
-        let prefix_len = new_text.len() - old_text.len();
-        let prefix_chars = char_len(&new_text[..prefix_len]);
-        let spans = WordSpans {
-            del: Vec::new(),
-            add: vec![(0, prefix_chars)],
-        };
-        let runs = vec![
-            (RunKind::Add, new_text[..prefix_len].to_string()),
-            (RunKind::Ctx, old_text.to_string()),
-        ];
-        return (spans, runs);
-    }
-    if !old_text.is_empty() && !new_text.is_empty() && old_text.ends_with(new_text) {
-        let prefix_len = old_text.len() - new_text.len();
-        let prefix_chars = char_len(&old_text[..prefix_len]);
-        let spans = WordSpans {
-            del: vec![(0, prefix_chars)],
-            add: Vec::new(),
-        };
-        let runs = vec![
-            (RunKind::Del, old_text[..prefix_len].to_string()),
-            (RunKind::Ctx, new_text.to_string()),
-        ];
-        return (spans, runs);
+    if let Some(runs) = fast_path_prefix_suffix_runs(old_text, new_text) {
+        return spans_and_owned_runs(&runs);
     }
 
     let tape = crate::tape::AlignmentTape::from_texts_with_cap(old_text, new_text, profile, cap);
@@ -428,5 +566,97 @@ mod tests {
                 .map(|r| (r.kind, r.text.to_string()))
                 .collect();
         assert_eq!(actual_cap, expected_cap);
+    }
+
+    #[test]
+    fn trim_equal_matches_prefix_suffix_and_diffs_both_boundaries() {
+        let rs = diffuse_syntax::registry::lang_profile("rs");
+        let single_side_cases = [
+            ("let x = 1;", "let x = 1;"),
+            ("  let x = 1;", "    let x = 1;"),
+            ("    let x = 1;", "  let x = 1;"),
+            ("let x = 1;  ", "let x = 1;"),
+            ("let x = 1;", "let x = 1;  "),
+            ("\tlet x = 1;", "    let x = 1;"),
+            ("  \tlet x = 1;", "   let x = 1;"),
+            ("let x = 1;  ", "    let x = 1;  "),
+            ("    ", "  "),
+            ("", "    "),
+            ("    ", ""),
+            ("\u{00a0}let x = 1;", "  let x = 1;"),
+        ];
+        for (old_text, new_text) in single_side_cases {
+            let expected = word_spans_and_runs_with_profile(old_text, new_text, rs);
+            let actual = spans_and_runs_for_trim_equal(old_text, new_text);
+            assert_eq!(
+                actual, expected,
+                "trim_equal must match full alignment for ({old_text:?}, {new_text:?})"
+            );
+        }
+
+        // When both leading and trailing whitespace differ, each boundary is
+        // aligned independently using the shared prefix/suffix rules and
+        // coalesced around the identical trimmed core.
+        let (spans, runs) = spans_and_runs_for_trim_equal("  foo  ", "    foo ");
+        assert_eq!(spans.del, vec![(6, 7)]);
+        assert_eq!(spans.add, vec![(0, 2)]);
+        assert_eq!(
+            runs,
+            vec![
+                (RunKind::Add, "  ".to_string()),
+                (RunKind::Ctx, "  foo ".to_string()),
+                (RunKind::Del, " ".to_string()),
+            ]
+        );
+
+        // Mixed tabs/spaces on the left + added trailing space on the right.
+        let (spans, runs) = spans_and_runs_for_trim_equal("\ta b c;", "  a b c; ");
+        assert_eq!(spans.del, vec![(0, 1)]);
+        assert_eq!(spans.add, vec![(0, 2), (8, 9)]);
+        assert_eq!(
+            runs,
+            vec![
+                (RunKind::Del, "\t".to_string()),
+                (RunKind::Add, "  ".to_string()),
+                (RunKind::Ctx, "a b c;".to_string()),
+                (RunKind::Add, " ".to_string()),
+            ]
+        );
+
+        // Blank lines with differing whitespace remain exact without panic.
+        let (spans, runs) = spans_and_runs_for_trim_equal("\t", "  ");
+        assert_eq!(spans.del, vec![(0, 1)]);
+        assert_eq!(spans.add, vec![(0, 2)]);
+        assert_eq!(
+            runs,
+            vec![
+                (RunKind::Del, "\t".to_string()),
+                (RunKind::Add, "  ".to_string()),
+            ]
+        );
+
+        // Dedented leading ws + added trailing ws, and mixed trailing ws.
+        let (spans, runs) = spans_and_runs_for_trim_equal("    foo ", "  foo  ");
+        assert_eq!(spans.del, vec![(0, 2)]);
+        assert_eq!(spans.add, vec![(6, 7)]);
+        assert_eq!(
+            runs,
+            vec![
+                (RunKind::Del, "  ".to_string()),
+                (RunKind::Ctx, "  foo ".to_string()),
+                (RunKind::Add, " ".to_string()),
+            ]
+        );
+        let (spans, runs) = spans_and_runs_for_trim_equal("  foo  ", "  foo\t");
+        assert_eq!(spans.del, vec![(5, 7)]);
+        assert_eq!(spans.add, vec![(5, 6)]);
+        assert_eq!(
+            runs,
+            vec![
+                (RunKind::Ctx, "  foo".to_string()),
+                (RunKind::Del, "  ".to_string()),
+                (RunKind::Add, "\t".to_string()),
+            ]
+        );
     }
 }

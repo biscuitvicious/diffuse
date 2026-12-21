@@ -655,8 +655,8 @@ fn test_tail_pair_matches_requires_uniform_delta_and_exact_text() {
     assert!(!super::tail_pair_matches("    };", "            };", 4));
     // Different text does not match.
     assert!(!super::tail_pair_matches("    };", "        {", 4));
-    // Trailing-whitespace differences break the match (exactness).
-    assert!(!super::tail_pair_matches("    a();  ", "        a();", 4));
+    // Trailing-whitespace differences still match at the uniform indent delta.
+    assert!(super::tail_pair_matches("    a();  ", "        a();", 4));
     // Blank pairs match by position alone, regardless of delta.
     assert!(super::tail_pair_matches("", "", 4));
     assert!(super::tail_pair_matches("   ", "\t", -2));
