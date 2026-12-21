@@ -16,9 +16,7 @@ use crate::{
 /// The output row at a new-side line number in the given file.
 fn row_at_new(state: &AppState, file_idx: usize, n: u32) -> &crate::core::wire::OutputRow {
     let f = &state.base_output.files[file_idx];
-    f.rows
-        .iter()
-        .chain(f.hunks.iter().flat_map(|h| h.rows.iter()))
+    f.iter_rows()
         .find(|r| r.new_line == Some(n))
         .unwrap_or_else(|| panic!("no output row at new line {n}"))
 }
@@ -1745,8 +1743,7 @@ diff --git a/test.rs b/test.rs
     // flow `diffuse notes create` applies after pipeline synthesis).
     let f = &out.files[0];
     let window: Vec<crate::core::wire::OutputRow> = f
-        .rows
-        .iter()
+        .iter_rows()
         .filter(|r| matches!(r.new_line, Some(n) if (11..=31).contains(&n)))
         .cloned()
         .collect();

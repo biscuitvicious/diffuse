@@ -103,18 +103,10 @@ impl AppState {
     pub fn populate_all_expanded_mods(&mut self) {
         let mut expanded = std::collections::HashSet::new();
         for (fi, f) in self.active_output().files.iter().enumerate() {
-            if !f.rows.is_empty() {
-                for r in &f.rows {
+            for h in &f.hunks {
+                for r in &h.rows {
                     if r.kind == RowKind::Mod {
                         expanded.insert(ModRowKey::new(fi, r));
-                    }
-                }
-            } else {
-                for h in &f.hunks {
-                    for r in &h.rows {
-                        if r.kind == RowKind::Mod {
-                            expanded.insert(ModRowKey::new(fi, r));
-                        }
                     }
                 }
             }

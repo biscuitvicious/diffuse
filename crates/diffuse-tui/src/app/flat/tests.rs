@@ -147,7 +147,6 @@ index 1111111..2222222 100644
         fences: Vec::new(),
         notes: Vec::new(),
         content_runs: Vec::new(),
-        rows: Vec::new(),
         is_binary: false,
         old_bytes: None,
         new_bytes: Some(21),
@@ -228,7 +227,7 @@ rename to src/new.rs
         Some(Path::new("src/old.rs"))
     );
     assert_eq!(out.files[0].path, Path::new("src/new.rs"));
-    assert_eq!(out.files[0].rows.len(), 3);
+    assert_eq!(out.files[0].hunks[0].rows.len(), 3);
 
     let mut state = AppState::new(
         out,
@@ -532,7 +531,7 @@ fn test_hunk_divider_not_placed_in_previous_hunk_deleted_lines() {
         rows: h1_rows.clone(),
     };
 
-    let all_rows = [h0_rows, h1_rows].concat();
+    let _all_rows = [h0_rows, h1_rows].concat();
     let file = OutputFile {
         path: "test.rs".into(),
         old_path: None,
@@ -549,7 +548,6 @@ fn test_hunk_divider_not_placed_in_previous_hunk_deleted_lines() {
         },
         hunks: vec![h0, h1],
         raw_hunks: vec![],
-        rows: all_rows,
         fences: vec![],
         notes: vec![],
         is_binary: false,

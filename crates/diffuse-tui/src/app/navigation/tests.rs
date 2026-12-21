@@ -1166,7 +1166,6 @@ index 1111111..2222222 100644
             fences: Vec::new(),
             notes: Vec::new(),
             content_runs: Vec::new(),
-            rows: Vec::new(),
             is_binary: false,
             old_bytes: None,
             new_bytes: None,
@@ -1306,7 +1305,7 @@ fn test_viewport_scrolling_through_tall_content_without_min_vis_snap() {
 #[test]
 fn test_viewport_scrolling_through_tall_wrapped_diff_line_without_min_vis_snap() {
     let mut out = sample_output();
-    out.files[0].rows[0].runs = vec![OutputRun::new(RunKind::Ctx, "word ".repeat(300))];
+    out.files[0].hunks[0].rows[0].runs = vec![OutputRun::new(RunKind::Ctx, "word ".repeat(300))];
     let mut state = AppState::new(
         out,
         "test_repo".into(),

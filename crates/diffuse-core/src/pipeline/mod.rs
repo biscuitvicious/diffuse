@@ -51,26 +51,9 @@ pub use context::{
 #[cfg(test)]
 pub(crate) use diffuse_syntax::{fence::FenceRegion, registry::lang_profile};
 pub use file::{
-    T_RENDER_HUNKS, T_RENDER_ROWS, T_STAGE, is_initially_collapsed, process_single_diff_file,
+    T_RENDER_HUNKS, T_STAGE, is_initially_collapsed, process_single_diff_file,
     render_file_from_source, scan_raw_diff_sources,
 };
-
-/// Controls whether [`OutputFile::rows`](crate::wire::OutputFile::rows) is
-/// materialized alongside [`OutputFile::hunks`](crate::wire::OutputFile::hunks).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FlatRowsMode {
-    /// Always populate `OutputFile::rows` (default for library and TUI
-    /// callers).
-    #[default]
-    Always,
-    /// Populate `OutputFile::rows` only when a file has pure-deletion hunks
-    /// whose context rows override `new_line`/runs; otherwise leave `rows`
-    /// empty so renderers iterate `file.hunks` directly without cloning.
-    OnlyWhenOverridden,
-    /// Never populate `OutputFile::rows` (for wire/JSON/JSONL/raw/markdown
-    /// consumers that read only `hunks` or `raw_hunks`).
-    Never,
-}
 
 /// Options and configuration controlling the pipeline execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,7 +68,6 @@ pub struct PipelineOptions {
     pub lazy_collapsed: bool,
     pub show_resolved: bool,
     pub include_raw_hunks: bool,
-    pub flat_rows_mode: FlatRowsMode,
     /// Whether to retain full `new_content`/`old_content` line vectors and
     /// `raw_source` reload descriptors on [`OutputFile`]. Interactive TUI
     /// sessions require `true` (the default); one-shot CLI modes (`--json`,
@@ -107,7 +89,6 @@ impl Default for PipelineOptions {
             lazy_collapsed: false,
             show_resolved: false,
             include_raw_hunks: true,
-            flat_rows_mode: FlatRowsMode::Always,
             retain_content: true,
         }
     }
@@ -172,11 +153,6 @@ impl PipelineOptions {
 
     pub fn with_include_raw_hunks(mut self, include_raw_hunks: bool) -> Self {
         self.include_raw_hunks = include_raw_hunks;
-        self
-    }
-
-    pub fn with_flat_rows_mode(mut self, flat_rows_mode: FlatRowsMode) -> Self {
-        self.flat_rows_mode = flat_rows_mode;
         self
     }
 

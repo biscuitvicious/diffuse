@@ -29,13 +29,12 @@ use crate::{
     },
     notes::{NoteStatus, query_notes_for_file},
     parse::{DiffFile, Row, RowKind},
-    visible::Side as VisibleSide,
     wire::{OutputFence, OutputFile, OutputHunk, OutputNote, OutputRow, OutputRun},
 };
 
 use super::{
-    FlatRowsMode, PipelineOptions,
-    classify::{build_hunk_output_row, for_each_ctx_line_token, token_cow},
+    PipelineOptions,
+    classify::build_hunk_output_row,
     context::{
         note_runs, render_plain_common_context, synthesize_note_context_hunks_with_lines,
         synthesize_plain_common_context_hunk,
@@ -63,7 +62,6 @@ pub static T_STAGE: [AtomicU64; 6] = [
     AtomicU64::new(0),
 ];
 pub static T_RENDER_HUNKS: AtomicU64 = AtomicU64::new(0);
-pub static T_RENDER_ROWS: AtomicU64 = AtomicU64::new(0);
 
 /// Run pipeline diffing, alignment, move detection, and syntax classification
 /// on a single parsed diff file using the specified pipeline options.
@@ -652,104 +650,9 @@ pub fn process_single_diff_file(
 
     let status = f.status;
 
-    let t_rows_start = Instant::now();
-    let should_build_flat_rows = match opts.flat_rows_mode {
-        FlatRowsMode::Always => true,
-        FlatRowsMode::Never => false,
-        FlatRowsMode::OnlyWhenOverridden => {
-            !is_plain_common_context
-                && f.hunks.iter().any(|h| {
-                    let hunk_has_dels = h
-                        .rows
-                        .iter()
-                        .any(|r| matches!(r, Row::Del { .. } | Row::MovSrc { .. }));
-                    hunk_has_dels
-                        && !crate::visible::hunk_has_adds(h)
-                        && h.rows.iter().any(|r| matches!(r, Row::Ctx { .. }))
-                })
-        }
-    };
-    let rows: Vec<OutputRow> = if !should_build_flat_rows {
-        Vec::new()
-    } else if is_plain_common_context {
-        hunks_out[0].rows.clone()
-    } else {
-        let total_rows_count: usize = hunks_out.iter().map(|h| h.rows.len()).sum();
-        let mut rows: Vec<OutputRow> = Vec::with_capacity(total_rows_count);
-        for (h, h_out) in f.hunks.iter().zip(&hunks_out) {
-            let hunk_has_dels = h
-                .rows
-                .iter()
-                .any(|r| matches!(r, Row::Del { .. } | Row::MovSrc { .. }));
-            let hunk_has_adds = crate::visible::hunk_has_adds(h);
-            let is_pure_context = !hunk_has_adds && !hunk_has_dels;
-            let side = if hunk_has_adds || is_pure_context {
-                VisibleSide::New
-            } else {
-                VisibleSide::Old
-            };
-            let next_old_texts = if side == VisibleSide::Old {
-                precompute_next_old_texts(&h.rows)
-            } else {
-                Vec::new()
-            };
-            for (i, (r, r_out)) in h.rows.iter().zip(&h_out.rows).enumerate() {
-                if matches!(r, Row::Ctx { .. }) {
-                    let mut row = r_out.clone();
-                    if !is_pure_context {
-                        match side {
-                            VisibleSide::New => {
-                                // Keep old_line intact for dual-gutter
-                                // rendering. In
-                                // single-gutter mode, new_line.or(old_line)
-                                // still
-                                // yields new_line.
-                            }
-                            VisibleSide::Old => {
-                                row.new_line = None;
-                                let next_line = r
-                                    .old_line()
-                                    .and_then(|ol| old_lines.get(ol as usize).copied())
-                                    .or_else(|| next_old_texts.get(i).copied().flatten())
-                                    .or_else(|| h.rows.get(i + 1).map(|nr| nr.text()));
-                                let mut runs = Vec::new();
-                                for_each_ctx_line_token(
-                                    r.text(),
-                                    None,
-                                    next_line,
-                                    profile,
-                                    &regions,
-                                    |tk| {
-                                        runs.push(OutputRun {
-                                            kind: RunKind::Ctx,
-                                            color: tk.color,
-                                            sgr: tk.sgr,
-                                            text: token_cow(tk.text),
-                                        });
-                                    },
-                                );
-                                row.runs = runs;
-                            }
-                        }
-                    }
-                    rows.push(row);
-                } else {
-                    rows.push(r_out.clone());
-                }
-            }
-        }
-        rows
-    };
-    let t_rows_end = Instant::now();
-    T_RENDER_ROWS.fetch_add(
-        t_rows_end.duration_since(t_rows_start).as_micros() as u64,
-        atomic::Ordering::Relaxed,
-    );
-
     tracing::debug!(
         path = %f.path.display(),
         hunk_count = hunks_out.len(),
-        row_count = rows.len(),
         "Finished processing diff file"
     );
 
@@ -815,7 +718,6 @@ pub fn process_single_diff_file(
             .collect(),
         notes: notes_out,
         content_runs: Vec::new(),
-        rows,
         raw_source,
         load_state: crate::wire::FileLoadState::Loaded,
     };
@@ -1060,31 +962,13 @@ fn precompute_next_new_texts(rows: &[Row]) -> Vec<Option<&str>> {
     out
 }
 
-/// Precomputes, for every row `i`, the text of the nearest subsequent row
-/// carrying an old-side line number (`rows[i + 1..].find(|nr|
-/// nr.old_line().is_some())`), in a single $O(N)$ backward pass.
-fn precompute_next_old_texts(rows: &[Row]) -> Vec<Option<&str>> {
-    if !rows.iter().any(|r| r.old_line().is_some()) {
-        return Vec::new();
-    }
-    let mut out = vec![None; rows.len()];
-    let mut nearest = None;
-    for (i, r) in rows.iter().enumerate().rev() {
-        out[i] = nearest;
-        if r.old_line().is_some() {
-            nearest = Some(r.text());
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod next_line_tests {
     use super::*;
     use crate::parse::{AddLine, CtxLine, DelLine};
 
     #[test]
-    fn test_precompute_next_new_and_old_texts_match_linear_forward_scan() {
+    fn test_precompute_next_new_texts_matches_linear_forward_scan() {
         let rows = vec![
             Row::del(DelLine::new(1, "d1")),
             Row::del(DelLine::new(2, "d2")),
@@ -1104,28 +988,11 @@ mod next_line_tests {
             assert_eq!(next_new[i], expected, "next_new mismatch at {i}");
         }
 
-        let next_old = precompute_next_old_texts(&rows);
-        assert_eq!(next_old.len(), rows.len());
-        for i in 0..rows.len() {
-            let expected = rows[i + 1..]
-                .iter()
-                .find(|nr| nr.old_line().is_some())
-                .map(|nr| nr.text());
-            assert_eq!(next_old[i], expected, "next_old mismatch at {i}");
-        }
-
         // Pure-deletion hunk returns empty vector without allocating
         let pure_del = vec![
             Row::del(DelLine::new(1, "only del 1")),
             Row::del(DelLine::new(2, "only del 2")),
         ];
         assert!(precompute_next_new_texts(&pure_del).is_empty());
-
-        // Pure-addition hunk returns empty vector for old texts
-        let pure_add = vec![
-            Row::add(AddLine::new(1, "only add 1")),
-            Row::add(AddLine::new(2, "only add 2")),
-        ];
-        assert!(precompute_next_old_texts(&pure_add).is_empty());
     }
 }

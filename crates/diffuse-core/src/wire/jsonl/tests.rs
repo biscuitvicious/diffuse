@@ -92,7 +92,6 @@ fn sample_output_file() -> OutputFile {
         fences: vec![],
         notes: vec![],
         content_runs: vec![],
-        rows: vec![],
         is_binary: false,
         old_bytes: None,
         new_bytes: None,
@@ -230,7 +229,6 @@ fn test_common_directory_prefix_and_display() {
         fences: vec![],
         notes: vec![],
         content_runs: vec![],
-        rows: vec![],
         is_binary: false,
         old_bytes: None,
         new_bytes: None,
@@ -253,7 +251,6 @@ fn test_common_directory_prefix_and_display() {
         fences: vec![],
         notes: vec![],
         content_runs: vec![],
-        rows: vec![],
         is_binary: false,
         old_bytes: None,
         new_bytes: None,
@@ -304,7 +301,6 @@ fn test_common_directory_prefix_and_display() {
         fences: vec![],
         notes: vec![],
         content_runs: vec![],
-        rows: vec![],
         is_binary: false,
         old_bytes: None,
         new_bytes: None,
@@ -405,7 +401,6 @@ fn test_display_status_mode_change_and_renames() {
         fences: vec![],
         notes: vec![],
         content_runs: vec![],
-        rows: vec![],
         is_binary: false,
         old_bytes: Some(1024),
         new_bytes: Some(1024),
@@ -563,7 +558,7 @@ fn test_output_file_release_rendered_memory() {
     let mut file = sample_output_file();
     file.counts.adds = 5;
     file.counts.dels = 2;
-    file.rows.push(OutputRow {
+    let sample_row = OutputRow {
         kind: RowKind::Add,
         mov_side: None,
         new_line: Some(1),
@@ -576,25 +571,23 @@ fn test_output_file_release_rendered_memory() {
         }],
         wholesale: false,
         group: None,
-    });
+    };
     file.new_content = vec!["line".to_string()];
     file.hunks = vec![OutputHunk {
         old_start: 1,
         old_count: 0,
         new_start: 1,
         new_count: 1,
-        rows: file.rows.clone(),
+        rows: vec![sample_row],
     }];
 
     assert!(file.is_loaded());
-    assert!(!file.rows.is_empty());
     assert!(!file.hunks.is_empty());
     assert!(!file.new_content.is_empty());
 
     file.release_rendered_memory();
 
     assert!(!file.is_loaded());
-    assert!(file.rows.is_empty());
     assert!(file.hunks.is_empty());
     assert!(file.raw_hunks.is_empty());
     assert!(file.new_content.is_empty());
@@ -1148,7 +1141,6 @@ fn test_emit_file_jsonl_borrowed_matches_owned_wire_records() {
         fences: vec![],
         notes: vec![],
         content_runs: vec![],
-        rows: vec![],
         raw_source: None,
         load_state: crate::wire::FileLoadState::Loaded,
     };

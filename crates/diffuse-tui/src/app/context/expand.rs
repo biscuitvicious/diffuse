@@ -102,29 +102,8 @@ impl GapBounds {
     }
 }
 
-/// Row offset of the start of `hunks[hi]` inside `f.rows`.
-fn hunk_row_offset(f: &OutputFile, hi: usize) -> usize {
-    f.hunks[..hi].iter().map(|h| h.rows.len()).sum()
-}
-
-/// Splice newly inserted context rows into `f.rows` when flat rows are
-/// materialized; when `f.rows` is empty (e.g. wire/JSONL input loaded with
-/// `FlatRowsMode::Never`), leave it empty so readers continue to use `f.hunks`.
-fn splice_into_file_rows(f: &mut OutputFile, insert_at: usize, new_rows: &[OutputRow]) {
-    if f.rows.is_empty() {
-        return;
-    }
-    debug_assert_eq!(
-        f.rows.len(),
-        f.hunks.iter().map(|h| h.rows.len()).sum::<usize>()
-    );
-    f.rows
-        .splice(insert_at..insert_at, new_rows.iter().cloned());
-}
-
 /// Merge `hunks[next_hi]` into `hunks[prev_hi]` with `bridge_rows` between
-/// them, updating hunk line-span counts and splicing only the new bridge rows
-/// into `f.rows`.
+/// them, updating hunk line-span counts.
 fn merge_hunks(
     f: &mut OutputFile,
     prev_hi: usize,
@@ -132,8 +111,6 @@ fn merge_hunks(
     bridge_rows: Vec<OutputRow>,
     mode: ProjectionMode,
 ) {
-    let insert_at = hunk_row_offset(f, prev_hi) + f.hunks[prev_hi].rows.len();
-    splice_into_file_rows(f, insert_at, &bridge_rows);
     let h2 = f.hunks.remove(next_hi);
     f.hunks[prev_hi].rows.extend(bridge_rows);
     f.hunks[prev_hi].rows.extend(h2.rows);
@@ -197,7 +174,6 @@ impl AppState {
                 .collect();
 
             let mut new_h0_rows = down_rows;
-            splice_into_file_rows(f, 0, &new_h0_rows);
             new_h0_rows.extend(mem::take(&mut f.hunks[0].rows));
             f.hunks[0].rows = new_h0_rows;
             if mode != ProjectionMode::Right {
@@ -243,8 +219,6 @@ impl AppState {
                 }
             }
         } else {
-            let insert_at = hunk_row_offset(f, next_hi);
-            splice_into_file_rows(f, insert_at, &down_rows);
             let mut new_h2_rows = down_rows;
             new_h2_rows.extend(mem::take(&mut f.hunks[next_hi].rows));
             f.hunks[next_hi].rows = new_h2_rows;
@@ -342,9 +316,6 @@ impl AppState {
                 })
                 .collect();
 
-            if !f.rows.is_empty() {
-                f.rows.extend(up_rows.iter().cloned());
-            }
             f.hunks[hi].rows.extend(up_rows);
             if mode != ProjectionMode::Right {
                 f.hunks[hi].old_count += up_count as u32;
@@ -385,8 +356,6 @@ impl AppState {
                     }
                 }
             } else {
-                let insert_at = hunk_row_offset(f, prev_hi) + f.hunks[prev_hi].rows.len();
-                splice_into_file_rows(f, insert_at, &up_rows);
                 f.hunks[prev_hi].rows.extend(up_rows);
                 if mode != ProjectionMode::Right {
                     f.hunks[prev_hi].old_count += up_count as u32;

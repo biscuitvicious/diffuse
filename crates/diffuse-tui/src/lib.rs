@@ -1109,8 +1109,7 @@ mod stream_reload_tests {
         assert_eq!(paths, vec!["a.rs", "b.rs", "c.rs"]);
         assert!(state.collapsed_files.contains(&2));
         let a_text: String = state.active_output().files[0]
-            .rows
-            .iter()
+            .iter_rows()
             .map(|r| r.text())
             .collect::<Vec<_>>()
             .join("\n");
@@ -1146,8 +1145,7 @@ mod stream_reload_tests {
 
         assert!(stream.flush_files(&mut state));
         let a_text: String = state.active_output().files[0]
-            .rows
-            .iter()
+            .iter_rows()
             .map(|r| r.text())
             .collect::<Vec<_>>()
             .join("\n");

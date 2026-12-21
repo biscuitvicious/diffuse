@@ -58,15 +58,7 @@ impl AppState {
             .iter()
             .find(|bf| bf.path == f.path)
             .unwrap_or(f);
-        let file_rows: Vec<_> = if anchor_file.rows.is_empty() {
-            anchor_file
-                .hunks
-                .iter()
-                .flat_map(|h| h.rows.iter())
-                .collect()
-        } else {
-            anchor_file.rows.iter().collect()
-        };
+        let file_rows: Vec<_> = anchor_file.iter_rows().collect();
         if !note_anchors_in_rows(note, file_rows.iter().copied()) {
             return banner_idx;
         }

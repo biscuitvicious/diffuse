@@ -207,22 +207,12 @@ pub fn render_finder_modal_widget(
             .saturating_sub(gutter_width(DEFAULT_PAGER_LINE_NUM_WIDTH))
             .max(1);
 
-        let synthetic_hunk;
         let has_hunk_rows = file.hunks.iter().any(|h| !h.rows.is_empty())
             || file.raw_hunks.iter().any(|h| !h.rows.is_empty());
         let hunks: &[OutputHunk] = if !file.hunks.is_empty() && has_hunk_rows {
             &file.hunks
         } else if !file.raw_hunks.is_empty() && has_hunk_rows {
             &file.raw_hunks
-        } else if !file.rows.is_empty() {
-            synthetic_hunk = [OutputHunk {
-                old_start: 1,
-                old_count: 0,
-                new_start: 1,
-                new_count: file.rows.len() as u32,
-                rows: file.rows.clone(),
-            }];
-            &synthetic_hunk
         } else {
             &file.hunks
         };

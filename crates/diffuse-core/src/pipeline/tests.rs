@@ -295,7 +295,7 @@ runner = "scripts/android-test-runner"
     );
 
     let output = run_pipeline_full(diff, Some(new_content), None, PipelineOptions::default());
-    let rows = &output.files[0].rows;
+    let rows = &output.files[0].hunks[0].rows;
 
     // 1. Assert that there is NO floating del under [env] (between lines 1 and
     //    6)
@@ -387,8 +387,7 @@ fn test_visible_context_rows_populate_text() {
     );
 
     let ctx_rows: Vec<_> = file
-        .rows
-        .iter()
+        .iter_rows()
         .filter(|r| r.kind == RowKind::Ctx)
         .collect();
     assert_eq!(
@@ -537,16 +536,15 @@ fn test_moved_line_source_in_source_hunk_and_target_in_target_hunk() {
 
     // In flattened file.rows: the source and target rows must be in separate
     // positions
-    let src_idx = file
-        .rows
+    let all_rows: Vec<_> = file.iter_rows().collect();
+    let src_idx = all_rows
         .iter()
         .position(|r| r.mov_side == Some(MovSide::Src))
-        .expect("source row in file.rows");
-    let tgt_idx = file
-        .rows
+        .expect("source row in file hunks");
+    let tgt_idx = all_rows
         .iter()
         .position(|r| r.mov_side == Some(MovSide::Tgt))
-        .expect("target row in file.rows");
+        .expect("target row in file hunks");
 
     assert!(
         src_idx < tgt_idx,
@@ -587,7 +585,7 @@ fn test_pipeline_pure_rename_renders_entire_file_as_context() {
     assert_eq!(f.hunks[0].rows[1].text(), "    println!(\"hello\");");
     assert_eq!(f.hunks[0].rows[2].kind, RowKind::Ctx);
     assert_eq!(f.hunks[0].rows[2].text(), "}");
-    assert_eq!(f.rows.len(), 3);
+    assert_eq!(f.hunks[0].rows.len(), 3);
 }
 
 #[test]
@@ -733,7 +731,7 @@ fn test_pipeline_options_token_product_cap_controls_subword_granularity() {
 
     let opts_low = PipelineOptions::default().with_token_product_cap(10);
     let out_low = run_pipeline_full(diff, None, None, opts_low);
-    let row_low = &out_low.files[0].rows[0];
+    let row_low = &out_low.files[0].hunks[0].rows[0];
     assert_eq!(row_low.kind, crate::parse::RowKind::Del);
 
     let opts_high = PipelineOptions::default().with_token_product_cap(250_000);
@@ -758,7 +756,7 @@ fn test_pipeline_options_cluster_product_cap_controls_wholesale_fallback() {
     // Under low cap (15 * 15 = 225 > 50), cluster falls back to wholesale pure
     // Del then pure Add
     assert!(
-        out_low.files[0]
+        out_low.files[0].hunks[0]
             .rows
             .iter()
             .all(|r| r.kind == crate::parse::RowKind::Del || r.kind == crate::parse::RowKind::Add)
@@ -768,7 +766,7 @@ fn test_pipeline_options_cluster_product_cap_controls_wholesale_fallback() {
     let out_high = run_pipeline_full(&diff, None, None, opts_high);
     // Under high cap, lines pair into Mod rows
     assert!(
-        out_high.files[0]
+        out_high.files[0].hunks[0]
             .rows
             .iter()
             .any(|r| r.kind == crate::parse::RowKind::Mod)
@@ -792,7 +790,7 @@ fn test_pipeline_low_caps_do_not_leak_across_multi_hunk_rayon_runs() {
     for _ in 0..8 {
         let low_out = run_pipeline_full(&low_diff, None, None, opts_low.clone());
         assert!(
-            low_out.files[0]
+            low_out.files[0].hunks[0]
                 .rows
                 .iter()
                 .all(|r| r.kind != crate::parse::RowKind::Mod)
@@ -1923,7 +1921,7 @@ diff --git a/test.rs b/test.rs
     assert_eq!(h2.new_start, 76);
     assert_eq!(h2.new_count, 9); // lines 76..=84 is 9 lines
     assert!(h2.rows.iter().all(|r| r.kind == RowKind::Ctx));
-    assert!(f.rows.iter().any(|r| r.new_line == Some(80)));
+    assert!(f.iter_rows().any(|r| r.new_line == Some(80)));
 }
 
 #[test]
@@ -1990,7 +1988,7 @@ diff --git a/test.rs b/test.rs
         h_end >= 24,
         "Hunk end should be at least line 24, got {h_end}"
     );
-    assert!(f.rows.iter().any(|r| r.new_line == Some(20)));
+    assert!(f.iter_rows().any(|r| r.new_line == Some(20)));
 }
 
 #[test]
@@ -2057,8 +2055,8 @@ diff --git a/test.rs b/test.rs
     // Span is [60-4 .. 65+4] = [56 .. 69]
     assert_eq!(h2.new_start, 56);
     assert_eq!(h2.new_count, 14); // lines 56..=69 is 14 lines
-    assert!(f.rows.iter().any(|r| r.new_line == Some(60)));
-    assert!(f.rows.iter().any(|r| r.new_line == Some(65)));
+    assert!(f.iter_rows().any(|r| r.new_line == Some(60)));
+    assert!(f.iter_rows().any(|r| r.new_line == Some(65)));
 }
 
 #[test]
@@ -2183,7 +2181,7 @@ diff --git a/test.rs b/test.rs
     assert_eq!(h2.old_count, 9);
 
     // Context row for note must carry both new_line (53) and old_line (50)
-    let matching_row = f.rows.iter().find(|r| r.old_line == Some(50));
+    let matching_row = f.iter_rows().find(|r| r.old_line == Some(50));
     assert!(
         matching_row.is_some(),
         "Context row for old line 50 must exist"
@@ -3644,8 +3642,8 @@ diff --git a/demo.rs b/demo.rs
 }
 
 #[test]
-fn test_pipeline_options_raw_hunks_and_flat_rows_modes() {
-    use crate::pipeline::{FlatRowsMode, PipelineOptions, run_pipeline_full};
+fn test_pipeline_options_raw_hunks_cache() {
+    use crate::pipeline::{PipelineOptions, run_pipeline_full};
 
     let mod_diff = "\
 diff --git a/a.rs b/a.rs
@@ -3657,48 +3655,15 @@ diff --git a/a.rs b/a.rs
 +    let x = 2;
  }
 ";
-    // `include_raw_hunks = false` and `FlatRowsMode::Never` leave both caches
-    // empty.
-    let out_never = run_pipeline_full(
+    // `include_raw_hunks = false` leaves the raw hunk cache empty.
+    let out_no_raw = run_pipeline_full(
         mod_diff,
         None,
         None,
-        PipelineOptions::default()
-            .with_include_raw_hunks(false)
-            .with_flat_rows_mode(FlatRowsMode::Never),
+        PipelineOptions::default().with_include_raw_hunks(false),
     );
-    assert!(out_never.files[0].raw_hunks.is_empty());
-    assert!(out_never.files[0].rows.is_empty());
-    assert_eq!(out_never.files[0].hunks.len(), 1);
-
-    // `OnlyWhenOverridden` skips cloning `rows` on normal hunks with
-    // adds/mods...
-    let out_mod_only = run_pipeline_full(
-        mod_diff,
-        None,
-        None,
-        PipelineOptions::default().with_flat_rows_mode(FlatRowsMode::OnlyWhenOverridden),
-    );
-    assert!(out_mod_only.files[0].rows.is_empty());
-
-    // ...and populates `rows` on pure-deletion hunks with context rows.
-    let pure_del_diff = "\
-diff --git a/a.rs b/a.rs
---- a/a.rs
-+++ a/a.rs
-@@ -1,3 +1,2 @@
- fn f() {
--    let x = 1;
- }
-";
-    let out_del_only = run_pipeline_full(
-        pure_del_diff,
-        None,
-        None,
-        PipelineOptions::default().with_flat_rows_mode(FlatRowsMode::OnlyWhenOverridden),
-    );
-    assert_eq!(out_del_only.files[0].rows.len(), 3);
-    assert_eq!(out_del_only.files[0].rows[0].new_line, None);
+    assert!(out_no_raw.files[0].raw_hunks.is_empty());
+    assert_eq!(out_no_raw.files[0].hunks.len(), 1);
 }
 
 #[test]
@@ -3742,7 +3707,6 @@ diff --git a/a.rs b/a.rs
         Some(old_map),
         PipelineOptions::default()
             .with_include_raw_hunks(false)
-            .with_flat_rows_mode(FlatRowsMode::Never)
             .with_retain_content(false),
     );
 

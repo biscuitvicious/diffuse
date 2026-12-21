@@ -243,7 +243,6 @@ mod tests {
             fences: vec![],
             notes: vec![],
             content_runs: vec![],
-            rows: vec![],
             is_binary: false,
             old_bytes: None,
             new_bytes: None,

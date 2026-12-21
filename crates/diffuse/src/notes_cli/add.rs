@@ -414,11 +414,7 @@ pub fn handle_add(
         let Some(f) = out.files.iter().find(|f| f.path == file_path) else {
             missing_file_exit(&file_path);
         };
-        let rows: Vec<&OutputRow> = if f.rows.is_empty() {
-            f.hunks.iter().flat_map(|h| h.rows.iter()).collect()
-        } else {
-            f.rows.iter().collect()
-        };
+        let rows: Vec<&OutputRow> = f.iter_rows().collect();
         match relocate_span(&rows, old_span, new_span) {
             Some(window) => window,
             None => {

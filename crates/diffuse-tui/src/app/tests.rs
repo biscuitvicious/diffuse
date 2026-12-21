@@ -1360,8 +1360,11 @@ fn test_expand_all_hidden_and_reset_all_context_one_shot_invariants() {
         state.expand_all_hidden();
         let f = &state.active_output().files[0];
         assert_eq!(f.hunks.len(), 1, "mode {mode:?} merges all hunks into 1");
-        assert_eq!(f.rows, f.hunks[0].rows, "f.rows matches merged hunk");
-        assert_eq!(f.rows.len(), 60, "all 60 lines expanded in {mode:?}");
+        assert_eq!(
+            f.hunks[0].rows.len(),
+            60,
+            "all 60 lines expanded in {mode:?}"
+        );
         if mode != crate::types::ProjectionMode::Right {
             assert_eq!((f.hunks[0].old_start, f.hunks[0].old_count), (1, 60));
         }
@@ -1370,28 +1373,22 @@ fn test_expand_all_hidden_and_reset_all_context_one_shot_invariants() {
         }
         // Calling again when already expanded is a clean no-op.
         state.expand_all_hidden();
-        assert_eq!(state.active_output().files[0].rows.len(), 60);
+        assert_eq!(state.active_output().files[0].hunks[0].rows.len(), 60);
 
         state.reset_all_context();
         let f = &state.active_output().files[0];
         assert_eq!(f.hunks.len(), 2, "reset restores 2 hunks in {mode:?}");
-        let expected_rows: Vec<_> = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
-        assert_eq!(f.rows, expected_rows, "f.rows matches reset hunks");
     }
 
-    // Verify single-step splice paths stay in sync with f.hunks (partial above,
-    // partial below, and merge).
+    // Verify single-step expand paths (partial above, partial below, and
+    // merge across the inter-hunk gap).
     let mut state = make_state(crate::types::ProjectionMode::Unified);
     assert!(state.expand_hunk_above(0, 1));
     assert!(state.expand_hunk_below(0, 0));
-    let f = &state.active_output().files[0];
-    let expected: Vec<_> = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
-    assert_eq!(f.rows, expected);
     while state.active_output().files[0].hunks.len() > 1 {
         assert!(state.expand_hunk_above(0, 1));
     }
-    let f = &state.active_output().files[0];
-    assert_eq!(f.rows, f.hunks[0].rows);
+    assert_eq!(state.active_output().files[0].hunks[0].rows.len(), 33);
 }
 
 #[test]
@@ -1471,7 +1468,7 @@ fn test_expand_all_hidden_async_debounce_and_cancel() {
     }
     assert!(!state.has_pending_gap_expand());
     assert_eq!(state.active_output().files[0].hunks.len(), 1);
-    assert_eq!(state.active_output().files[0].rows.len(), 30);
+    assert_eq!(state.active_output().files[0].hunks[0].rows.len(), 30);
 }
 
 #[test]
@@ -6104,7 +6101,7 @@ diff --git a/a.rs b/a.rs
     assert_eq!(state.old_line_num.width, 0, "old gutter hidden in right");
     assert!(state.new_line_num.width > 0, "new gutter visible in right");
     assert_eq!(
-        state.active_output().files[0].rows[1].old_line,
+        state.active_output().files[0].hunks[0].rows[1].old_line,
         Some(2),
         "old_line metadata preserved on projected rows"
     );
@@ -6127,7 +6124,7 @@ diff --git a/a.rs b/a.rs
     assert!(state.old_line_num.width > 0, "old gutter visible in left");
     assert_eq!(state.new_line_num.width, 0, "new gutter hidden in left");
     assert_eq!(
-        state.active_output().files[0].rows[1].new_line,
+        state.active_output().files[0].hunks[0].rows[1].new_line,
         Some(2),
         "new_line metadata preserved on projected rows"
     );
@@ -6202,8 +6199,7 @@ diff --git a/a.rs b/a.rs
         crate::core::PipelineOptions::default(),
     );
     let mod_row = out.files[0]
-        .rows
-        .iter()
+        .iter_rows()
         .find(|r| r.kind == crate::core::parse::RowKind::Mod)
         .expect("mod row")
         .clone();

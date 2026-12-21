@@ -1168,9 +1168,19 @@ fn test_pipeline_output_project_left_drops_added_and_zeroes_adds() {
     // adds count is 0
     assert_eq!(left.files[0].counts.adds, 0);
     // del row survives
-    assert!(left.files[0].rows.iter().any(|r| r.kind == RowKind::Del));
+    assert!(
+        left.files[0].hunks[0]
+            .rows
+            .iter()
+            .any(|r| r.kind == RowKind::Del)
+    );
     // no add rows
-    assert!(!left.files[0].rows.iter().any(|r| r.kind == RowKind::Add));
+    assert!(
+        !left.files[0].hunks[0]
+            .rows
+            .iter()
+            .any(|r| r.kind == RowKind::Add)
+    );
 }
 
 #[test]
@@ -1244,8 +1254,18 @@ fn test_pipeline_output_project_right_drops_deleted_and_zeroes_dels() {
     let right = out.project_right(4);
     assert_eq!(right.files.len(), 1);
     assert_eq!(right.files[0].counts.dels, 0);
-    assert!(right.files[0].rows.iter().any(|r| r.kind == RowKind::Add));
-    assert!(!right.files[0].rows.iter().any(|r| r.kind == RowKind::Del));
+    assert!(
+        right.files[0].hunks[0]
+            .rows
+            .iter()
+            .any(|r| r.kind == RowKind::Add)
+    );
+    assert!(
+        !right.files[0].hunks[0]
+            .rows
+            .iter()
+            .any(|r| r.kind == RowKind::Del)
+    );
 }
 
 #[test]
@@ -1286,22 +1306,22 @@ fn test_project_mod_row_keeps_mod_and_projects_runs() {
         untracked_skipped: Vec::new(),
     };
     let left = out.project_left(4);
-    assert_eq!(left.files[0].rows[0].kind, RowKind::Mod);
-    assert_eq!(left.files[0].rows[0].old_line, Some(2));
-    assert_eq!(left.files[0].rows[0].new_line, Some(2));
+    assert_eq!(left.files[0].hunks[0].rows[0].kind, RowKind::Mod);
+    assert_eq!(left.files[0].hunks[0].rows[0].old_line, Some(2));
+    assert_eq!(left.files[0].hunks[0].rows[0].new_line, Some(2));
     // add run removed
     assert!(
-        !left.files[0].rows[0]
+        !left.files[0].hunks[0].rows[0]
             .runs
             .iter()
             .any(|r| r.kind.is_add_like())
     );
     let right = out.project_right(4);
-    assert_eq!(right.files[0].rows[0].kind, RowKind::Mod);
-    assert_eq!(right.files[0].rows[0].old_line, Some(2));
-    assert_eq!(right.files[0].rows[0].new_line, Some(2));
+    assert_eq!(right.files[0].hunks[0].rows[0].kind, RowKind::Mod);
+    assert_eq!(right.files[0].hunks[0].rows[0].old_line, Some(2));
+    assert_eq!(right.files[0].hunks[0].rows[0].new_line, Some(2));
     assert!(
-        !right.files[0].rows[0]
+        !right.files[0].hunks[0].rows[0]
             .runs
             .iter()
             .any(|r| r.kind.is_del_like())

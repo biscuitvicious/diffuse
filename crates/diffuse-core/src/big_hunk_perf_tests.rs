@@ -70,7 +70,12 @@ fn pairing_time(num_lines: usize) -> Option<Duration> {
         PipelineOptions::default(),
     );
     let elapsed = t.elapsed();
-    let rows: usize = out.files.iter().map(|f| f.rows.len()).sum();
+    let rows: usize = out
+        .files
+        .iter()
+        .flat_map(|f| &f.hunks)
+        .map(|h| h.rows.len())
+        .sum();
     eprintln!("paired {rows} rows in {elapsed:?}");
     assert!(!out.files.is_empty());
     Some(elapsed)
@@ -136,7 +141,12 @@ fn wholesale_pairing_time(num_lines: usize) -> Option<Duration> {
         PipelineOptions::default(),
     );
     let elapsed = t.elapsed();
-    let rows: usize = out.files.iter().map(|f| f.rows.len()).sum();
+    let rows: usize = out
+        .files
+        .iter()
+        .flat_map(|f| &f.hunks)
+        .map(|h| h.rows.len())
+        .sum();
     eprintln!("wholesale paired {rows} rows in {elapsed:?}");
     assert!(!out.files.is_empty());
     Some(elapsed)

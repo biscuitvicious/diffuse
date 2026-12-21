@@ -150,7 +150,13 @@ fn make_prefix(
     styled_prefixes: bool,
     theme: &DiffuseTheme,
     line_num_width: usize,
+    pure_del_hunk: bool,
 ) -> Vec<StyledSpan> {
+    let new_line = if pure_del_hunk && r.kind == RowKind::Ctx {
+        None
+    } else {
+        r.new_line
+    };
     if styled_prefixes {
         styled_prefix_spans_with_width(
             r.kind,
@@ -158,7 +164,7 @@ fn make_prefix(
             mod_side,
             group_glyph,
             r.group,
-            r.new_line,
+            new_line,
             r.old_line,
             &r.runs,
             false,
@@ -173,7 +179,7 @@ fn make_prefix(
             mod_side,
             group_glyph,
             r.group,
-            r.new_line,
+            new_line,
             r.old_line,
             &r.runs,
             line_num_width,
@@ -215,6 +221,7 @@ pub(crate) fn render_row_line(
     group_glyph: Option<GroupGlyph>,
     line_num_width: usize,
     dedup_bg: bool,
+    pure_del_hunk: bool,
 ) {
     let needs_text = is_plain_old_side(r.kind, r.mov_side, mod_side, &r.runs)
         || r.runs.is_empty()
@@ -236,6 +243,7 @@ pub(crate) fn render_row_line(
             styled_prefixes,
             theme,
             line_num_width,
+            pure_del_hunk,
         );
         let _ = write_row_segment_with_width(
             out,
@@ -275,6 +283,7 @@ pub(crate) fn render_row_line(
             styled_prefixes,
             theme,
             line_num_width,
+            pure_del_hunk,
         );
         let vis_w = write_row_segment_with_width(
             out,
@@ -316,6 +325,7 @@ pub(crate) fn render_row_line(
         styled_prefixes,
         theme,
         line_num_width,
+        pure_del_hunk,
     );
     let cont_mid_pfx = make_cont_prefix(mid_glyph, styled_prefixes, theme, line_num_width);
     let cont_bottom_pfx = if last_glyph == mid_glyph {
@@ -477,6 +487,7 @@ pub fn render_source_rows(
             None,
             group_glyph,
             crate::row::DEFAULT_PAGER_LINE_NUM_WIDTH,
+            false,
             false,
         );
     }

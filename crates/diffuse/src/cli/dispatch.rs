@@ -339,13 +339,6 @@ fn dispatch_path_diff(
 
     let is_tui = !no_tui && stdout_tty && is_terminal_interactive(stdin_tty);
     let include_raw_hunks = is_tui || is_raw || is_markdown;
-    let flat_rows_mode = if is_tui {
-        FlatRowsMode::Always
-    } else if is_json || is_jsonl || is_markdown || is_raw {
-        FlatRowsMode::Never
-    } else {
-        FlatRowsMode::OnlyWhenOverridden
-    };
 
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
@@ -359,7 +352,6 @@ fn dispatch_path_diff(
         .with_token_product_cap(args.token_product_cap)
         .with_cluster_product_cap(args.cluster_budget)
         .with_include_raw_hunks(include_raw_hunks)
-        .with_flat_rows_mode(flat_rows_mode)
         .with_retain_content(is_tui);
 
     if is_tui {
@@ -456,13 +448,6 @@ fn dispatch_diff_stream(
 
     let is_tui = !no_tui && stdout_tty && is_terminal_interactive(stdin_tty);
     let include_raw_hunks = is_tui || is_raw || is_markdown;
-    let flat_rows_mode = if is_tui {
-        FlatRowsMode::Always
-    } else if is_json || is_jsonl || is_markdown || is_raw {
-        FlatRowsMode::Never
-    } else {
-        FlatRowsMode::OnlyWhenOverridden
-    };
 
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
@@ -476,7 +461,6 @@ fn dispatch_diff_stream(
         .with_token_product_cap(args.token_product_cap)
         .with_cluster_product_cap(args.cluster_budget)
         .with_include_raw_hunks(include_raw_hunks)
-        .with_flat_rows_mode(flat_rows_mode)
         .with_retain_content(is_tui);
 
     if is_tui {
@@ -645,13 +629,6 @@ fn dispatch_git_review(
 
     let is_tui = !no_tui && stdout_tty && is_terminal_interactive(stdin_tty);
     let include_raw_hunks = is_tui || is_raw || is_markdown;
-    let flat_rows_mode = if is_tui {
-        FlatRowsMode::Always
-    } else if is_json || is_jsonl || is_markdown || is_raw {
-        FlatRowsMode::Never
-    } else {
-        FlatRowsMode::OnlyWhenOverridden
-    };
 
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
@@ -665,7 +642,6 @@ fn dispatch_git_review(
         .with_token_product_cap(args.token_product_cap)
         .with_cluster_product_cap(args.cluster_budget)
         .with_include_raw_hunks(include_raw_hunks)
-        .with_flat_rows_mode(flat_rows_mode)
         .with_retain_content(is_tui);
 
     if !no_tui && stdout_tty && is_terminal_interactive(stdin_tty) {

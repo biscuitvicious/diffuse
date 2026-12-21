@@ -9,7 +9,7 @@ use crate::{
         GroupGlyph, ModSide,
         notes::{ReviewNote, note_anchors_in_rows},
         parse::RowKind,
-        wire::{OutputFile, OutputHunk, OutputNote, OutputRow, PipelineOutput},
+        wire::{MovSide, OutputFile, OutputHunk, OutputNote, OutputRow, PipelineOutput},
     },
     notes::{DEFAULT_CALLOUT_WIDTH, render_output_note_callout},
     row::{styled_prefix_spans, write_raw_hunk_header, write_raw_row},
@@ -21,6 +21,18 @@ use super::{
     hunk::render_hunk_divider_with_split,
     row::{render_row_line, render_side_by_side_row_line},
 };
+
+fn is_pure_deletion_hunk(h: &OutputHunk) -> bool {
+    let has_dels = h
+        .rows
+        .iter()
+        .any(|r| r.kind == RowKind::Del || r.mov_side == Some(MovSide::Src));
+    let has_adds = h
+        .rows
+        .iter()
+        .any(|r| matches!(r.kind, RowKind::Add | RowKind::Mod) || r.mov_side == Some(MovSide::Tgt));
+    has_dels && !has_adds
+}
 
 pub(crate) fn partition_file_notes<'a>(
     file: &'a OutputFile,
@@ -121,13 +133,7 @@ pub fn render_pipeline_output_with_all_options(
     let total_rows: usize = output
         .files
         .iter()
-        .map(|f| {
-            if !f.rows.is_empty() {
-                f.rows.len()
-            } else {
-                f.hunks.iter().map(|h| h.rows.len()).sum()
-            }
-        })
+        .map(|f| f.hunks.iter().map(|h| h.rows.len()).sum::<usize>())
         .sum();
     let mut out = String::with_capacity(total_rows * 128 + output.files.len() * 256 + 16);
 
@@ -256,11 +262,7 @@ pub fn render_file_diff_with_all_options(
     let mut line_buf = String::with_capacity(512);
 
     let (banner_notes, row_notes) = if !file.notes.is_empty() {
-        let all_rows: Vec<&OutputRow> = if !file.rows.is_empty() {
-            file.rows.iter().collect()
-        } else {
-            file.hunks.iter().flat_map(|h| &h.rows).collect()
-        };
+        let all_rows: Vec<&OutputRow> = file.iter_rows().collect();
         partition_file_notes(file, &all_rows)
     } else {
         (Vec::new(), HashMap::new())
@@ -297,86 +299,70 @@ pub fn render_file_diff_with_all_options(
             flush_optimized_lines(line_buf, out);
         };
 
-    let emit_slice =
-        |rows: &[OutputRow], start_idx: usize, line_buf: &mut String, out: &mut String| {
-            if side_by_side {
-                for (i, r) in rows.iter().enumerate() {
-                    let group_glyph = GroupGlyph::for_slice_row(rows, i);
-                    render_side_by_side_row_line(
-                        line_buf,
-                        r,
-                        group_glyph,
-                        theme,
-                        width,
-                        styled_prefixes,
-                        ln_w,
-                        ln_w,
-                    );
-                    flush_optimized_lines(line_buf, out);
-                    if let Some(notes) = row_notes.get(&(start_idx + i)) {
-                        for note in notes {
-                            emit_note(note, line_buf, out);
-                        }
-                    }
-                }
-                return;
-            }
-
-            let expand = expand_mods == Some(true);
-            for item in crate::core::plan_hunk_rows(rows, |_, r| expand && r.kind == RowKind::Mod) {
-                let r = &rows[item.row_idx];
-                render_row_line(
+    let emit_slice = |rows: &[OutputRow],
+                      start_idx: usize,
+                      pure_del_hunk: bool,
+                      line_buf: &mut String,
+                      out: &mut String| {
+        if side_by_side {
+            for (i, r) in rows.iter().enumerate() {
+                let group_glyph = GroupGlyph::for_slice_row(rows, i);
+                render_side_by_side_row_line(
                     line_buf,
                     r,
+                    group_glyph,
                     theme,
                     width,
                     styled_prefixes,
-                    item.mod_side,
-                    item.group_glyph,
                     ln_w,
-                    true,
+                    ln_w,
                 );
                 flush_optimized_lines(line_buf, out);
-                if item.mod_side != Some(ModSide::Del)
-                    && let Some(notes) = row_notes.get(&(start_idx + item.row_idx))
-                {
+                if let Some(notes) = row_notes.get(&(start_idx + i)) {
                     for note in notes {
                         emit_note(note, line_buf, out);
                     }
                 }
             }
-        };
+            return;
+        }
+
+        let expand = expand_mods == Some(true);
+        for item in crate::core::plan_hunk_rows(rows, |_, r| expand && r.kind == RowKind::Mod) {
+            let r = &rows[item.row_idx];
+            render_row_line(
+                line_buf,
+                r,
+                theme,
+                width,
+                styled_prefixes,
+                item.mod_side,
+                item.group_glyph,
+                ln_w,
+                true,
+                pure_del_hunk,
+            );
+            flush_optimized_lines(line_buf, out);
+            if item.mod_side != Some(ModSide::Del)
+                && let Some(notes) = row_notes.get(&(start_idx + item.row_idx))
+            {
+                for note in notes {
+                    emit_note(note, line_buf, out);
+                }
+            }
+        }
+    };
 
     for note in &banner_notes {
         emit_note(note, &mut line_buf, &mut out);
     }
 
-    if !file.rows.is_empty() && !file.hunks.is_empty() {
-        let mut row_idx = 0;
-        for (hi, h) in file.hunks.iter().enumerate() {
-            emit_hunk_divider(hi, h, &mut line_buf, &mut out);
-            let hunk_len = h.rows.len();
-            let end_idx = (row_idx + hunk_len).min(file.rows.len());
-            emit_slice(
-                &file.rows[row_idx..end_idx],
-                row_idx,
-                &mut line_buf,
-                &mut out,
-            );
-            row_idx = end_idx;
-        }
-        if row_idx < file.rows.len() {
-            emit_slice(&file.rows[row_idx..], row_idx, &mut line_buf, &mut out);
-        }
-    } else if !file.rows.is_empty() {
-        emit_slice(&file.rows, 0, &mut line_buf, &mut out);
-    } else {
-        let mut row_idx = 0;
-        for (hi, h) in file.hunks.iter().enumerate() {
-            emit_hunk_divider(hi, h, &mut line_buf, &mut out);
-            emit_slice(&h.rows, row_idx, &mut line_buf, &mut out);
-            row_idx += h.rows.len();
-        }
+    let mut row_idx = 0;
+    for (hi, h) in file.hunks.iter().enumerate() {
+        emit_hunk_divider(hi, h, &mut line_buf, &mut out);
+        let pure_del_hunk = is_pure_deletion_hunk(h);
+        emit_slice(&h.rows, row_idx, pure_del_hunk, &mut line_buf, &mut out);
+        row_idx += h.rows.len();
     }
 
     out

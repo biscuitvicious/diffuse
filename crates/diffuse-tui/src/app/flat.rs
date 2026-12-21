@@ -251,23 +251,8 @@ pub(crate) fn push_file_content_rows(
     f: &OutputFile,
     expanded_mods: &HashSet<ModRowKey>,
 ) {
-    if !f.rows.is_empty() {
-        let hunk_count = f.hunks.len();
-        let mut ri = 0;
-        for (hi, h) in f.hunks.iter().enumerate() {
-            let hunk_len = h.rows.len();
-            let end_ri = (ri + hunk_len).min(f.rows.len());
-            push_hunk_rows(flat, fi, hi, &f.rows[ri..end_ri], ri, expanded_mods);
-            ri = end_ri;
-        }
-        if ri < f.rows.len() {
-            let hi = hunk_count.saturating_sub(1);
-            push_hunk_rows(flat, fi, hi, &f.rows[ri..], ri, expanded_mods);
-        }
-    } else {
-        for (hi, h) in f.hunks.iter().enumerate() {
-            push_hunk_rows(flat, fi, hi, &h.rows, 0, expanded_mods);
-        }
+    for (hi, h) in f.hunks.iter().enumerate() {
+        push_hunk_rows(flat, fi, hi, &h.rows, 0, expanded_mods);
     }
 }
 

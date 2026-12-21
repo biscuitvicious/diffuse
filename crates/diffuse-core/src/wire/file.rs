@@ -83,9 +83,6 @@ pub struct OutputFile {
     /// file.
     #[serde(skip)]
     pub content_runs: Vec<Vec<OutputRun>>,
-    /// Pre-assembled row sequence for default context.
-    #[serde(default, skip_serializing)]
-    pub rows: Vec<OutputRow>,
     /// Source descriptor for on-demand lazy rendering (internal engine use
     /// only).
     #[serde(default, skip_serializing)]
@@ -258,7 +255,6 @@ impl OutputFile {
             fences: Vec::new(),
             notes: Vec::new(),
             content_runs: Vec::new(),
-            rows: Vec::new(),
             raw_source,
             load_state,
         }
@@ -269,6 +265,13 @@ impl OutputFile {
     #[inline]
     pub fn is_loaded(&self) -> bool {
         self.load_state == FileLoadState::Loaded
+    }
+
+    /// Iterate over every rendered row across all hunks in order without
+    /// allocating a flattened buffer.
+    #[inline]
+    pub fn iter_rows(&self) -> impl Iterator<Item = &OutputRow> {
+        self.hunks.iter().flat_map(|h| h.rows.iter())
     }
 
     /// Project this file to the left (deletion) side: drop added files, filter
@@ -324,8 +327,6 @@ impl OutputFile {
         counts.in_progress_notes = self.counts.in_progress_notes;
         counts.resolved_notes = self.counts.resolved_notes;
 
-        let rows = new_hunks.iter().flat_map(|h| h.rows.clone()).collect();
-
         Some(OutputFile {
             path: self.path.clone(),
             old_path: self.old_path.clone(),
@@ -345,7 +346,6 @@ impl OutputFile {
             fences: self.fences.clone(),
             notes: self.notes.clone(),
             content_runs: self.content_runs.clone(),
-            rows,
             raw_source: self.raw_source.clone(),
             load_state: self.load_state,
         })
@@ -354,8 +354,6 @@ impl OutputFile {
     /// Release heavy row and syntax allocations when collapsed, keeping only
     /// metadata.
     pub fn release_rendered_memory(&mut self) {
-        self.rows.clear();
-        self.rows.shrink_to_fit();
         self.hunks.clear();
         self.hunks.shrink_to_fit();
         self.raw_hunks.clear();
@@ -393,7 +391,6 @@ impl OutputFile {
             .into_iter()
             .map(|runs| runs.into_iter().map(OutputRun::reverse).collect())
             .collect();
-        self.rows = self.rows.into_iter().map(OutputRow::reverse).collect();
         self
     }
 

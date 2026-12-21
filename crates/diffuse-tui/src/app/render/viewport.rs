@@ -1001,7 +1001,11 @@ impl AppState {
 
         if cfg!(debug_assertions) {
             for (idx, line) in lines.iter().enumerate() {
-                let vw = line.width();
+                let vw: usize = line
+                    .spans
+                    .iter()
+                    .map(|s| diffuse_render::display_width(s.content.as_ref()))
+                    .sum();
                 debug_assert!(
                     vw <= content_width,
                     "render_diff_viewport_lines produced grid line {idx} ({}) with visual width ({vw}) > content_width ({content_width}):\n\n{}",

@@ -277,8 +277,6 @@ fn merge_file_with_gap_rows(
         }
     }
 
-    let has_flat_rows = !f.rows.is_empty();
-    let merged_rows_clone = has_flat_rows.then(|| merged_rows.clone());
     f.hunks = vec![OutputHunk {
         old_start: bounds.merged_old_start,
         old_count: bounds.merged_old_count,
@@ -286,9 +284,6 @@ fn merge_file_with_gap_rows(
         new_count: bounds.merged_new_count,
         rows: merged_rows,
     }];
-    if let Some(rows) = merged_rows_clone {
-        f.rows = rows;
-    }
     true
 }
 
@@ -709,10 +704,6 @@ impl AppState {
         let count = new_hunks.len();
         f.hunks.splice(hi..hi, new_hunks);
 
-        // Rebuild f.rows from f.hunks when materialized
-        if !f.rows.is_empty() {
-            f.rows = f.hunks.iter().flat_map(|h| h.rows.clone()).collect();
-        }
         let new_meta: Vec<HunkMeta> = f
             .hunks
             .iter()
@@ -751,9 +742,6 @@ impl AppState {
                     let mut reset_hunks = Vec::with_capacity(old_hunks.len());
                     for h in old_hunks {
                         reset_hunks.extend(OutputHunk::reset_slices(&h, DEFAULT_CONTEXT_LINES));
-                    }
-                    if !f.rows.is_empty() {
-                        f.rows = reset_hunks.iter().flat_map(|h| h.rows.clone()).collect();
                     }
                     let meta: Vec<HunkMeta> = reset_hunks
                         .iter()

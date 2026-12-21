@@ -1054,70 +1054,68 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
             );
         }
 
-        // 2. Verify visible rows completeness and accuracy (only when present)
-        if !f.rows.is_empty() {
-            let mut last_new_line: Option<u32> = None;
-            for (ri, r) in f.rows.iter().enumerate() {
-                if let Some(nl) = r.new_line {
-                    if let Some(prev) = last_new_line
-                        && nl == prev + 1
-                    {
-                        // Sequential
-                    }
-                    last_new_line = Some(nl);
-                    if !f.new_content.is_empty() {
-                        let expected_text = f
-                            .new_content
-                            .get((nl as usize) - 1)
-                            .map(|s| s.as_str())
-                            .unwrap_or("");
-                        check!(
-                            r.new_text() == expected_text,
-                            "{}:{}: visible row {} text {:?} != new_content text {:?}",
-                            fpath,
-                            nl,
-                            ri,
-                            r.new_text(),
-                            expected_text
-                        );
-                    }
-                } else if let Some(ol) = r.old_line
-                    && !f.old_content.is_empty()
+        // 2. Verify visible rows completeness and accuracy across hunks
+        let mut last_new_line: Option<u32> = None;
+        for (ri, r) in f.iter_rows().enumerate() {
+            if let Some(nl) = r.new_line {
+                if let Some(prev) = last_new_line
+                    && nl == prev + 1
                 {
+                    // Sequential
+                }
+                last_new_line = Some(nl);
+                if !f.new_content.is_empty() {
                     let expected_text = f
-                        .old_content
-                        .get((ol as usize) - 1)
+                        .new_content
+                        .get((nl as usize) - 1)
                         .map(|s| s.as_str())
                         .unwrap_or("");
                     check!(
-                        r.old_text() == expected_text,
-                        "{}:{}: visible old row {} text {:?} != old_content text {:?}",
+                        r.new_text() == expected_text,
+                        "{}:{}: visible row {} text {:?} != new_content text {:?}",
                         fpath,
-                        ol,
+                        nl,
                         ri,
-                        r.old_text(),
+                        r.new_text(),
                         expected_text
                     );
                 }
+            } else if let Some(ol) = r.old_line
+                && !f.old_content.is_empty()
+            {
+                let expected_text = f
+                    .old_content
+                    .get((ol as usize) - 1)
+                    .map(|s| s.as_str())
+                    .unwrap_or("");
+                check!(
+                    r.old_text() == expected_text,
+                    "{}:{}: visible old row {} text {:?} != old_content text {:?}",
+                    fpath,
+                    ol,
+                    ri,
+                    r.old_text(),
+                    expected_text
+                );
+            }
 
-                if r.kind == RowKind::Ctx {
+            if r.kind == RowKind::Ctx {
+                check!(
+                    r.new_line.is_some() || r.old_line.is_some(),
+                    "{}: visible ctx row {} missing line number",
+                    fpath,
+                    ri
+                );
+                if !r.has_edit_runs() {
+                    let concat: String = r.runs.iter().map(|x| x.text.as_str()).collect();
                     check!(
-                        r.new_line.is_some() || r.old_line.is_some(),
-                        "{}: visible ctx row {} missing line number",
+                        concat == r.new_text(),
+                        "{}: visible ctx row {} runs concat {:?} != text {:?}",
                         fpath,
-                        ri
+                        ri,
+                        concat,
+                        r.new_text()
                     );
-                    if !r.has_edit_runs() {
-                        let concat: String = r.runs.iter().map(|x| x.text.as_str()).collect();
-                        check!(
-                            concat == r.new_text(),
-                            "{}: visible ctx row {} runs concat {:?} != text {:?}",
-                            fpath,
-                            ri,
-                            concat,
-                            r.new_text()
-                        );
-                    }
                 }
             }
         }

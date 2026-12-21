@@ -60,15 +60,6 @@ impl AppState {
                     hunk.rows.len()
                 )
             }))
-        } else if !file.rows.is_empty() {
-            Some(file.rows.get(row_idx).unwrap_or_else(|| {
-                panic!(
-                    "FlatRow row_idx {} out of bounds for '{}' (has {} visible rows)",
-                    row_idx,
-                    file.path.display(),
-                    file.rows.len()
-                )
-            }))
         } else {
             let hunk = file.hunks.get(hunk_idx).unwrap_or_else(|| {
                 panic!(

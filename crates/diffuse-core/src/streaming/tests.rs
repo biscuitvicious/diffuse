@@ -30,7 +30,6 @@ fn test_file_sequencer_in_order_reassembly() {
         fences: Vec::new(),
         notes: Vec::new(),
         content_runs: Vec::new(),
-        rows: Vec::new(),
         is_binary: false,
         old_bytes: None,
         new_bytes: None,

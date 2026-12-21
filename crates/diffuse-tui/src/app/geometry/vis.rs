@@ -361,16 +361,7 @@ impl AppState {
         } else {
             let old_count = file.old_line_count as u32;
             let new_count = file.new_line_count as u32;
-            if old_count > 0 || new_count > 0 {
-                (old_count, new_count)
-            } else if let Some(last_row) = file.rows.last() {
-                (
-                    last_row.old_line.unwrap_or(0),
-                    last_row.new_line.unwrap_or(0),
-                )
-            } else {
-                (0, 0)
-            }
+            (old_count, new_count)
         }
     }
 

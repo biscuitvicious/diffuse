@@ -209,7 +209,16 @@ fn sample_finder_output() -> PipelineOutput {
         old_line_count: 0,
         new_content: vec![],
         old_content: vec![],
-        hunks: vec![],
+        hunks: vec![OutputHunk {
+            old_start: 1,
+            old_count: 0,
+            new_start: 1,
+            new_count: 2,
+            rows: vec![
+                dummy_row(RowKind::Add, 1, "+ First todo item"),
+                dummy_row(RowKind::Add, 2, "+ Second todo item"),
+            ],
+        }],
         raw_hunks: vec![],
         counts: FileCounts {
             adds: 2,
@@ -222,10 +231,6 @@ fn sample_finder_output() -> PipelineOutput {
         fences: vec![],
         notes: vec![],
         content_runs: vec![],
-        rows: vec![
-            dummy_row(RowKind::Add, 1, "+ First todo item"),
-            dummy_row(RowKind::Add, 2, "+ Second todo item"),
-        ],
         is_binary: false,
         old_bytes: None,
         new_bytes: None,
@@ -242,7 +247,16 @@ fn sample_finder_output() -> PipelineOutput {
         old_line_count: 295,
         new_content: vec![],
         old_content: vec![],
-        hunks: vec![],
+        hunks: vec![OutputHunk {
+            old_start: 10,
+            old_count: 1,
+            new_start: 10,
+            new_count: 1,
+            rows: vec![
+                dummy_row(RowKind::Del, 10, "- old render line"),
+                dummy_row(RowKind::Add, 10, "+ new render line"),
+            ],
+        }],
         raw_hunks: vec![],
         counts: FileCounts {
             adds: 127,
@@ -255,10 +269,6 @@ fn sample_finder_output() -> PipelineOutput {
         fences: vec![],
         notes: vec![],
         content_runs: vec![],
-        rows: vec![
-            dummy_row(RowKind::Del, 10, "- old render line"),
-            dummy_row(RowKind::Add, 10, "+ new render line"),
-        ],
         is_binary: false,
         old_bytes: None,
         new_bytes: None,
@@ -500,11 +510,6 @@ fn test_finder_modal_preview_renders_standard_hunk_dividers() {
         fences: vec![],
         notes: vec![],
         content_runs: vec![],
-        rows: vec![
-            dummy_row(RowKind::Add, 5, "first hunk add"),
-            dummy_row(RowKind::Del, 30, "second hunk del"),
-            dummy_row(RowKind::Add, 31, "second hunk add"),
-        ],
         is_binary: false,
         old_bytes: None,
         new_bytes: None,
@@ -623,7 +628,24 @@ fn test_finder_modal_narrow_screen_no_wrapping() {
         old_line_count: 10,
         new_content: vec![],
         old_content: vec![],
-        hunks: vec![],
+        hunks: vec![OutputHunk {
+            old_start: 10,
+            old_count: 1,
+            new_start: 10,
+            new_count: 1,
+            rows: vec![
+                dummy_row(
+                    RowKind::Add,
+                    10,
+                    "+ very long addition line exceeding narrow screen width",
+                ),
+                dummy_row(
+                    RowKind::Del,
+                    11,
+                    "- another long deletion line exceeding width",
+                ),
+            ],
+        }],
         raw_hunks: vec![],
         counts: FileCounts {
             adds: 116,
@@ -636,18 +658,6 @@ fn test_finder_modal_narrow_screen_no_wrapping() {
         fences: vec![],
         notes: vec![],
         content_runs: vec![],
-        rows: vec![
-            dummy_row(
-                RowKind::Add,
-                10,
-                "+ very long addition line exceeding narrow screen width",
-            ),
-            dummy_row(
-                RowKind::Del,
-                11,
-                "- another long deletion line exceeding width",
-            ),
-        ],
         is_binary: false,
         old_bytes: None,
         new_bytes: None,
@@ -708,7 +718,13 @@ fn test_finder_modal_lines_exact_width_wide_and_narrow() {
             old_line_count: 10,
             new_content: vec![],
             old_content: vec![],
-            hunks: vec![],
+            hunks: vec![OutputHunk {
+                old_start: 1,
+                old_count: 0,
+                new_start: 1,
+                new_count: 1,
+                rows: vec![dummy_row(RowKind::Add, 1, "+ line content")],
+            }],
             raw_hunks: vec![],
             counts: FileCounts {
                 adds: *adds,
@@ -721,7 +737,6 @@ fn test_finder_modal_lines_exact_width_wide_and_narrow() {
             fences: vec![],
             notes: vec![],
             content_runs: vec![],
-            rows: vec![dummy_row(RowKind::Add, 1, "+ line content")],
             is_binary: false,
             old_bytes: None,
             new_bytes: None,
@@ -814,7 +829,6 @@ fn test_finder_modal_proportional_height_scaling() {
                 fences: vec![],
                 notes: vec![],
                 content_runs: vec![],
-                rows: vec![],
                 is_binary: false,
                 old_bytes: None,
                 new_bytes: None,
@@ -1075,7 +1089,6 @@ fn test_finder_modal_counts_format_omits_zero_and_matches_canonical_order() {
             fences: vec![],
             notes: vec![],
             content_runs: vec![],
-            rows: vec![],
             is_binary: false,
             old_bytes: None,
             new_bytes: None,

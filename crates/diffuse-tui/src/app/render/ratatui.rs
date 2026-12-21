@@ -301,16 +301,6 @@ impl AppState {
         let (grid_lines, has_scrollbar, thumb_offset, thumb_size, content_width) =
             self.render_diff_viewport_lines(grid_pass_width, diff_area.height as usize, track_h);
 
-        if cfg!(debug_assertions) {
-            for gline in grid_lines.iter() {
-                debug_assert!(
-                    gline.width() <= content_width,
-                    "grid line visual width ({}) exceeds content_width ({})",
-                    gline.width(),
-                    content_width
-                );
-            }
-        }
         let diff_bg = to_color(self.theme.palette.ui.bg_base);
         let diff_fg = to_color(self.theme.palette.ui.text);
         render_lines_to_buffer(

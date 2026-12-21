@@ -551,7 +551,7 @@ fn test_harvest_and_stream_scale_10000_files() {
         first_time.unwrap()
     );
     eprintln!(
-        "=== T_STAGES (ms): split={:?}, collapse={:?}, moves={:?}, spans={:?}, norm={:?}, render={:?} (hunks={:?}, rows={:?}) ===",
+        "=== T_STAGES (ms): split={:?}, collapse={:?}, moves={:?}, spans={:?}, norm={:?}, render={:?} (hunks={:?}) ===",
         diffuse::core::pipeline::T_STAGE[0].load(std::sync::atomic::Ordering::Relaxed) as f64
             / 1000.0,
         diffuse::core::pipeline::T_STAGE[1].load(std::sync::atomic::Ordering::Relaxed) as f64
@@ -565,8 +565,6 @@ fn test_harvest_and_stream_scale_10000_files() {
         diffuse::core::pipeline::T_STAGE[5].load(std::sync::atomic::Ordering::Relaxed) as f64
             / 1000.0,
         diffuse::core::pipeline::T_RENDER_HUNKS.load(std::sync::atomic::Ordering::Relaxed) as f64
-            / 1000.0,
-        diffuse::core::pipeline::T_RENDER_ROWS.load(std::sync::atomic::Ordering::Relaxed) as f64
             / 1000.0,
     );
 

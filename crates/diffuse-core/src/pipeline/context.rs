@@ -361,7 +361,7 @@ pub fn markdown_file_rows(text: &str) -> Vec<OutputRow> {
     };
     let opts = PipelineOptions::default().with_lazy_collapsed(false);
     let output_file = process_single_diff_file(f, Some(text), None, None, &opts);
-    output_file.rows
+    output_file.hunks.into_iter().flat_map(|h| h.rows).collect()
 }
 
 /// Tokenizes a single line of note text using the shared markdown file pipeline

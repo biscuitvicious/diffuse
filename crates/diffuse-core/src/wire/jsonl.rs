@@ -277,7 +277,6 @@ pub fn decode_jsonl_records<I: IntoIterator<Item = WireRecord>>(
                     fences: vec![],
                     notes: vec![],
                     content_runs: vec![],
-                    rows: vec![],
                     raw_source: None,
                     load_state: super::FileLoadState::Loaded,
                 });
