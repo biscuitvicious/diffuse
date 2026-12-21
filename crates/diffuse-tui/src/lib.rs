@@ -566,7 +566,7 @@ pub fn run_tui(
 ) -> io::Result<()> {
     let theme = theme.into();
     let mut guard = TerminalGuard::enter_with_osc11_probe(theme.probe_osc11())?;
-    run_session(
+    run_session_inner(
         &mut guard,
         initial_output,
         streaming_rx,
@@ -580,7 +580,20 @@ pub fn run_tui(
         expand_mods,
         line_num_width,
         side_by_side,
+        Instant::now,
+        ExitCleanup::SuspendAndForget,
     )
+}
+
+/// Controls teardown behavior after the interactive loop exits normally.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExitCleanup {
+    /// Drop `AppState` and background watcher normally (used by library/test
+    /// callers that stay alive after [`run_session`] returns).
+    Drop,
+    /// Restore the terminal immediately and skip recursive heap deallocation
+    /// and watcher-thread join because the CLI process is about to exit.
+    SuspendAndForget,
 }
 
 /// Drive the interactive loop until the user quits or the session reports that
@@ -629,6 +642,42 @@ pub fn run_session_with_clock<S: Session + ?Sized, C: Fn() -> Instant>(
     session: &mut S,
     initial_output: PipelineOutput,
     streaming_rx: Option<Receiver<OutputFile>>,
+    stream_meta: Option<StreamMeta>,
+    spec: ReviewSpec,
+    expand_lines: usize,
+    theme: crate::render::DiffuseTheme,
+    show_resolved: bool,
+    show_source: bool,
+    watch: bool,
+    expand_mods: Option<bool>,
+    line_num_width: Option<usize>,
+    side_by_side: Option<bool>,
+    clock: C,
+) -> io::Result<()> {
+    run_session_inner(
+        session,
+        initial_output,
+        streaming_rx,
+        stream_meta,
+        spec,
+        expand_lines,
+        theme,
+        show_resolved,
+        show_source,
+        watch,
+        expand_mods,
+        line_num_width,
+        side_by_side,
+        clock,
+        ExitCleanup::Drop,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
+    session: &mut S,
+    initial_output: PipelineOutput,
+    streaming_rx: Option<Receiver<OutputFile>>,
     mut stream_meta: Option<StreamMeta>,
     spec: ReviewSpec,
     expand_lines: usize,
@@ -640,6 +689,7 @@ pub fn run_session_with_clock<S: Session + ?Sized, C: Fn() -> Instant>(
     line_num_width: Option<usize>,
     side_by_side: Option<bool>,
     clock: C,
+    exit_cleanup: ExitCleanup,
 ) -> io::Result<()> {
     let theme = session
         .initial_background_mode()
@@ -1010,6 +1060,14 @@ pub fn run_session_with_clock<S: Session + ?Sized, C: Fn() -> Instant>(
             let _ = actions::reload_diff(&mut state);
             dirty = true;
         }
+    }
+
+    if exit_cleanup == ExitCleanup::SuspendAndForget {
+        let _ = session.suspend();
+        // Process exit is imminent: skip recursive frees of diff rows/runs and
+        // synchronous watcher-thread teardown so the OS reclaims pages and
+        // descriptors immediately.
+        std::mem::forget((state, _watcher, active_stream));
     }
 
     Ok(())
