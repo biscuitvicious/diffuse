@@ -221,7 +221,7 @@ impl AppState {
 
         let summary = Self::diff_notes_db(&self.notes, &new_notes, self.spec.repo_key());
 
-        let old_vis = self.cursor_visual_line();
+        let old_vis = self.cached_cursor_visual_line();
         let screen_y = old_vis.saturating_sub(self.scroll);
 
         self.notes = new_notes;
@@ -234,7 +234,7 @@ impl AppState {
             self.vis_line = max_nav.saturating_sub(1);
         }
 
-        let new_vis = self.cursor_visual_line();
+        let new_vis = self.cached_cursor_visual_line();
         let total_vis_lines = self.cached_geometry(cw).total_vis_lines;
         let max_rows = self.viewport_height.max(1);
         let max_scroll = total_vis_lines.saturating_sub(max_rows);

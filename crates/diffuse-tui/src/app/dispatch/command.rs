@@ -422,7 +422,10 @@ impl AppState {
                         let nav_counts = &geo.nav_counts;
                         let seg_counts = &geo.seg_counts;
 
-                        for (i, &s) in starts.iter().enumerate() {
+                        let cand = starts
+                            .partition_point(|&s| s <= target_vis)
+                            .saturating_sub(1);
+                        for (i, &s) in starts.iter().enumerate().skip(cand).take(1) {
                             if target_vis >= s && target_vis < s + counts[i] {
                                 let hunk_div = if !self.raw_diff {
                                     self.hunk_starts

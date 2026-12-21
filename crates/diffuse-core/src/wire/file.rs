@@ -220,8 +220,7 @@ fn project_hunks(hunks: &[OutputHunk], context: usize, left: bool) -> Vec<Output
             let mut rows = Vec::with_capacity(e_pos - s_pos + 1);
             for &row_idx in &surviving[s_pos..=e_pos] {
                 let r = &h.rows[row_idx];
-                let mut nr = r.clone();
-                nr.runs = r
+                let runs = r
                     .runs
                     .iter()
                     .filter(|run| {
@@ -237,7 +236,15 @@ fn project_hunks(hunks: &[OutputHunk], context: usize, left: bool) -> Vec<Output
                 // notes, context resets, and cursor snapshots remain anchored
                 // across projections. The TUI hides the irrelevant gutter
                 // column at render time.
-                rows.push(nr);
+                rows.push(OutputRow {
+                    kind: r.kind,
+                    mov_side: r.mov_side,
+                    new_line: r.new_line,
+                    old_line: r.old_line,
+                    runs,
+                    wholesale: r.wholesale,
+                    group: r.group,
+                });
             }
             if rows.is_empty() {
                 continue;

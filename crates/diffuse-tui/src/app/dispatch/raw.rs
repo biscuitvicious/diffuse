@@ -8,7 +8,7 @@ impl AppState {
     /// preserve the visual screen-y pivot position.
     #[tracing::instrument(level = "trace", skip(self), fields(cur_raw = self.raw_diff, cur_row = self.row_idx, cur_file = self.current_file_idx()))]
     pub fn toggle_raw_diff(&mut self) {
-        let old_vis = self.cursor_visual_line();
+        let old_vis = self.cached_cursor_visual_line();
         let screen_y = old_vis.saturating_sub(self.scroll);
 
         let cur_hunk_hi = self.current_hunk();
@@ -172,7 +172,7 @@ impl AppState {
         self.row_idx = idx;
         self.vis_line = 0;
 
-        let new_vis = self.cursor_visual_line();
+        let new_vis = self.cached_cursor_visual_line();
         let width = if self.terminal_width > 0 {
             self.terminal_width
         } else if self.last_content_width > 0 {
