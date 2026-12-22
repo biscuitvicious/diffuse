@@ -457,8 +457,11 @@ impl AppState {
         }
 
         // 7b. Command Palette Modal Overlay
-        if let Some(ref palette) = self.command_palette {
-            render_command_palette_modal_widget(f, palette, &self.theme, area);
+        if let Some(ref mut palette) = self.command_palette {
+            let (scroll_offset, hit_map) =
+                render_command_palette_modal_widget(f, palette, &self.theme, area);
+            palette.scroll_offset = scroll_offset;
+            palette.hit_map = hit_map;
         }
 
         // 8. Note Draft Modal Overlay

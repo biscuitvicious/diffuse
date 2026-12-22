@@ -249,12 +249,19 @@ pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) -> 
             ..
         }) = ev
         {
-            if !state.is_in_modal() {
+            let col = (column as i16).max(0) as usize;
+            let row = (row as i16).max(0) as usize;
+            if let Some(ref mut palette) = state.command_palette {
+                if let Some(idx) = palette.hit_map.item_at(row, col)
+                    && palette.selected_idx != idx
+                {
+                    palette.selected_idx = idx;
+                    handled_any = true;
+                }
+            } else if !state.is_in_modal() {
                 if let Some(p) = pending.take() {
                     state.execute_repeated(p.cmd, p.repeat);
                 }
-                let col = (column as i16).max(0) as usize;
-                let row = (row as i16).max(0) as usize;
                 if state.on_mouse_move(row, col) {
                     handled_any = true;
                 }
@@ -807,10 +814,33 @@ fn resolve_mouse_command(state: &AppState, mouse: MouseEvent) -> Option<TuiComma
 }
 
 fn handle_mouse_event(state: &mut AppState, mouse: MouseEvent) {
+    let col = (mouse.column as i16).max(0) as usize;
+    let row = (mouse.row as i16).max(0) as usize;
+
+    if let Some(ref mut palette) = state.command_palette {
+        match mouse.kind {
+            MouseEventKind::Moved => {
+                if let Some(idx) = palette.hit_map.item_at(row, col)
+                    && palette.selected_idx != idx
+                {
+                    palette.selected_idx = idx;
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(idx) = palette.hit_map.item_at(row, col) {
+                    palette.selected_idx = idx;
+                    state.execute(TuiCommand::ConfirmCommandPalette);
+                } else if !palette.hit_map.contains(row, col) {
+                    state.execute(TuiCommand::CloseCommandPalette);
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+
     if mouse.kind == MouseEventKind::Moved {
         if !state.is_in_modal() {
-            let col = (mouse.column as i16).max(0) as usize;
-            let row = (mouse.row as i16).max(0) as usize;
             state.on_mouse_move(row, col);
         }
         return;

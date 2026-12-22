@@ -1281,3 +1281,160 @@ fn test_command_palette_renders_row_hunk_file_and_global_sections_with_shortcuts
         "shows global command label and shortcut"
     );
 }
+
+#[test]
+fn test_command_palette_mouse_hover_highlights_and_click_executes() {
+    use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n-old\n+new\n";
+    let out = diffuse_core::pipeline::run_pipeline_full(
+        diff,
+        None,
+        None,
+        diffuse_core::pipeline::PipelineOptions::default(),
+    );
+    let mut state = crate::app::AppState::new(
+        out,
+        "repo".into(),
+        crate::app::temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    state.execute(crate::command::TuiCommand::OpenCommandPalette);
+    let initial_word_diff = state.word_diff;
+
+    // Filter to multiple commands so hovering proves selection moves off 0.
+    {
+        let mut palette = state.command_palette.take().unwrap();
+        palette.editor.insert_str("toggle");
+        palette.update_matches(&state);
+        assert!(palette.total_items() >= 2);
+        state.command_palette = Some(palette);
+    }
+    let backend = TestBackend::new(100, 36);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| {
+            let palette = state.command_palette.as_mut().unwrap();
+            let (scroll_offset, hit_map) =
+                render_command_palette_modal_widget(f, palette, &state.theme, f.area());
+            palette.scroll_offset = scroll_offset;
+            palette.hit_map = hit_map;
+        })
+        .unwrap();
+
+    // Locate the second actionable row inside the hit map (row 0 is a section
+    // header).
+    let (item_row, item_col, expected_idx, expected_cmd) = {
+        let palette = state.command_palette.as_ref().unwrap();
+        let hm = &palette.hit_map;
+        let rel = hm
+            .visible_items
+            .iter()
+            .position(|entry| entry.is_some_and(|idx| idx == 1))
+            .expect("second rendered item row");
+        // Verify section header row is None.
+        assert_eq!(
+            hm.item_at(hm.list_y as usize, (hm.modal_x + 2) as usize),
+            None
+        );
+        let mut probe = palette.clone();
+        probe.selected_idx = 1;
+        let cmd = probe.selected_command(&state).expect("second command");
+        (hm.list_y + rel as u16, hm.modal_x + 3, 1usize, cmd)
+    };
+
+    // Hover over the second item via dispatch_event_batch (the real event-loop
+    // path): selection moves to it, dirty flag is true, and row highlights.
+    assert_eq!(state.command_palette.as_ref().unwrap().selected_idx, 0);
+    let moved_dirty = crate::event::dispatch_event_batch(
+        &mut state,
+        vec![Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: item_col,
+            row: item_row,
+            modifiers: KeyModifiers::NONE,
+        })],
+    );
+    assert!(
+        moved_dirty,
+        "hovering a different command must trigger a repaint"
+    );
+    assert_eq!(
+        state.command_palette.as_ref().unwrap().selected_idx,
+        expected_idx
+    );
+    let same_dirty = crate::event::dispatch_event_batch(
+        &mut state,
+        vec![Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: item_col,
+            row: item_row,
+            modifiers: KeyModifiers::NONE,
+        })],
+    );
+    assert!(
+        !same_dirty,
+        "hovering the already-selected command must not trigger a redundant repaint"
+    );
+    terminal
+        .draw(|f| {
+            let palette = state.command_palette.as_ref().unwrap();
+            render_command_palette_modal_widget(f, palette, &state.theme, f.area());
+        })
+        .unwrap();
+    let hovered_bg = crate::view::to_color(state.theme.palette.ui.modal_selected_bg);
+    assert_eq!(
+        terminal.backend().buffer()[(item_col, item_row)].bg,
+        hovered_bg,
+        "hovered command row must render with selected background"
+    );
+
+    // Click executes the hovered command and closes the palette.
+    let before_syntax = state.syntax_on;
+    crate::event::handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: item_col,
+            row: item_row,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert!(state.command_palette.is_none(), "click must close palette");
+    assert!(
+        expected_cmd == crate::command::TuiCommand::ToggleSyntax
+            && state.syntax_on == !before_syntax
+            || state.word_diff != initial_word_diff,
+        "clicking hovered row must execute its command (got {expected_cmd:?})"
+    );
+    let after_word_diff = state.word_diff;
+    let after_syntax = state.syntax_on;
+
+    // Clicking outside the modal closes it without executing anything.
+    state.execute(crate::command::TuiCommand::OpenCommandPalette);
+    terminal
+        .draw(|f| {
+            let palette = state.command_palette.as_mut().unwrap();
+            let (scroll_offset, hit_map) =
+                render_command_palette_modal_widget(f, palette, &state.theme, f.area());
+            palette.scroll_offset = scroll_offset;
+            palette.hit_map = hit_map;
+        })
+        .unwrap();
+    crate::event::handle_event(
+        &mut state,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert!(
+        state.command_palette.is_none(),
+        "outside click closes palette"
+    );
+    assert_eq!(state.word_diff, after_word_diff);
+    assert_eq!(state.syntax_on, after_syntax);
+}

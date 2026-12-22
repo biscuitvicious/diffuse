@@ -10,7 +10,7 @@ use ratatui::{
 
 use super::{geometry::standard_modal_area, path::highlight_path_matches_spans};
 use crate::{
-    palette::{COMMAND_CATALOG, CommandPaletteState, PaletteItem},
+    palette::{COMMAND_CATALOG, CommandPaletteState, PaletteHitMap, PaletteItem},
     render::{DiffuseTheme, width::display_width},
 };
 
@@ -18,18 +18,22 @@ enum PaletteDisplayRow<'a> {
     SectionHeader(&'static str),
     Item {
         item: &'a PaletteItem,
+        item_idx: usize,
         selected: bool,
     },
 }
 
 /// Render the Command Palette as a centered Ratatui popup with a single-line
 /// query bar and scrollable `ROW` / `HUNK` / `FILE` / `GLOBAL` sections.
+///
+/// Returns the updated `(scroll_offset, hit_map)` so mouse hover and click
+/// hit-testing match the exact rendered rows without scrolling on hover.
 pub fn render_command_palette_modal_widget(
     f: &mut Frame,
     palette: &CommandPaletteState,
     theme: &DiffuseTheme,
     area: Rect,
-) {
+) -> (usize, PaletteHitMap) {
     let modal_area = standard_modal_area(area);
     f.render_widget(Clear, modal_area);
 
@@ -127,7 +131,10 @@ pub fn render_command_palette_modal_widget(
     ];
 
     let max_visible = (modal_area.height.saturating_sub(4) as usize).max(1);
+    let mut scroll_offset = palette.scroll_offset;
+    let mut visible_items = Vec::new();
     if total == 0 {
+        scroll_offset = 0;
         lines.push(Line::from(Span::styled(
             "  No matching commands",
             Style::default().fg(crate::view::to_color(p.modal_dim)),
@@ -146,31 +153,39 @@ pub fn render_command_palette_modal_widget(
                 if selected {
                     selected_row = rows.len();
                 }
-                rows.push(PaletteDisplayRow::Item { item, selected });
+                rows.push(PaletteDisplayRow::Item {
+                    item,
+                    item_idx,
+                    selected,
+                });
                 item_idx += 1;
             }
         }
 
-        // Scroll window so the selected row stays visible; when item 0 of a
-        // section is selected, include its section header if it fits.
-        let mut start = if rows.len() <= max_visible || selected_row < max_visible {
-            0
-        } else {
-            selected_row + 1 - max_visible
-        };
-        if start > 0
-            && matches!(
-                rows.get(start - 1),
-                Some(PaletteDisplayRow::SectionHeader(_))
-            )
-        {
-            start -= 1;
+        // Preserve existing scroll_offset when the selected row is already
+        // visible (prevents jumping when hovering any visible row).
+        let max_scroll = rows.len().saturating_sub(max_visible);
+        let mut start = scroll_offset.min(max_scroll);
+        if selected_row < start {
+            start = selected_row;
+            if start > 0
+                && matches!(
+                    rows.get(start - 1),
+                    Some(PaletteDisplayRow::SectionHeader(_))
+                )
+            {
+                start -= 1;
+            }
+        } else if selected_row >= start + max_visible {
+            start = selected_row + 1 - max_visible;
         }
+        scroll_offset = start;
         let end = (start + max_visible).min(rows.len());
 
         for row in &rows[start..end] {
             match row {
                 PaletteDisplayRow::SectionHeader(label) => {
+                    visible_items.push(None);
                     let header = format!(" {label}");
                     lines.push(Line::from(Span::styled(
                         header,
@@ -179,7 +194,12 @@ pub fn render_command_palette_modal_widget(
                             .add_modifier(Modifier::BOLD),
                     )));
                 }
-                PaletteDisplayRow::Item { item, selected } => {
+                PaletteDisplayRow::Item {
+                    item,
+                    item_idx,
+                    selected,
+                } => {
+                    visible_items.push(Some(*item_idx));
                     let entry = &COMMAND_CATALOG[item.entry_idx];
                     let prefix = if *selected { "▶ " } else { "  " };
                     let bg_color = if *selected {
@@ -244,4 +264,15 @@ pub fn render_command_palette_modal_widget(
 
     let widget = Paragraph::new(lines).block(block);
     f.render_widget(widget, modal_area);
+
+    let hit_map = PaletteHitMap {
+        modal_x: modal_area.x,
+        modal_y: modal_area.y,
+        modal_w: modal_area.width,
+        modal_h: modal_area.height,
+        // Top border (1) + query line (1) + separator line (1).
+        list_y: modal_area.y.saturating_add(3),
+        visible_items,
+    };
+    (scroll_offset, hit_map)
 }
