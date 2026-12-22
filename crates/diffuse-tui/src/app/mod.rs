@@ -38,6 +38,7 @@ mod status;
 mod sync;
 
 pub use crate::types::ProjectionMode;
+pub use notes::VisualTarget;
 pub(crate) use projection::ActiveFileChange;
 pub use search::{
     LIVE_SEARCH_MIN_CHARS, PendingSearchJump, SearchDirection, SearchMatch, SearchMode,
@@ -105,6 +106,7 @@ pub struct AppState {
     note_id_counter: u64,
     pub pending_editor: Option<crate::editor::EditorRequest>,
     pub file_finder: Option<crate::finder::FileFinderState>,
+    pub command_palette: Option<crate::palette::CommandPaletteState>,
     pub collapsed_files: HashSet<usize>,
     pub expanded_mods: HashSet<ModRowKey>,
     /// Global modification row expansion state (Some(true) = expanded,
@@ -228,6 +230,7 @@ impl AppState {
         self.show_help
             || self.is_search_prompt_active()
             || self.file_finder.is_some()
+            || self.command_palette.is_some()
             || self.note_editor.is_some()
             || self.note_draft.is_some()
     }

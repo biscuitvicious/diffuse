@@ -15,7 +15,6 @@ Outstanding work items, grouped by subsystem.
 ## 3. UI, navigation and display features
 
 - [ ] **Subline selection with automatic clipboard copy**: Support character-level / subline selection start and end coordinates, automatically copying the selected text to the system clipboard on selection confirmation or mouse release.
-- [ ] **Command palette**: Add a searchable menu of all available commands and their key shortcuts, divided into 1) contextual commands applicable to the current row (file header, hunk divider, or diff line/selection), and 2) global commands.
 - [ ] **Undo mechanism for destructive changes (`x`, notes deletion)**: Add an undo mechanism to reverse destructive operations: recover discarded hunks and files (restoring changes from the safety stash commit created on `x`/`X`), and restore deleted review notes.
 
 ## 4. Notes and review state

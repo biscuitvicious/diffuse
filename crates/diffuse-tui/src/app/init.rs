@@ -100,6 +100,7 @@ impl AppState {
             note_id_counter: 0,
             pending_editor: None,
             file_finder: None,
+            command_palette: None,
             collapsed_files,
             expanded_mods: HashSet::new(),
             expand_mods: Some(false),

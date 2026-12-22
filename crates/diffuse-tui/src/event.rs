@@ -401,6 +401,16 @@ fn handle_paste_event(state: &mut AppState, text: &str) {
         finder.query.push_str(&normalized);
         finder.update_matches(&state.active_output().files);
         state.file_finder = Some(finder);
+    } else if let Some(mut palette) = state.command_palette.take() {
+        let sanitized: String = normalized
+            .chars()
+            .filter(|&c| c != '\r' && c != '\n')
+            .collect();
+        if !sanitized.is_empty() {
+            palette.editor.insert_str(&sanitized);
+            palette.update_matches(state);
+        }
+        state.command_palette = Some(palette);
     }
 }
 
@@ -468,6 +478,55 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
                 }
             }
             _ => {}
+        }
+        return;
+    }
+
+    // Command Palette Dialog Mode
+    if state.command_palette.is_some() {
+        match (key.modifiers, key.code) {
+            (_, KeyCode::Esc) => {
+                state.execute(TuiCommand::CloseCommandPalette);
+            }
+            (_, KeyCode::Enter) => {
+                state.execute(TuiCommand::ConfirmCommandPalette);
+            }
+            (_, KeyCode::Up)
+            | (KeyModifiers::CONTROL, KeyCode::Char('p'))
+            | (KeyModifiers::SHIFT, KeyCode::BackTab)
+            | (KeyModifiers::NONE, KeyCode::BackTab) => {
+                if let Some(palette) = &mut state.command_palette {
+                    palette.move_up();
+                }
+            }
+            (_, KeyCode::Down)
+            | (KeyModifiers::CONTROL, KeyCode::Char('n'))
+            | (KeyModifiers::NONE, KeyCode::Tab) => {
+                if let Some(palette) = &mut state.command_palette {
+                    palette.move_down();
+                }
+            }
+            (_, KeyCode::PageUp) => {
+                if let Some(palette) = &mut state.command_palette {
+                    palette.page_up(8);
+                }
+            }
+            (_, KeyCode::PageDown) => {
+                if let Some(palette) = &mut state.command_palette {
+                    palette.page_down(8);
+                }
+            }
+            _ => {
+                let Some(mut palette) = state.command_palette.take() else {
+                    return;
+                };
+                if palette.editor.handle_single_line_key(key)
+                    == crate::editor::EditorAction::Modified
+                {
+                    palette.update_matches(state);
+                }
+                state.command_palette = Some(palette);
+            }
         }
         return;
     }
@@ -551,13 +610,7 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
         (KeyModifiers::NONE, KeyCode::Char('U')) | (KeyModifiers::SHIFT, KeyCode::Char('U'))
             if state.hunk_edit =>
         {
-            match super::actions::unstage_action(state, true) {
-                Ok(()) => {
-                    state.set_status_message("unstaged file".into(), true);
-                    let _ = super::actions::reload_diff(state);
-                }
-                Err(e) => state.set_status_message(e, false),
-            }
+            state.execute(TuiCommand::UnstageFile);
         }
         (KeyModifiers::NONE, KeyCode::Char('x')) => {
             if !state.cycle_note_status() && state.hunk_edit {
@@ -567,18 +620,7 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
         (KeyModifiers::NONE, KeyCode::Char('X')) | (KeyModifiers::SHIFT, KeyCode::Char('X'))
             if state.hunk_edit =>
         {
-            match super::actions::discard_action(state, true) {
-                Ok(stash_ref) => {
-                    let msg = if let Some(sr) = stash_ref {
-                        format!("discarded file (stash: {sr})")
-                    } else {
-                        "discarded file".into()
-                    };
-                    state.set_status_message(msg, true);
-                    let _ = super::actions::reload_diff(state);
-                }
-                Err(e) => state.set_status_message(e, false),
-            }
+            state.execute(TuiCommand::DiscardFile);
         }
         _ => {}
     }
@@ -697,6 +739,9 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
         (KeyModifiers::NONE, KeyCode::Char('@')) | (KeyModifiers::SHIFT, KeyCode::Char('@')) => {
             Some(TuiCommand::OpenFileFinder)
         }
+        (KeyModifiers::NONE, KeyCode::Char(':'))
+        | (KeyModifiers::SHIFT, KeyCode::Char(':'))
+        | (KeyModifiers::CONTROL, KeyCode::Char('p')) => Some(TuiCommand::OpenCommandPalette),
         (KeyModifiers::NONE, KeyCode::Char('m')) => Some(TuiCommand::StartNoteDraft),
         (KeyModifiers::SHIFT, KeyCode::Char('M')) | (KeyModifiers::NONE, KeyCode::Char('%')) => {
             Some(TuiCommand::JumpOpposingSide)

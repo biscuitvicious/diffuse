@@ -19,8 +19,9 @@ pub use header::{
     status_bar_line, truncate_pad, visible_width, wrap_text_by_visual_width,
 };
 pub use modals::{
-    HELP_ENTRIES, finder_modal_area, help_modal_area, render_finder_modal_widget,
-    render_help_modal_widget, render_note_modal_widget, standard_modal_area,
+    finder_modal_area, help_modal_area, render_command_palette_modal_widget,
+    render_finder_modal_widget, render_help_modal_widget, render_note_modal_widget,
+    standard_modal_area,
 };
 
 use ratatui::style::Color;

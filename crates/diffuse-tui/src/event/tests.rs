@@ -1781,3 +1781,225 @@ fn test_shift_up_down_batch_coalescing() {
         "`^` must clear active Shift-selection"
     );
 }
+
+#[test]
+fn test_command_palette_triggers_filters_hides_inapplicable_and_executes() {
+    let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n-old\n+new\n";
+    let out = diffuse_core::pipeline::run_pipeline_full(
+        diff,
+        None,
+        None,
+        diffuse_core::pipeline::PipelineOptions::default(),
+    );
+    let mut s = crate::app::AppState::new(
+        out,
+        "repo".into(),
+        crate::app::temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    let initial_word_diff = s.word_diff;
+
+    // Opens with `:` and closes with Esc.
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE)),
+    );
+    assert!(s.command_palette.is_some());
+    assert!(s.is_in_modal());
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+    );
+    assert!(s.command_palette.is_none());
+
+    // Opens with `Ctrl+p`, hides inapplicable commands on non-moved / non-git
+    // rows, and filters using the shared fuzzy matcher.
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)),
+    );
+    {
+        let p = s.command_palette.as_ref().expect("palette opened");
+        let labels: Vec<&str> = p
+            .sections()
+            .into_iter()
+            .flat_map(|(_, items)| items.iter())
+            .map(|i| crate::palette::COMMAND_CATALOG[i.entry_idx].label)
+            .collect();
+        assert!(!labels.contains(&"Jump to opposing moved line"));
+        assert!(!labels.contains(&"Cycle note status"));
+        assert!(!labels.contains(&"Stage hunk"));
+        assert!(!labels.contains(&"Unstage file"));
+        assert!(!labels.contains(&"Command palette"));
+        assert!(
+            p.file
+                .iter()
+                .any(|i| crate::palette::COMMAND_CATALOG[i.entry_idx].label
+                    == "Collapse / expand file"),
+            "FILE section must offer collapsing the owning file from any row"
+        );
+    }
+
+    // Paste fuzzy query `twd` -> matches "Toggle word diff" only in Global.
+    handle_event(&mut s, Event::Paste("twd\n".into()));
+    {
+        let p = s.command_palette.as_ref().expect("palette stays open");
+        assert_eq!(p.query(), "twd");
+        assert!(p.row.is_empty() && p.hunk.is_empty() && p.file.is_empty());
+        assert_eq!(
+            p.selected_command(&s),
+            Some(TuiCommand::ToggleWordDiff),
+            "fuzzy subsequence must match Toggle word diff"
+        );
+    }
+
+    // Enter executes the selected command and closes the palette.
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+    );
+    assert!(s.command_palette.is_none());
+    assert_eq!(s.word_diff, !initial_word_diff);
+}
+
+#[test]
+fn test_command_palette_navigation_and_query_editing() {
+    let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n-old\n+new\n";
+    let out = diffuse_core::pipeline::run_pipeline_full(
+        diff,
+        None,
+        None,
+        diffuse_core::pipeline::PipelineOptions::default(),
+    );
+    let mut s = crate::app::AppState::new(
+        out,
+        "repo".into(),
+        crate::app::temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE)),
+    );
+    let total = s.command_palette.as_ref().unwrap().total_items();
+    assert!(total > 2);
+
+    // Up from index 0 wraps to last item; Down wraps back to 0.
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
+    );
+    assert_eq!(s.command_palette.as_ref().unwrap().selected_idx, total - 1);
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+    );
+    assert_eq!(s.command_palette.as_ref().unwrap().selected_idx, 0);
+
+    // PageDown / PageUp move within bounds.
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)),
+    );
+    assert_eq!(
+        s.command_palette.as_ref().unwrap().selected_idx,
+        8.min(total - 1)
+    );
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE)),
+    );
+    assert_eq!(s.command_palette.as_ref().unwrap().selected_idx, 0);
+
+    // Typing and Backspace update query and matches.
+    for c in "xyz".chars() {
+        handle_event(
+            &mut s,
+            Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)),
+        );
+    }
+    assert_eq!(s.command_palette.as_ref().unwrap().total_items(), 0);
+    for _ in 0..3 {
+        handle_event(
+            &mut s,
+            Event::Key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)),
+        );
+    }
+    assert_eq!(s.command_palette.as_ref().unwrap().total_items(), total);
+}
+
+#[test]
+fn test_command_palette_expand_and_collapse_hunk_context_directions() {
+    use std::{collections::HashMap, path::PathBuf};
+
+    let mut content = String::new();
+    for i in 1..=40 {
+        content.push_str(&format!("line {i}\n"));
+    }
+    let old_content = content.clone();
+    let new_content = content.replace("line 20\n", "line TWENTY\n");
+    let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -17,7 +17,7 @@\n line 17\n line 18\n line 19\n-line 20\n+line TWENTY\n line 21\n line 22\n line 23\n";
+    let mut old_map = HashMap::new();
+    old_map.insert(PathBuf::from("a.txt"), old_content);
+    let mut new_map = HashMap::new();
+    new_map.insert(PathBuf::from("a.txt"), new_content);
+
+    let out = diffuse_core::pipeline::run_pipeline_full(
+        diff,
+        Some(new_map),
+        Some(old_map),
+        diffuse_core::pipeline::PipelineOptions::default(),
+    );
+    let mut s = crate::app::AppState::new(
+        out,
+        "repo".into(),
+        crate::app::temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    // Move onto a diff row inside the hunk (hidden lines exist both above and
+    // below).
+    s.execute(TuiCommand::MoveDown(1));
+    assert!(s.has_hidden_above_current_hunk());
+    assert!(s.has_hidden_below_current_hunk());
+    assert!(!s.has_expanded_above_current_hunk());
+    assert!(!s.has_expanded_below_current_hunk());
+
+    // Initially expand commands appear, collapse up/down are hidden.
+    let palette_labels = |state: &crate::app::AppState| -> Vec<&'static str> {
+        let p = crate::palette::CommandPaletteState::new(state);
+        p.hunk
+            .iter()
+            .map(|i| crate::palette::COMMAND_CATALOG[i.entry_idx].label)
+            .collect()
+    };
+    let initial = palette_labels(&s);
+    assert!(initial.contains(&"Expand hunk context"));
+    assert!(initial.contains(&"Expand hunk context up"));
+    assert!(initial.contains(&"Expand hunk context down"));
+    assert!(initial.contains(&"Collapse hunk context"));
+    assert!(!initial.contains(&"Collapse hunk context up"));
+    assert!(!initial.contains(&"Collapse hunk context down"));
+
+    // Expand up -> collapse up becomes available, collapse down stays hidden.
+    let start_before = s.active_output().files[0].hunks[0].new_start;
+    s.execute(TuiCommand::ExpandCurrentHunkAbove);
+    assert!(s.has_expanded_above_current_hunk());
+    assert!(!s.has_expanded_below_current_hunk());
+    assert!(s.active_output().files[0].hunks[0].new_start < start_before);
+    let after_up = palette_labels(&s);
+    assert!(after_up.contains(&"Collapse hunk context up"));
+    assert!(!after_up.contains(&"Collapse hunk context down"));
+
+    // Collapse up restores exact original start and hides collapse up again.
+    s.execute(TuiCommand::CollapseCurrentHunkAbove);
+    assert!(!s.has_expanded_above_current_hunk());
+    assert_eq!(s.active_output().files[0].hunks[0].new_start, start_before);
+
+    // Expand both directions, then collapse down only.
+    s.execute(TuiCommand::ExpandCurrentHunkContext);
+    assert!(s.has_expanded_above_current_hunk());
+    assert!(s.has_expanded_below_current_hunk());
+    s.execute(TuiCommand::CollapseCurrentHunkBelow);
+    assert!(s.has_expanded_above_current_hunk());
+    assert!(!s.has_expanded_below_current_hunk());
+}

@@ -65,6 +65,11 @@ pub enum TuiCommand {
     ToggleCollapseFile(Option<usize>),
     ToggleExpandAllMods,
     ExpandAllHidden,
+    ExpandCurrentHunkContext,
+    ExpandCurrentHunkAbove,
+    ExpandCurrentHunkBelow,
+    CollapseCurrentHunkAbove,
+    CollapseCurrentHunkBelow,
     ResetCurrentHunkContext,
     ResetAllContext,
 
@@ -73,6 +78,9 @@ pub enum TuiCommand {
     CloseFileFinder,
     ConfirmFileFinder,
     UpdateFileFinderQuery(String),
+    OpenCommandPalette,
+    CloseCommandPalette,
+    ConfirmCommandPalette,
 
     // --- Find-All Search ---
     StartSearch(crate::app::SearchDirection),
@@ -89,6 +97,8 @@ pub enum TuiCommand {
     Stage,
     Unstage,
     Discard,
+    UnstageFile,
+    DiscardFile,
 
     // --- Notes ---
     StartNoteDraft,
@@ -181,12 +191,20 @@ impl TuiCommand {
             | Self::ToggleHelp
             | Self::ToggleStaged
             | Self::ExpandAllHidden
+            | Self::ExpandCurrentHunkContext
+            | Self::ExpandCurrentHunkAbove
+            | Self::ExpandCurrentHunkBelow
+            | Self::CollapseCurrentHunkAbove
+            | Self::CollapseCurrentHunkBelow
             | Self::ResetCurrentHunkContext
             | Self::ResetAllContext
             | Self::OpenFileFinder
             | Self::CloseFileFinder
             | Self::ConfirmFileFinder
             | Self::UpdateFileFinderQuery(_)
+            | Self::OpenCommandPalette
+            | Self::CloseCommandPalette
+            | Self::ConfirmCommandPalette
             | Self::StartSearch(_)
             | Self::SearchCancel
             | Self::ToggleSelection
@@ -195,6 +213,8 @@ impl TuiCommand {
             | Self::Stage
             | Self::Unstage
             | Self::Discard
+            | Self::UnstageFile
+            | Self::DiscardFile
             | Self::StartNoteDraft
             | Self::CommitNoteDraft
             | Self::CancelNoteDraft

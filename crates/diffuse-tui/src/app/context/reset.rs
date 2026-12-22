@@ -695,6 +695,268 @@ impl AppState {
         }
     }
 
+    /// Expand hidden context lines both below and above the current hunk.
+    /// Expands downward first so the hunk index remains valid if the hunk
+    /// merges with the following hunk.
+    pub fn expand_current_hunk(&mut self) -> bool {
+        let Some((fi, hi)) = self.current_hunk_pos() else {
+            return false;
+        };
+        let below = self.expand_hunk_below(fi, hi);
+        let above = self.expand_hunk_above(fi, hi);
+        below || above
+    }
+
+    /// Expand hidden context lines above the current hunk.
+    pub fn expand_current_hunk_above(&mut self) -> bool {
+        let Some((fi, hi)) = self.current_hunk_pos() else {
+            return false;
+        };
+        self.expand_hunk_above(fi, hi)
+    }
+
+    /// Expand hidden context lines below the current hunk.
+    pub fn expand_current_hunk_below(&mut self) -> bool {
+        let Some((fi, hi)) = self.current_hunk_pos() else {
+            return false;
+        };
+        self.expand_hunk_below(fi, hi)
+    }
+
+    /// Collapse leading expanded context lines above the current hunk back to
+    /// `DEFAULT_CONTEXT_LINES`.
+    pub fn collapse_current_hunk_above(&mut self) -> bool {
+        let Some((fi, hi)) = self.current_hunk_pos() else {
+            return false;
+        };
+        self.collapse_hunk_above(fi, hi)
+    }
+
+    /// Collapse trailing expanded context lines below the current hunk back to
+    /// `DEFAULT_CONTEXT_LINES`.
+    pub fn collapse_current_hunk_below(&mut self) -> bool {
+        let Some((fi, hi)) = self.current_hunk_pos() else {
+            return false;
+        };
+        self.collapse_hunk_below(fi, hi)
+    }
+
+    /// Trim leading pure context lines exceeding `DEFAULT_CONTEXT_LINES` from
+    /// hunk `hi` in file `fi`.
+    pub fn collapse_hunk_above(&mut self, fi: usize, hi: usize) -> bool {
+        self.cancel_gap_expand();
+        let cursor_screen_y = self.cursor_screen_y();
+        let Some(f) = self.active_output_mut().files.get_mut(fi) else {
+            return false;
+        };
+        let Some(h) = f.hunks.get_mut(hi) else {
+            return false;
+        };
+        let (above, _) = Self::count_output_hunk_ctx(h);
+        if (above as usize) <= DEFAULT_CONTEXT_LINES {
+            return false;
+        }
+        let drop_count = above as usize - DEFAULT_CONTEXT_LINES;
+        let mut dropped_old = 0u32;
+        let mut dropped_new = 0u32;
+        for r in h.rows.drain(0..drop_count) {
+            if r.old_line.is_some() {
+                dropped_old += 1;
+            }
+            if r.new_line.is_some() {
+                dropped_new += 1;
+            }
+        }
+        h.old_start = h.old_start.saturating_add(dropped_old);
+        h.old_count = h.old_count.saturating_sub(dropped_old);
+        h.new_start = h.new_start.saturating_add(dropped_new);
+        h.new_count = h.new_count.saturating_sub(dropped_new);
+        let (new_above, new_below) = Self::count_output_hunk_ctx(h);
+        if fi < self.hunk_meta.len() && hi < self.hunk_meta[fi].len() {
+            self.hunk_meta[fi][hi] = HunkMeta {
+                above: new_above as usize,
+                below: new_below as usize,
+            };
+        }
+        self.rebuild_after_context_change(cursor_screen_y, false);
+        true
+    }
+
+    /// Trim trailing pure context lines exceeding `DEFAULT_CONTEXT_LINES` from
+    /// hunk `hi` in file `fi`.
+    pub fn collapse_hunk_below(&mut self, fi: usize, hi: usize) -> bool {
+        self.cancel_gap_expand();
+        let cursor_screen_y = self.cursor_screen_y();
+        let Some(f) = self.active_output_mut().files.get_mut(fi) else {
+            return false;
+        };
+        let Some(h) = f.hunks.get_mut(hi) else {
+            return false;
+        };
+        let (_, below) = Self::count_output_hunk_ctx(h);
+        if (below as usize) <= DEFAULT_CONTEXT_LINES {
+            return false;
+        }
+        let drop_count = below as usize - DEFAULT_CONTEXT_LINES;
+        let new_len = h.rows.len() - drop_count;
+        let mut dropped_old = 0u32;
+        let mut dropped_new = 0u32;
+        for r in h.rows.drain(new_len..) {
+            if r.old_line.is_some() {
+                dropped_old += 1;
+            }
+            if r.new_line.is_some() {
+                dropped_new += 1;
+            }
+        }
+        h.old_count = h.old_count.saturating_sub(dropped_old);
+        h.new_count = h.new_count.saturating_sub(dropped_new);
+        let (new_above, new_below) = Self::count_output_hunk_ctx(h);
+        if fi < self.hunk_meta.len() && hi < self.hunk_meta[fi].len() {
+            self.hunk_meta[fi][hi] = HunkMeta {
+                above: new_above as usize,
+                below: new_below as usize,
+            };
+        }
+        self.rebuild_after_context_change(cursor_screen_y, false);
+        true
+    }
+
+    /// File and hunk index owning the current flat row (hunk divider, bottom
+    /// gap divider, diff row, or expanded mod row).
+    #[must_use]
+    pub fn current_hunk_pos(&self) -> Option<(usize, usize)> {
+        let fr = self.current_flat_row()?;
+        match fr.kind {
+            FlatRowKind::HunkDivider { hunk_idx }
+            | FlatRowKind::BottomGapDivider { hunk_idx }
+            | FlatRowKind::DiffRow { hunk_idx, .. }
+            | FlatRowKind::ExpandedMod { hunk_idx, .. } => Some((fr.file_idx, hunk_idx)),
+            FlatRowKind::FileHeader => None,
+        }
+    }
+
+    /// Whether hidden context lines exist above the hunk owning the cursor row.
+    #[must_use]
+    pub fn has_hidden_above_current_hunk(&self) -> bool {
+        let Some((fi, hi)) = self.current_hunk_pos() else {
+            return false;
+        };
+        let Some(f) = self.active_output().files.get(fi) else {
+            return false;
+        };
+        let Some(h) = f.hunks.get(hi) else {
+            return false;
+        };
+        let mode = self.effective_projection_mode();
+        if hi == 0 {
+            let min_start = match mode {
+                crate::types::ProjectionMode::Left => h.old_start,
+                crate::types::ProjectionMode::Right => h.new_start,
+                crate::types::ProjectionMode::Unified => h.new_start.min(h.old_start),
+            };
+            min_start > 1
+        } else {
+            super::expand::GapBounds::between(&f.hunks[hi - 1], h).count(mode) > 0
+        }
+    }
+
+    /// Whether hidden context lines exist below the hunk owning the cursor row.
+    #[must_use]
+    pub fn has_hidden_below_current_hunk(&self) -> bool {
+        let Some((fi, hi)) = self.current_hunk_pos() else {
+            return false;
+        };
+        let Some(f) = self.active_output().files.get(fi) else {
+            return false;
+        };
+        let Some(h) = f.hunks.get(hi) else {
+            return false;
+        };
+        let mode = self.effective_projection_mode();
+        if hi + 1 == f.hunks.len() {
+            let missing_bounds = match mode {
+                crate::types::ProjectionMode::Left => f.old_line_count == 0,
+                crate::types::ProjectionMode::Right => f.new_line_count == 0,
+                crate::types::ProjectionMode::Unified => {
+                    f.new_line_count == 0 || f.old_line_count == 0
+                }
+            };
+            if missing_bounds {
+                return false;
+            }
+            let last_new = h
+                .rows
+                .iter()
+                .rev()
+                .find_map(|r| r.new_line)
+                .unwrap_or_else(|| {
+                    if h.new_count > 0 {
+                        h.new_start.saturating_add(h.new_count).saturating_sub(1)
+                    } else {
+                        h.new_start
+                    }
+                });
+            let last_old = h
+                .rows
+                .iter()
+                .rev()
+                .find_map(|r| r.old_line)
+                .unwrap_or_else(|| {
+                    if h.old_count > 0 {
+                        h.old_start.saturating_add(h.old_count).saturating_sub(1)
+                    } else {
+                        h.old_start
+                    }
+                });
+            let new_gap = (f.new_line_count as u32).saturating_sub(last_new);
+            let old_gap = (f.old_line_count as u32).saturating_sub(last_old);
+            match mode {
+                crate::types::ProjectionMode::Left => old_gap > 0,
+                crate::types::ProjectionMode::Right => new_gap > 0,
+                crate::types::ProjectionMode::Unified => new_gap.min(old_gap) > 0,
+            }
+        } else {
+            super::expand::GapBounds::between(h, &f.hunks[hi + 1]).count(mode) > 0
+        }
+    }
+
+    /// Whether leading context lines above the current hunk exceed
+    /// `DEFAULT_CONTEXT_LINES`.
+    #[must_use]
+    pub fn has_expanded_above_current_hunk(&self) -> bool {
+        let Some((fi, hi)) = self.current_hunk_pos() else {
+            return false;
+        };
+        let Some(h) = self
+            .active_output()
+            .files
+            .get(fi)
+            .and_then(|f| f.hunks.get(hi))
+        else {
+            return false;
+        };
+        (Self::count_output_hunk_ctx(h).0 as usize) > DEFAULT_CONTEXT_LINES
+    }
+
+    /// Whether trailing context lines below the current hunk exceed
+    /// `DEFAULT_CONTEXT_LINES`.
+    #[must_use]
+    pub fn has_expanded_below_current_hunk(&self) -> bool {
+        let Some((fi, hi)) = self.current_hunk_pos() else {
+            return false;
+        };
+        let Some(h) = self
+            .active_output()
+            .files
+            .get(fi)
+            .and_then(|f| f.hunks.get(hi))
+        else {
+            return false;
+        };
+        (Self::count_output_hunk_ctx(h).1 as usize) > DEFAULT_CONTEXT_LINES
+    }
+
     /// Reset the current hunk's context lines back to the default width (4),
     /// splitting it back into separate hunks with dividers if any interior
     /// context run exceeds 2 * DEFAULT_CONTEXT_LINES.

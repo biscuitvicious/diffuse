@@ -133,10 +133,8 @@ fn test_ratatui_help_modal_visual_layout() {
     assert!(full_text.contains("backward"));
     assert!(full_text.contains("a · +"));
     assert!(full_text.contains("expand all context"));
-    assert!(full_text.contains("lines"));
     assert!(full_text.contains("c / C"));
-    assert!(full_text.contains("reset hunk / all"));
-    assert!(full_text.contains("context"));
+    assert!(full_text.contains("collapse hunk/all ctx"));
     assert!(full_text.contains("m"));
     assert!(full_text.contains("new note"));
     assert!(full_text.contains("d"));
@@ -1200,14 +1198,86 @@ fn test_finder_modal_counts_format_omits_zero_and_matches_canonical_order() {
 }
 
 #[test]
-fn test_help_modal_contains_side_by_side() {
-    let entry = HELP_ENTRIES
-        .iter()
-        .find(|(_, d)| d.contains("side-by-side"));
+fn test_help_modal_contains_side_by_side_and_command_palette() {
+    let entries = crate::palette::help_entries();
+    let entry = entries.iter().find(|(_, d)| d.contains("side-by-side"));
     assert!(
         entry.is_some(),
-        "HELP_ENTRIES must contain side-by-side toggle binding"
+        "help entries must contain side-by-side toggle binding"
     );
     let (keys, _) = entry.unwrap();
     assert!(keys.contains('\\') || keys.contains('|'));
+
+    let palette_entry = entries
+        .iter()
+        .find(|(_, d)| d.contains("command palette"))
+        .expect("help entries must contain command palette binding");
+    assert!(palette_entry.0.contains(':') && palette_entry.0.contains("Ctrl+p"));
+}
+
+#[test]
+fn test_command_palette_renders_row_hunk_file_and_global_sections_with_shortcuts() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n-old\n+new\n";
+    let out = diffuse_core::pipeline::run_pipeline_full(
+        diff,
+        None,
+        None,
+        diffuse_core::pipeline::PipelineOptions::default(),
+    );
+    let mut state = crate::app::AppState::new(
+        out,
+        "repo".into(),
+        crate::app::temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    // Move cursor onto a diff row (not the file header) to verify ROW, HUNK,
+    // and FILE contextual sections all remain available.
+    state.execute(crate::command::TuiCommand::MoveDown(1));
+    assert!(
+        state
+            .current_flat_row()
+            .is_some_and(|r| !r.is_file_header()),
+        "cursor should be on a diff row"
+    );
+    state.execute(crate::command::TuiCommand::OpenCommandPalette);
+    let palette = state.command_palette.as_ref().expect("palette opened");
+    assert!(
+        !palette.row.is_empty()
+            && !palette.hunk.is_empty()
+            && !palette.file.is_empty()
+            && !palette.global.is_empty(),
+        "palette must populate ROW, HUNK, FILE, and GLOBAL sections on a diff row"
+    );
+
+    let backend = TestBackend::new(100, 36);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| {
+            render_command_palette_modal_widget(f, palette, &state.theme, f.area());
+        })
+        .unwrap();
+    let screen: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    for header in ["ROW", "HUNK", "FILE", "GLOBAL"] {
+        assert!(screen.contains(header), "shows {header} header");
+    }
+    assert!(
+        screen.contains("Collapse hunk context"),
+        "shows owning hunk action"
+    );
+    assert!(
+        screen.contains("Collapse / expand file"),
+        "shows owning file action even on a diff row"
+    );
+    assert!(
+        screen.contains("Next hunk") && screen.contains("j · }"),
+        "shows global command label and shortcut"
+    );
 }

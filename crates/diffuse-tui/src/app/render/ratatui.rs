@@ -14,7 +14,10 @@ use crate::{
         SearchOverlayStatus, StatusBarContext, bottom_ribbon_line_for,
         file_browser::{file_browser_divider_lines, file_browser_lines, scrollbar_column_lines},
         header::{search_prompt_bar_line, status_bar_line},
-        modals::{render_finder_modal_widget, render_help_modal_widget, render_note_modal_widget},
+        modals::{
+            render_command_palette_modal_widget, render_finder_modal_widget,
+            render_help_modal_widget, render_note_modal_widget,
+        },
         span::{render_line_to_buffer, render_lines_to_buffer},
         to_color,
     },
@@ -451,6 +454,11 @@ impl AppState {
         // 7. File Finder Modal Overlay
         if let Some(ref finder) = self.file_finder {
             render_finder_modal_widget(f, self.active_output(), finder, &self.theme, area);
+        }
+
+        // 7b. Command Palette Modal Overlay
+        if let Some(ref palette) = self.command_palette {
+            render_command_palette_modal_widget(f, palette, &self.theme, area);
         }
 
         // 8. Note Draft Modal Overlay

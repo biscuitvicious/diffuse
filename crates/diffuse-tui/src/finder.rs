@@ -93,7 +93,27 @@ impl FileFinderState {
 pub fn score_match(path: &Path, query: &str) -> Option<(i64, Vec<usize>)> {
     let display = path_display(path);
     let lower_path = display.to_lowercase();
-    let fragments: Vec<&str> = query.split_whitespace().collect();
+    let basename = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_else(|| lower_path.clone());
+    let basename_offset = lower_path.len().saturating_sub(basename.len());
+    score_text_match(&lower_path, &basename, basename_offset, query)
+}
+
+/// Score a lowercased `full` candidate string against whitespace-separated
+/// query fragments, weighting matches inside `primary` (located at
+/// `primary_offset` bytes inside `full`) higher than matches elsewhere.
+///
+/// Returns `(score, byte_indices_in_full)` when every fragment matches.
+pub fn score_text_match(
+    lower_full: &str,
+    lower_primary: &str,
+    primary_offset: usize,
+    query: &str,
+) -> Option<(i64, Vec<usize>)> {
+    let lower_query = query.trim().to_lowercase();
+    let fragments: Vec<&str> = lower_query.split_whitespace().collect();
     if fragments.is_empty() {
         return Some((0, Vec::new()));
     }
@@ -101,27 +121,21 @@ pub fn score_match(path: &Path, query: &str) -> Option<(i64, Vec<usize>)> {
     let mut total_score = 0;
     let mut all_indices = Vec::new();
 
-    let basename = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_lowercase())
-        .unwrap_or_else(|| lower_path.clone());
-    let basename_offset = lower_path.len().saturating_sub(basename.len());
-
     for frag in fragments {
-        if let Some(pos) = basename.find(frag) {
+        if let Some(pos) = lower_primary.find(frag) {
             total_score += 100;
             if pos == 0 {
                 total_score += 50; // Prefix bonus
             }
-            let start = basename_offset + pos;
+            let start = primary_offset + pos;
             all_indices.extend(start..start + frag.len());
-        } else if let Some(pos) = lower_path.find(frag) {
+        } else if let Some(pos) = lower_full.find(frag) {
             total_score += 40;
             if pos == 0 {
                 total_score += 20;
             }
             all_indices.extend(pos..pos + frag.len());
-        } else if let Some((fuzzy_score, indices)) = fuzzy_subsequence(&lower_path, frag) {
+        } else if let Some((fuzzy_score, indices)) = fuzzy_subsequence(lower_full, frag) {
             total_score += fuzzy_score;
             all_indices.extend(indices);
         } else {

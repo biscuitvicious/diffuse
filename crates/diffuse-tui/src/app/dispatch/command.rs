@@ -240,6 +240,26 @@ impl AppState {
                 self.expand_all_hidden();
                 self.refresh_search_matches();
             }
+            TuiCommand::ExpandCurrentHunkContext => {
+                self.expand_current_hunk();
+                self.refresh_search_matches();
+            }
+            TuiCommand::ExpandCurrentHunkAbove => {
+                self.expand_current_hunk_above();
+                self.refresh_search_matches();
+            }
+            TuiCommand::ExpandCurrentHunkBelow => {
+                self.expand_current_hunk_below();
+                self.refresh_search_matches();
+            }
+            TuiCommand::CollapseCurrentHunkAbove => {
+                self.collapse_current_hunk_above();
+                self.refresh_search_matches();
+            }
+            TuiCommand::CollapseCurrentHunkBelow => {
+                self.collapse_current_hunk_below();
+                self.refresh_search_matches();
+            }
             TuiCommand::ResetCurrentHunkContext => {
                 self.reset_current_hunk();
                 self.refresh_search_matches();
@@ -287,6 +307,40 @@ impl AppState {
                     self.file_finder = Some(finder);
                 }
             }
+            TuiCommand::OpenCommandPalette => {
+                self.command_palette = Some(crate::palette::CommandPaletteState::new(self));
+            }
+            TuiCommand::CloseCommandPalette => {
+                self.command_palette = None;
+            }
+            TuiCommand::ConfirmCommandPalette => {
+                let cmd = self
+                    .command_palette
+                    .take()
+                    .and_then(|p| p.selected_command(self));
+                if let Some(cmd) = cmd {
+                    self.execute(cmd);
+                }
+            }
+            TuiCommand::UnstageFile => match crate::actions::unstage_action(self, true) {
+                Ok(()) => {
+                    self.set_status_message("unstaged file".into(), true);
+                    let _ = crate::actions::reload_diff(self);
+                }
+                Err(e) => self.set_status_message(e, false),
+            },
+            TuiCommand::DiscardFile => match crate::actions::discard_action(self, true) {
+                Ok(stash_ref) => {
+                    let msg = if let Some(sr) = stash_ref {
+                        format!("discarded file (stash: {sr})")
+                    } else {
+                        "discarded file".into()
+                    };
+                    self.set_status_message(msg, true);
+                    let _ = crate::actions::reload_diff(self);
+                }
+                Err(e) => self.set_status_message(e, false),
+            },
             TuiCommand::ToggleSelection => {
                 self.toggle_selection();
             }

@@ -12,6 +12,7 @@ pub mod editor;
 pub mod event;
 pub mod file_browser;
 pub mod finder;
+pub mod palette;
 pub mod terminal;
 pub mod types;
 pub mod view;
@@ -25,6 +26,7 @@ pub use command::TuiCommand;
 pub use editor::{Editor, open_editor, resolve_editor_args};
 pub use event::handle_event;
 pub use finder::FileFinderState;
+pub use palette::CommandPaletteState;
 pub use terminal::{PollOutcome, TerminalGuard};
 pub use types::{
     CursorSnapshot, FlatRow, FlatRowKind, HunkExpandIcon, HunkMeta, HunkStart, LineNumTracking,
