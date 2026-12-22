@@ -241,7 +241,7 @@ pub fn bottom_ribbon_line_for(width: usize, ui: &UiPalette, mode: RibbonMode) ->
         RibbonMode::SearchPrompt => " [Enter]confirm [Esc]cancel [Backspace]delete [Ctrl+u]clear",
         RibbonMode::SearchOverlay => " [Esc]exit [n/p]match [/]fwd [?]back [j/k]hunk",
         RibbonMode::Normal => {
-            " [h]help [q]uit [j/k]hunk [n/p]file [/]find [m]note [Enter]toggle [v]select [o]edit [t]staged [T]theme"
+            " [h]help [q]uit [:]cmd [j/k]hunk [n/p]file [/]find [m]note [Enter]toggle [v]select [o]edit [t]staged [T]theme"
         }
     };
     let ribbon_text = truncate_pad(raw, width);
