@@ -72,6 +72,9 @@ pub struct AppState {
     /// unlocked (toggled with `H`; otherwise transparent).
     pub hunk_edit: bool,
     pub show_help: bool,
+    pub help_scroll: usize,
+    pub help_max_scroll: usize,
+    pub help_inner_h: usize,
     /// Active vim/less-style find-all search session (prompt or overlay).
     pub search: Option<SearchState>,
     pub note_draft: Option<String>,

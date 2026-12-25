@@ -423,17 +423,57 @@ fn handle_paste_event(state: &mut AppState, text: &str) {
 
 #[tracing::instrument(level = "trace", skip(state), fields(code = ?key.code, modifiers = ?key.modifiers))]
 pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
-    // Help Modal Mode (swallows all background keys, closes on
-    // Esc/h/F1/q/Enter/Space)
+    // Help Modal Mode: scrolls vertically, `q`/`Ctrl+c` quits the app,
+    // `Esc`/`F1`/`h`/`Enter` closes help, and all other keys are swallowed.
     if state.show_help {
+        let page = state.help_inner_h.max(1);
+        let half_page = (page / 2).max(1);
         match (key.modifiers, key.code) {
+            (KeyModifiers::NONE, KeyCode::Char('q'))
+            | (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
+                state.execute(TuiCommand::Quit);
+            }
             (_, KeyCode::Esc)
             | (_, KeyCode::F(1))
             | (KeyModifiers::NONE, KeyCode::Char('h'))
-            | (KeyModifiers::NONE, KeyCode::Char('q'))
-            | (KeyModifiers::NONE, KeyCode::Enter)
-            | (KeyModifiers::NONE, KeyCode::Char(' ')) => {
+            | (KeyModifiers::NONE, KeyCode::Enter) => {
                 state.show_help = false;
+                state.help_scroll = 0;
+            }
+            (_, KeyCode::Down) | (KeyModifiers::NONE, KeyCode::Char('j')) => {
+                state.help_scroll = state
+                    .help_scroll
+                    .saturating_add(1)
+                    .min(state.help_max_scroll);
+            }
+            (_, KeyCode::Up) | (KeyModifiers::NONE, KeyCode::Char('k')) => {
+                state.help_scroll = state.help_scroll.saturating_sub(1);
+            }
+            (KeyModifiers::NONE, KeyCode::Char(' '))
+            | (_, KeyCode::PageDown)
+            | (KeyModifiers::CONTROL, KeyCode::Char('f')) => {
+                state.help_scroll = state
+                    .help_scroll
+                    .saturating_add(page)
+                    .min(state.help_max_scroll);
+            }
+            (_, KeyCode::PageUp) | (KeyModifiers::CONTROL, KeyCode::Char('b')) => {
+                state.help_scroll = state.help_scroll.saturating_sub(page);
+            }
+            (KeyModifiers::CONTROL, KeyCode::Char('d')) => {
+                state.help_scroll = state
+                    .help_scroll
+                    .saturating_add(half_page)
+                    .min(state.help_max_scroll);
+            }
+            (KeyModifiers::CONTROL, KeyCode::Char('u')) => {
+                state.help_scroll = state.help_scroll.saturating_sub(half_page);
+            }
+            (_, KeyCode::Home) | (KeyModifiers::NONE, KeyCode::Char('g')) => {
+                state.help_scroll = 0;
+            }
+            (_, KeyCode::End) | (KeyModifiers::SHIFT, KeyCode::Char('G')) => {
+                state.help_scroll = state.help_max_scroll;
             }
             _ => {}
         }
@@ -816,6 +856,22 @@ fn resolve_mouse_command(state: &AppState, mouse: MouseEvent) -> Option<TuiComma
 fn handle_mouse_event(state: &mut AppState, mouse: MouseEvent) {
     let col = (mouse.column as i16).max(0) as usize;
     let row = (mouse.row as i16).max(0) as usize;
+
+    if state.show_help {
+        match mouse.kind {
+            MouseEventKind::ScrollDown => {
+                state.help_scroll = state
+                    .help_scroll
+                    .saturating_add(state.mouse_wheel_lines())
+                    .min(state.help_max_scroll);
+            }
+            MouseEventKind::ScrollUp => {
+                state.help_scroll = state.help_scroll.saturating_sub(state.mouse_wheel_lines());
+            }
+            _ => {}
+        }
+        return;
+    }
 
     if let Some(ref mut palette) = state.command_palette {
         match mouse.kind {

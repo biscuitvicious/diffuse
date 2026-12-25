@@ -16,7 +16,7 @@ use crate::{
         header::{search_prompt_bar_line, status_bar_line},
         modals::{
             render_command_palette_modal_widget, render_finder_modal_widget,
-            render_help_modal_widget, render_note_modal_widget,
+            render_help_modal_widget_scrolled, render_note_modal_widget,
         },
         span::{render_line_to_buffer, render_lines_to_buffer},
         to_color,
@@ -267,7 +267,11 @@ impl AppState {
             self.screen_height = track_h;
 
             if self.show_help {
-                render_help_modal_widget(f, &self.theme, area);
+                let (scroll, max_scroll, inner_h) =
+                    render_help_modal_widget_scrolled(f, &self.theme, area, self.help_scroll);
+                self.help_scroll = scroll;
+                self.help_max_scroll = max_scroll;
+                self.help_inner_h = inner_h;
             }
             if let Some(ref finder) = self.file_finder {
                 render_finder_modal_widget(f, self.active_output(), finder, &self.theme, area);
@@ -448,7 +452,11 @@ impl AppState {
 
         // 6. Help Modal Overlay
         if self.show_help {
-            render_help_modal_widget(f, &self.theme, area);
+            let (scroll, max_scroll, inner_h) =
+                render_help_modal_widget_scrolled(f, &self.theme, area, self.help_scroll);
+            self.help_scroll = scroll;
+            self.help_max_scroll = max_scroll;
+            self.help_inner_h = inner_h;
         }
 
         // 7. File Finder Modal Overlay

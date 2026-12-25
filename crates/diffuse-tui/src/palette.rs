@@ -390,7 +390,7 @@ pub const COMMAND_CATALOG: &[CommandEntry] = &[
         scope: CommandScope::Global,
         build_command: |_| TuiCommand::ToggleTheme,
         is_available: |_| true,
-        help: Some(("T · Ctrl+t · F2", "toggle light/dark theme")),
+        help: Some(("T · Ctrl+t · F2", "toggle light / dark theme")),
     },
     CommandEntry {
         label: "Expand all context",
@@ -430,7 +430,7 @@ pub const COMMAND_CATALOG: &[CommandEntry] = &[
         scope: CommandScope::Hunk,
         build_command: |_| TuiCommand::ResetCurrentHunkContext,
         is_available: |s| is_on_hunk_divider(s) || is_on_diff_row(s),
-        help: Some(("c / C", "collapse hunk/all ctx")),
+        help: Some(("c / C", "collapse hunk / all context")),
     },
     CommandEntry {
         label: "Collapse hunk context up",

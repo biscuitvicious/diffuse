@@ -36,19 +36,21 @@ fn test_ratatui_help_modal_widget() {
     assert!(text.contains("next / prev hunk"));
     assert!(text.contains("h / F1 / Esc close"));
 
-    // Verify centering and scaling (50x16 centered in 80x24 at x=15, y=4)
+    // Verify centering and vertical stretch on a short 80x24 screen
+    // (leaves 2-row header above and 1-row help ribbon below: 50x21 at x=15,
+    // y=2)
     let modal_area = help_modal_area(Rect::new(0, 0, 80, 24));
-    assert_eq!(modal_area, Rect::new(15, 4, 50, 16));
+    assert_eq!(modal_area, Rect::new(15, 2, 50, 21));
 
     // Outside cells must not be part of the modal
     assert_eq!(buffer[(0, 0)].symbol(), " ");
     assert_eq!(buffer[(79, 23)].symbol(), " ");
 
     // Border corners
-    assert_eq!(buffer[(15, 4)].symbol(), "╭");
-    assert_eq!(buffer[(64, 4)].symbol(), "╮");
-    assert_eq!(buffer[(15, 19)].symbol(), "╰");
-    assert_eq!(buffer[(64, 19)].symbol(), "╯");
+    assert_eq!(buffer[(15, 2)].symbol(), "╭");
+    assert_eq!(buffer[(64, 2)].symbol(), "╮");
+    assert_eq!(buffer[(15, 22)].symbol(), "╰");
+    assert_eq!(buffer[(64, 22)].symbol(), "╯");
 }
 
 #[test]
@@ -134,16 +136,35 @@ fn test_ratatui_help_modal_visual_layout() {
     assert!(full_text.contains("a · +"));
     assert!(full_text.contains("expand all context"));
     assert!(full_text.contains("c / C"));
-    assert!(full_text.contains("collapse hunk/all ctx"));
+    assert!(full_text.contains("collapse hunk / all"));
+    assert!(full_text.contains("context"));
     assert!(full_text.contains("m"));
     assert!(full_text.contains("new note"));
     assert!(full_text.contains("d"));
     assert!(full_text.contains("delete note"));
-    assert!(full_text.contains("h · F1"));
-    assert!(full_text.contains("toggle help"));
-    assert!(full_text.contains("q · Ctrl+c"));
-    assert!(full_text.contains("quit"));
-    assert!(full_text.contains("h / F1 / Esc close"));
+
+    // Scroll to the bottom to verify the final entries remain reachable.
+    terminal
+        .draw(|f| {
+            let _ =
+                render_help_modal_widget_scrolled(f, &DiffuseTheme::dark(), f.area(), usize::MAX);
+        })
+        .unwrap();
+    let scrolled_buf = terminal.backend().buffer();
+    let mut scrolled_lines = Vec::new();
+    for y in 0..80 {
+        let mut line = String::new();
+        for x in 0..60 {
+            line.push_str(scrolled_buf[(x, y)].symbol());
+        }
+        scrolled_lines.push(line.trim_end().to_string());
+    }
+    let scrolled_text = scrolled_lines.join("\n");
+    assert!(scrolled_text.contains("h · F1"));
+    assert!(scrolled_text.contains("toggle help"));
+    assert!(scrolled_text.contains("q · Ctrl+c"));
+    assert!(scrolled_text.contains("quit"));
+    assert!(scrolled_text.contains("h / F1 / Esc close"));
 }
 
 #[test]
@@ -585,7 +606,27 @@ fn test_standard_modal_area_scaling_and_centering() {
     for (input, expected) in cases {
         assert_eq!(standard_modal_area(input), expected);
         assert_eq!(finder_modal_area(input), expected);
-        assert_eq!(help_modal_area(input), expected);
+    }
+
+    let help_cases = [
+        // Tall terminals match standard_modal_area
+        (Rect::new(0, 0, 200, 60), Rect::new(50, 12, 100, 36)),
+        (Rect::new(0, 0, 160, 50), Rect::new(40, 10, 80, 30)),
+        (Rect::new(0, 0, 100, 30), Rect::new(25, 6, 50, 18)),
+        // Short terminals stretch across the diff viewport (top margin 2,
+        // bottom margin 1)
+        (Rect::new(0, 0, 80, 24), Rect::new(15, 2, 50, 21)),
+        (Rect::new(0, 0, 50, 22), Rect::new(0, 2, 50, 19)),
+        (Rect::new(0, 0, 44, 24), Rect::new(0, 2, 44, 21)),
+        // Very short terminals fall back to standard_modal_area instead of
+        // shrinking
+        (Rect::new(0, 0, 80, 19), Rect::new(15, 1, 50, 16)),
+        (Rect::new(0, 0, 80, 14), Rect::new(15, 0, 50, 14)),
+        (Rect::new(0, 0, 50, 12), Rect::new(0, 0, 50, 12)),
+    ];
+
+    for (input, expected) in help_cases {
+        assert_eq!(help_modal_area(input), expected, "input={input:?}");
     }
 }
 

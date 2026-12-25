@@ -126,6 +126,7 @@ impl AppState {
                     self.editing_note_id = None;
                 } else if self.show_help {
                     self.show_help = false;
+                    self.help_scroll = 0;
                 } else if self.anchor.is_some() || self.confirmed_sel.is_some() {
                     self.clear_selection();
                 } else if self.search.is_some() {
@@ -218,7 +219,10 @@ impl AppState {
                 self.set_projection_mode(mode);
                 self.refresh_search_matches();
             }
-            TuiCommand::ToggleHelp => self.show_help = !self.show_help,
+            TuiCommand::ToggleHelp => {
+                self.show_help = !self.show_help;
+                self.help_scroll = 0;
+            }
             TuiCommand::ToggleTheme => {
                 // Resolve the opposite-mode pair from the theme's asset
                 // metadata (data-driven; user themes pair by declaration).

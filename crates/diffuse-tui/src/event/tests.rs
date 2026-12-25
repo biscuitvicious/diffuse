@@ -176,21 +176,25 @@ fn test_help_modal_key_handling_dismiss_and_swallow() {
     assert!(s.show_help, "Help modal should stay open");
     assert!(s.file_finder.is_none(), "File finder must not open");
 
-    // Pressing 'q' while help is open must close help, not quit app
+    // Pressing 'q' while help is open quits the app (consistent with normal
+    // mode).
     handle_event(
         &mut s,
         Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)),
     );
-    assert!(!s.show_help, "Help modal should close on 'q'");
-    assert!(!s.should_quit, "App must not quit on 'q' inside help modal");
+    assert!(s.should_quit, "App must quit on 'q' even inside help modal");
+    s.should_quit = false;
 
-    // Re-open help and test 'h' and F1 dismissal
+    // Re-open help and test 'h', F1, Enter, and 'Esc' dismissal (resetting
+    // scroll).
     s.show_help = true;
+    s.help_scroll = 5;
     handle_event(
         &mut s,
         Event::Key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE)),
     );
     assert!(!s.show_help, "Help modal should close on 'h'");
+    assert_eq!(s.help_scroll, 0, "Closing help must reset scroll");
 
     s.show_help = true;
     handle_event(
@@ -199,13 +203,128 @@ fn test_help_modal_key_handling_dismiss_and_swallow() {
     );
     assert!(!s.show_help, "Help modal should close on F1");
 
-    // Re-open help and test 'Esc' dismissal
     s.show_help = true;
     handle_event(
         &mut s,
         Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
     );
     assert!(!s.show_help, "Help modal should close on 'Esc'");
+}
+
+#[test]
+fn test_help_modal_scrolling_keys_space_and_wheel() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut s = state_with_draft();
+    s.show_help = true;
+
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend).unwrap();
+    let render_help = |state: &mut crate::app::AppState, term: &mut Terminal<TestBackend>| {
+        term.draw(|f| {
+            let (scroll, max_scroll, inner_h) =
+                crate::view::modals::render_help_modal_widget_scrolled(
+                    f,
+                    &state.theme,
+                    f.area(),
+                    state.help_scroll,
+                );
+            state.help_scroll = scroll;
+            state.help_max_scroll = max_scroll;
+            state.help_inner_h = inner_h;
+        })
+        .unwrap();
+        let buf = term.backend().buffer();
+        let mut out = String::new();
+        for y in 0..24 {
+            for x in 0..80 {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    };
+
+    let top_screen = render_help(&mut s, &mut terminal);
+    assert!(s.help_max_scroll > 0, "help must overflow on 80x24");
+    assert!(top_screen.contains("1-"), "title must show scroll range");
+    assert!(top_screen.contains("next / prev line"));
+    assert!(!top_screen.contains("q · Ctrl+c"));
+
+    // Down / j scrolls by 1.
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+    );
+    assert_eq!(s.help_scroll, 1);
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)),
+    );
+    assert_eq!(s.help_scroll, 2);
+
+    // Space pages down instead of closing help.
+    let before_space = s.help_scroll;
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
+    );
+    assert!(s.show_help, "Space must page down, not close help");
+    assert_eq!(
+        s.help_scroll,
+        (before_space + s.help_inner_h).min(s.help_max_scroll)
+    );
+
+    // PageUp / Ctrl+u / Ctrl+d / k / Up / g / G clamp properly.
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT)),
+    );
+    assert_eq!(s.help_scroll, s.help_max_scroll);
+    let bottom_screen = render_help(&mut s, &mut terminal);
+    assert!(
+        bottom_screen.contains("q · Ctrl+c"),
+        "bottom scroll must reveal quit entry"
+    );
+
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE)),
+    );
+    assert_eq!(s.help_scroll, 0);
+
+    // Mouse wheel scrolls help and clicks are swallowed.
+    handle_event(
+        &mut s,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 40,
+            row: 12,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert!(s.help_scroll > 0);
+    handle_event(
+        &mut s,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 40,
+            row: 12,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert_eq!(s.help_scroll, 0);
+    handle_event(
+        &mut s,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert!(s.show_help);
 }
 
 #[test]

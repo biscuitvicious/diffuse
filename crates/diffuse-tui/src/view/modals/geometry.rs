@@ -38,7 +38,25 @@ pub fn finder_modal_area(area: Rect) -> Rect {
 }
 
 /// Compute the centered area for the key-bindings help modal.
+///
+/// On tall terminals (`height >= 30`), matches [`standard_modal_area`]. On
+/// short terminals, stretches vertically across the diff viewport between the
+/// 2-row header and 1-row help ribbon so more bindings fit without scrolling.
 #[must_use]
 pub fn help_modal_area(area: Rect) -> Rect {
-    standard_modal_area(area)
+    let base = standard_modal_area(area);
+    if area.height < 30 {
+        let top_margin = 2u16;
+        let bottom_margin = 1u16;
+        let stretched_h = area.height.saturating_sub(top_margin + bottom_margin);
+        if stretched_h > base.height {
+            return Rect {
+                x: base.x,
+                y: area.y + top_margin,
+                width: base.width,
+                height: stretched_h,
+            };
+        }
+    }
+    base
 }
