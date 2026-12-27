@@ -216,5 +216,5 @@ cargo clippy --fix --allow-dirty --no-deps --all-targets --workspace -- -D warni
 
 ### Test discipline
 
-- **Unit tests**: Co-located in `tests` submodules within each module (`mod tests { use super::*; ... }`).
+- **Unit tests**: Co-located inline in `#[cfg(test)] mod tests { use super::*; ... }` at the bottom of each module by default, or in a standard out-of-line `x/tests.rs` submodule when a suite exceeds roughly 400 lines (no `#[path = ...]` overrides; keep leaf tests with their owning submodule).
 - **Acceptance / invariant tests**: Run full golden walks and wire serialization verification in [`crates/diffuse/tests/golden.rs`](crates/diffuse/tests/golden.rs).
