@@ -66,7 +66,7 @@ impl FileCounts {
     /// Non-zero count segments in stable display order (dels, adds, mods,
     /// movs, notes, in_progress, resolved). At most seven segments exist,
     /// stored inline. Empty when [`FileCounts::is_empty`].
-    pub fn segments(&self) -> SmallVec<[CountSegment; 7]> {
+    pub fn segments(&self) -> SmallVec<CountSegment, 7> {
         let mut out = SmallVec::new();
         if self.dels > 0 {
             out.push(CountSegment {

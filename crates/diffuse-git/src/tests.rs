@@ -640,10 +640,13 @@ fn test_range_status_rename_exact_and_fuzzy_parity_with_gix() {
     let fuzzy_80 = base_ten
         .replace("number 09", "changed 09")
         .replace("number 10", "changed 10");
+    let low_base = (1..=10)
+        .map(|i| format!("low base line number {i:02} for threshold test\n"))
+        .collect::<String>();
     let low_sim = (1..=10)
         .map(|i| {
             if i <= 2 {
-                format!("common line number {i:02} for similarity\n")
+                format!("low base line number {i:02} for threshold test\n")
             } else {
                 format!("completely unrelated replacement content line {i:02}\n")
             }
@@ -680,7 +683,7 @@ fn test_range_status_rename_exact_and_fuzzy_parity_with_gix() {
             b"identical payload for basename tiebreak\n",
         ),
         ("fuzzy/src.rs", base_ten.as_bytes()),
-        ("low/src.rs", base_ten.as_bytes()),
+        ("low/src.rs", low_base.as_bytes()),
         ("tie_a/target.rs", tie_base.as_bytes()),
         ("tie_b/other.rs", tie_base.as_bytes()),
         ("greedy/only.rs", greedy_src.as_bytes()),
@@ -2240,7 +2243,9 @@ fn test_worktree_submodule_dirty_and_pointer_bump() {
     .unwrap();
     let head_tree_id = parent_repo.raw().head_tree_id().unwrap().detach();
     let mut index = parent_repo.raw().index_from_tree(&head_tree_id).unwrap();
-    index.write(gix::index::write::Options::default()).unwrap();
+    index
+        .write(gix::index::write::Options::default(), Default::default())
+        .unwrap();
 
     // Clean submodule at matching commit -> no diff.
     let repo = Repository::open(parent.path()).unwrap();

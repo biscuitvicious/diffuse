@@ -205,7 +205,7 @@ fn is_all_whitespace(s: &str) -> bool {
 
 #[inline]
 fn push_compressed_run<'a>(
-    syntax_runs: &mut SmallVec<[SyntaxRunRef<'a>; 16]>,
+    syntax_runs: &mut SmallVec<SyntaxRunRef<'a>, 16>,
     r: &'a OutputRun,
     is_first_batch: bool,
 ) {
@@ -262,9 +262,9 @@ fn push_compressed_run<'a>(
 /// buffer across batches.
 fn for_each_compressed_batch<'a, E>(
     runs: &'a [OutputRun],
-    mut visit: impl FnMut(RunKind, &mut SmallVec<[SyntaxRunRef<'a>; 16]>) -> Result<(), E>,
+    mut visit: impl FnMut(RunKind, &mut SmallVec<SyntaxRunRef<'a>, 16>) -> Result<(), E>,
 ) -> Result<(), E> {
-    let mut syntax_runs: SmallVec<[SyntaxRunRef<'a>; 16]> = SmallVec::new();
+    let mut syntax_runs: SmallVec<SyntaxRunRef<'a>, 16> = SmallVec::new();
     let mut idx = 0usize;
     let mut batch_idx = 0usize;
     while idx < runs.len() {

@@ -67,7 +67,7 @@ pub fn stage_file(repo: &Repository, file_path: impl AsRef<Path>) -> Result<(), 
 
     index.remove_tree();
     index
-        .write(Default::default())
+        .write(Default::default(), Default::default())
         .map_err(|e| format!("failed to write git index: {e}"))?;
 
     Ok(())
@@ -116,7 +116,7 @@ pub fn unstage_file(repo: &Repository, file_path: impl AsRef<Path>) -> Result<()
 
     index.remove_tree();
     index
-        .write(Default::default())
+        .write(Default::default(), Default::default())
         .map_err(|e| format!("failed to write git index: {e}"))?;
 
     Ok(())
@@ -187,7 +187,7 @@ pub fn stage_hunk(
 
     index.remove_tree();
     index
-        .write(Default::default())
+        .write(Default::default(), Default::default())
         .map_err(|e| format!("failed to write git index: {e}"))?;
 
     Ok(())
@@ -260,7 +260,7 @@ pub fn unstage_hunk(
 
     index.remove_tree();
     index
-        .write(Default::default())
+        .write(Default::default(), Default::default())
         .map_err(|e| format!("failed to write git index: {e}"))?;
 
     Ok(())

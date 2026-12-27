@@ -128,7 +128,7 @@ fn bit_parallel_suffix_matched_chars_dyn(
     }
     let k_words = n.div_ceil(64);
 
-    let mut p_keys: SmallVec<[u32; 64]> = SmallVec::new();
+    let mut p_keys: SmallVec<u32, 64> = SmallVec::new();
     let mut p_masks: Vec<u64> = Vec::new();
     let mut overflow_map: Option<FxHashMap<u32, usize>> = None;
     let mut a_bloom = [0u64; 4];

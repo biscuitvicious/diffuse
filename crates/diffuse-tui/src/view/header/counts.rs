@@ -22,8 +22,8 @@ pub fn format_counts_plain(counts: &FileCounts) -> String {
 /// `≈movs`, `💬 notes`), omitting zero counts. At most five spans are ever
 /// produced, stored inline without heap allocation. Returns an empty vec
 /// when all counts are zero.
-pub fn format_counts_spans(counts: &FileCounts, ui: &UiPalette) -> SmallVec<[Span<'static>; 5]> {
-    let mut spans: SmallVec<[Span<'static>; 5]> = SmallVec::new();
+pub fn format_counts_spans(counts: &FileCounts, ui: &UiPalette) -> SmallVec<Span<'static>, 5> {
+    let mut spans: SmallVec<Span<'static>, 5> = SmallVec::new();
     for (i, cell) in count_cells(counts, ui).iter().enumerate() {
         let prefix = if i == 0 { "" } else { " " };
         spans.push(Span::styled(

@@ -27,7 +27,13 @@ pub fn is_blob_binary(
 ) -> bool {
     let b_path = path_to_bstring(rela_path.as_ref());
     if platform
-        .set_resource(id, mode, b_path.as_bstr(), ResourceKind::OldOrSource, repo)
+        .set_resource(
+            Some(id),
+            mode,
+            b_path.as_bstr(),
+            ResourceKind::OldOrSource,
+            repo,
+        )
         .is_ok()
         && let Some(res) = platform.resource(ResourceKind::OldOrSource)
     {
@@ -47,10 +53,9 @@ pub(crate) fn is_path_binary_with_platform(
 ) -> bool {
     if let Some(p) = platform {
         let b_path = path_to_bstring(path);
-        let null_id = gix::hash::Kind::Sha1.null();
         let is_bin = p
             .set_resource(
-                null_id,
+                None,
                 EntryKind::Blob,
                 b_path.as_bstr(),
                 ResourceKind::OldOrSource,

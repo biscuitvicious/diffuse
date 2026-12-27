@@ -249,7 +249,7 @@ impl StyledSpan {
     }
 
     /// Modifier flags set on this span, in canonical emission order.
-    fn flags(&self) -> SmallVec<[Flag; 5]> {
+    fn flags(&self) -> SmallVec<Flag, 5> {
         let mut out = SmallVec::new();
         if self.bold {
             out.push(Flag::Bold);

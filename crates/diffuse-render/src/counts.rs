@@ -37,7 +37,7 @@ pub struct CountCell {
 
 /// Shared count cells: same segments, order, and colors everywhere counts
 /// render (status bars, file banners, pretty printer).
-pub fn count_cells(counts: &FileCounts, ui: &UiPalette) -> SmallVec<[CountCell; 7]> {
+pub fn count_cells(counts: &FileCounts, ui: &UiPalette) -> SmallVec<CountCell, 7> {
     counts
         .segments()
         .iter()

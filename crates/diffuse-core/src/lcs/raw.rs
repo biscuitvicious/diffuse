@@ -757,8 +757,8 @@ mod tests {
                 &mut c_new,
             );
 
-            let mut ids_a = SmallVec::<[u32; 64]>::new();
-            let mut ids_b = SmallVec::<[u32; 64]>::new();
+            let mut ids_a = SmallVec::<u32, 64>::new();
+            let mut ids_b = SmallVec::<u32, 64>::new();
             let anchors = entropy_anchors_with_dyck_and_ids(
                 &ot, &nt, None, &d_old, &c_old, &d_new, &c_new, &mut ids_a, &mut ids_b,
             );

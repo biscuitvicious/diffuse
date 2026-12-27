@@ -137,8 +137,8 @@ struct EntropyScratch {
     rep: Vec<u32>,
     ids_a: Vec<u32>,
     ids_b: Vec<u32>,
-    pos_a: Vec<SmallVec<[usize; 4]>>,
-    pos_b: Vec<SmallVec<[usize; 4]>>,
+    pos_a: Vec<SmallVec<usize, 4>>,
+    pos_b: Vec<SmallVec<usize, 4>>,
 }
 
 impl EntropyScratch {
@@ -277,8 +277,8 @@ fn multi_token_phrase_anchors_with_ctx(
     b_enc: &[u8],
     ids_a: &[u32],
     ids_b: &[u32],
-    pos_a: &[SmallVec<[usize; 4]>],
-    pos_b: &[SmallVec<[usize; 4]>],
+    pos_a: &[SmallVec<usize, 4>],
+    pos_b: &[SmallVec<usize, 4>],
 ) -> Vec<(usize, usize)> {
     if a.len() < 2 || b.len() < 2 {
         return Vec::new();
@@ -544,7 +544,7 @@ pub fn entropy_anchors(
 
 /// Stack-backed buffer for per-line interned token IDs shared between anchor
 /// extraction and downstream Gotoh DP intervals.
-pub(crate) type TokenIdBuf = SmallVec<[u32; 64]>;
+pub(crate) type TokenIdBuf = SmallVec<u32, 64>;
 
 /// Computes entropy-weighted anchors reusing precomputed Dyck depth and
 /// enclosing container slices for both sides.
@@ -614,9 +614,9 @@ fn entropy_anchors_with_dyck_inner(
         let ids_b = &scratch.ids_b[..b.len()];
         if let Some((oa, ob)) = out_ids {
             oa.clear();
-            oa.extend_from_slice(ids_a);
+            oa.extend(ids_a);
             ob.clear();
-            ob.extend_from_slice(ids_b);
+            ob.extend(ids_b);
         }
         let pos_a = &scratch.pos_a[..num_ids];
         let pos_b = &scratch.pos_b[..num_ids];

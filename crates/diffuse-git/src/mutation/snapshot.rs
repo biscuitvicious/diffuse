@@ -76,7 +76,7 @@ pub fn restore_index_entry(repo: &Repository, snapshot: &IndexEntrySnapshot) -> 
 
     index.remove_tree();
     index
-        .write(Default::default())
+        .write(Default::default(), Default::default())
         .map_err(|e| format!("failed to write git index: {e}"))?;
     Ok(())
 }

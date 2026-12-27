@@ -393,30 +393,12 @@ impl Repository {
             Some(gix::diff::Rewrites::default())
         };
 
-        // Delegate copy-tracking configurations to gix directly; standard
-        // rename tracking (or disabled rewrites) uses the parallel pruned
-        // resolver over raw tree-diff changes.
-        if rewrites.as_ref().is_some_and(|rw| rw.copies.is_some()) {
-            let changes = self.inner.diff_tree_to_tree(
-                Some(&old_tree),
-                Some(&new_tree),
-                Some(gix::diff::Options::default().with_rewrites(rewrites)),
-            )?;
-            return Ok(collect_tree_changes(changes, pathspecs));
-        }
-
-        let raw_changes = self.inner.diff_tree_to_tree(
+        let changes = self.inner.diff_tree_to_tree(
             Some(&old_tree),
             Some(&new_tree),
-            Some(gix::diff::Options::default()),
+            Some(gix::diff::Options::default().with_rewrites(rewrites)),
         )?;
-
-        Ok(crate::rename::resolve_tree_changes_with_renames(
-            &self.inner,
-            raw_changes,
-            rewrites,
-            pathspecs,
-        ))
+        Ok(collect_tree_changes(changes, pathspecs))
     }
 
     /// Open the Git index fresh from disk (falling back to an empty in-memory

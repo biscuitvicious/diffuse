@@ -322,7 +322,9 @@ fn test_fs_watcher_submodule_live_reload_worktree_and_commit() {
     .unwrap();
     let head_tree_id = parent_repo.raw().head_tree_id().unwrap().detach();
     let mut index = parent_repo.raw().index_from_tree(&head_tree_id).unwrap();
-    index.write(gix::index::write::Options::default()).unwrap();
+    index
+        .write(gix::index::write::Options::default(), Default::default())
+        .unwrap();
 
     // Initial TUI state is clean (no modified files).
     let git_res = load_git_repo(&root, &[], &[], false, ENGINE_CONTEXT).unwrap();
@@ -473,7 +475,7 @@ fn test_fs_watcher_linked_worktree_git_dir_and_common_dir() {
     let mut wt_index = main_repo.raw().index_from_tree(&head_tree_id).unwrap();
     wt_index.set_path(wt_git_dir.join("index"));
     wt_index
-        .write(gix::index::write::Options::default())
+        .write(gix::index::write::Options::default(), Default::default())
         .unwrap();
 
     // Sanity check that `gix` recognizes this as a linked worktree with
