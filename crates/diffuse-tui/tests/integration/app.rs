@@ -4268,7 +4268,7 @@ fn test_hunk_edit_mode_gates_mutations_and_shows_orange_badge_golden() {
         let msg = state
             .status_message
             .as_ref()
-            .map(|(m, _, _)| m.as_str())
+            .map(|m| m.text.as_str())
             .unwrap_or("");
         assert!(
             msg.contains(expected_substr),

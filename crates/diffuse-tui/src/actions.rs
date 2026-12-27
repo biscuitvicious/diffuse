@@ -28,6 +28,34 @@ pub fn parse_hunk_header(line: &str) -> Option<(u32, u32)> {
     Some((old_start, new_start))
 }
 
+/// Capture the current Git index entry for the active file before a mutation.
+pub fn snapshot_current_index(state: &AppState) -> Result<mutation::IndexEntrySnapshot, String> {
+    let Some((repo_root, _)) = state.spec.git_subject() else {
+        return Err("not in a git repository review".into());
+    };
+    let f = state
+        .current_file()
+        .ok_or_else(|| "no active file".to_string())?;
+    let repo = diffuse_git::Repository::open(repo_root)
+        .map_err(|e| format!("failed to open git repo: {e}"))?;
+    mutation::snapshot_index_entry(&repo, &f.path)
+}
+
+/// Capture the current working-tree file before a discard mutation.
+pub fn snapshot_current_worktree(
+    state: &AppState,
+) -> Result<mutation::WorktreeFileSnapshot, String> {
+    let Some((repo_root, _)) = state.spec.git_subject() else {
+        return Err("not in a git repository review".into());
+    };
+    let f = state
+        .current_file()
+        .ok_or_else(|| "no active file".to_string())?;
+    let repo = diffuse_git::Repository::open(repo_root)
+        .map_err(|e| format!("failed to open git repo: {e}"))?;
+    mutation::snapshot_worktree_file(&repo, &f.path)
+}
+
 /// Stage the current hunk or whole file (`s`/`S`).
 pub fn stage_action(state: &mut AppState, whole_file: bool) -> Result<(), String> {
     let Some((repo_root, _)) = state.spec.git_subject() else {

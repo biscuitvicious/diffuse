@@ -2,6 +2,17 @@ use std::time::{Duration, Instant};
 
 use super::AppState;
 
+/// Ephemeral feedback rendered at the front of the secondary status bar.
+#[derive(Clone, Debug)]
+pub struct StatusMessage {
+    pub text: String,
+    pub is_ok: bool,
+    pub created_at: Instant,
+    /// True for direct user-action feedback, which background auto-reloads
+    /// preserve while unexpired.
+    pub is_user_action: bool,
+}
+
 impl AppState {
     pub fn record_stream_activity(&mut self) {
         self.last_stream_activity = Some(Instant::now());
@@ -76,27 +87,59 @@ impl AppState {
         }
     }
 
-    /// Record ephemeral feedback for the secondary status bar.
+    fn clean_status_text(msg: String) -> String {
+        if msg.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\t')) {
+            msg.split_whitespace().collect::<Vec<_>>().join(" ")
+        } else {
+            msg
+        }
+    }
+
+    /// Record ephemeral feedback for a direct user action (always replaces any
+    /// existing status message and is preserved over background reload notices
+    /// until it expires).
     pub fn set_status_message(&mut self, msg: String, is_ok: bool) {
         self.set_status_message_at(msg, is_ok, Instant::now());
     }
 
     pub fn set_status_message_at(&mut self, msg: String, is_ok: bool, at: Instant) {
-        let clean = if msg.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\t')) {
-            msg.split_whitespace().collect::<Vec<_>>().join(" ")
-        } else {
-            msg
-        };
-        self.status_message = Some((clean, is_ok, at));
+        self.status_message = Some(StatusMessage {
+            text: Self::clean_status_text(msg),
+            is_ok,
+            created_at: at,
+            is_user_action: true,
+        });
+    }
+
+    /// Record an ephemeral background reload notice unless an unexpired
+    /// user-action message is currently displayed.
+    pub fn set_background_status_message(&mut self, msg: String) {
+        self.set_background_status_message_at(msg, Instant::now());
+    }
+
+    pub fn set_background_status_message_at(&mut self, msg: String, at: Instant) {
+        let preserve_existing = self.status_message.as_ref().is_some_and(|existing| {
+            existing.is_user_action
+                && at.duration_since(existing.created_at) < Self::status_ttl(existing.is_ok)
+        });
+        if preserve_existing {
+            return;
+        }
+        self.status_message = Some(StatusMessage {
+            text: Self::clean_status_text(msg),
+            is_ok: true,
+            created_at: at,
+            is_user_action: false,
+        });
     }
 
     /// The message as of `now`, or `None` when absent/expired (pure).
     pub fn status_message_at(&self, now: Instant) -> Option<(&str, bool)> {
-        let (msg, is_ok, at) = self.status_message.as_ref()?;
-        if now.duration_since(*at) >= Self::status_ttl(*is_ok) {
+        let msg = self.status_message.as_ref()?;
+        if now.duration_since(msg.created_at) >= Self::status_ttl(msg.is_ok) {
             return None;
         }
-        Some((msg.as_str(), *is_ok))
+        Some((msg.text.as_str(), msg.is_ok))
     }
 
     /// The currently visible message, if any.
@@ -107,7 +150,7 @@ impl AppState {
     /// Drop the message when past its TTL. Returns true when cleared.
     pub fn poll_status_expiry(&mut self, now: Instant) -> bool {
         let expired = match self.status_message.as_ref() {
-            Some((_, is_ok, at)) => now.duration_since(*at) >= Self::status_ttl(*is_ok),
+            Some(msg) => now.duration_since(msg.created_at) >= Self::status_ttl(msg.is_ok),
             None => false,
         };
         if expired {

@@ -361,6 +361,14 @@ pub const COMMAND_CATALOG: &[CommandEntry] = &[
         help: None,
     },
     CommandEntry {
+        label: "Undo last edit",
+        shortcut: "Ctrl+z",
+        scope: CommandScope::Global,
+        build_command: |_| TuiCommand::Undo,
+        is_available: |s| s.last_undo.is_some(),
+        help: Some(("Ctrl+z", "undo last edit")),
+    },
+    CommandEntry {
         label: "Toggle line selection",
         shortcut: "v · V · S-↑/↓",
         scope: CommandScope::Row,

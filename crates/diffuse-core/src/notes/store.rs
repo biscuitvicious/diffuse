@@ -260,6 +260,73 @@ pub fn add_note(db: &mut NotesDB, repo_key: &str, rev_key: &str, note: ReviewNot
 }
 
 /// Remove line notes overlapping the line range `[start, end]` on either
+/// diff side, returning the removed notes.
+pub fn take_notes_in_range(
+    db: &mut NotesDB,
+    repo_key: &str,
+    rev_key: &str,
+    file: impl AsRef<Path>,
+    start: u32,
+    end: u32,
+) -> Vec<ReviewNote> {
+    let file = file.as_ref();
+    let Some(rev_map) = db.get_mut(repo_key) else {
+        return Vec::new();
+    };
+    let Some(file_map) = rev_map.get_mut(rev_key) else {
+        return Vec::new();
+    };
+    let Some(list) = file_map.get_mut(file) else {
+        return Vec::new();
+    };
+    let mut removed = Vec::new();
+    let mut kept = Vec::with_capacity(list.len());
+    for n in list.drain(..) {
+        let note_range = match &n.location {
+            NoteLocation::File => {
+                kept.push(n);
+                continue;
+            }
+            NoteLocation::Line { coord } => {
+                let num = coord.new_line_num.or(coord.old_line_num);
+                match num {
+                    Some(num) => (num.get(), num.get()),
+                    None => {
+                        kept.push(n);
+                        continue;
+                    }
+                }
+            }
+            NoteLocation::Range { start: s, end: e } => {
+                let s_num = s.new_line_num.or(s.old_line_num);
+                let e_num = e.new_line_num.or(e.old_line_num);
+                match (s_num, e_num) {
+                    (Some(sn), Some(en)) => (sn.get(), en.get()),
+                    _ => {
+                        kept.push(n);
+                        continue;
+                    }
+                }
+            }
+        };
+        let (n_start, n_end) = note_range;
+        if n_end < start || n_start > end {
+            kept.push(n);
+        } else {
+            removed.push(n);
+        }
+    }
+    *list = kept;
+    if list.is_empty() {
+        file_map.remove(file);
+        if file_map.is_empty() {
+            rev_map.remove(rev_key);
+        }
+    }
+    removed
+}
+
+/// Remove line notes overlapping the line range `[start, end]` on either
 /// diff side. Returns the number of removed notes.
 pub fn remove_notes_in_range(
     db: &mut NotesDB,
@@ -269,47 +336,7 @@ pub fn remove_notes_in_range(
     start: u32,
     end: u32,
 ) -> usize {
-    let file = file.as_ref();
-    let Some(rev_map) = db.get_mut(repo_key) else {
-        return 0;
-    };
-    let Some(file_map) = rev_map.get_mut(rev_key) else {
-        return 0;
-    };
-    let Some(list) = file_map.get_mut(file) else {
-        return 0;
-    };
-    let before = list.len();
-    list.retain(|n| {
-        let note_range = match &n.location {
-            NoteLocation::File => return true,
-            NoteLocation::Line { coord } => {
-                let num = coord.new_line_num.or(coord.old_line_num);
-                match num {
-                    Some(n) => (n.get(), n.get()),
-                    None => return true,
-                }
-            }
-            NoteLocation::Range { start: s, end: e } => {
-                let s_num = s.new_line_num.or(s.old_line_num);
-                let e_num = e.new_line_num.or(e.old_line_num);
-                match (s_num, e_num) {
-                    (Some(sn), Some(en)) => (sn.get(), en.get()),
-                    _ => return true,
-                }
-            }
-        };
-        let (n_start, n_end) = note_range;
-        n_end < start || n_start > end
-    });
-    let removed = before - list.len();
-    if list.is_empty() {
-        file_map.remove(file);
-        if file_map.is_empty() {
-            rev_map.remove(rev_key);
-        }
-    }
-    removed
+    take_notes_in_range(db, repo_key, rev_key, file, start, end).len()
 }
 
 /// Remove all file-level notes for a file (notes whose location is

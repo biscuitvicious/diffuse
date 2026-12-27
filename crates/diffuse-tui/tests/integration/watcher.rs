@@ -234,7 +234,7 @@ fn test_reloading_diff_status_clears_when_streaming_disconnects() {
     if state
         .status_message
         .as_ref()
-        .is_some_and(|(msg, _, _)| msg.starts_with("↻ reloading diff"))
+        .is_some_and(|msg| msg.text.starts_with("↻ reloading diff"))
     {
         state.status_message = None;
     }

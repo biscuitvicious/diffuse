@@ -88,6 +88,8 @@ impl AppState {
                 let loc = note.location;
                 let file = file_k.to_path_buf();
                 let rev = rev_k.to_string();
+                let old_text = note.text.clone();
+                let changed = old_text != text;
                 let updated = update_note_text(&mut self.notes, &repo_key, &rev, &file, &id, text);
                 if updated {
                     let _ = save_notes(&notes_path, &self.notes);
@@ -96,7 +98,21 @@ impl AppState {
                     }
                     self.bump_notes();
                     self.pending_notes_reload = Some(vec![file.clone()]);
-                    self.set_status_message("updated note".to_string(), true);
+                    if changed {
+                        self.record_undo(crate::app::UndoEntry::NoteEdit {
+                            repo_key,
+                            rev_key: rev,
+                            file,
+                            note_id: id,
+                            old_text,
+                        });
+                        self.set_status_message(
+                            format!("updated note, {}", crate::app::UNDO_HINT),
+                            true,
+                        );
+                    } else {
+                        self.set_status_message("updated note".to_string(), true);
+                    }
                 }
                 return Ok(loc);
             }
@@ -179,8 +195,9 @@ impl AppState {
             // source the note was written against.
             original_source_rows: selected_rows,
         };
-        let rev_key = notes_scope.rev_key.as_deref().unwrap_or("");
-        add_note(&mut self.notes, &repo_key, rev_key, note);
+        let note_id = note.id.clone();
+        let rev_key = notes_scope.rev_key.as_deref().unwrap_or("").to_string();
+        add_note(&mut self.notes, &repo_key, &rev_key, note);
         let _ = save_notes(&notes_path, &self.notes);
         if let Some(fi) = self
             .base_output
@@ -191,7 +208,17 @@ impl AppState {
             self.sync_file_notes(fi);
         }
         self.bump_notes();
-        self.pending_notes_reload = Some(vec![note_file]);
+        self.pending_notes_reload = Some(vec![note_file.clone()]);
+        let (new_line, old_line) = crate::app::undo::location_line_anchor(&location);
+        self.record_undo(crate::app::UndoEntry::NoteAdd {
+            repo_key,
+            rev_key,
+            file: note_file,
+            note_id,
+            new_line,
+            old_line,
+        });
+        self.set_status_message(format!("added note, {}", crate::app::UNDO_HINT), true);
         self.clear_selection();
         Ok(location)
     }

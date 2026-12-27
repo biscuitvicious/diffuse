@@ -88,7 +88,11 @@ fn affected_notes_files(state: &AppState, previously: &[PathBuf]) -> Vec<PathBuf
 /// Re-stream exactly the files affected by a notes change and reflect the
 /// outcome in the status bar. Assumes the notes database in `state` already
 /// contains the post-change state. Returns whether the view changed.
-fn apply_targeted_notes_reload(state: &mut AppState, previously: &[PathBuf]) -> bool {
+fn apply_targeted_notes_reload(
+    state: &mut AppState,
+    previously: &[PathBuf],
+    announce: bool,
+) -> bool {
     if state.spec.git_subject().is_none() {
         return false;
     }
@@ -98,15 +102,12 @@ fn apply_targeted_notes_reload(state: &mut AppState, previously: &[PathBuf]) -> 
     }
     match crate::actions::reload_specific_files(state, &paths) {
         Ok(n) => {
-            if n > 0 {
-                state.set_status_message(
-                    format!(
-                        "↻ notes updated ({} file{})",
-                        n,
-                        if n == 1 { "" } else { "s" }
-                    ),
-                    true,
-                );
+            if announce && n > 0 {
+                state.set_background_status_message(format!(
+                    "↻ notes updated ({} file{})",
+                    n,
+                    if n == 1 { "" } else { "s" }
+                ));
             }
             true
         }
@@ -130,13 +131,20 @@ enum StreamPoll {
 /// Active background diff stream (initial startup stream or async git reload)
 /// plus its metadata channel, cursor-preserving reload tracker, and settle
 /// gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReloadAnnounce {
+    Silent,
+    Background,
+    User,
+}
+
 struct ActiveStream {
     rx: Receiver<OutputFile>,
     meta: Option<StreamMeta>,
     reload: Option<ReloadTracking>,
     pending_files: Vec<OutputFile>,
     gate: app::SettleGate,
-    announce_reload: bool,
+    announce_reload: ReloadAnnounce,
     disconnected: bool,
     finalized: bool,
 }
@@ -147,7 +155,7 @@ impl ActiveStream {
         meta: Option<StreamMeta>,
         reload: Option<ReloadTracking>,
         now: Instant,
-        announce_reload: bool,
+        announce_reload: ReloadAnnounce,
     ) -> Self {
         Self {
             rx,
@@ -161,7 +169,11 @@ impl ActiveStream {
         }
     }
 
-    fn spawn_git_reload(state: &mut AppState, announce: bool, now: Instant) -> Option<Self> {
+    fn spawn_git_reload(
+        state: &mut AppState,
+        announce: ReloadAnnounce,
+        now: Instant,
+    ) -> Option<Self> {
         let (repo_root, compare) = state.spec.git_subject()?;
         let repo_root = repo_root.to_path_buf();
         let compare = compare.clone();
@@ -327,14 +339,22 @@ impl ActiveStream {
                 state.retain_files_preserving_snapshot(&reload.seen_paths, &reload.snapshot);
                 state.refresh_search_matches();
             }
-            if self.announce_reload {
-                state.set_status_message("↻ reloaded diff".into(), true);
-            } else if state
-                .status_message
-                .as_ref()
-                .is_some_and(|(msg, _, _)| msg.starts_with("↻ reloading diff"))
-            {
-                state.status_message = None;
+            match self.announce_reload {
+                ReloadAnnounce::Background => {
+                    state.set_background_status_message("↻ reloaded diff".into());
+                }
+                ReloadAnnounce::User => {
+                    state.set_status_message("↻ reloaded diff".into(), true);
+                }
+                ReloadAnnounce::Silent => {
+                    if state
+                        .status_message
+                        .as_ref()
+                        .is_some_and(|msg| msg.text.starts_with("↻ reloading diff"))
+                    {
+                        state.status_message = None;
+                    }
+                }
             }
             if self.pending_files.is_empty() && state.loading_files.is_empty() {
                 state.is_streaming = false;
@@ -353,8 +373,14 @@ impl ActiveStream {
                     self.flush_files(state);
                     state.is_streaming = true;
                     state.record_stream_activity_at(now);
-                    if self.announce_reload {
-                        state.set_status_message("↻ reloading diff...".into(), true);
+                    match self.announce_reload {
+                        ReloadAnnounce::Background => {
+                            state.set_background_status_message("↻ reloading diff...".into());
+                        }
+                        ReloadAnnounce::User => {
+                            state.set_status_message("↻ reloading diff...".into(), true);
+                        }
+                        ReloadAnnounce::Silent => {}
                     }
                     dirty = true;
                 }
@@ -720,8 +746,8 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
     } else {
         None
     };
-    let mut active_stream =
-        streaming_rx.map(|rx| ActiveStream::new(rx, stream_meta, None, clock(), false));
+    let mut active_stream = streaming_rx
+        .map(|rx| ActiveStream::new(rx, stream_meta, None, clock(), ReloadAnnounce::Silent));
     let mut dirty = false;
     let mut last_size = session.size();
     let mut last_batch_at: Option<Instant> = None;
@@ -869,7 +895,7 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
                         // Re-stream only the files touched by added/removed
                         // notes (including unchanged files that gained or lost
                         // a note) instead of reloading the whole repository.
-                        let _ = apply_targeted_notes_reload(&mut state, &old_note_files);
+                        let _ = apply_targeted_notes_reload(&mut state, &old_note_files, true);
                     }
 
                     if let Some(diff) = diff_action {
@@ -893,7 +919,7 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
                                                 n,
                                                 if n == 1 { "" } else { "s" }
                                             );
-                                            state.set_status_message(msg, true);
+                                            state.set_background_status_message(msg);
                                             dirty = true;
                                         }
                                         Err(e) => {
@@ -904,9 +930,11 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
                                 }
                             }
                             crate::watcher::FsDiffEvent::Global => {
-                                if let Some(stream) =
-                                    ActiveStream::spawn_git_reload(&mut state, true, clock())
-                                {
+                                if let Some(stream) = ActiveStream::spawn_git_reload(
+                                    &mut state,
+                                    ReloadAnnounce::Background,
+                                    clock(),
+                                ) {
                                     active_stream = Some(stream);
                                 }
                             }
@@ -918,13 +946,15 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
 
         if state.pending_force_reload {
             state.pending_force_reload = false;
-            if let Some(stream) = ActiveStream::spawn_git_reload(&mut state, true, clock()) {
+            if let Some(stream) =
+                ActiveStream::spawn_git_reload(&mut state, ReloadAnnounce::User, clock())
+            {
                 active_stream = Some(stream);
             }
         }
 
         if let Some(previously) = state.pending_notes_reload.take()
-            && apply_targeted_notes_reload(&mut state, &previously)
+            && apply_targeted_notes_reload(&mut state, &previously, false)
         {
             dirty = true;
         }
@@ -1127,7 +1157,7 @@ mod stream_reload_tests {
                 seen_paths: HashSet::new(),
             }),
             Instant::now(),
-            true,
+            ReloadAnnounce::Background,
         )
     }
 
@@ -1230,7 +1260,7 @@ mod stream_reload_tests {
         );
         state.is_streaming = true;
         let (tx, rx) = mpsc::channel();
-        let mut stream = ActiveStream::new(rx, None, None, Instant::now(), false);
+        let mut stream = ActiveStream::new(rx, None, None, Instant::now(), ReloadAnnounce::Silent);
         drop(tx);
         stream.pending_files = pipeline_files(&diff_for("a.rs", "fn one() {}", "fn two() {}"));
         assert!(matches!(
@@ -1272,7 +1302,7 @@ mod stream_reload_tests {
                 seen_paths: HashSet::new(),
             }),
             started_at,
-            true,
+            ReloadAnnounce::Background,
         )
     }
 
@@ -1292,7 +1322,7 @@ mod stream_reload_tests {
         assert!(matches!(polled, StreamPoll::Active(true)));
         assert!(!state.is_streaming);
         assert_eq!(
-            state.status_message.as_ref().map(|(m, _, _)| m.as_str()),
+            state.status_message.as_ref().map(|m| m.text.as_str()),
             Some("↻ reloaded diff")
         );
         assert!(matches!(
@@ -1324,7 +1354,7 @@ mod stream_reload_tests {
         ));
         assert!(state.is_streaming);
         assert_eq!(
-            state.status_message.as_ref().map(|(m, _, _)| m.as_str()),
+            state.status_message.as_ref().map(|m| m.text.as_str()),
             Some("↻ reloading diff...")
         );
 
@@ -1339,8 +1369,63 @@ mod stream_reload_tests {
         );
         assert!(!state.is_streaming);
         assert_eq!(
-            state.status_message.as_ref().map(|(m, _, _)| m.as_str()),
+            state.status_message.as_ref().map(|m| m.text.as_str()),
             Some("↻ reloaded diff")
         );
+    }
+
+    #[test]
+    fn background_reload_preserves_active_user_action_message() {
+        let mut state = reload_state("a.rs", "fn old_a() {}", "fn new_a() {}");
+        let t0 = Instant::now();
+        state.set_status_message_at("undid discard hunk".into(), true, t0);
+
+        // Background reload completing while the user-action message is still
+        // unexpired must update the diff without clobbering the message.
+        let (tx, rx) = mpsc::channel();
+        let mut bg = reloading_stream(&mut state, rx, t0);
+        tx.send(pipeline_files(&diff_for("a.rs", "fn old_a() {}", "fn v2_a() {}")).remove(0))
+            .unwrap();
+        drop(tx);
+        bg.poll(&mut state, t0 + Duration::from_millis(200));
+        assert_eq!(
+            state.status_message.as_ref().map(|m| m.text.as_str()),
+            Some("undid discard hunk")
+        );
+        assert!(state.status_message.as_ref().unwrap().is_user_action);
+
+        // After the user-action TTL expires, a background reload displays.
+        state.set_background_status_message_at(
+            "↻ reloaded diff".into(),
+            t0 + AppState::STATUS_OK_TTL,
+        );
+        assert_eq!(
+            state.status_message.as_ref().map(|m| m.text.as_str()),
+            Some("↻ reloaded diff")
+        );
+        assert!(!state.status_message.as_ref().unwrap().is_user_action);
+
+        // An explicit user force-reload always replaces any active message.
+        state.set_status_message_at("undid stage hunk".into(), true, t0);
+        let (tx2, rx2) = mpsc::channel();
+        let mut user = ActiveStream::new(
+            rx2,
+            None,
+            Some(ReloadTracking {
+                snapshot: state.capture_cursor_snapshot(),
+                seen_paths: HashSet::new(),
+            }),
+            t0,
+            ReloadAnnounce::User,
+        );
+        tx2.send(pipeline_files(&diff_for("a.rs", "fn old_a() {}", "fn v3_a() {}")).remove(0))
+            .unwrap();
+        drop(tx2);
+        user.poll(&mut state, t0 + Duration::from_millis(50));
+        assert_eq!(
+            state.status_message.as_ref().map(|m| m.text.as_str()),
+            Some("↻ reloaded diff")
+        );
+        assert!(state.status_message.as_ref().unwrap().is_user_action);
     }
 }

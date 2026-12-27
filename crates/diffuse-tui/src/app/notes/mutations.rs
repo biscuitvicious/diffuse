@@ -4,8 +4,8 @@ use super::target::VisualTarget;
 use crate::{
     app::AppState,
     core::notes::{
-        NotesDB, find_note_in_repo, query_notes_for_file, remove_note_by_id, remove_notes_in_range,
-        save_notes,
+        NotesDB, find_note_in_repo, query_notes_for_file, remove_note_by_id, save_notes,
+        take_notes_in_range,
     },
 };
 
@@ -32,7 +32,7 @@ impl AppState {
                 .expect("selection file_idx out of bounds in active_output.files");
             let file_path = file.path.clone();
             let rev_key = notes_scope.rev_key.as_deref().unwrap_or("");
-            let removed = remove_notes_in_range(
+            let removed = take_notes_in_range(
                 &mut self.notes,
                 &repo_key,
                 rev_key,
@@ -57,11 +57,19 @@ impl AppState {
             }
             self.bump_notes();
             self.pending_notes_reload = Some(vec![file_path.clone()]);
-            let (note_msg, note_ok) = if removed > 0 {
+            let count = removed.len();
+            let (note_msg, note_ok) = if count > 0 {
+                self.record_undo(crate::app::UndoEntry::NoteDelete {
+                    repo_key,
+                    rev_key: rev_key.to_string(),
+                    file: file_path,
+                    notes: removed,
+                });
                 (
                     format!(
-                        "deleted {removed} note{}",
-                        if removed == 1 { "" } else { "s" }
+                        "deleted {count} note{}, {}",
+                        if count == 1 { "" } else { "s" },
+                        crate::app::UNDO_HINT
                     ),
                     true,
                 )
@@ -75,9 +83,12 @@ impl AppState {
                 _ => None,
             };
             if let Some((_, note_id)) = note_info {
-                if let Some((rev_k, f_k, _)) = find_note_in_repo(&self.notes, &repo_key, &note_id) {
+                if let Some((rev_k, f_k, note_ref)) =
+                    find_note_in_repo(&self.notes, &repo_key, &note_id)
+                {
                     let file = f_k.to_path_buf();
                     let rev = rev_k.to_string();
+                    let deleted_note = note_ref.clone();
                     let removed =
                         remove_note_by_id(&mut self.notes, &repo_key, &rev, &file, &note_id);
                     if removed {
@@ -88,6 +99,12 @@ impl AppState {
                         }
                         self.bump_notes();
                         self.pending_notes_reload = Some(vec![file.clone()]);
+                        self.record_undo(crate::app::UndoEntry::NoteDelete {
+                            repo_key,
+                            rev_key: rev,
+                            file,
+                            notes: vec![deleted_note],
+                        });
                         let cw = if self.last_content_width > 0 {
                             self.last_content_width
                         } else {
@@ -97,7 +114,10 @@ impl AppState {
                         if self.vis_line >= max_nav {
                             self.vis_line = max_nav.saturating_sub(1);
                         }
-                        self.set_status_message("deleted note".to_string(), true);
+                        self.set_status_message(
+                            format!("deleted note, {}", crate::app::UNDO_HINT),
+                            true,
+                        );
                     }
                 }
             } else {

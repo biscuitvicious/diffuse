@@ -404,3 +404,193 @@ fn test_reload_diff_and_toggle_staged_preserve_pathspecs() {
         diffuse_core::FileStatus::Unmodified
     );
 }
+
+#[test]
+fn test_undo_git_stage_unstage_and_discard() {
+    use crate::command::TuiCommand;
+
+    let (repo_dir, notes_path) = setup_test_git_repo();
+    let repo_root = repo_dir.path().to_path_buf();
+    let original_worktree = fs::read(repo_root.join("file.rs")).unwrap();
+
+    let git_res = load_git_repo(&repo_root, &[], &[], false, ENGINE_CONTEXT).unwrap();
+    let out = run_pipeline_full(
+        &git_res.diff,
+        Some(git_res.new_content),
+        Some(git_res.old_content),
+        PipelineOptions::default(),
+    );
+    let mut state = AppState::new(
+        out,
+        "test".into(),
+        notes_path,
+        crate::render::DiffuseTheme::dark(),
+    )
+    .with_repo_context(repo_root.clone(), Vec::new(), false);
+
+    // Move onto a hunk row.
+    state.row_idx = state
+        .flat
+        .iter()
+        .position(|r| matches!(r.kind, crate::types::FlatRowKind::DiffRow { .. }))
+        .unwrap();
+
+    // 1. Stage hunk -> status mentions Ctrl+z -> Undo restores unstaged diff.
+    state.execute(TuiCommand::Stage);
+    assert!(
+        state
+            .status_message
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("Ctrl+z to undo"),
+        "expected undo hint, got {:?}",
+        state.status_message
+    );
+    assert!(state.base_output.files.is_empty());
+
+    state.execute(TuiCommand::Undo);
+    assert_eq!(state.base_output.files.len(), 1);
+    assert!(state.last_undo.is_none());
+
+    // Second undo does nothing and reports nothing to undo.
+    state.execute(TuiCommand::Undo);
+    assert!(
+        state
+            .status_message
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("nothing to undo")
+    );
+
+    // 2. Stage hunk, switch to staged view, unstage hunk -> Undo re-stages it.
+    state.row_idx = state
+        .flat
+        .iter()
+        .position(|r| matches!(r.kind, crate::types::FlatRowKind::DiffRow { .. }))
+        .unwrap();
+    state.execute(TuiCommand::Stage);
+    toggle_staged_action(&mut state).unwrap();
+    assert_eq!(state.base_output.files.len(), 1);
+    state.row_idx = state
+        .flat
+        .iter()
+        .position(|r| matches!(r.kind, crate::types::FlatRowKind::DiffRow { .. }))
+        .unwrap();
+    state.execute(TuiCommand::Unstage);
+    assert!(state.base_output.files.is_empty());
+    state.execute(TuiCommand::Undo);
+    assert_eq!(state.base_output.files.len(), 1);
+
+    // 3. Unstage whole file -> Undo re-stages it.
+    state.execute(TuiCommand::UnstageFile);
+    assert!(state.base_output.files.is_empty());
+    state.execute(TuiCommand::Undo);
+    assert_eq!(state.base_output.files.len(), 1);
+
+    // 4. Unstage file cleanly and switch back to unstaged view, then discard
+    //    hunk.
+    state.execute(TuiCommand::UnstageFile);
+    toggle_staged_action(&mut state).unwrap();
+    assert_eq!(state.base_output.files.len(), 1);
+    state.row_idx = state
+        .flat
+        .iter()
+        .position(|r| matches!(r.kind, crate::types::FlatRowKind::DiffRow { .. }))
+        .unwrap();
+    state.execute(TuiCommand::Discard);
+    assert_ne!(
+        fs::read(repo_root.join("file.rs")).unwrap(),
+        original_worktree
+    );
+    assert!(
+        state
+            .status_message
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("Ctrl+z to undo")
+    );
+    state.execute(TuiCommand::Undo);
+    assert_eq!(
+        fs::read(repo_root.join("file.rs")).unwrap(),
+        original_worktree
+    );
+    assert_eq!(state.base_output.files.len(), 1);
+
+    // 5. Discard whole file -> Undo restores exact working-tree bytes.
+    state.execute(TuiCommand::DiscardFile);
+    assert_ne!(
+        fs::read(repo_root.join("file.rs")).unwrap(),
+        original_worktree
+    );
+    state.execute(TuiCommand::Undo);
+    assert_eq!(
+        fs::read(repo_root.join("file.rs")).unwrap(),
+        original_worktree
+    );
+    assert_eq!(state.base_output.files.len(), 1);
+
+    // 6. Discard untracked file -> Undo recreates it with exact bytes.
+    let untracked = repo_root.join("new_file.txt");
+    fs::write(&untracked, b"hello untracked\n").unwrap();
+    reload_diff(&mut state).unwrap();
+    let new_idx = state
+        .base_output
+        .files
+        .iter()
+        .position(|f| f.path == Path::new("new_file.txt"))
+        .unwrap();
+    state.row_idx = state
+        .flat
+        .iter()
+        .position(|r| r.file_idx == new_idx)
+        .unwrap();
+    state.execute(TuiCommand::DiscardFile);
+    assert!(!untracked.exists());
+    state.execute(TuiCommand::Undo);
+    assert_eq!(fs::read(&untracked).unwrap(), b"hello untracked\n");
+    // Cursor jumps back to the restored untracked file.
+    assert_eq!(
+        state.current_file().map(|f| f.path.as_path()),
+        Some(Path::new("new_file.txt"))
+    );
+
+    // 7. Discard hunk in file.rs, move cursor to new_file.txt, Undo -> jumps
+    //    back to file.rs.
+    let file_idx = state
+        .base_output
+        .files
+        .iter()
+        .position(|f| f.path == Path::new("file.rs"))
+        .unwrap();
+    state.row_idx = state
+        .flat
+        .iter()
+        .position(|r| {
+            r.file_idx == file_idx && matches!(r.kind, crate::types::FlatRowKind::DiffRow { .. })
+        })
+        .unwrap();
+    state.execute(TuiCommand::Discard);
+    let other_idx = state
+        .base_output
+        .files
+        .iter()
+        .position(|f| f.path == Path::new("new_file.txt"))
+        .unwrap();
+    state.row_idx = state
+        .flat
+        .iter()
+        .position(|r| r.file_idx == other_idx)
+        .unwrap();
+    assert_eq!(
+        state.current_file().map(|f| f.path.as_path()),
+        Some(Path::new("new_file.txt"))
+    );
+    state.execute(TuiCommand::Undo);
+    assert_eq!(
+        state.current_file().map(|f| f.path.as_path()),
+        Some(Path::new("file.rs"))
+    );
+}

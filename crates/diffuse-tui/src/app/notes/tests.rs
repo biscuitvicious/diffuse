@@ -1001,7 +1001,7 @@ fn test_delete_note_disabled_on_diff_row_without_selection() {
     state.delete_note();
 
     assert_eq!(
-        state.status_message.as_ref().map(|(s, _, _)| s.as_str()),
+        state.status_message.as_ref().map(|s| s.text.as_str()),
         Some("no note here")
     );
     let notes: Vec<_> = notes_for_file(&state.notes, "test_repo", "", &file).collect();
@@ -1240,7 +1240,7 @@ fn test_note_status_cycling_open_progress_resolved() {
             .status_message
             .as_ref()
             .unwrap()
-            .0
+            .text
             .contains("in progress")
     );
 
@@ -1264,7 +1264,7 @@ fn test_note_status_cycling_open_progress_resolved() {
             .status_message
             .as_ref()
             .unwrap()
-            .0
+            .text
             .contains("resolved")
     );
 
@@ -1286,7 +1286,7 @@ fn test_note_status_cycling_open_progress_resolved() {
     assert_eq!(state.base_output.files[0].counts.notes, 1);
     assert_eq!(state.base_output.files[0].counts.in_progress_notes, 0);
     assert_eq!(state.base_output.files[0].counts.resolved_notes, 0);
-    assert!(state.status_message.as_ref().unwrap().0.contains("open"));
+    assert!(state.status_message.as_ref().unwrap().text.contains("open"));
 
     let callouts_reopened = state.note_callouts(80);
     assert_eq!(callouts_reopened.len(), 1);
@@ -2084,4 +2084,162 @@ fn test_diff_notes_db_in_progress_and_plural_formatting() {
     let del_two = AppState::diff_notes_db(&db1, &empty_db, Some("repo"));
     assert_eq!(del_two.deleted, 2);
     assert_eq!(del_two.format_message(), "↻ notes updated (-2 notes)");
+}
+
+#[test]
+fn test_undo_note_add_edit_delete_and_cycle_excluded() {
+    let notes_path = temp_notes_path();
+    let mut state = AppState::new(
+        sample_output(),
+        "test_repo".into(),
+        notes_path.clone(),
+        crate::render::DiffuseTheme::dark(),
+    );
+
+    // 1. Add note -> status mentions Ctrl+z -> Undo removes it from state &
+    //    disk.
+    state.row_idx = 1;
+    state.note_draft = Some("initial note".into());
+    state.commit_note_draft().expect("add note must succeed");
+    assert!(
+        state
+            .status_message
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("Ctrl+z to undo"),
+        "expected undo hint after add note, got {:?}",
+        state.status_message
+    );
+    assert_eq!(
+        notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").count(),
+        1
+    );
+    state.execute(crate::command::TuiCommand::Undo);
+    assert_eq!(
+        notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").count(),
+        0
+    );
+    let on_disk = diffuse_core::notes::load_notes(&notes_path);
+    assert_eq!(
+        notes_for_file(&on_disk, "test_repo", "", "filesystem.rs").count(),
+        0
+    );
+
+    // Re-add note for edit/delete tests.
+    state.note_draft = Some("original text".into());
+    state.commit_note_draft().expect("add note must succeed");
+    let note_id = notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+        .next()
+        .unwrap()
+        .id
+        .clone();
+
+    // 2. Edit note -> Undo restores original text.
+    state.editing_note_id = Some(note_id.clone());
+    state.note_draft = Some("edited text".into());
+    state.commit_note_draft().expect("edit note must succeed");
+    assert!(
+        state
+            .status_message
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("Ctrl+z to undo")
+    );
+    assert_eq!(
+        notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+            .next()
+            .unwrap()
+            .text,
+        "edited text"
+    );
+    state.execute(crate::command::TuiCommand::Undo);
+    assert_eq!(
+        notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+            .next()
+            .unwrap()
+            .text,
+        "original text"
+    );
+
+    // 3. Cycling note status does NOT overwrite or record last_undo.
+    state.editing_note_id = Some(note_id.clone());
+    state.note_draft = Some("kept edit".into());
+    state.commit_note_draft().expect("edit note must succeed");
+    assert!(state.last_undo.is_some());
+    assert!(state.cycle_note_status());
+    // Undoing still reverts the edit, not the status cycle.
+    state.execute(crate::command::TuiCommand::Undo);
+    assert_eq!(
+        notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+            .next()
+            .unwrap()
+            .text,
+        "original text"
+    );
+
+    // 4. Delete single note -> Undo restores it.
+    state.row_idx = 1;
+    let cw = 80;
+    let nav_count = state.row_nav_vis_count(1, cw);
+    let note_vis = (0..nav_count)
+        .find(|&vl| {
+            matches!(
+                state.visual_target_at(1, vl),
+                Some(crate::app::VisualTarget::Note { .. })
+            )
+        })
+        .expect("note visual line must exist");
+    state.vis_line = note_vis;
+    state.delete_note();
+    assert_eq!(
+        notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").count(),
+        0
+    );
+    assert!(
+        state
+            .status_message
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("Ctrl+z to undo")
+    );
+    // Move away before undoing to verify cursor jumps back onto the restored
+    // note.
+    state.row_idx = state.flat.len().saturating_sub(1);
+    state.vis_line = 0;
+    state.execute(crate::command::TuiCommand::Undo);
+    let restored = notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+        .next()
+        .expect("deleted note must be restored");
+    assert_eq!(restored.text, "original text");
+    assert_eq!(restored.id, note_id);
+    assert!(matches!(
+        state.visual_target_at(state.row_idx, state.vis_line),
+        Some(crate::app::VisualTarget::Note { note, .. }) if note.id == note_id
+    ));
+
+    // 5. Delete range of notes -> Undo restores all removed notes.
+    state.row_idx = 2;
+    state.vis_line = 0;
+    state.note_draft = Some("second note".into());
+    state.commit_note_draft().expect("second note commit");
+    assert_eq!(
+        notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").count(),
+        2
+    );
+    state.row_idx = 1;
+    state.toggle_selection();
+    state.row_idx = 2;
+    state.delete_note();
+    assert_eq!(
+        notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").count(),
+        0
+    );
+    state.execute(crate::command::TuiCommand::Undo);
+    assert_eq!(
+        notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").count(),
+        2
+    );
 }

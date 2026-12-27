@@ -93,6 +93,7 @@ impl AppState {
             spec,
             should_quit: false,
             status_message: None,
+            last_undo: None,
             viewport_height: 20,
             screen_height: 24,
             show_resolved_notes: false,

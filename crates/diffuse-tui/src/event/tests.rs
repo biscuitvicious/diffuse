@@ -1805,7 +1805,7 @@ fn test_hunk_edit_mode_preserves_note_cycle_and_layered_esc() {
     assert!(
         s.status_message
             .as_ref()
-            .is_some_and(|(m, ok, _)| *ok && m.contains("note marked")),
+            .is_some_and(|m| m.is_ok && m.text.contains("note marked")),
         "expected note-status feedback, not discard error: {:?}",
         s.status_message
     );
@@ -2121,4 +2121,51 @@ fn test_command_palette_expand_and_collapse_hunk_context_directions() {
     s.execute(TuiCommand::CollapseCurrentHunkBelow);
     assert!(s.has_expanded_above_current_hunk());
     assert!(!s.has_expanded_below_current_hunk());
+}
+
+#[test]
+fn test_ctrl_z_undoes_and_palette_reflects_availability() {
+    let palette_labels = |s: &crate::app::AppState| -> Vec<&'static str> {
+        let p = crate::palette::CommandPaletteState::new(s);
+        p.row
+            .iter()
+            .chain(&p.hunk)
+            .chain(&p.file)
+            .chain(&p.global)
+            .map(|e| crate::palette::COMMAND_CATALOG[e.entry_idx].label)
+            .collect()
+    };
+    let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n-old\n+new\n";
+    let out = diffuse_core::pipeline::run_pipeline_full(
+        diff,
+        None,
+        None,
+        diffuse_core::pipeline::PipelineOptions::default(),
+    );
+    let mut s = crate::app::AppState::new(
+        out,
+        "repo".into(),
+        crate::app::temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    assert!(!s.hunk_edit);
+    assert!(!palette_labels(&s).contains(&"Undo last edit"));
+
+    // Add a note (works without hunk_edit mode).
+    s.row_idx = 1;
+    s.note_draft = Some("undo me".into());
+    s.commit_note_draft().expect("commit note");
+    assert!(palette_labels(&s).contains(&"Undo last edit"));
+
+    // Ctrl+z triggers undo even with hunk_edit == false.
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL)),
+    );
+    assert!(s.last_undo.is_none());
+    assert!(!palette_labels(&s).contains(&"Undo last edit"));
+    assert_eq!(
+        diffuse_core::notes::notes_for_file(&s.notes, "repo", "", "a.rs").count(),
+        0
+    );
 }

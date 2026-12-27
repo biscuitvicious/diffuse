@@ -99,6 +99,7 @@ pub enum TuiCommand {
     Discard,
     UnstageFile,
     DiscardFile,
+    Undo,
 
     // --- Notes ---
     StartNoteDraft,
@@ -215,6 +216,7 @@ impl TuiCommand {
             | Self::Discard
             | Self::UnstageFile
             | Self::DiscardFile
+            | Self::Undo
             | Self::StartNoteDraft
             | Self::CommitNoteDraft
             | Self::CancelNoteDraft

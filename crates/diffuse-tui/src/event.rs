@@ -812,6 +812,7 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
         | (KeyModifiers::NONE, KeyCode::F(2)) => Some(TuiCommand::ToggleTheme),
         (KeyModifiers::SHIFT, KeyCode::Char('S')) => Some(TuiCommand::ToggleShowNoteSource),
         (KeyModifiers::NONE, KeyCode::Char('u')) if state.hunk_edit => Some(TuiCommand::Unstage),
+        (KeyModifiers::CONTROL, KeyCode::Char('z')) => Some(TuiCommand::Undo),
         _ => None,
     }
 }

@@ -242,7 +242,7 @@ impl AppState {
 
         if !summary.is_empty() {
             let msg = summary.format_message();
-            self.set_status_message(msg.clone(), true);
+            self.set_background_status_message(msg.clone());
             Some(msg)
         } else {
             None

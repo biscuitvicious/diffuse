@@ -36,6 +36,7 @@ mod selection;
 mod settle;
 mod status;
 mod sync;
+mod undo;
 
 pub use crate::types::ProjectionMode;
 pub use notes::VisualTarget;
@@ -47,6 +48,8 @@ pub use search::{
 pub use settle::{
     CALM_RENDER_CADENCE, SEARCH_INPUT_DEBOUNCE, SETTLE_GRACE_DELAY, SettleGate, SettleTick,
 };
+pub use status::StatusMessage;
+pub use undo::{UNDO_HINT, UndoEntry};
 
 pub struct AppState {
     /// Unified (source-of-truth) pipeline output. Every mutation targets this
@@ -94,10 +97,13 @@ pub struct AppState {
     pub spec: diffuse_core::ReviewSpec,
     pub should_quit: bool,
     /// Ephemeral action feedback rendered at the front of the secondary
-    /// status bar: `(message, is_ok, created_at)`. All messages expire
-    /// (errors linger longer); expiry is polled by the event loop and
-    /// lazily on render so the reserved secondary slot simply goes blank.
-    pub status_message: Option<(String, bool, Instant)>,
+    /// status bar. All messages expire (errors linger longer); expiry is
+    /// polled by the event loop and lazily on render so the reserved secondary
+    /// slot simply goes blank.
+    pub status_message: Option<StatusMessage>,
+    /// Single-slot snapshot of the latest undoable edit operation (git
+    /// stage/unstage/discard or note add/edit/delete).
+    pub last_undo: Option<UndoEntry>,
     pub viewport_height: usize,
     pub screen_height: usize,
     pub show_resolved_notes: bool,

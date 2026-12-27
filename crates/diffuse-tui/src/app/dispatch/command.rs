@@ -326,25 +326,51 @@ impl AppState {
                     self.execute(cmd);
                 }
             }
-            TuiCommand::UnstageFile => match crate::actions::unstage_action(self, true) {
-                Ok(()) => {
-                    self.set_status_message("unstaged file".into(), true);
-                    let _ = crate::actions::reload_diff(self);
+            TuiCommand::UnstageFile => {
+                let snap = crate::actions::snapshot_current_index(self).ok();
+                match crate::actions::unstage_action(self, true) {
+                    Ok(()) => {
+                        if let Some(snapshot) = snap {
+                            self.record_undo(crate::app::UndoEntry::GitIndex {
+                                label: "unstage file",
+                                snapshot,
+                                new_line: None,
+                                old_line: None,
+                            });
+                        }
+                        self.set_status_message(
+                            format!("unstaged file, {}", crate::app::UNDO_HINT),
+                            true,
+                        );
+                        let _ = crate::actions::reload_diff(self);
+                    }
+                    Err(e) => self.set_status_message(e, false),
                 }
-                Err(e) => self.set_status_message(e, false),
-            },
-            TuiCommand::DiscardFile => match crate::actions::discard_action(self, true) {
-                Ok(stash_ref) => {
-                    let msg = if let Some(sr) = stash_ref {
-                        format!("discarded file (stash: {sr})")
-                    } else {
-                        "discarded file".into()
-                    };
-                    self.set_status_message(msg, true);
-                    let _ = crate::actions::reload_diff(self);
+            }
+            TuiCommand::DiscardFile => {
+                let snap = crate::actions::snapshot_current_worktree(self).ok();
+                match crate::actions::discard_action(self, true) {
+                    Ok(_) => {
+                        if let Some(snapshot) = snap {
+                            self.record_undo(crate::app::UndoEntry::GitWorktree {
+                                label: "discard file",
+                                snapshot,
+                                new_line: None,
+                                old_line: None,
+                            });
+                        }
+                        self.set_status_message(
+                            format!("discarded file, {}", crate::app::UNDO_HINT),
+                            true,
+                        );
+                        let _ = crate::actions::reload_diff(self);
+                    }
+                    Err(e) => self.set_status_message(e, false),
                 }
-                Err(e) => self.set_status_message(e, false),
-            },
+            }
+            TuiCommand::Undo => {
+                self.undo_last();
+            }
             TuiCommand::ToggleSelection => {
                 self.toggle_selection();
             }
@@ -373,32 +399,72 @@ impl AppState {
                     });
                 }
             }
-            TuiCommand::Stage => match crate::actions::stage_action(self, false) {
-                Ok(()) => {
-                    self.set_status_message("staged hunk".into(), true);
-                    let _ = crate::actions::reload_diff(self);
+            TuiCommand::Stage => {
+                let snap = crate::actions::snapshot_current_index(self).ok();
+                let (new_line, old_line) = self.current_hunk_anchor();
+                match crate::actions::stage_action(self, false) {
+                    Ok(()) => {
+                        if let Some(snapshot) = snap {
+                            self.record_undo(crate::app::UndoEntry::GitIndex {
+                                label: "stage hunk",
+                                snapshot,
+                                new_line,
+                                old_line,
+                            });
+                        }
+                        self.set_status_message(
+                            format!("staged hunk, {}", crate::app::UNDO_HINT),
+                            true,
+                        );
+                        let _ = crate::actions::reload_diff(self);
+                    }
+                    Err(e) => self.set_status_message(e, false),
                 }
-                Err(e) => self.set_status_message(e, false),
-            },
-            TuiCommand::Unstage => match crate::actions::unstage_action(self, false) {
-                Ok(()) => {
-                    self.set_status_message("unstaged hunk".into(), true);
-                    let _ = crate::actions::reload_diff(self);
+            }
+            TuiCommand::Unstage => {
+                let snap = crate::actions::snapshot_current_index(self).ok();
+                let (new_line, old_line) = self.current_hunk_anchor();
+                match crate::actions::unstage_action(self, false) {
+                    Ok(()) => {
+                        if let Some(snapshot) = snap {
+                            self.record_undo(crate::app::UndoEntry::GitIndex {
+                                label: "unstage hunk",
+                                snapshot,
+                                new_line,
+                                old_line,
+                            });
+                        }
+                        self.set_status_message(
+                            format!("unstaged hunk, {}", crate::app::UNDO_HINT),
+                            true,
+                        );
+                        let _ = crate::actions::reload_diff(self);
+                    }
+                    Err(e) => self.set_status_message(e, false),
                 }
-                Err(e) => self.set_status_message(e, false),
-            },
-            TuiCommand::Discard => match crate::actions::discard_action(self, false) {
-                Ok(stash_ref) => {
-                    let msg = if let Some(sr) = stash_ref {
-                        format!("discarded hunk (stash: {sr})")
-                    } else {
-                        "discarded hunk".into()
-                    };
-                    self.set_status_message(msg, true);
-                    let _ = crate::actions::reload_diff(self);
+            }
+            TuiCommand::Discard => {
+                let snap = crate::actions::snapshot_current_worktree(self).ok();
+                let (new_line, old_line) = self.current_hunk_anchor();
+                match crate::actions::discard_action(self, false) {
+                    Ok(_) => {
+                        if let Some(snapshot) = snap {
+                            self.record_undo(crate::app::UndoEntry::GitWorktree {
+                                label: "discard hunk",
+                                snapshot,
+                                new_line,
+                                old_line,
+                            });
+                        }
+                        self.set_status_message(
+                            format!("discarded hunk, {}", crate::app::UNDO_HINT),
+                            true,
+                        );
+                        let _ = crate::actions::reload_diff(self);
+                    }
+                    Err(e) => self.set_status_message(e, false),
                 }
-                Err(e) => self.set_status_message(e, false),
-            },
+            }
             TuiCommand::StartNoteDraft => self.start_note_draft(),
             TuiCommand::CommitNoteDraft => match self.commit_note_draft() {
                 Ok(_) => {}
