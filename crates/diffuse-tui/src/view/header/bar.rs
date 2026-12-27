@@ -133,6 +133,9 @@ fn header_bar_spans(
                 .fg(crate::view::to_color(theme.palette.ui.header_branch))
                 .add_modifier(Modifier::BOLD),
         ));
+        if is_staged {
+            push_staged_badge(&mut spans, theme, true);
+        }
     } else if let Some(b) = branch.filter(|b| !b.is_empty()) {
         spans.push(Span::styled(
             " \u{2387}",
@@ -145,40 +148,14 @@ fn header_bar_spans(
                 .add_modifier(Modifier::BOLD),
         ));
         if is_staged {
-            spans.push(Span::styled(
-                " (",
-                Style::default().fg(crate::view::to_color(theme.palette.ui.header_dim)),
-            ));
-            spans.push(Span::styled(
-                "staged",
-                Style::default()
-                    .fg(crate::view::to_color(theme.palette.ui.header_staged))
-                    .add_modifier(Modifier::BOLD),
-            ));
-            spans.push(Span::styled(
-                ")",
-                Style::default().fg(crate::view::to_color(theme.palette.ui.header_dim)),
-            ));
+            push_staged_badge(&mut spans, theme, true);
         }
     } else if is_staged {
         spans.push(Span::styled(
             " \u{2387}",
             Style::default().fg(crate::view::to_color(theme.palette.ui.header_dim)),
         ));
-        spans.push(Span::styled(
-            "(",
-            Style::default().fg(crate::view::to_color(theme.palette.ui.header_dim)),
-        ));
-        spans.push(Span::styled(
-            "staged",
-            Style::default()
-                .fg(crate::view::to_color(theme.palette.ui.header_staged))
-                .add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            ")",
-            Style::default().fg(crate::view::to_color(theme.palette.ui.header_dim)),
-        ));
+        push_staged_badge(&mut spans, theme, false);
     }
 
     if let Some(text) = file_count.badge_text() {
@@ -198,6 +175,23 @@ fn header_bar_spans(
     }
 
     spans
+}
+
+fn push_staged_badge(spans: &mut Vec<Span<'static>>, theme: &DiffuseTheme, leading_space: bool) {
+    spans.push(Span::styled(
+        if leading_space { " (" } else { "(" },
+        Style::default().fg(crate::view::to_color(theme.palette.ui.header_dim)),
+    ));
+    spans.push(Span::styled(
+        "staged",
+        Style::default()
+            .fg(crate::view::to_color(theme.palette.ui.header_staged))
+            .add_modifier(Modifier::BOLD),
+    ));
+    spans.push(Span::styled(
+        ")",
+        Style::default().fg(crate::view::to_color(theme.palette.ui.header_dim)),
+    ));
 }
 
 /// Active bottom-ribbon mode selecting which shortcut legend to display.

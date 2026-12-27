@@ -1195,9 +1195,9 @@ impl AppState {
         let side_by_side = self.is_side_by_side();
         let raw_diff = self.raw_diff;
         let context = diffuse_core::ENGINE_CONTEXT;
-        let (repo_root, git_revs) = match self.spec.git_subject() {
-            Some((root, compare)) => (Some(root.to_path_buf()), compare.raw_args()),
-            None => (None, Vec::new()),
+        let (repo_root, compare) = match self.spec.git_subject() {
+            Some((root, compare)) => (Some(root.to_path_buf()), Some(compare.clone())),
+            None => (None, None),
         };
 
         if self.on_demand_tx.is_some() {
@@ -1218,7 +1218,7 @@ impl AppState {
                 diffuse_core::pipeline::scan_raw_diff_sources(
                     &sources,
                     repo_root.as_deref(),
-                    &git_revs,
+                    compare.as_ref(),
                     context,
                     &cancel,
                     &|fi, diff_file| {
@@ -1259,7 +1259,7 @@ impl AppState {
             diffuse_core::pipeline::scan_raw_diff_sources(
                 &sources,
                 repo_root.as_deref(),
-                &git_revs,
+                compare.as_ref(),
                 context,
                 &cancel,
                 &|fi, diff_file| {

@@ -39,14 +39,14 @@ impl AppState {
                 self.spec.rev_key().map(ToString::to_string),
             )
             .with_expand_lines(self.expand_lines);
-        let (repo_root_opt, git_revs) = match self.spec.git_subject() {
-            Some((root, compare)) => (Some(root), compare.raw_args()),
-            None => (None, Vec::new()),
+        let (repo_root_opt, compare_opt) = match self.spec.git_subject() {
+            Some((root, compare)) => (Some(root), Some(compare)),
+            None => (None, None),
         };
         diffuse_core::pipeline::render_file_from_source(
             source,
             repo_root_opt,
-            &git_revs,
+            compare_opt,
             diffuse_core::ENGINE_CONTEXT,
             &opts,
         )
@@ -126,9 +126,9 @@ impl AppState {
             self.loading_gate
                 .get_or_insert_with(|| SettleGate::start(Instant::now()));
 
-            let (repo_root, git_revs) = match self.spec.git_subject() {
-                Some((root, compare)) => (Some(root.to_path_buf()), compare.raw_args()),
-                None => (None, Vec::new()),
+            let (repo_root, compare) = match self.spec.git_subject() {
+                Some((root, compare)) => (Some(root.to_path_buf()), Some(compare.clone())),
+                None => (None, None),
             };
             let notes = self.notes.clone();
             let repo_key = self.spec.repo_key().map(ToString::to_string);
@@ -142,7 +142,7 @@ impl AppState {
                 if let Some(rendered) = diffuse_core::pipeline::render_file_from_source(
                     &source,
                     repo_root.as_deref(),
-                    &git_revs,
+                    compare.as_ref(),
                     diffuse_core::ENGINE_CONTEXT,
                     &opts,
                 ) {

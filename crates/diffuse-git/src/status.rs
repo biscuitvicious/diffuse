@@ -202,6 +202,7 @@ impl Repository {
             GitCompare::Staged => self.status_staged(pathspecs),
             GitCompare::Worktree => self.status_unstaged(pathspecs),
             GitCompare::RevToWorktree { base } => self.status_tree_to_worktree(base, pathspecs),
+            GitCompare::RevToIndex { base } => self.status_rev_to_index(base, pathspecs),
         }
     }
 
@@ -241,6 +242,7 @@ impl Repository {
         match compare {
             GitCompare::Range { range, .. } => tree_has_path(&range.1) || tree_has_path(&range.0),
             GitCompare::Staged => index_has_path() || tree_has_path("HEAD"),
+            GitCompare::RevToIndex { base } => index_has_path() || tree_has_path(base),
             GitCompare::Worktree => {
                 let on_disk = self
                     .work_dir()
@@ -296,6 +298,20 @@ impl Repository {
                     && let Some(head_tree) = peel_to_tree(&self.inner, head_id.detach())
                 {
                     collect_tree_file_paths(&head_tree, &mut all);
+                }
+                collect_index_file_paths(&self.inner, &mut all);
+            }
+            GitCompare::RevToIndex { base } => {
+                for st in self.status_rev_to_index(base, &[])? {
+                    changed.insert(path_to_bstring(&st.path));
+                    if let Some(old) = st.old_path {
+                        changed.insert(path_to_bstring(&old));
+                    }
+                }
+                if let Ok(oid) = self.inner.rev_parse_single(base.trim())
+                    && let Some(base_tree) = peel_to_tree(&self.inner, oid.detach())
+                {
+                    collect_tree_file_paths(&base_tree, &mut all);
                 }
                 collect_index_file_paths(&self.inner, &mut all);
             }
@@ -430,6 +446,18 @@ impl Repository {
         self.status_tree_to_index(&head_tree_id, pathspecs)
     }
 
+    /// Query changes comparing `base`'s tree to the current staged index.
+    fn status_rev_to_index(
+        &self,
+        base: &str,
+        pathspecs: &[OsString],
+    ) -> Result<Vec<GitFileStatus>, GitError> {
+        let base_oid = self.inner.rev_parse_single(base.trim())?.detach();
+        let base_tree = peel_to_tree(&self.inner, base_oid)
+            .ok_or_else(|| GitError::InvalidRef(format!("failed to peel {base} to tree")))?;
+        self.status_tree_to_index(&base_tree.id().detach(), pathspecs)
+    }
+
     /// Query changes comparing `base`'s tree to the active working tree.
     ///
     /// Combines the base-to-index and index-to-worktree deltas so staged and
@@ -439,10 +467,7 @@ impl Repository {
         base: &str,
         pathspecs: &[OsString],
     ) -> Result<Vec<GitFileStatus>, GitError> {
-        let base_oid = self.inner.rev_parse_single(base.trim())?.detach();
-        let base_tree = peel_to_tree(&self.inner, base_oid)
-            .ok_or_else(|| GitError::InvalidRef(format!("failed to peel {base} to tree")))?;
-        let base_to_index = self.status_tree_to_index(&base_tree.id().detach(), pathspecs)?;
+        let base_to_index = self.status_rev_to_index(base, pathspecs)?;
         let index_to_worktree = self.status_unstaged(pathspecs)?;
         let mut statuses = merge_base_worktree_statuses(base_to_index, index_to_worktree);
         if let Some(work_dir) = self.work_dir() {

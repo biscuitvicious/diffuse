@@ -767,7 +767,7 @@ pub fn process_single_diff_file(
 pub fn render_file_from_source(
     source: &crate::wire::RawFileSource,
     repo_root: Option<&Path>,
-    git_revs: &[String],
+    compare: Option<&diffuse_git::GitCompare>,
     context: usize,
     opts: &PipelineOptions,
 ) -> Option<OutputFile> {
@@ -779,9 +779,10 @@ pub fn render_file_from_source(
             status,
         } => {
             if let Some(root) = repo_root {
-                crate::git::load_single_file_diff(
+                let default_compare = diffuse_git::GitCompare::Worktree;
+                crate::git::load_single_file_diff_for_compare(
                     root,
-                    git_revs,
+                    compare.unwrap_or(&default_compare),
                     path,
                     old_path.as_deref(),
                     status,
@@ -830,7 +831,7 @@ pub fn render_file_from_source(
 pub fn scan_raw_diff_sources(
     sources: &[(usize, crate::wire::RawFileSource)],
     repo_root: Option<&Path>,
-    git_revs: &[String],
+    compare: Option<&diffuse_git::GitCompare>,
     context: usize,
     cancel: &std::sync::atomic::AtomicBool,
     on_file: &(impl Fn(usize, crate::parse::DiffFile) + Sync),
@@ -909,7 +910,9 @@ pub fn scan_raw_diff_sources(
     };
     let needs_repo = git_entries.iter().any(|(_, _, _, st)| *st != "untracked");
     let (shared_repo, refs) = if needs_repo {
-        let refs = crate::git::resolve_refs(root, git_revs, false);
+        let refs = compare
+            .map(diffuse_git::GitCompare::to_ref_pair)
+            .unwrap_or_else(|| diffuse_git::GitCompare::Worktree.to_ref_pair());
         let repo = diffuse_git::Repository::open(root)
             .or_else(|_| diffuse_git::Repository::discover(root))
             .ok()

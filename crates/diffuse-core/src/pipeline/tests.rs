@@ -1132,8 +1132,8 @@ index 1111111..0000000
 
     // Render on demand from the stored raw_source
     let source = stub.raw_source.as_ref().unwrap();
-    let rendered =
-        render_file_from_source(source, None, &[], 4, &lazy_opts).expect("should render on demand");
+    let rendered = render_file_from_source(source, None, None, 4, &lazy_opts)
+        .expect("should render on demand");
 
     assert!(rendered.is_loaded(), "rendered file must be loaded");
     assert_eq!(rendered.counts.dels, 3);
@@ -1181,8 +1181,8 @@ untracked file mode 100644
     assert!(stub.hunks.is_empty());
 
     let source = stub.raw_source.as_ref().unwrap();
-    let rendered =
-        render_file_from_source(source, None, &[], 4, &lazy_opts).expect("should render on demand");
+    let rendered = render_file_from_source(source, None, None, 4, &lazy_opts)
+        .expect("should render on demand");
 
     assert!(rendered.is_loaded());
     assert_eq!(rendered.counts.adds, 2);

@@ -337,16 +337,16 @@ it in non-interactive pager mode, dropping purely deleted files and deletion run
     )]
     pub right: bool,
 
-    /// View staged (cached) index changes against HEAD.
+    /// View staged (cached) index changes (against HEAD or a given revision).
     #[arg(
         short = 's',
         long,
         alias = "cached",
         global = true,
         help_heading = "Execution Modes",
-        help = "View staged (cached) index changes against HEAD",
-        long_help = "Compare the git index (staged changes) against HEAD, instead of \
-unstaged working tree changes."
+        help = "View staged (cached) index changes (against HEAD or <ref>)",
+        long_help = "Compare the git index (staged changes) against HEAD (or the supplied \
+revision), instead of the working tree."
     )]
     pub staged: bool,
 

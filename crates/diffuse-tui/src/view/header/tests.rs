@@ -1123,6 +1123,32 @@ fn test_header_bar_shows_staged_indicator() {
 }
 
 #[test]
+fn test_header_bar_shows_staged_indicator_on_ref_range() {
+    let line = header_bar_line(
+        "diffuse",
+        &DiffuseTheme::dark(),
+        None,
+        Some("work"),
+        Some("HEAD~1.."),
+        true,
+        None,
+        usize::MAX,
+    );
+    let text = line.to_string();
+    assert!(
+        text.contains("HEAD~1.. (staged)"),
+        "header must display staged badge alongside base ref range, got: {text}"
+    );
+    let staged_span = line
+        .spans
+        .iter()
+        .find(|s| s.content == "staged")
+        .expect("must have staged span");
+    assert_eq!(staged_span.style.fg, Some(Color::Indexed(120)));
+    assert!(staged_span.style.add_modifier.contains(Modifier::BOLD));
+}
+
+#[test]
 fn test_top_header_drops_file_section_and_counts_dot() {
     let global = FileCounts {
         adds: 15,

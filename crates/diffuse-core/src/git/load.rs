@@ -8,8 +8,7 @@ use std::{
 
 use super::{
     GitFileItem, LoadGitResult, blob::load_git_blob, get_current_branch, is_inside_work_tree,
-    load_explicit_unchanged_file, resolve_refs, synthetic_unmodified_diff,
-    synthetic_unmodified_diff_for_file,
+    load_explicit_unchanged_file, synthetic_unmodified_diff, synthetic_unmodified_diff_for_file,
 };
 
 #[tracing::instrument(
@@ -309,23 +308,19 @@ pub(crate) fn load_raw_single_file_diff_with_repo(
     let repo = repo?;
     let refs = refs?;
 
-    let (old_ref, new_ref, worktree_new) = if let Some(ref r) = refs.revision_range() {
-        (Some(r.0.clone()), Some(r.1.clone()), false)
-    } else {
-        (None, None, true)
-    };
     let old_lookup = old_path.unwrap_or(path);
     let old_bytes = if status == "added" || status == "untracked" {
         None
-    } else if let Some(ref r) = old_ref {
+    } else if let Some(ref r) = refs.old_ref {
         repo.load_blob(r, old_lookup).map(|b| b.data)
     } else {
-        let old_tree_ref = refs.old_ref.as_deref().unwrap_or("HEAD");
-        repo.load_blob(old_tree_ref, old_lookup).map(|b| b.data)
+        repo.load_blob("", old_lookup)
+            .or_else(|| repo.load_blob("HEAD", old_lookup))
+            .map(|b| b.data)
     };
     let new_bytes = if status == "deleted" {
         None
-    } else if worktree_new {
+    } else if refs.worktree_new {
         if let Ok(b) = fs::read(repo_root.join(path)) {
             Some(b)
         } else if let Ok(sub) = gix::open(repo_root.join(path))
@@ -335,7 +330,7 @@ pub(crate) fn load_raw_single_file_diff_with_repo(
         } else {
             None
         }
-    } else if let Some(ref r) = new_ref {
+    } else if let Some(ref r) = refs.new_ref {
         repo.load_blob(r, path).map(|b| b.data)
     } else {
         fs::read(repo_root.join(path)).ok()
@@ -376,15 +371,16 @@ pub(crate) fn load_raw_single_file_diff_with_repo(
     })
 }
 
-/// Load and process the diff for a single file on demand from a git repository.
+/// Load and process the diff for a single file on demand from a git repository
+/// using a typed [`diffuse_git::GitCompare`].
 #[tracing::instrument(
     level = "debug",
-    skip(repo_root, base_args, opts),
+    skip(repo_root, compare, opts),
     fields(path = %path.display(), status)
 )]
-pub fn load_single_file_diff(
+pub fn load_single_file_diff_for_compare(
     repo_root: &Path,
-    base_args: &[String],
+    compare: &diffuse_git::GitCompare,
     path: &Path,
     old_path: Option<&Path>,
     status: &str,
@@ -394,7 +390,7 @@ pub fn load_single_file_diff(
     let raw = if status == "untracked" {
         load_raw_single_file_diff_with_repo(repo_root, None, None, path, old_path, status, context)?
     } else {
-        let refs = resolve_refs(repo_root, base_args, false);
+        let refs = compare.to_ref_pair();
         let repo = diffuse_git::Repository::open(repo_root)
             .or_else(|_| diffuse_git::Repository::discover(repo_root))
             .ok()?;
@@ -431,4 +427,23 @@ pub fn load_single_file_diff(
         status: status.to_string(),
     });
     Some(rendered)
+}
+
+/// Load and process the diff for a single file on demand from a git repository.
+#[tracing::instrument(
+    level = "debug",
+    skip(repo_root, base_args, opts),
+    fields(path = %path.display(), status)
+)]
+pub fn load_single_file_diff(
+    repo_root: &Path,
+    base_args: &[String],
+    path: &Path,
+    old_path: Option<&Path>,
+    status: &str,
+    context: usize,
+    opts: &crate::pipeline::PipelineOptions,
+) -> Option<crate::wire::OutputFile> {
+    let compare = diffuse_git::GitCompare::from_args(base_args, false);
+    load_single_file_diff_for_compare(repo_root, &compare, path, old_path, status, context, opts)
 }

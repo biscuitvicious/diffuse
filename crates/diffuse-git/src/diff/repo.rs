@@ -216,6 +216,7 @@ where
             (Some(range.0.as_str()), Some(range.1.as_str()), false)
         }
         crate::GitCompare::Staged => (Some("HEAD"), None, false),
+        crate::GitCompare::RevToIndex { base } => (Some(base.as_str()), None, false),
         crate::GitCompare::Worktree => (None, None, true),
         crate::GitCompare::RevToWorktree { base } => (Some(base.as_str()), None, true),
     };

@@ -21,6 +21,7 @@ pub use diffuse_git::{
 pub use load::{
     load_git_compare_subset_with_notes, load_git_compare_with_notes, load_git_repo,
     load_git_repo_subset_with_notes, load_git_repo_with_notes, load_single_file_diff,
+    load_single_file_diff_for_compare,
 };
 pub use stream::{stream_git_compare_to_producer, stream_git_repo_to_producer};
 
@@ -130,9 +131,10 @@ fn load_target_file_snapshot(
     path: &Path,
 ) -> Option<ExplicitUnmodifiedFile> {
     if staged {
+        let fallback_ref = refs.old_ref.as_deref().unwrap_or("HEAD");
         let blob = git_repo
             .load_blob("", path)
-            .or_else(|| git_repo.load_blob("HEAD", path))?;
+            .or_else(|| git_repo.load_blob(fallback_ref, path))?;
         return Some(blob_to_unmodified_file(path, blob));
     }
 

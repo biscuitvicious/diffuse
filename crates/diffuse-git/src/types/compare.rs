@@ -19,6 +19,11 @@ pub enum GitCompare {
         /// Base revision reference supplied by the user.
         base: String,
     },
+    /// Staged index vs. a single commit or ref: `diffuse --staged HEAD~1`.
+    RevToIndex {
+        /// Base revision reference supplied by the user.
+        base: String,
+    },
     /// Commit-to-commit range: `a..b`, `a...b`, `c^!`, or `a b`.
     Range {
         /// Resolved `(old, new)` revision endpoints.
@@ -40,11 +45,15 @@ impl GitCompare {
                 raw: git_revs.to_vec(),
             };
         }
+        if let Some(base) = git_revs.iter().find(|r| !r.starts_with('-')) {
+            return if staged {
+                Self::RevToIndex { base: base.clone() }
+            } else {
+                Self::RevToWorktree { base: base.clone() }
+            };
+        }
         if staged {
             return Self::Staged;
-        }
-        if let Some(base) = git_revs.iter().find(|r| !r.starts_with('-')) {
-            return Self::RevToWorktree { base: base.clone() };
         }
         Self::Worktree
     }
@@ -84,6 +93,11 @@ impl GitCompare {
                 new_ref: None,
                 old_ref: Some(base.clone()),
             },
+            Self::RevToIndex { base } => RefPair {
+                worktree_new: false,
+                new_ref: Some(String::new()),
+                old_ref: Some(base.clone()),
+            },
             Self::Range { range, .. } => RefPair {
                 worktree_new: false,
                 new_ref: Some(range.1.clone()),
@@ -97,7 +111,7 @@ impl GitCompare {
     pub fn raw_args(&self) -> Vec<String> {
         match self {
             Self::Worktree | Self::Staged => Vec::new(),
-            Self::RevToWorktree { base } => vec![base.clone()],
+            Self::RevToWorktree { base } | Self::RevToIndex { base } => vec![base.clone()],
             Self::Range { range, raw } => {
                 if raw.is_empty() {
                     vec![range.to_string()]
@@ -108,10 +122,35 @@ impl GitCompare {
         }
     }
 
-    /// Whether this comparison diffs the staged index against `HEAD`.
+    /// Base revision supplied by the user for single-ref comparisons
+    /// (`diffuse <ref>` or `diffuse --staged <ref>`).
+    #[must_use]
+    pub fn base_ref(&self) -> Option<&str> {
+        match self {
+            Self::RevToWorktree { base } | Self::RevToIndex { base } => Some(base.as_str()),
+            Self::Worktree | Self::Staged | Self::Range { .. } => None,
+        }
+    }
+
+    /// Whether this comparison diffs against the staged index (either
+    /// `HEAD` vs. index or `<ref>` vs. index).
     #[must_use]
     pub fn is_staged(&self) -> bool {
-        matches!(self, Self::Staged)
+        matches!(self, Self::Staged | Self::RevToIndex { .. })
+    }
+
+    /// Toggle between comparing against the working tree and comparing against
+    /// the staged index, preserving any explicit base `<ref>`. Returns `None`
+    /// for fixed commit-to-commit ranges.
+    #[must_use]
+    pub fn toggle_staged(&self) -> Option<Self> {
+        match self {
+            Self::Worktree => Some(Self::Staged),
+            Self::Staged => Some(Self::Worktree),
+            Self::RevToWorktree { base } => Some(Self::RevToIndex { base: base.clone() }),
+            Self::RevToIndex { base } => Some(Self::RevToWorktree { base: base.clone() }),
+            Self::Range { .. } => None,
+        }
     }
 
     /// Whether this comparison is a commit-to-commit range.
@@ -147,7 +186,10 @@ impl GitCompare {
                 }
                 Some(range.to_string())
             }
-            Self::Worktree | Self::Staged | Self::RevToWorktree { .. } => None,
+            Self::Worktree
+            | Self::Staged
+            | Self::RevToWorktree { .. }
+            | Self::RevToIndex { .. } => None,
         }
     }
 
@@ -163,7 +205,10 @@ impl GitCompare {
                     None
                 }
             }
-            Self::Worktree | Self::Staged | Self::RevToWorktree { .. } => None,
+            Self::Worktree
+            | Self::Staged
+            | Self::RevToWorktree { .. }
+            | Self::RevToIndex { .. } => None,
         }
     }
 

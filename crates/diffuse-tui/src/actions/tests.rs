@@ -594,3 +594,218 @@ fn test_undo_git_stage_unstage_and_discard() {
         Some(Path::new("file.rs"))
     );
 }
+
+#[test]
+fn test_toggle_staged_for_single_ref_and_header_render() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use diffuse_git::testing::commit_files;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo_root = tmp.path().to_path_buf();
+    let repo = init_repo(&repo_root).unwrap();
+    commit_files(
+        &repo,
+        "c1",
+        &[("a.rs", "fn a() {}\n"), ("b.rs", "fn b() {}\n")],
+    )
+    .unwrap();
+    commit_files(&repo, "c2", &[("a.rs", "fn a() { 1; }\n")]).unwrap();
+
+    // Stage a change to b.rs, make an unstaged edit to a.rs, and add an
+    // untracked file.
+    fs::write(repo_root.join("b.rs"), "fn b() { 2; }\n").unwrap();
+    diffuse_git::stage_file(&repo, "b.rs").unwrap();
+    fs::write(repo_root.join("a.rs"), "fn a() { 1; }\nfn wt_only() {}\n").unwrap();
+    fs::write(repo_root.join("untracked.rs"), "fn u() {}\n").unwrap();
+
+    let notes_path = repo_root.join("notes.json");
+    let compare = diffuse_core::GitCompare::resolve(&repo, &["HEAD~1".to_string()], false);
+    let git_res =
+        load_git_compare_with_notes(&repo_root, &compare, &[], ENGINE_CONTEXT, None, None, None)
+            .unwrap();
+    let out = run_pipeline_full(
+        &git_res.diff,
+        Some(git_res.new_content),
+        Some(git_res.old_content),
+        PipelineOptions::default(),
+    );
+    let spec = diffuse_core::ReviewSpec::git(
+        &repo_root,
+        compare,
+        Vec::new(),
+        Some(diffuse_core::NotesScope::new(notes_path, "test", None)),
+    );
+    let mut state = AppState::from_spec(out, spec, crate::render::DiffuseTheme::dark());
+
+    let render_header = |s: &mut AppState| -> String {
+        let buf = s.render_to_buffer(100, 20);
+        (0..100)
+            .map(|x| buf[(x, 0)].symbol())
+            .collect::<Vec<_>>()
+            .join("")
+    };
+
+    // Initial state: `diffuse HEAD~1` (RevToWorktree) includes a.rs (with
+    // unstaged edit), b.rs (staged), and untracked.rs.
+    assert!(!state.spec.is_staged());
+    let header_wt = render_header(&mut state);
+    assert!(
+        header_wt.contains("HEAD~1.."),
+        "header must display base ref in RevToWorktree mode, got: {header_wt}"
+    );
+    assert!(
+        !header_wt.contains("(staged)"),
+        "header must not display (staged) in RevToWorktree mode, got: {header_wt}"
+    );
+    let all_text_wt = state
+        .base_output
+        .files
+        .iter()
+        .flat_map(|f| f.hunks.iter())
+        .flat_map(|h| h.rows.iter())
+        .map(|r| r.text())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(all_text_wt.contains("wt_only"));
+    assert!(
+        state
+            .base_output
+            .files
+            .iter()
+            .any(|f| f.path == Path::new("untracked.rs"))
+    );
+
+    // Press 't': switch to diffing HEAD~1 against the index.
+    crate::event::handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE)),
+    );
+    assert!(
+        state.status_message.is_none(),
+        "pressing 't' on `diffuse <ref>` must succeed, got: {:?}",
+        state.status_message
+    );
+    assert!(
+        state.spec.is_staged(),
+        "pressing 't' must enter staged mode"
+    );
+    let header_idx = render_header(&mut state);
+    assert!(
+        header_idx.contains("HEAD~1.. (staged)"),
+        "header must display `HEAD~1.. (staged)` after toggling, got: {header_idx}"
+    );
+    let all_text_idx = state
+        .base_output
+        .files
+        .iter()
+        .flat_map(|f| f.hunks.iter())
+        .flat_map(|h| h.rows.iter())
+        .map(|r| r.text())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        all_text_idx.contains("fn a() { 1; }"),
+        "staged ref view must include HEAD~1..HEAD change: {all_text_idx}"
+    );
+    assert!(
+        all_text_idx.contains("fn b() { 2; }"),
+        "staged ref view must include staged index change: {all_text_idx}"
+    );
+    assert!(
+        !all_text_idx.contains("wt_only"),
+        "staged ref view must exclude unstaged working-tree edits: {all_text_idx}"
+    );
+    assert!(
+        !state
+            .base_output
+            .files
+            .iter()
+            .any(|f| f.path == Path::new("untracked.rs")),
+        "staged ref view must exclude untracked files"
+    );
+
+    // Press 't' again: switch back to diffing HEAD~1 against the working tree.
+    crate::event::handle_event(
+        &mut state,
+        Event::Key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE)),
+    );
+    assert!(state.status_message.is_none());
+    assert!(!state.spec.is_staged());
+    let header_back = render_header(&mut state);
+    assert!(header_back.contains("HEAD~1.."));
+    assert!(!header_back.contains("(staged)"));
+    assert!(
+        state
+            .base_output
+            .files
+            .iter()
+            .any(|f| f.path == Path::new("untracked.rs")),
+        "toggling back must restore working-tree view including untracked files"
+    );
+
+    // On-demand expansion of a lazily collapsed file in RevToIndex mode must
+    // load the index blob rather than the working-tree file.
+    toggle_staged_action(&mut state).unwrap();
+    let a_idx = state
+        .base_output
+        .files
+        .iter()
+        .position(|f| f.path == Path::new("a.rs"))
+        .unwrap();
+    state.base_output.files[a_idx].hunks.clear();
+    state.base_output.files[a_idx].raw_source = Some(diffuse_core::wire::RawFileSource::Git {
+        path: PathBuf::from("a.rs"),
+        old_path: None,
+        status: "modified".to_string(),
+    });
+    let loaded = state
+        .render_file_on_demand_sync(a_idx)
+        .expect("on-demand load in RevToIndex mode must succeed");
+    let loaded_text = loaded
+        .hunks
+        .iter()
+        .flat_map(|h| h.rows.iter())
+        .map(|r| r.text())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        loaded_text.contains("fn a() { 1; }"),
+        "on-demand load must include HEAD~1..index change: {loaded_text}"
+    );
+    assert!(
+        !loaded_text.contains("wt_only"),
+        "on-demand load in RevToIndex mode must exclude unstaged working-tree edit: {loaded_text}"
+    );
+
+    // Starting directly from `diffuse --staged HEAD~1 -- a.rs` preserves both
+    // the base ref and pathspecs across 't'.
+    let spec_idx = diffuse_core::ReviewSpec::git(
+        &repo_root,
+        diffuse_core::GitCompare::RevToIndex {
+            base: "HEAD~1".to_string(),
+        },
+        vec![OsString::from("a.rs")],
+        None,
+    );
+    let mut state_idx = AppState::from_spec(
+        diffuse_core::wire::PipelineOutput {
+            files: Vec::new(),
+            branch: String::new(),
+            untracked_skipped: Vec::new(),
+        },
+        spec_idx,
+        crate::render::DiffuseTheme::dark(),
+    );
+    reload_diff(&mut state_idx).unwrap();
+    assert_eq!(state_idx.base_output.files.len(), 1);
+    assert_eq!(state_idx.base_output.files[0].path, Path::new("a.rs"));
+    toggle_staged_action(&mut state_idx).unwrap();
+    assert_eq!(
+        state_idx.spec.compare(),
+        Some(&diffuse_core::GitCompare::RevToWorktree {
+            base: "HEAD~1".to_string(),
+        })
+    );
+    assert_eq!(state_idx.base_output.files.len(), 1);
+    assert_eq!(state_idx.base_output.files[0].path, Path::new("a.rs"));
+}

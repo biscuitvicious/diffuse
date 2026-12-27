@@ -1919,6 +1919,16 @@ fn test_pathspec_candidates_staged_and_single_rev_worktree() {
     let single_cand = repo.pathspec_candidates(&single_rev_cmp).unwrap();
     assert_eq!(single_cand.changed, vec!["base.rs", "keep.rs"]);
     assert!(single_cand.unchanged.is_empty());
+
+    // Add an untracked file and an unstaged edit on a clean file; single-rev
+    // vs index (`diffuse --staged base-tag -- <TAB>`) must exclude both.
+    std::fs::write(tmp.path().join("untracked.rs"), "fn u() {}\n").unwrap();
+    let single_rev_idx = GitCompare::RevToIndex {
+        base: "base-tag".to_string(),
+    };
+    let single_idx_cand = repo.pathspec_candidates(&single_rev_idx).unwrap();
+    assert_eq!(single_idx_cand.changed, vec!["base.rs", "keep.rs"]);
+    assert!(single_idx_cand.unchanged.is_empty());
 }
 
 #[test]
@@ -1963,12 +1973,40 @@ fn test_git_compare_modes_and_pathspec_exists() {
             base: "t1".to_string()
         }
     );
+    assert!(!rev_wt.is_staged());
+    assert_eq!(rev_wt.base_ref(), Some("t1"));
     assert_eq!(rev_wt.raw_args(), vec!["t1"]);
     assert_eq!(rev_wt.to_ref_pair().old_ref.as_deref(), Some("t1"));
     assert!(rev_wt.to_ref_pair().worktree_new);
 
+    let rev_idx = crate::GitCompare::from_args(&["t1".to_string()], true);
+    assert_eq!(
+        rev_idx,
+        crate::GitCompare::RevToIndex {
+            base: "t1".to_string()
+        }
+    );
+    assert!(rev_idx.is_staged() && !rev_idx.is_range() && rev_idx.range().is_none());
+    assert_eq!(rev_idx.base_ref(), Some("t1"));
+    assert_eq!(rev_idx.raw_args(), vec!["t1"]);
+    assert_eq!(rev_idx.to_ref_pair().old_ref.as_deref(), Some("t1"));
+    assert_eq!(rev_idx.to_ref_pair().new_ref.as_deref(), Some(""));
+    assert!(!rev_idx.to_ref_pair().worktree_new);
+    assert!(rev_idx.commit_range(&repo).is_none());
+    assert!(rev_idx.single_commit(&repo).is_none());
+
+    // toggle_staged transitions across all modes
+    assert_eq!(wt.toggle_staged(), Some(staged.clone()));
+    assert_eq!(staged.toggle_staged(), Some(wt.clone()));
+    assert_eq!(rev_wt.toggle_staged(), Some(rev_idx.clone()));
+    assert_eq!(rev_idx.toggle_staged(), Some(rev_wt.clone()));
+    assert_eq!(wt.base_ref(), None);
+    assert_eq!(staged.base_ref(), None);
+
     let range = crate::GitCompare::resolve(&repo, &["t1..t2".to_string()], false);
     assert!(range.is_range());
+    assert_eq!(range.base_ref(), None);
+    assert_eq!(range.toggle_staged(), None);
     assert!(range.commit_range(&repo).is_some());
     assert!(range.single_commit(&repo).is_none());
 
@@ -1995,6 +2033,10 @@ fn test_git_compare_modes_and_pathspec_exists() {
     assert!(repo.pathspec_exists(&staged, "docs"));
     assert!(repo.pathspec_exists(&rev_wt, "src/removed.rs"));
     assert!(!repo.pathspec_exists(&rev_wt, "missing.rs"));
+    assert!(repo.pathspec_exists(&rev_idx, "src/removed.rs"));
+    assert!(repo.pathspec_exists(&rev_idx, "docs/guide.md"));
+    assert!(!repo.pathspec_exists(&rev_idx, "local.txt"));
+    assert!(!repo.pathspec_exists(&rev_idx, "missing.rs"));
 }
 
 #[test]
@@ -2727,4 +2769,98 @@ fn test_rev_to_worktree_rename() {
         .expect("renamed file must be reported");
     assert_eq!(renamed.status, diffuse_parse::FileStatus::Renamed);
     assert_eq!(renamed.old_path.as_deref(), Some(Path::new("old.rs")));
+}
+
+#[test]
+fn test_rev_to_index_added_deleted_renamed_and_invalid_ref() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let repo = crate::testing::init_repo(dir).unwrap();
+    crate::testing::commit_files(
+        &repo,
+        "base",
+        &[
+            ("old.rs", "fn old_fn() {}\n"),
+            ("gone.rs", "gone\n"),
+            ("keep.rs", "keep\n"),
+        ],
+    )
+    .unwrap();
+
+    // Stage a rename old.rs -> new.rs, delete gone.rs, add staged_new.rs, then
+    // make unstaged edits on disk that must NOT appear in RevToIndex.
+    std::fs::rename(dir.join("old.rs"), dir.join("new.rs")).unwrap();
+    crate::mutation::stage_file(&repo, "old.rs").unwrap();
+    crate::mutation::stage_file(&repo, "new.rs").unwrap();
+    std::fs::write(dir.join("new.rs"), "fn unstaged_after_rename() {}\n").unwrap();
+
+    std::fs::remove_file(dir.join("gone.rs")).unwrap();
+    crate::mutation::stage_file(&repo, "gone.rs").unwrap();
+    // Recreating gone.rs on disk without staging must not hide the staged
+    // deletion.
+    std::fs::write(dir.join("gone.rs"), "restored only in worktree\n").unwrap();
+
+    std::fs::write(dir.join("staged_new.rs"), "fn staged_only() {}\n").unwrap();
+    crate::mutation::stage_file(&repo, "staged_new.rs").unwrap();
+    // Deleting staged_new.rs on disk without staging must not hide the staged
+    // addition.
+    std::fs::remove_file(dir.join("staged_new.rs")).unwrap();
+
+    // Unstaged edit to keep.rs and an untracked file must be excluded.
+    std::fs::write(dir.join("keep.rs"), "keep modified in worktree\n").unwrap();
+    std::fs::write(dir.join("untracked.rs"), "untracked\n").unwrap();
+
+    let cmp = GitCompare::RevToIndex {
+        base: "HEAD".to_string(),
+    };
+    let res = crate::diff::diff_repository(&repo, &cmp, &[], 3, crate::diff::WhitespaceMode::Exact)
+        .unwrap();
+
+    let renamed = res
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("new.rs"))
+        .expect("staged rename must be reported");
+    assert_eq!(renamed.status, diffuse_parse::FileStatus::Renamed);
+    assert_eq!(renamed.old_path.as_deref(), Some(Path::new("old.rs")));
+    assert!(!res.diff.contains("unstaged_after_rename"));
+
+    let deleted = res
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("gone.rs"))
+        .expect("staged deletion must be reported");
+    assert_eq!(deleted.status, diffuse_parse::FileStatus::Deleted);
+
+    let added = res
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("staged_new.rs"))
+        .expect("staged addition must be reported");
+    assert_eq!(added.status, diffuse_parse::FileStatus::Added);
+
+    assert!(!res.files.iter().any(|f| f.path == Path::new("keep.rs")));
+    assert!(
+        !res.files
+            .iter()
+            .any(|f| f.path == Path::new("untracked.rs"))
+    );
+
+    // pathspec_candidates covers renames (both new and old path) and unchanged
+    // keep.rs in RevToIndex mode.
+    let cands = repo.pathspec_candidates(&cmp).unwrap();
+    assert!(cands.changed.iter().any(|p| p == "new.rs"));
+    assert!(cands.changed.iter().any(|p| p == "old.rs"));
+    assert!(cands.changed.iter().any(|p| p == "staged_new.rs"));
+    assert!(cands.unchanged.iter().any(|p| p == "keep.rs"));
+    assert!(!cands.changed.iter().any(|p| p == "untracked.rs"));
+
+    // Invalid base ref returns an error.
+    let bad = GitCompare::RevToIndex {
+        base: "nonexistent-ref-xyz".to_string(),
+    };
+    assert!(
+        crate::diff::diff_repository(&repo, &bad, &[], 3, crate::diff::WhitespaceMode::Exact)
+            .is_err()
+    );
 }

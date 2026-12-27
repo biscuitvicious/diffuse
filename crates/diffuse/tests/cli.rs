@@ -636,6 +636,106 @@ fn single_ref_diffs_against_working_tree_not_head() {
     );
 }
 
+/// `diffuse --staged <ref>` (and `--cached`, `-s`, `<ref> --staged`,
+/// `review --staged <ref>`) diffs `<ref>` against the staged index, including
+/// committed and staged changes since `<ref>` while excluding unstaged
+/// working-tree edits and untracked files.
+#[test]
+fn single_ref_staged_diffs_ref_against_index() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo_dir = tmp.path();
+    let repo = init_repo(repo_dir).unwrap();
+    commit_files(
+        &repo,
+        "c1",
+        &[
+            ("file.rs", "let v = 1;\n"),
+            ("staged.rs", "let s = 1;\n"),
+            ("clean.rs", "let c = 1;\n"),
+        ],
+    )
+    .unwrap();
+    commit_files(
+        &repo,
+        "c2",
+        &[("file.rs", "let v = 1;\nlet committed = 2;\n")],
+    )
+    .unwrap();
+
+    // Stage an edit to staged.rs, then add further unstaged edits to both
+    // staged.rs and file.rs, plus an untracked file.
+    fs::write(repo_dir.join("staged.rs"), "let s = 1;\nlet staged = 2;\n").unwrap();
+    diffuse_git::stage_file(&repo, "staged.rs").unwrap();
+    fs::write(
+        repo_dir.join("staged.rs"),
+        "let s = 1;\nlet staged = 2;\nlet unstaged_after_stage = 3;\n",
+    )
+    .unwrap();
+    fs::write(
+        repo_dir.join("file.rs"),
+        "let v = 1;\nlet committed = 2;\nlet working_only = 3;\n",
+    )
+    .unwrap();
+    fs::write(repo_dir.join("untracked.rs"), "let u = 1;\n").unwrap();
+
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .args(args)
+            .current_dir(repo_dir)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "diffuse {:?} must exit 0, stderr: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+
+    for args in [
+        &["--no-color", "-p", "--staged", "HEAD~1"][..],
+        &["--no-color", "-p", "HEAD~1", "--staged"][..],
+        &["--no-color", "-p", "--cached", "HEAD~1"][..],
+        &["--no-color", "-p", "-s", "HEAD~1"][..],
+        &["review", "--no-color", "-p", "--staged", "HEAD~1"][..],
+    ] {
+        let stdout = run(args);
+        assert!(
+            stdout.contains("let committed = 2;"),
+            "diffuse {args:?} must include HEAD~1..HEAD changes, got:\n{stdout}"
+        );
+        assert!(
+            stdout.contains("let staged = 2;"),
+            "diffuse {args:?} must include staged index changes, got:\n{stdout}"
+        );
+        assert!(
+            !stdout.contains("let working_only = 3;"),
+            "diffuse {args:?} must exclude unstaged edits on file.rs, got:\n{stdout}"
+        );
+        assert!(
+            !stdout.contains("let unstaged_after_stage = 3;"),
+            "diffuse {args:?} must exclude unstaged edits after staging, got:\n{stdout}"
+        );
+        assert!(
+            !stdout.contains("untracked.rs"),
+            "diffuse {args:?} must exclude untracked files, got:\n{stdout}"
+        );
+    }
+
+    // Explicit unmodified pathspec in `--staged <ref>` mode must still
+    // materialize the file as Unmodified.
+    let json_stdout = run(&["--json", "--staged", "HEAD~1", "--", "clean.rs"]);
+    let parsed: diffuse::wire::PipelineOutput = serde_json::from_str(&json_stdout).unwrap();
+    assert_eq!(parsed.files.len(), 1);
+    assert_eq!(parsed.files[0].path, Path::new("clean.rs"));
+    assert_eq!(
+        parsed.files[0].status,
+        diffuse::core::FileStatus::Unmodified
+    );
+}
+
 /// `diffuse -U 3 -p` honors context flag.
 #[test]
 fn test_cli_context_flag() {

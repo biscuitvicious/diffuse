@@ -5,7 +5,7 @@ use std::{ffi::OsString, path::PathBuf};
 use diffuse_git::mutation;
 
 use crate::core::{
-    ENGINE_CONTEXT, GitCompare, PipelineOptions,
+    ENGINE_CONTEXT, PipelineOptions,
     git::{load_git_compare_subset_with_notes, load_git_compare_with_notes},
     pipeline::run_pipeline_full,
 };
@@ -224,10 +224,12 @@ pub fn reload_specific_files(state: &mut AppState, paths: &[PathBuf]) -> Result<
     Ok(checked_count)
 }
 
-/// Toggle between viewing staged changes and unstaged working tree changes.
-/// Always switches the view, even when the target side has no changes (the
-/// empty view then follows the filesystem watcher). Returns an error only when
-/// viewing a commit range, or if the git repository cannot be loaded.
+/// Toggle between viewing working-tree changes and staged-index changes,
+/// preserving any explicit base `<ref>` (`diffuse <ref>` ↔ `diffuse --staged
+/// <ref>`). Always switches the view, even when the target side has no changes
+/// (the empty view then follows the filesystem watcher). Returns an error only
+/// when viewing a fixed commit range, or if the git repository cannot be
+/// loaded.
 pub fn toggle_staged_action(state: &mut AppState) -> Result<(), String> {
     let Some((repo_root, compare)) = state.spec.git_subject() else {
         return Err("cannot toggle staged: not in a git repository review".into());
@@ -235,14 +237,8 @@ pub fn toggle_staged_action(state: &mut AppState) -> Result<(), String> {
     if state.commit_range.is_some() {
         return Err("cannot switch between staged and unstaged when viewing a commit range".into());
     }
-    let next_compare = match compare {
-        GitCompare::Worktree => GitCompare::Staged,
-        GitCompare::Staged => GitCompare::Worktree,
-        GitCompare::RevToWorktree { .. } | GitCompare::Range { .. } => {
-            return Err(
-                "cannot switch between staged and unstaged when viewing a commit range".into(),
-            );
-        }
+    let Some(next_compare) = compare.toggle_staged() else {
+        return Err("cannot switch between staged and unstaged when viewing a commit range".into());
     };
     let repo_root = repo_root.to_path_buf();
     let notes_db = state.visible_notes_db();

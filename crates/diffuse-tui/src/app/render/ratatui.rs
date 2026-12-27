@@ -10,6 +10,7 @@ use ratatui::{
 
 use crate::{
     app::{AppState, SearchMode},
+    core::GitCompare,
     view::{
         SearchOverlayStatus, StatusBarContext, bottom_ribbon_line_for,
         file_browser::{file_browser_divider_lines, file_browser_lines, scrollbar_column_lines},
@@ -201,12 +202,23 @@ impl AppState {
         let mut chunk_idx = 0;
 
         // 1. Header Bar
+        let base_ref_range;
+        let header_range = match self.commit_range.as_deref() {
+            Some(range) => Some(range),
+            None => match self.spec.compare().and_then(GitCompare::base_ref) {
+                Some(base) => {
+                    base_ref_range = format!("{base}..");
+                    Some(base_ref_range.as_str())
+                }
+                None => None,
+            },
+        };
         let header_line = crate::view::header_bar_line(
             &self.repo,
             &self.theme,
             Some(total_counts),
             Some(&self.active_output().branch),
-            self.commit_range.as_deref(),
+            header_range,
             self.spec.is_staged(),
             self.header_file_count(),
             main_width,
