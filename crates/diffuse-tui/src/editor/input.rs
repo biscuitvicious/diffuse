@@ -283,3 +283,54 @@ impl Editor {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    use super::*;
+
+    #[test]
+    fn test_editor_handle_key_shortcuts() {
+        let mut editor = Editor::new("hello world");
+
+        // Ctrl-a: home
+        let ev = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+        assert_eq!(editor.handle_key(ev), EditorAction::CursorMoved);
+        assert_eq!(editor.cursor(), (0, 0));
+
+        // Ctrl-e: end
+        let ev = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL);
+        assert_eq!(editor.handle_key(ev), EditorAction::CursorMoved);
+        assert_eq!(editor.cursor(), (0, 11));
+
+        // Ctrl-w: kill word backward
+        let ev = KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(editor.handle_key(ev), EditorAction::Modified);
+        assert_eq!(editor.text(), "hello ");
+
+        // Ctrl-y: yank
+        let ev = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL);
+        assert_eq!(editor.handle_key(ev), EditorAction::Modified);
+        assert_eq!(editor.text(), "hello world");
+
+        // Ctrl-d: delete forward (at col 11 = nothing to delete)
+        editor.set_cursor(0, 0);
+        let ev = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+        assert_eq!(editor.handle_key(ev), EditorAction::Modified);
+        assert_eq!(editor.text(), "ello world");
+
+        // Ctrl-_: undo
+        let ev = KeyEvent::new(KeyCode::Char('_'), KeyModifiers::CONTROL);
+        assert_eq!(editor.handle_key(ev), EditorAction::Modified);
+        assert_eq!(editor.text(), "hello world");
+
+        // Ctrl-s: submit
+        let ev = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        assert_eq!(editor.handle_key(ev), EditorAction::Submit);
+
+        // Esc: cancel
+        let ev = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(editor.handle_key(ev), EditorAction::Cancel);
+    }
+}

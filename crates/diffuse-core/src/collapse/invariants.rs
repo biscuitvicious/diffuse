@@ -237,3 +237,168 @@ pub fn check_del_add_topological_order(h: &Hunk, res: &[Row]) -> Result<(), Stri
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::PathBuf};
+
+    use diffuse_syntax::registry::lang_profile;
+
+    use super::*;
+    use crate::{
+        collapse::collapse_hunk_rows,
+        parse::{AddLine, CtxLine, DelLine},
+    };
+
+    fn hunk(rows: Vec<Row>) -> Hunk {
+        Hunk {
+            old_start: 1,
+            old_count: 1,
+            new_start: 1,
+            new_count: 1,
+            section: String::new(),
+            rows,
+            above_ctx: 0,
+            below_ctx: 0,
+        }
+    }
+
+    fn load_scrollbar_grab_drag_dispatch_hunk() -> Option<Hunk> {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let patch_path =
+            manifest_dir.join("../../tests/golden/scrollbar-grab-drag/fixture/diff.patch");
+        let patch = fs::read_to_string(&patch_path).ok()?;
+        let files = crate::parse::parse_diff(&patch).unwrap();
+        let dispatch = files
+            .iter()
+            .find(|f| f.path.to_string_lossy().contains("dispatch.rs"))
+            .expect("dispatch.rs must exist");
+        Some(dispatch.hunks[1].clone())
+    }
+
+    #[test]
+    fn test_dbc_invariant_2_no_orphaned_continuation_dels() {
+        let Some(h) = load_scrollbar_grab_drag_dispatch_hunk() else {
+            return;
+        };
+        let profile = lang_profile("rs");
+        let res = collapse_hunk_rows(&h, None, None, profile);
+
+        check_no_orphaned_continuation_dels(&h, &res)
+            .expect("No orphaned continuation deletions violated");
+    }
+
+    #[test]
+    fn test_dbc_invariant_3_context_old_line_monotonicity() {
+        let Some(h) = load_scrollbar_grab_drag_dispatch_hunk() else {
+            return;
+        };
+        let profile = lang_profile("rs");
+        let res = collapse_hunk_rows(&h, None, None, profile);
+
+        check_context_old_line_monotonicity(&res).expect("Context old line monotonicity violated");
+    }
+
+    #[test]
+    fn test_dbc_invariant_4_del_add_topological_order() {
+        let Some(h) = load_scrollbar_grab_drag_dispatch_hunk() else {
+            return;
+        };
+        let profile = lang_profile("rs");
+        let res = collapse_hunk_rows(&h, None, None, profile);
+
+        check_del_add_topological_order(&h, &res).expect("Del/add topological order violated");
+    }
+
+    #[test]
+    fn test_dbc_macro_invariant_2_no_orphaned_continuation_dels() {
+        let Some(h) = load_scrollbar_grab_drag_dispatch_hunk() else {
+            return;
+        };
+        let profile = lang_profile("rs");
+        let res = collapse_hunk_rows(&h, None, None, profile);
+        crate::invariant!(
+            check_no_orphaned_continuation_dels(&h, &res).is_ok(),
+            "{}",
+            check_no_orphaned_continuation_dels(&h, &res)
+                .err()
+                .unwrap_or_default()
+        );
+    }
+
+    #[test]
+    fn test_dbc_macro_invariant_3_context_old_line_monotonicity() {
+        let Some(h) = load_scrollbar_grab_drag_dispatch_hunk() else {
+            return;
+        };
+        let profile = lang_profile("rs");
+        let res = collapse_hunk_rows(&h, None, None, profile);
+        crate::invariant!(
+            check_context_old_line_monotonicity(&res).is_ok(),
+            "{}",
+            check_context_old_line_monotonicity(&res)
+                .err()
+                .unwrap_or_default()
+        );
+    }
+
+    #[test]
+    fn test_dbc_macro_invariant_4_del_add_topological_order() {
+        let Some(h) = load_scrollbar_grab_drag_dispatch_hunk() else {
+            return;
+        };
+        let profile = lang_profile("rs");
+        let res = collapse_hunk_rows(&h, None, None, profile);
+        crate::invariant!(
+            check_del_add_topological_order(&h, &res).is_ok(),
+            "{}",
+            check_del_add_topological_order(&h, &res)
+                .err()
+                .unwrap_or_default()
+        );
+    }
+
+    #[test]
+    fn test_reflow_filter_preserves_context_old_line_monotonicity() {
+        let h = hunk(vec![
+            Row::ctx(CtxLine::new(1, 1, "context before")),
+            Row::add(AddLine::new(2, "}")),
+            Row::del(DelLine::new(2, "files.push(item);")),
+            Row::add(AddLine::new(3, "files.push(item);")),
+            Row::del(DelLine::new(3, "}")),
+            Row::ctx(CtxLine::new(4, 4, "context after")),
+        ]);
+        let profile = lang_profile("rs");
+        let res = collapse_hunk_rows(&h, None, None, profile);
+        assert!(check_context_old_line_monotonicity(&res).is_ok());
+
+        // Direct O(n) monotonicity violation checks (before-ctx and after-ctx).
+        let bad_before = vec![
+            Row::del(DelLine::new(5, "old5")),
+            Row::ctx(CtxLine::new(4, 4, "ctx4")),
+        ];
+        assert!(check_context_old_line_monotonicity(&bad_before).is_err());
+
+        let bad_after = vec![
+            Row::ctx(CtxLine::new(4, 4, "ctx4")),
+            Row::del(DelLine::new(3, "old3")),
+        ];
+        assert!(check_context_old_line_monotonicity(&bad_after).is_err());
+
+        // Direct topological del/add check: fast-exit when no unpaired del/add,
+        // and error when an unpaired del follows an unpaired add from the same
+        // del-before-add raw cluster.
+        let raw_h = hunk(vec![
+            Row::del(DelLine::new(1, "old1")),
+            Row::add(AddLine::new(1, "new1")),
+        ]);
+        assert!(
+            check_del_add_topological_order(&raw_h, &[Row::del(DelLine::new(1, "old1"))]).is_ok()
+        );
+        let inverted = vec![
+            Row::add(AddLine::new(1, "new1")),
+            Row::del(DelLine::new(1, "old1")),
+        ];
+        assert!(check_del_add_topological_order(&raw_h, &inverted).is_err());
+    }
+}

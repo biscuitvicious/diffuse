@@ -988,4 +988,114 @@ mod tests {
         ));
         assert_eq!(g_pairs.len(), prefix);
     }
+
+    #[test]
+    fn test_alignment_tape_backtick_path_not_fragmented() {
+        let old = "5. **Install the extension** — `extension/pi/scripts/install.sh`";
+        let new = "5. **Install (dev by default)** — `./scripts/check.sh` already installs";
+        let tape = crate::tape::AlignmentTape::from_texts(old, new, None);
+        let runs = tape.to_merged_runs();
+        let tuples: Vec<(RunKind, &str)> = runs.iter().map(|r| (r.kind, r.text)).collect();
+
+        // Two-Part MDL interior-anchor coarsening prunes the overfitting
+        // interior bridges (`** — \``, `scripts/`, `.sh\``) whose combinatorial
+        // cut cost exceeds their self-information, leaving only the exact
+        // shared prefix:
+        assert_eq!(
+            tuples,
+            vec![
+                (RunKind::Ctx, "5. **Install "),
+                (
+                    RunKind::Del,
+                    "the extension** — `extension/pi/scripts/install.sh`"
+                ),
+                (
+                    RunKind::Add,
+                    "(dev by default)** — `./scripts/check.sh` already installs"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_mdl_polish_merges_low_info_bridge_between_two_sided_substitutions_only() {
+        let rs = diffuse_syntax::registry::lang_profile("rs");
+
+        // 1. Low-information interior bridge ("a") flanked immediately on BOTH
+        //    sides by two-sided substitutions (diffcoord-anchoring:545) merges
+        //    into one crisp replacement span under Two-Part MDL polish.
+        let old_prose = "/// Check whether a note anchors cleanly in a file's content lines. Anchoring semantics:";
+        let new_prose =
+            "/// Check whether a note anchors against a row slice. Anchoring semantics:";
+        let runs =
+            crate::tape::AlignmentTape::from_texts(old_prose, new_prose, rs).to_merged_runs();
+        let pairs: Vec<(RunKind, &str)> = runs.iter().map(|r| (r.kind, r.text)).collect();
+        assert_eq!(
+            pairs,
+            vec![
+                (RunKind::Ctx, "/// Check whether a note anchors "),
+                (RunKind::Del, "cleanly in a file's content lines"),
+                (RunKind::Add, "against a row slice"),
+                (RunKind::Ctx, ". Anchoring semantics:"),
+            ],
+            "low-info interior bridge between two-sided substitutions must merge"
+        );
+
+        // 2. Interior bridge adjacent to a ONE-SIDED edit (pure Del or pure
+        //    Add) must NOT be dissolved, so polish never fabricates a synthetic
+        //    Del/Add.
+        let old_onesided = "long_about = \"Create a new review note anchored to a specific file and line range. \\";
+        let new_onesided =
+            "long_about = \"Create a new review note anchored to diff coordinates on a file. \\";
+        let os_runs =
+            crate::tape::AlignmentTape::from_texts(old_onesided, new_onesided, rs).to_merged_runs();
+        assert!(
+            os_runs
+                .iter()
+                .any(|r| r.kind == RunKind::Ctx && r.text.contains("file")),
+            "bridge flanked by one-sided deletions must stay Ctx (no fabricated `+file`): {os_runs:?}"
+        );
+
+        let old_tail = "assert_eq!(f.hunks[0].old_start, 10);";
+        let new_tail = "assert_eq!(f.hunks[0].old_start, 5); // expanded leading context (line 11 - 6 = line 5)";
+        let tail_runs =
+            crate::tape::AlignmentTape::from_texts(old_tail, new_tail, rs).to_merged_runs();
+        assert!(
+            tail_runs
+                .iter()
+                .any(|r| r.kind == RunKind::Ctx && r.text == ");"),
+            "delimiter-only bridge before a one-sided trailing comment addition must stay Ctx: {tail_runs:?}"
+        );
+
+        // 3. Word-bearing interior bridge (`alnum > 0`) flanked by one
+        //    two-sided substitution and one one-sided edit merges cleanly
+        //    (prose/phrase).
+        let old_word = "// Deserialize note without lineHash (new schema)";
+        let new_word = "// Deserialize note without contentHash";
+        let word_runs =
+            crate::tape::AlignmentTape::from_texts(old_word, new_word, rs).to_merged_runs();
+        let word_pairs: Vec<(RunKind, &str)> = word_runs.iter().map(|r| (r.kind, r.text)).collect();
+        assert_eq!(
+            word_pairs,
+            vec![
+                (RunKind::Ctx, "// Deserialize note without "),
+                (RunKind::Del, "lineHash (new schema)"),
+                (RunKind::Add, "contentHash"),
+            ],
+            "word bridge with one two-sided flank and one one-sided flank must merge"
+        );
+
+        // 4. Leading non-whitespace anchor after pure-whitespace indent change
+        //    is not an interior bridge and stays Ctx.
+        let old_lead = "        let tok = theme.render_token(\"muted\", \"|\", rk, None, None);";
+        let new_lead = "    let code_ctx = theme.render_token(TokenColor::Code, \"code\", \"ctx\", None, None);";
+        let lead_runs =
+            crate::tape::AlignmentTape::from_texts(old_lead, new_lead, rs).to_merged_runs();
+        assert!(
+            lead_runs
+                .iter()
+                .any(|r| r.kind == RunKind::Ctx && r.text.contains("let ")),
+            "leading `let ` anchor after indent-only change must stay Ctx: {lead_runs:?}"
+        );
+    }
 }

@@ -112,3 +112,120 @@ pub fn region_at(regions: &[FenceRegion], line: u32) -> Option<&FenceRegion> {
 pub fn region_profile(region: &FenceRegion) -> Option<&'static LangProfile> {
     region.lang.as_deref().and_then(lang_profile)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{ptr::addr_eq, string::ToString};
+
+    use super::*;
+
+    // Rust doc-comment fences with doctest execution modifiers — `no_run`,
+    // `ignore`, `should_panic`, `compile_fail`, `edition2021`, `ignore_linux`,
+    // and combos like `rust,no_run,edition2021` — still contain valid Rust
+    // syntax and must open a region that RESOLVES to the `rs` profile. The
+    // fence regex's capture group must accept commas, and `lang_profile` must
+    // recognize the modifier list as Rust (bare `no_run`/`edition*` tags imply
+    // Rust inside a `.rs` doc). The region's `lang` carries the raw tag; the
+    // profile is resolved per-row via `lang_profile(lang)`.
+    fn lines(v: &[&str]) -> Vec<String> {
+        v.iter().map(ToString::to_string).collect()
+    }
+
+    /// Assert the region's tag resolves to a target profile key.
+    fn region_is(rs: &LangProfile, doc: &[String], want: &str) {
+        let regions = fence_regions(doc, Some(rs));
+        assert_eq!(regions.len(), 1, "should open exactly one region");
+        let lang = regions[0].lang.as_deref().expect("region has a lang");
+        let resolved = lang_profile(lang).expect("lang resolves to a profile");
+        let want_prof = lang_profile(want).unwrap();
+        assert!(
+            addr_eq(resolved, want_prof),
+            "tag `{lang}` must resolve to the `{want}` profile"
+        );
+    }
+
+    #[test]
+    fn rust_doc_fence_with_execution_modifier_opens_rust_region() {
+        let rs = lang_profile("rs").unwrap();
+        let cases = [
+            "```rust",
+            "```rust,no_run",
+            "```no_run",
+            "```should_panic",
+            "```compile_fail",
+            "```ignore",
+            "```edition2021",
+            "```ignore_linux",
+            "```rust,no_run,edition2021",
+            "```no_run,ignore",
+        ];
+        for tag in cases {
+            let doc = lines(&[
+                "/// leading prose.",
+                &format!("/// {tag}"),
+                "/// let x = 42;",
+                "/// ```",
+                "/// trailing prose.",
+            ]);
+            region_is(rs, &doc, "rs");
+            // The code line (line 3) is inside the region bounded by the
+            // opening fence (line 2) and closing fence (line 4).
+            let regions = fence_regions(&doc, Some(rs));
+            assert_eq!(regions[0].start, 3);
+            assert_eq!(regions[0].end, 3);
+        }
+    }
+
+    #[test]
+    fn rust_doc_fence_unlabeled_defaults_to_rust() {
+        let rs = lang_profile("rs").unwrap();
+        let doc = lines(&["/// ```", "/// let x = 5;", "/// ```"]);
+        region_is(rs, &doc, "rs");
+    }
+
+    #[test]
+    fn rust_doc_fence_named_other_language_overrides_rust_default() {
+        // A ` ```python ` example embedded in a rust crate's doc highlights
+        // as python, not rust — the language alias takes precedence over the
+        // implied-rust default.
+        let rs = lang_profile("rs").unwrap();
+        let doc = lines(&["/// ```python", "/// def f(): pass", "/// ```"]);
+        region_is(rs, &doc, "py");
+    }
+
+    #[test]
+    fn md_fence_with_rust_modifier_opens_rust_region() {
+        let md = lang_profile("md").unwrap();
+        let doc = lines(&["```rust,no_run", "let x = 42;", "```"]);
+        let regions = fence_regions(&doc, Some(md));
+        assert_eq!(regions.len(), 1);
+        let lang = regions[0].lang.as_deref().expect("region has a lang");
+        assert!(
+            addr_eq(lang_profile(lang).unwrap(), lang_profile("rs").unwrap()),
+            "md fence tag `{lang}` must resolve to the rs profile"
+        );
+    }
+
+    #[test]
+    fn fence_regions_unclosed_ignore_block_does_not_invert_subsequent_prose() {
+        let rs = lang_profile("rs").unwrap();
+        let lines = vec![
+            "/// ```ignore".to_string(),
+            "/// let x = 1;".to_string(),
+            "/// ```ignore".to_string(),
+            "/// let y = 2;".to_string(),
+            "/// ```".to_string(),
+            "/// **Closure / `fn` item (typed handle)** — a single serialized payload in,"
+                .to_string(),
+            "/// ```ignore".to_string(),
+            "/// let z = 3;".to_string(),
+            "/// ```".to_string(),
+        ];
+        let regions = fence_regions(&lines, Some(rs));
+        let line6_region = region_at(&regions, 6);
+        assert!(
+            line6_region.is_none(),
+            "line 6 prose comment is NOT inside a code fence region"
+        );
+    }
+}

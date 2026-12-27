@@ -135,3 +135,73 @@ impl Repo {
             .unwrap_or(false)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use crate::{path::canonicalize_path, testing::init_test_git_repo};
+
+    use super::*;
+
+    #[test]
+    fn test_repo_discovery_and_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (_c1, _c2, _c3, c4) = init_test_git_repo(dir);
+
+        // Repo from root (canonicalize both sides so Windows 8.3 short paths
+        // like `RUNNER~1` and macOS `/var` -> `/private/var` symlinks compare
+        // equal).
+        let expected_root = canonicalize_path(dir);
+        let repo = Repo::from_root(dir);
+        assert_eq!(
+            repo.root().map(canonicalize_path),
+            Some(expected_root.clone())
+        );
+        assert!(repo.is_work_tree());
+        assert_eq!(repo.head_commit(), Some(c4.clone()));
+        assert!(!repo.branch().is_empty());
+
+        // Repo discover from subpath
+        let sub = dir.join("nested/subdir");
+        fs::create_dir_all(&sub).unwrap();
+        let discovered = Repo::discover(&sub).expect("discovery from subdir");
+        assert_eq!(
+            discovered.root().map(canonicalize_path),
+            Some(expected_root.clone())
+        );
+        assert_eq!(discovered.head_commit(), Some(c4));
+
+        // Discover outside repo
+        let non_repo = tempfile::tempdir().unwrap();
+        assert!(Repo::discover(non_repo.path()).is_none());
+
+        // With key and key_opt
+        let repo_with_key = repo.clone().with_key("my-repo");
+        assert_eq!(repo_with_key.key(), Some("my-repo"));
+        assert_eq!(repo_with_key.display_name(), "my-repo");
+        let repo_opt = repo.clone().with_key_opt(Some("opt-repo".to_string()));
+        assert_eq!(repo_opt.key(), Some("opt-repo"));
+        assert_eq!(repo_opt.display_name(), "opt-repo");
+
+        // Rooted without explicit key uses canonical path for key, file_name
+        // for display
+        let expected_name = dir.file_name().unwrap().to_str().unwrap();
+        assert_eq!(repo.key(), Some(expected_root.to_str().unwrap()));
+        assert_eq!(repo.display_name(), expected_name);
+
+        // Unrooted without key returns None for key, "<unnamed>" for display
+        let unrooted_empty = Repo {
+            root: None,
+            key: None,
+        };
+        assert_eq!(unrooted_empty.key(), None);
+        assert_eq!(unrooted_empty.display_name(), "<unnamed>");
+
+        // Unrooted with key
+        let unrooted_key = Repo::from_key("custom");
+        assert_eq!(unrooted_key.key(), Some("custom"));
+        assert_eq!(unrooted_key.display_name(), "custom");
+    }
+}

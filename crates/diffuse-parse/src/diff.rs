@@ -429,3 +429,369 @@ pub fn parse_diff(raw: &str) -> Result<Vec<DiffFile>, HunkCountMismatch> {
     parse_diff_for_each(raw, |f| files.push(f))?;
     Ok(files)
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    pub(crate) const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs
+index 111..222 100644
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -10,1 +10,2 @@ fn old() {
+-old line one
++new line one
++new line two
+diff --git a/README.md b/README.md
+new file mode 100644
+index 000..333
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,2 @@
++# Title
++Body
+diff --git a/old.txt b/old.txt
+deleted file mode 100644
+index 444..000
+--- a/old.txt
++++ /dev/null
+@@ -1,2 +0,0 @@
+-gone
+-bye
+diff --git a/old_renamed.rs b/new_renamed.rs
+similarity index 90%
+rename from old_renamed.rs
+rename to new_renamed.rs
+index 555..666 100644
+--- a/old_renamed.rs
++++ b/new_renamed.rs
+@@ -1,1 +1,1 @@
+-same
++changed
+";
+
+    #[test]
+    fn parse_diff_multi_file_new_deleted_rename() {
+        let files = parse_diff(DIFF).unwrap();
+        assert_eq!(files.len(), 4, "expected 4 files");
+        let a = &files[0];
+        assert_eq!(a.path, Path::new("src/a.rs"));
+        assert_eq!(a.status, FileStatus::Modified, "file 0 modified");
+        assert_eq!(a.hunks.len(), 1, "file 0 one hunk");
+        assert_eq!(
+            a.hunks[0]
+                .rows
+                .iter()
+                .filter(|r| matches!(r, Row::Add { .. }))
+                .count(),
+            2,
+            "2 adds"
+        );
+        assert_eq!(
+            a.hunks[0]
+                .rows
+                .iter()
+                .filter(|r| matches!(r, Row::Del { .. }))
+                .count(),
+            1,
+            "1 del"
+        );
+        let add_row = a.hunks[0]
+            .rows
+            .iter()
+            .find(
+                |r| matches!(r, Row::Add { line: add_line, .. } if add_line.text == "new line one"),
+            )
+            .expect("add row");
+        assert_eq!(add_row.new_line(), Some(10), "add row newLine 10");
+        let del_row = a.hunks[0]
+            .rows
+            .iter()
+            .find(|r| matches!(r, Row::Del { .. }))
+            .expect("del row");
+        assert_eq!(del_row.old_line(), Some(10), "del row oldLine 10");
+        assert_eq!(files[1].status, FileStatus::Added, "README added");
+        assert_eq!(files[2].status, FileStatus::Deleted, "old.txt deleted");
+        assert_eq!(files[3].status, FileStatus::Renamed);
+        assert_eq!(
+            files[3].old_path.as_deref(),
+            Some(Path::new("old_renamed.rs")),
+            "rename from"
+        );
+        assert_eq!(files[3].path, Path::new("new_renamed.rs"), "rename to");
+    }
+
+    #[test]
+    fn parse_diff_pure_rename_zero_hunks() {
+        let diff = "diff --git a/src/old.rs b/src/new.rs
+similarity index 100%
+rename from src/old.rs
+rename to src/new.rs
+";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].status, FileStatus::Renamed);
+        assert_eq!(files[0].old_path.as_deref(), Some(Path::new("src/old.rs")));
+        assert_eq!(files[0].path, Path::new("src/new.rs"));
+        assert!(files[0].hunks.is_empty());
+    }
+
+    #[test]
+    fn parse_diff_zero_hunk_modified_section_is_kept() {
+        // A whitespace-insensitive tape (`git diff -w`): a file whose only
+        // changes are whitespace-suppressed carries a complete `---`/`+++`
+        // content section and zero hunks. It must survive parsing — the
+        // resurface pass synthesizes its changes from the content snapshots.
+        let diff = "diff --git a/f.rs b/f.rs
+index 1111111..2222222 100644
+--- a/f.rs
++++ b/f.rs
+";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, Path::new("f.rs"));
+        assert!(files[0].hunks.is_empty());
+    }
+
+    #[test]
+    fn parse_diff_bare_git_header_is_dropped() {
+        // A `diff --git` line without a content section is not a file.
+        let diff = "diff --git a/garbage b/garbage
+";
+        assert!(parse_diff(diff).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_parse_diff_tab_terminated_paths() {
+        let diff = "diff --git a/plan/Ratatui Migration.md b/plan/Ratatui Migration.md\t
+--- a/plan/Ratatui Migration.md\t
++++ b/plan/Ratatui Migration.md\t
+@@ -1,1 +1,2 @@
+ # Heading
++New Line
+";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, Path::new("plan/Ratatui Migration.md"));
+        assert!(!files[0].path.to_string_lossy().ends_with('\t'));
+    }
+
+    #[test]
+    fn test_parse_diff_quoted_paths_with_trailing_spaces_and_tabs() {
+        let diff = "diff --git \"a/file with space \" \"b/file with space \"
+--- \"a/file with space \"
++++ \"b/file with space \"
+@@ -1,1 +1,1 @@
+-old
++new
+diff --git \"a/file\\twith\\ttab\" \"b/file\\twith\\ttab\"
+--- \"a/file\\twith\\ttab\"
++++ \"b/file\\twith\\ttab\"
+@@ -1,1 +1,1 @@
+-old
++new
+";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].path, Path::new("file with space "));
+        assert_eq!(files[1].path, Path::new("file\twith\ttab"));
+    }
+
+    #[test]
+    fn test_parse_diff_mode_change_only() {
+        let diff = "diff --git a/script.sh b/script.sh
+old mode 100644
+new mode 100755
+";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, Path::new("script.sh"));
+        assert_eq!(files[0].old_mode.as_deref(), Some("100644"));
+        assert_eq!(files[0].new_mode.as_deref(), Some("100755"));
+        assert_eq!(files[0].status, FileStatus::ModeChanged);
+        assert!(files[0].hunks.is_empty());
+    }
+
+    #[test]
+    fn test_parse_diff_rename_and_mode_change() {
+        let diff = "diff --git a/old.sh b/new.sh
+old mode 100644
+new mode 100755
+similarity index 100%
+rename from old.sh
+rename to new.sh
+";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, Path::new("new.sh"));
+        assert_eq!(files[0].old_path.as_deref(), Some(Path::new("old.sh")));
+        assert_eq!(files[0].old_mode.as_deref(), Some("100644"));
+        assert_eq!(files[0].new_mode.as_deref(), Some("100755"));
+        assert_eq!(files[0].status, FileStatus::Renamed);
+        assert!(files[0].hunks.is_empty());
+    }
+
+    #[test]
+    fn test_parse_diff_binary_files() {
+        let diff = "diff --git a/logo.png b/logo.png
+index 1234567..89abcdef 100644
+Binary files a/logo.png and b/logo.png differ
+diff --git a/old.bin b/new.bin
+similarity index 80%
+rename from old.bin
+rename to new.bin
+Binary files a/old.bin and b/new.bin differ
+";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].path, Path::new("logo.png"));
+        assert!(files[0].is_binary);
+        assert_eq!(files[0].status, FileStatus::Modified);
+        assert!(files[0].hunks.is_empty());
+
+        assert_eq!(files[1].path, Path::new("new.bin"));
+        assert_eq!(files[1].old_path.as_deref(), Some(Path::new("old.bin")));
+        assert!(files[1].is_binary);
+        assert_eq!(files[1].status, FileStatus::Renamed);
+        assert!(files[1].hunks.is_empty());
+    }
+
+    #[test]
+    fn test_parse_diff_unmodified_file() {
+        let diff = "diff --git a/src/untouched.rs b/src/untouched.rs\nunmodified file mode 100644\n--- a/src/untouched.rs\n+++ b/src/untouched.rs\n";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, Path::new("src/untouched.rs"));
+        assert_eq!(files[0].status, FileStatus::Unmodified);
+        assert!(is_valid_diff_file(&files[0]));
+        assert_eq!(files[0].status.reverse(), FileStatus::Unmodified);
+    }
+
+    /// An over-claimed header (6/6 for a 3-row body) must be refused, naming
+    /// the file, the hunk position, and both extents — even though the trailing
+    /// blank input line would otherwise materialize as an empty context row.
+    #[test]
+    fn test_over_claimed_hunk_header_is_refused() {
+        let diff = "diff --git a/f.rs b/f.rs\nindex 111..222 100644\n--- a/f.rs\n+++ b/f.rs\n@@ -1,6 +1,6 @@ fn f()\n ctx\n-del\n+add\n";
+        let err = parse_diff(diff).expect_err("over-claimed header must be refused");
+        assert_eq!(err.path, Path::new("f.rs"));
+        assert_eq!((err.old_start, err.new_start), (1, 1));
+        assert_eq!((err.declared_old, err.declared_new), (6, 6));
+        assert_eq!((err.actual_old, err.actual_new), (3, 3));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("claims 6 old / 6 new") && msg.contains("carries 3 old / 3 new"),
+            "message must name both extents, got: {msg}"
+        );
+        assert!(
+            msg.contains("'f.rs'"),
+            "message must name the file, got: {msg}"
+        );
+    }
+
+    /// An under-claimed header (1/1 for a body carrying 2/2) must be refused:
+    /// the rows overflow the declared extent.
+    #[test]
+    fn test_under_claimed_hunk_header_is_refused() {
+        let diff = "diff --git a/f.rs b/f.rs\nindex 111..222 100644\n--- a/f.rs\n+++ b/f.rs\n@@ -1,1 +1,1 @@ fn f()\n ctx\n-del\n+add\n";
+        let err = parse_diff(diff).expect_err("under-claimed header must be refused");
+        assert_eq!(err.path, Path::new("f.rs"));
+        assert_eq!((err.declared_old, err.declared_new), (1, 1));
+        assert_eq!((err.actual_old, err.actual_new), (2, 2));
+    }
+
+    /// A stripped-whitespace blank line inside an exactly-claimed hunk stays a
+    /// tolerated empty context row consuming one line on each side.
+    #[test]
+    fn test_exact_hunk_with_blank_context_row_is_accepted() {
+        let diff = "diff --git a/f.rs b/f.rs\nindex 111..222 100644\n--- a/f.rs\n+++ b/f.rs\n@@ -1,3 +1,3 @@ fn f()\n ctx\n-del\n+add\n\n";
+        let files = parse_diff(diff).expect("exact counts must parse");
+        assert_eq!(files.len(), 1);
+        let rows = &files[0].hunks[0].rows;
+        assert_eq!(
+            rows.len(),
+            4,
+            "blank line must materialize as a context row"
+        );
+        match &rows[3] {
+            Row::Ctx { line: c, .. } => {
+                assert_eq!((c.old_pos, c.new_pos), (3, 3));
+                assert!(c.text.is_empty(), "blank row carries no text");
+            }
+            other => panic!("blank line must parse as context, got: {other:?}"),
+        }
+    }
+
+    /// Only the corrupt hunk's file is dropped: files parsed before the corrupt
+    /// hunk are still yielded, then parsing stops with the mismatch.
+    #[test]
+    fn test_first_valid_file_survives_later_corrupt_hunk() {
+        let diff = "diff --git a/good.rs b/good.rs\n--- a/good.rs\n+++ b/good.rs\n@@ -1,1 +1,1 @@\n-one\n+ONE\ndiff --git a/bad.rs b/bad.rs\n--- a/bad.rs\n+++ b/bad.rs\n@@ -1,9 +1,9 @@\n-x\n+y\n";
+        let mut yielded = Vec::new();
+        let err = parse_diff_for_each(diff, |f| yielded.push(f.path.clone()))
+            .expect_err("corrupt second file must be refused");
+        assert_eq!(
+            yielded,
+            vec![PathBuf::from("good.rs")],
+            "valid prefix must yield"
+        );
+        assert_eq!(err.path, Path::new("bad.rs"));
+        assert_eq!((err.declared_old, err.actual_old), (9, 2));
+    }
+
+    /// A hunk whose header follows another hunk validates the closed hunk
+    /// against its own declaration, not the running counters alone.
+    #[test]
+    fn test_second_hunk_corruption_is_refused() {
+        let diff = "diff --git a/f.rs b/f.rs\n--- a/f.rs\n+++ b/f.rs\n@@ -1,1 +1,1 @@\n-one\n+ONE\n@@ -2,7 +2,7 @@\n-two\n+TWO\n";
+        let err = parse_diff(diff).expect_err("corrupt second hunk must be refused");
+        assert_eq!((err.old_start, err.new_start), (2, 2));
+        assert_eq!((err.declared_old, err.actual_old), (7, 2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_unquote_git_path_octal_non_utf8_and_serde() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let diff = "diff --git \"a/dir/bad\\377file.rs\" \"b/dir/bad\\377file.rs\"\n\
+--- \"a/dir/bad\\377file.rs\"\n\
++++ \"b/dir/bad\\377file.rs\"\n\
+@@ -1,1 +1,1 @@\n\
+-old\n\
++new\n";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(files.len(), 1);
+        let expected = Path::new(OsStr::from_bytes(b"dir/bad\xfffile.rs"));
+        assert_eq!(files[0].path, expected);
+
+        // JSON serialization must succeed with U+FFFD fallback rather than
+        // erroring.
+        let json = serde_json::to_string(&files[0]).unwrap();
+        assert!(json.contains("\"path\":\"dir/bad\u{FFFD}file.rs\""));
+    }
+
+    #[test]
+    fn test_macos_nfd_unicode_and_quoted_paths_parse_and_display() {
+        let diff = "diff --git \"a/my dir/caf\\303\\251_nfd_e\\314\\201.rs\" \"b/my dir/caf\\303\\251_nfd_e\\314\\201.rs\"\n\
+--- \"a/my dir/caf\\303\\251_nfd_e\\314\\201.rs\"\n\
++++ \"b/my dir/caf\\303\\251_nfd_e\\314\\201.rs\"\n\
+@@ -1,1 +1,1 @@\n\
+-old\n\
++new\n";
+        let files = parse_diff(diff).unwrap();
+        assert_eq!(files.len(), 1);
+        let expected = Path::new("my dir/caf\u{00e9}_nfd_e\u{0301}.rs");
+        assert_eq!(files[0].path, expected);
+        assert_eq!(
+            path_display(&files[0].path).as_ref(),
+            "my dir/caf\u{00e9}_nfd_e\u{0301}.rs"
+        );
+
+        // Git escaped tabs, quotes, and backslashes unquote losslessly.
+        let unquoted = unquote_git_path(r#""dir/a\\b\t\"c\".rs""#);
+        assert_eq!(unquoted, PathBuf::from("dir/a\\b\t\"c\".rs"));
+    }
+}

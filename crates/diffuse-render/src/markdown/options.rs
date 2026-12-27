@@ -38,3 +38,13 @@ impl Default for MarkdownOptions {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_markdown_options_default_theme() {
+        assert_eq!(MarkdownOptions::default().theme, DiffuseTheme::dark());
+    }
+}

@@ -1631,3 +1631,6 @@ pub fn write_gutter_prefix<W: Write>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

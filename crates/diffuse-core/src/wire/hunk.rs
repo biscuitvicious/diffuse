@@ -688,3 +688,6 @@ impl OutputHunk {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

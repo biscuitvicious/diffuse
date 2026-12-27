@@ -223,3 +223,76 @@ impl AppState {
         Ok(location)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::sample_output;
+    use crate::{app::AppState, core::notes::notes_for_file};
+
+    #[test]
+    fn test_note_commit_records_content_hash() {
+        let notes_file = tempfile::NamedTempFile::new().unwrap();
+        let notes_path = notes_file.path().to_path_buf();
+        let mut state = AppState::new(
+            sample_output(),
+            "test_repo".into(),
+            notes_path,
+            crate::render::DiffuseTheme::dark(),
+        );
+
+        let file = state.current_file().unwrap().path.clone();
+        state.note_draft = Some("note with hash".into());
+        state.commit_note_draft().expect("note commit must succeed");
+
+        let notes: Vec<_> = notes_for_file(&state.notes, "test_repo", "", &file).collect();
+        assert_eq!(notes.len(), 1);
+        let hash = notes[0]
+            .content_hash
+            .expect("content_hash must be recorded");
+        // Short hash: exactly 8 hex chars (max 4-8 chars)
+        let hex = hash.to_hex();
+        assert_eq!(hex.len(), 8);
+        assert!(hex.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(format!("{hash}"), hex);
+    }
+
+    #[test]
+    fn test_targeted_note_editing_preserves_id_and_updates_text() {
+        let notes_file = tempfile::NamedTempFile::new().unwrap();
+        let notes_path = notes_file.path().to_path_buf();
+        let mut state = AppState::new(
+            sample_output(),
+            "test_repo".into(),
+            notes_path,
+            crate::render::DiffuseTheme::dark(),
+        );
+        let file = state.current_file().unwrap().path.clone();
+
+        state.note_draft = Some("Original comment text".into());
+        state.commit_note_draft().expect("note commit must succeed");
+
+        let note_row = 1;
+        state.row_idx = note_row;
+        state.vis_line = 2; // vis_line 0 = hunk div, 1 = code seg, 2 = note line
+
+        // Targeted edit via start_note_draft
+        state.start_note_draft();
+        let orig_id = state
+            .editing_note_id
+            .clone()
+            .expect("must set editing_note_id");
+        assert_eq!(state.note_draft.as_deref(), Some("Original comment text"));
+
+        // Modify the draft text
+        state.note_draft = Some("Updated comment text!".into());
+        state.commit_note_draft().expect("note commit must succeed");
+
+        assert!(state.note_draft.is_none());
+        assert!(state.editing_note_id.is_none());
+
+        let notes: Vec<_> = notes_for_file(&state.notes, "test_repo", "", &file).collect();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].id, orig_id, "editing must preserve note id");
+        assert_eq!(notes[0].text, "Updated comment text!");
+    }
+}

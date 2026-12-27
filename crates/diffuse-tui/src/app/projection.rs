@@ -318,3 +318,289 @@ impl AppState {
         self.base_output.untracked_skipped = untracked_skipped;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::app::{AppState, temp_notes_path};
+
+    #[test]
+    fn projection_toggle_from_side_by_side_switches_cleanly() {
+        let diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ a/a.rs
+@@ -1,3 +1,3 @@
+ fn main() {
+-    let x = 1;
++    let x = 2;
+ }
+";
+        let out = crate::core::pipeline::run_pipeline_full(
+            diff,
+            None,
+            None,
+            crate::core::PipelineOptions::default(),
+        );
+        let mut state = AppState::new(
+            out,
+            "repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        assert_eq!(state.view_mode(), crate::types::ViewMode::Unified);
+        assert_eq!(state.view_mode().badge(), "unified");
+
+        // Ctrl+r -> | -> Ctrl+r must immediately land in ProjectRight (never
+        // stuck in side-by-side).
+        state.toggle_projection_right();
+        assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectRight);
+        assert_eq!(state.view_mode().badge(), "project right");
+        assert_eq!(state.old_line_num.width, 0, "old gutter hidden in right");
+        assert!(state.new_line_num.width > 0, "new gutter visible in right");
+        assert_eq!(
+            state.active_output().files[0].hunks[0].rows[1].old_line,
+            Some(2),
+            "old_line metadata preserved on projected rows"
+        );
+
+        state.toggle_side_by_side();
+        assert_eq!(state.view_mode(), crate::types::ViewMode::SideBySide);
+        assert_eq!(state.view_mode().badge(), "side by side");
+        assert_eq!(
+            state.projection_mode,
+            crate::types::ProjectionMode::Unified,
+            "entering side-by-side clears stale projection_mode"
+        );
+
+        state.toggle_projection_right();
+        assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectRight);
+
+        state.toggle_projection_left();
+        assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectLeft);
+        assert_eq!(state.view_mode().badge(), "project left");
+        assert!(state.old_line_num.width > 0, "old gutter visible in left");
+        assert_eq!(state.new_line_num.width, 0, "new gutter hidden in left");
+        assert_eq!(
+            state.active_output().files[0].hunks[0].rows[1].new_line,
+            Some(2),
+            "new_line metadata preserved on projected rows"
+        );
+
+        // Exiting projection restores the prior explicit side-by-side mode.
+        state.toggle_projection_left();
+        assert_eq!(state.view_mode(), crate::types::ViewMode::SideBySide);
+
+        // On a wide auto-split terminal (`explicit_side_by_side == None`),
+        // entering and exiting projection returns to side-by-side; a resize
+        // while projected does not kick out of projection.
+        state.explicit_side_by_side = None;
+        state.terminal_width = 220;
+        state.adapt_side_by_side_to_width(220);
+        assert_eq!(state.view_mode(), crate::types::ViewMode::SideBySide);
+        state.toggle_projection_right();
+        assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectRight);
+        state.adapt_side_by_side_to_width(220);
+        assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectRight);
+        state.toggle_projection_right();
+        assert_eq!(state.view_mode(), crate::types::ViewMode::SideBySide);
+
+        // On a narrow auto terminal, exiting projection returns to unified.
+        state.terminal_width = 100;
+        state.adapt_side_by_side_to_width(100);
+        assert_eq!(state.view_mode(), crate::types::ViewMode::Unified);
+        state.toggle_projection_left();
+        assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectLeft);
+        state.toggle_projection_left();
+        assert_eq!(state.view_mode(), crate::types::ViewMode::Unified);
+
+        // Initializing directly into a projection mode hides the irrelevant
+        // gutter and clears side-by-side/raw overrides immediately.
+        let projected_left = AppState::new(
+            crate::core::pipeline::run_pipeline_full(
+                diff,
+                None,
+                None,
+                crate::core::PipelineOptions::default(),
+            ),
+            "repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        )
+        .with_explicit_side_by_side(Some(true))
+        .with_projection_mode(crate::types::ProjectionMode::Left);
+        assert_eq!(
+            projected_left.view_mode(),
+            crate::types::ViewMode::ProjectLeft
+        );
+        assert!(projected_left.old_line_num.width > 0);
+        assert_eq!(projected_left.new_line_num.width, 0);
+    }
+
+    #[test]
+    fn note_callout_stays_anchored_in_projection_modes() {
+        use diffuse_core::notes::{DiffCoord, LineHash, NoteLocation, NoteStatus, ReviewNote};
+        let diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ a/a.rs
+@@ -1,3 +1,3 @@
+ fn main() {
+-    let x = 1;
++    let x = 2;
+ }
+";
+        let out = crate::core::pipeline::run_pipeline_full(
+            diff,
+            None,
+            None,
+            crate::core::PipelineOptions::default(),
+        );
+        let mod_row = out.files[0]
+            .iter_rows()
+            .find(|r| r.kind == crate::core::parse::RowKind::Mod)
+            .expect("mod row")
+            .clone();
+        let mut state = AppState::new(
+            out,
+            "repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        let note = ReviewNote {
+            id: "n1".into(),
+            file: std::path::PathBuf::from("a.rs"),
+            location: NoteLocation::Line {
+                coord: DiffCoord::from_row(&mod_row).unwrap(),
+            },
+            text: "check this".into(),
+            created_at: 0,
+            content_hash: LineHash::of_rows(std::slice::from_ref(&mod_row)),
+            status: NoteStatus::Open,
+            original_source_rows: vec![mod_row],
+        };
+
+        for mode in [
+            crate::types::ProjectionMode::Unified,
+            crate::types::ProjectionMode::Left,
+            crate::types::ProjectionMode::Right,
+        ] {
+            state.set_projection_mode(mode);
+            let target = state.note_target_row(0, &note);
+            let banner = state.first_row_of_file(0);
+            assert_ne!(
+                target, banner,
+                "note should stay anchored to mod row in {mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unloaded_file_dropped_by_projection_on_load_cleans_up_deterministically() {
+        use diffuse_core::wire::FileLoadState;
+        let diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ a/a.rs
+@@ -1,3 +1,3 @@
+ fn a() {
+-    let x = 1;
++    let x = 2;
+ }
+diff --git a/b.rs b/b.rs
+--- a/b.rs
++++ b/b.rs
+@@ -1,3 +1,3 @@
+ fn b() {
+-    let y = 1;
++    let y = 2;
+ }
+diff --git a/c.rs b/c.rs
+--- a/c.rs
++++ b/c.rs
+@@ -1,3 +1,3 @@
+ fn c() {
+-    let z = 1;
++    let z = 2;
+ }
+";
+        let out = crate::core::pipeline::run_pipeline_full(
+            diff,
+            None,
+            None,
+            crate::core::PipelineOptions::default(),
+        );
+        let mut state = AppState::new(
+            out,
+            "repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        // Mark a.rs unloaded with a raw_source that only contains an addition
+        // (no dels/mods), and collapse c.rs.
+        let add_only_diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ a/a.rs\n@@ -1,1 +1,2 @@\n fn a() {}\n+fn added() {}\n";
+        let add_only_file = crate::core::pipeline::run_pipeline_full(
+            add_only_diff,
+            None,
+            None,
+            crate::core::PipelineOptions::default(),
+        )
+        .files
+        .remove(0);
+
+        state.toggle_file_collapse(0); // collapses a.rs and releases memory
+        assert_eq!(
+            state.base_output.files[0].load_state,
+            FileLoadState::Unloaded
+        );
+        state.base_output.files[0].raw_source = Some(diffuse_core::wire::RawFileSource::Raw {
+            path: "a.rs".into(),
+            diff: std::sync::Arc::new(add_only_diff.to_string()),
+            new_content: None,
+            old_content: None,
+        });
+        state.toggle_file_collapse(2); // c.rs collapsed at index 2
+        state.toggle_projection_left();
+        assert_eq!(state.active_output().files.len(), 3);
+        assert!(state.collapsed_files.contains(&2));
+
+        // Expanding/loading a.rs yields add-only content -> dropped from Left.
+        // c.rs must shift cleanly from index 2 to index 1.
+        state.finish_on_demand_expand(0, add_only_file.clone());
+        assert_eq!(state.active_output().files.len(), 2);
+        assert!(state.collapsed_files.contains(&1));
+        assert!(!state.collapsed_files.contains(&2));
+        for fr in &state.flat {
+            let _ = state.row_of(fr);
+        }
+
+        // Verify sync path performs the exact same deterministic cleanup.
+        let mut state_sync = AppState::new(
+            crate::core::pipeline::run_pipeline_full(
+                diff,
+                None,
+                None,
+                crate::core::PipelineOptions::default(),
+            ),
+            "repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        state_sync.toggle_file_collapse(0);
+        state_sync.base_output.files[0].raw_source = Some(diffuse_core::wire::RawFileSource::Raw {
+            path: "a.rs".into(),
+            diff: std::sync::Arc::new(add_only_diff.to_string()),
+            new_content: None,
+            old_content: None,
+        });
+        state_sync.toggle_file_collapse(2);
+        state_sync.toggle_projection_left();
+        assert_eq!(state_sync.active_output().files.len(), 3);
+        state_sync.ensure_file_loaded_sync(0);
+        assert_eq!(state_sync.active_output().files.len(), 2);
+        assert!(state_sync.collapsed_files.contains(&1));
+        assert!(!state_sync.collapsed_files.contains(&2));
+        for fr in &state_sync.flat {
+            let _ = state_sync.row_of(fr);
+        }
+    }
+}

@@ -132,3 +132,83 @@ pub(crate) fn file_status_tag(file: &OutputFile) -> String {
         format!(" ({})", file.status)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+    use crate::core::wire::OutputFile;
+
+    #[test]
+    fn test_visible_width_emoji_zwj_and_ansi() {
+        // Single character emoji
+        assert_eq!(visible_width("🦀"), 2);
+        // Emoji with ANSI styling
+        assert_eq!(visible_width("\x1b[31m🦀\x1b[0m"), 2);
+        // ZWJ sequence (woman technologist: 👩 + ZWJ + 💻) is a single grapheme
+        // cluster of width 2
+        assert_eq!(visible_width("👩\u{200d}💻"), 2);
+        assert_eq!(visible_width("\x1b[32m👩\u{200d}💻\x1b[0m"), 2);
+        // Flag sequence (regional indicators)
+        assert_eq!(visible_width("🇩🇪"), 2);
+        // Mixed text with ZWJ and styling
+        assert_eq!(visible_width("\x1b[1mUnicode: 👩\u{200d}💻 \x1b[0m"), 12);
+    }
+
+    #[test]
+    fn test_truncate_status_path_unit_cases() {
+        assert_eq!(truncate_status_path("short.rs", 40), None);
+        assert_eq!(
+            truncate_status_path("123456789012345", 10),
+            Some("…789012345".to_string())
+        );
+        assert_eq!(
+            truncate_status_path("crates/diffuse-core/src/lib.rs", 20),
+            Some("…use-core/src/lib.rs".to_string())
+        );
+        assert_eq!(
+            truncate_status_path("crates/diffuse-core/src/lib.rs", 10),
+            Some("…rc/lib.rs".to_string())
+        );
+        assert_eq!(
+            truncate_status_path("crates/diffuse-core/src/lib.rs", 0),
+            None
+        );
+    }
+
+    #[test]
+    fn test_stripped_file_path_rename_and_prefix() {
+        let file = OutputFile {
+            path: PathBuf::from("crates/diffuse-core/src/algo.rs"),
+            old_path: Some(PathBuf::from("crates/diffuse-core/src/algo/mod.rs")),
+            ..Default::default()
+        };
+        assert_eq!(
+            stripped_file_path(&file, Some(Path::new("crates/"))),
+            "diffuse-core/src/algo/mod.rs -> diffuse-core/src/algo.rs"
+        );
+        assert_eq!(
+            stripped_file_path(&file, None),
+            "crates/diffuse-core/src/algo/mod.rs -> crates/diffuse-core/src/algo.rs"
+        );
+    }
+
+    #[test]
+    fn test_file_status_tag_unmodified_is_empty() {
+        let mut file = OutputFile {
+            status: diffuse_core::FileStatus::Unmodified,
+            ..Default::default()
+        };
+        assert_eq!(file_status_tag(&file), "");
+
+        file.status = diffuse_core::FileStatus::Modified;
+        assert_eq!(file_status_tag(&file), "");
+
+        file.status = diffuse_core::FileStatus::Renamed;
+        assert_eq!(file_status_tag(&file), "");
+
+        file.status = diffuse_core::FileStatus::Deleted;
+        assert_eq!(file_status_tag(&file), " (deleted)");
+    }
+}

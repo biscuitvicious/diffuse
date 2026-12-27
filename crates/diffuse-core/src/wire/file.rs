@@ -1050,3 +1050,220 @@ pub fn format_rename_path_markdown(
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use compact_str::CompactString;
+    use diffuse_syntax::color::TokenColor;
+
+    use super::*;
+    use crate::{merge::RunKind, parse::RowKind, wire::OutputRow};
+
+    fn make_run(kind: RunKind, text: &str) -> OutputRun {
+        OutputRun {
+            kind,
+            color: TokenColor::Default,
+            sgr: None,
+            text: CompactString::new(text),
+        }
+    }
+
+    #[test]
+    fn test_output_file_counts_and_fence_invariants() {
+        let mut file = OutputFile {
+            path: PathBuf::from("src/main.rs"),
+            counts: FileCounts {
+                adds: 1,
+                dels: 0,
+                mods: 0,
+                movs: 0,
+                ..Default::default()
+            },
+            hunks: vec![OutputHunk {
+                rows: vec![OutputRow {
+                    kind: RowKind::Add,
+                    mov_side: None,
+                    new_line: Some(1),
+                    old_line: None,
+                    runs: vec![make_run(RunKind::Add, "line 1")],
+                    wholesale: false,
+                    group: None,
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        assert!(file.validate_invariants().is_ok());
+
+        // Mismatched counts
+        file.counts.adds = 2; // expected 1
+        assert!(file.validate_invariants().is_err());
+        file.counts.adds = 1;
+
+        // Hunk count exceeds file count
+        file.hunks[0].rows.push(OutputRow {
+            kind: RowKind::Add,
+            mov_side: None,
+            new_line: Some(2),
+            old_line: None,
+            runs: vec![make_run(RunKind::Add, "line 2")],
+            wholesale: false,
+            group: None,
+        });
+        assert!(file.validate_invariants().is_err());
+        file.hunks[0].rows.pop();
+
+        // Overlapping fences
+        file.new_line_count = 100;
+        file.fences = vec![
+            OutputFence {
+                start: 10,
+                end: 20,
+                lang: "rs".to_string(),
+            },
+            OutputFence {
+                start: 15, // overlaps with 10..=20
+                end: 30,
+                lang: "rs".to_string(),
+            },
+        ];
+        assert!(file.validate_invariants().is_err());
+    }
+
+    #[test]
+    fn test_output_file_untracked_reverse_involution() {
+        let file = OutputFile {
+            path: PathBuf::from("src/untracked.rs"),
+            status: FileStatus::Untracked,
+            new_bytes: Some(42),
+            old_bytes: None,
+            new_line_count: 2,
+            old_line_count: 0,
+            counts: FileCounts {
+                adds: 2,
+                dels: 0,
+                mods: 0,
+                movs: 0,
+                ..Default::default()
+            },
+            hunks: vec![OutputHunk {
+                old_start: 0,
+                old_count: 0,
+                new_start: 1,
+                new_count: 2,
+                rows: vec![
+                    OutputRow {
+                        kind: RowKind::Add,
+                        mov_side: None,
+                        new_line: Some(1),
+                        old_line: None,
+                        runs: vec![make_run(RunKind::Add, "line 1")],
+                        wholesale: false,
+                        group: None,
+                    },
+                    OutputRow {
+                        kind: RowKind::Add,
+                        mov_side: None,
+                        new_line: Some(2),
+                        old_line: None,
+                        runs: vec![make_run(RunKind::Add, "line 2")],
+                        wholesale: false,
+                        group: None,
+                    },
+                ],
+            }],
+            new_content: vec!["line 1".to_string(), "line 2".to_string()],
+            ..Default::default()
+        };
+
+        assert_eq!(file.byte_size(), Some(42));
+        assert_eq!(file.display_size(), "+42B");
+
+        let rev = file.clone().reverse();
+        assert_eq!(rev.status, "untracked");
+        assert_eq!(rev.byte_size(), Some(42));
+        assert_eq!(rev.display_size(), "+42B");
+        assert_eq!(rev.counts.adds, 0);
+        assert_eq!(rev.counts.dels, 2);
+
+        let rev_rev = rev.reverse();
+        assert_eq!(rev_rev, file);
+    }
+
+    #[test]
+    fn test_output_file_moved_character_conservation() {
+        let mut file = OutputFile {
+            path: PathBuf::from("src/test.rs"),
+            status: FileStatus::Modified,
+            new_line_count: 2,
+            old_line_count: 2,
+            counts: FileCounts {
+                mods: 2,
+                ..Default::default()
+            },
+            hunks: vec![OutputHunk {
+                old_start: 1,
+                old_count: 2,
+                new_start: 1,
+                new_count: 2,
+                rows: vec![
+                    OutputRow {
+                        kind: RowKind::Mod,
+                        mov_side: None,
+                        new_line: Some(1),
+                        old_line: Some(1),
+                        runs: vec![
+                            make_run(RunKind::Ctx, "foo("),
+                            make_run(RunKind::MovedSrc, "bar"),
+                            make_run(RunKind::Ctx, ")"),
+                        ],
+                        wholesale: false,
+                        group: None,
+                    },
+                    OutputRow {
+                        kind: RowKind::Mod,
+                        mov_side: None,
+                        new_line: Some(2),
+                        old_line: Some(2),
+                        runs: vec![
+                            make_run(RunKind::Ctx, "baz("),
+                            make_run(RunKind::MovedTgt, "bar"),
+                            make_run(RunKind::Ctx, ")"),
+                        ],
+                        wholesale: false,
+                        group: None,
+                    },
+                ],
+            }],
+            ..Default::default()
+        };
+
+        assert!(file.validate_invariants().is_ok());
+
+        // Introduce mismatch: MovedTgt has "qux" instead of "bar"
+        file.hunks[0].rows[1].runs[1] = make_run(RunKind::MovedTgt, "qux");
+        let err = file.validate_invariants().unwrap_err();
+        assert!(err.contains("moved character conservation mismatch"));
+    }
+
+    #[test]
+    fn test_output_file_explicit_load_state() {
+        let mut loaded = OutputFile {
+            path: PathBuf::from("empty.rs"),
+            status: FileStatus::Modified,
+            counts: FileCounts {
+                adds: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // Empty hunks alone must not masquerade as unloaded.
+        assert_eq!(loaded.load_state, FileLoadState::Loaded);
+        assert!(loaded.is_loaded());
+
+        loaded.release_rendered_memory();
+        assert_eq!(loaded.load_state, FileLoadState::Unloaded);
+        assert!(!loaded.is_loaded());
+    }
+}

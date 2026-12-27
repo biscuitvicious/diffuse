@@ -266,3 +266,169 @@ pub fn parse_git_rev_and_pathspecs(
 
     (revs, paths)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{ffi::OsString, fs};
+
+    use crate::{
+        Repository,
+        testing::{commit_files, create_tag, delete_files, init_repo, init_test_git_repo},
+    };
+
+    use super::*;
+
+    #[test]
+    fn test_parse_git_rev_and_pathspecs_native() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (c1, _c2, _c3, _c4) = init_test_git_repo(dir);
+
+        // Explicit separator --
+        let (revs, paths) = parse_git_rev_and_pathspecs(
+            Some(dir),
+            &[
+                OsString::from("HEAD"),
+                OsString::from("--"),
+                OsString::from("file.txt"),
+            ],
+        );
+        assert_eq!(revs, vec!["HEAD"]);
+        assert_eq!(paths, vec![OsString::from("file.txt")]);
+
+        // Disambiguation: commit hash vs file
+        let (revs2, paths2) = parse_git_rev_and_pathspecs(
+            Some(dir),
+            &[OsString::from(&c1), OsString::from("file.txt")],
+        );
+        assert_eq!(revs2, vec![c1]);
+        assert_eq!(paths2, vec![OsString::from("file.txt")]);
+    }
+
+    #[test]
+    fn test_review_target_native() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (c1, c2, _, c4) = init_test_git_repo(dir);
+
+        let repo = Repository::open(dir).unwrap();
+        // Single-commit range c1..c2 displays c2^!
+        let cmp = GitCompare::resolve(&repo, &[format!("{c1}..{c2}")], false);
+        assert!(cmp.is_range());
+        assert!(!cmp.is_staged());
+        assert_eq!(cmp.commit_range(&repo), Some(format!("{}^!", &c2[..7])));
+
+        // Multi-commit range c1..c4 remains c1..c4
+        let multi_cmp = GitCompare::resolve(&repo, &[format!("{c1}..{c4}")], false);
+        assert_eq!(
+            multi_cmp.commit_range(&repo),
+            Some(format!("{}..{}", &c1[..7], &c4[..7]))
+        );
+    }
+
+    #[test]
+    fn test_git_compare_modes_and_pathspec_exists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init_repo(tmp.path()).unwrap();
+
+        let c1 = commit_files(
+            &repo,
+            "c1",
+            &[
+                ("docs/guide.md", "# Guide\n"),
+                ("src/a.rs", "fn a1() {}\n"),
+                ("src/removed.rs", "fn gone() {}\n"),
+            ],
+        )
+        .unwrap();
+        create_tag(&repo, "t1", c1).unwrap();
+
+        delete_files(&repo, "del", &["src/removed.rs"]).unwrap();
+        let c2 = commit_files(&repo, "c2", &[("src/a.rs", "fn a2() {}\n")]).unwrap();
+        create_tag(&repo, "t2", c2).unwrap();
+
+        // Compare mode parsing & helpers
+        let wt = GitCompare::from_args(&[], false);
+        assert!(!wt.is_staged() && !wt.is_range() && wt.range().is_none());
+        assert!(wt.raw_args().is_empty());
+        assert!(wt.commit_range(&repo).is_none());
+        assert!(wt.single_commit(&repo).is_none());
+
+        let staged = GitCompare::from_args(&[], true);
+        assert!(staged.is_staged() && !staged.is_range());
+        assert_eq!(staged.to_ref_pair().old_ref.as_deref(), Some("HEAD"));
+        assert_eq!(staged.to_ref_pair().new_ref.as_deref(), Some(""));
+
+        let rev_wt = GitCompare::from_args(&["t1".to_string()], false);
+        assert_eq!(
+            rev_wt,
+            GitCompare::RevToWorktree {
+                base: "t1".to_string()
+            }
+        );
+        assert!(!rev_wt.is_staged());
+        assert_eq!(rev_wt.base_ref(), Some("t1"));
+        assert_eq!(rev_wt.raw_args(), vec!["t1"]);
+        assert_eq!(rev_wt.to_ref_pair().old_ref.as_deref(), Some("t1"));
+        assert!(rev_wt.to_ref_pair().worktree_new);
+
+        let rev_idx = GitCompare::from_args(&["t1".to_string()], true);
+        assert_eq!(
+            rev_idx,
+            GitCompare::RevToIndex {
+                base: "t1".to_string()
+            }
+        );
+        assert!(rev_idx.is_staged() && !rev_idx.is_range() && rev_idx.range().is_none());
+        assert_eq!(rev_idx.base_ref(), Some("t1"));
+        assert_eq!(rev_idx.raw_args(), vec!["t1"]);
+        assert_eq!(rev_idx.to_ref_pair().old_ref.as_deref(), Some("t1"));
+        assert_eq!(rev_idx.to_ref_pair().new_ref.as_deref(), Some(""));
+        assert!(!rev_idx.to_ref_pair().worktree_new);
+        assert!(rev_idx.commit_range(&repo).is_none());
+        assert!(rev_idx.single_commit(&repo).is_none());
+
+        // toggle_staged transitions across all modes
+        assert_eq!(wt.toggle_staged(), Some(staged.clone()));
+        assert_eq!(staged.toggle_staged(), Some(wt.clone()));
+        assert_eq!(rev_wt.toggle_staged(), Some(rev_idx.clone()));
+        assert_eq!(rev_idx.toggle_staged(), Some(rev_wt.clone()));
+        assert_eq!(wt.base_ref(), None);
+        assert_eq!(staged.base_ref(), None);
+
+        let range = GitCompare::resolve(&repo, &["t1..t2".to_string()], false);
+        assert!(range.is_range());
+        assert_eq!(range.base_ref(), None);
+        assert_eq!(range.toggle_staged(), None);
+        assert!(range.commit_range(&repo).is_some());
+        assert!(range.single_commit(&repo).is_none());
+
+        let single = GitCompare::resolve(&repo, &["t2^!".to_string()], false);
+        assert!(single.is_range());
+        assert_eq!(
+            single.single_commit(&repo).as_deref(),
+            Some(c2.to_string().as_str())
+        );
+
+        // pathspec_exists across modes
+        assert!(repo.pathspec_exists(&range, "docs/guide.md"));
+        assert!(repo.pathspec_exists(&range, "docs/"));
+        assert!(repo.pathspec_exists(&range, "src/removed.rs"));
+        assert!(repo.pathspec_exists(&range, "."));
+        assert!(!repo.pathspec_exists(&range, "nonexistent.rs"));
+
+        // Untracked file exists in worktree, not in staged or t1..t2
+        fs::write(tmp.path().join("local.txt"), "hi\n").unwrap();
+        assert!(repo.pathspec_exists(&wt, "local.txt"));
+        assert!(!repo.pathspec_exists(&staged, "local.txt"));
+        assert!(!repo.pathspec_exists(&range, "local.txt"));
+        assert!(repo.pathspec_exists(&staged, "docs/guide.md"));
+        assert!(repo.pathspec_exists(&staged, "docs"));
+        assert!(repo.pathspec_exists(&rev_wt, "src/removed.rs"));
+        assert!(!repo.pathspec_exists(&rev_wt, "missing.rs"));
+        assert!(repo.pathspec_exists(&rev_idx, "src/removed.rs"));
+        assert!(repo.pathspec_exists(&rev_idx, "docs/guide.md"));
+        assert!(!repo.pathspec_exists(&rev_idx, "local.txt"));
+        assert!(!repo.pathspec_exists(&rev_idx, "missing.rs"));
+    }
+}

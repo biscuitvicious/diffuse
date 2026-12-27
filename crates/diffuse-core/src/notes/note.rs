@@ -307,3 +307,242 @@ pub fn reply_to_note_text(original: &str, reply: &str) -> String {
         .join("\n");
     format!("{reply}\n\n{quoted}")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_diff_coord_helpers_and_note_location_constructors() {
+        let c_new = DiffCoord::new_side(42);
+        assert_eq!(c_new.new_line_num.map(|n| n.get()), Some(42));
+        assert_eq!(c_new.old_line_num, None);
+
+        let c_old = DiffCoord::old_side(17);
+        assert_eq!(c_old.old_line_num.map(|n| n.get()), Some(17));
+        assert_eq!(c_old.new_line_num, None);
+
+        let c_both = DiffCoord::both(17, 42);
+        assert_eq!(c_both.old_line_num.map(|n| n.get()), Some(17));
+        assert_eq!(c_both.new_line_num.map(|n| n.get()), Some(42));
+
+        let loc_line = NoteLocation::line(c_both);
+        assert_eq!(loc_line, NoteLocation::Line { coord: c_both });
+        assert_eq!(loc_line.primary_coord(), Some(c_both));
+
+        let loc_range = NoteLocation::range(c_old, c_new);
+        assert_eq!(
+            loc_range,
+            NoteLocation::Range {
+                start: c_old,
+                end: c_new
+            }
+        );
+        assert_eq!(loc_range.primary_coord(), Some(c_old));
+
+        let loc_file = NoteLocation::File;
+        assert_eq!(loc_file.primary_coord(), None);
+    }
+
+    #[test]
+    fn test_normalize_note_text_multiline() {
+        let single = "Single line without trailing whitespace";
+        let norm_single = normalize_note_text(single);
+        assert!(
+            matches!(norm_single, Cow::Borrowed(_)),
+            "Single line should return Cow::Borrowed"
+        );
+        assert_eq!(norm_single, single);
+
+        let single_word = "  Word   ";
+        let norm_word = normalize_note_text(single_word);
+        assert!(
+            matches!(norm_word, Cow::Borrowed(_)),
+            "Single word should return Cow::Borrowed slice"
+        );
+        assert_eq!(norm_word, "Word");
+
+        let single_trailing = "   Single line with trailing whitespace   ";
+        let norm_trailing = normalize_note_text(single_trailing);
+        assert!(
+            matches!(norm_trailing, Cow::Borrowed(_)),
+            "Trimmed multi-word line without internal whitespace runs should return Cow::Borrowed subslice"
+        );
+        assert_eq!(norm_trailing, "Single line with trailing whitespace");
+
+        let multi_whitespace =
+            "  Hello   world\t\twith   multiple   spaces  \n  and\ttabs\n\nand newlines   ";
+        let norm_ws = normalize_note_text(multi_whitespace);
+        assert!(
+            matches!(norm_ws, Cow::Owned(_)),
+            "Collapsed whitespace should return Cow::Owned"
+        );
+        assert_eq!(
+            norm_ws,
+            "Hello world with multiple spaces and tabs and newlines"
+        );
+    }
+
+    #[test]
+    fn test_note_serialization_with_content_hash() {
+        let hash = LineHash::from_hex("12345678").unwrap();
+        let note = ReviewNote {
+            id: "n1".into(),
+            file: "src/lib.rs".into(),
+            location: NoteLocation::line(DiffCoord::new_side(10)),
+            text: "my note".into(),
+            created_at: 1000,
+            content_hash: Some(hash),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&note).unwrap();
+        assert!(json.contains("\"contentHash\":\"12345678\""));
+        assert!(
+            json.contains("\"location\":{\"kind\":\"line\",\"coord\":{\"newLineNum\":10}}"),
+            "wire shape: {json}"
+        );
+
+        // Deserialize note with contentHash
+        let deserialized: ReviewNote = serde_json::from_str(&json).unwrap();
+        assert_eq!(deserialized.content_hash, Some(hash));
+
+        // Deserialize note without contentHash
+        let plain_json = r#"{"id":"n2","file":"lib.rs","location":{"kind":"line","coord":{"newLineNum":5}},"text":"hi","createdAt":500}"#;
+        let plain_note: ReviewNote = serde_json::from_str(plain_json).unwrap();
+        assert_eq!(plain_note.content_hash, None);
+    }
+
+    #[test]
+    fn test_note_status_lifecycle_and_serialization() {
+        assert_eq!(NoteStatus::default(), NoteStatus::Open);
+        assert!(NoteStatus::Open.is_open());
+        assert!(!NoteStatus::Open.is_in_progress());
+        assert!(!NoteStatus::Open.is_resolved());
+        assert!(NoteStatus::Open.counts_as_open());
+        assert_eq!(NoteStatus::Open.glyph(), "💬");
+        assert_eq!(NoteStatus::Open.cycle(), NoteStatus::InProgress);
+
+        assert!(!NoteStatus::InProgress.is_open());
+        assert!(NoteStatus::InProgress.is_in_progress());
+        assert!(!NoteStatus::InProgress.is_resolved());
+        assert!(NoteStatus::InProgress.counts_as_open());
+        assert_eq!(NoteStatus::InProgress.glyph(), "🔄");
+        assert_eq!(NoteStatus::InProgress.cycle(), NoteStatus::Resolved);
+
+        assert!(!NoteStatus::Resolved.is_open());
+        assert!(!NoteStatus::Resolved.is_in_progress());
+        assert!(NoteStatus::Resolved.is_resolved());
+        assert!(!NoteStatus::Resolved.counts_as_open());
+        assert_eq!(NoteStatus::Resolved.glyph(), "✅");
+        assert_eq!(NoteStatus::Resolved.cycle(), NoteStatus::Open);
+
+        // Serialization & backward compatibility
+        let note_open = ReviewNote {
+            id: "1".into(),
+            file: "a.rs".into(),
+            location: NoteLocation::line(DiffCoord::new_side(1)),
+            text: "hello".into(),
+            created_at: 100,
+            content_hash: None,
+            status: NoteStatus::Open,
+            original_source_rows: Vec::new(),
+        };
+        let json_open = serde_json::to_string(&note_open).unwrap();
+        assert!(!json_open.contains("\"status\""));
+        assert!(!json_open.contains("\"contentHash\""));
+
+        let note_in_progress = ReviewNote {
+            status: NoteStatus::InProgress,
+            content_hash: Some(LineHash::from_hex("deadbeef").unwrap()),
+            ..note_open.clone()
+        };
+        let json_ip = serde_json::to_string(&note_in_progress).unwrap();
+        assert!(json_ip.contains("\"status\":\"inProgress\""));
+        assert!(json_ip.contains("\"contentHash\":"));
+
+        let note_resolved = ReviewNote {
+            status: NoteStatus::Resolved,
+            ..note_open.clone()
+        };
+        let json_res = serde_json::to_string(&note_resolved).unwrap();
+        assert!(json_res.contains("\"status\":\"resolved\""));
+
+        // Deserialization without status defaults properly
+        let raw = r#"{"id":"2","file":"b.rs","location":{"kind":"line","coord":{"newLineNum":5}},"text":"plain","createdAt":200}"#;
+        let parsed: ReviewNote = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.status, NoteStatus::Open);
+        assert_eq!(parsed.content_hash, None);
+    }
+
+    #[test]
+    fn test_reply_to_note_text() {
+        let original = "Single line comment";
+        let reply = "Done in commit 123";
+        let formatted = reply_to_note_text(original, reply);
+        assert_eq!(formatted, "Done in commit 123\n\n> Single line comment");
+
+        let multiline = "Line 1\nLine 2\nLine 3";
+        let reply2 = "Fixed";
+        let formatted2 = reply_to_note_text(multiline, reply2);
+        assert_eq!(formatted2, "Fixed\n\n> Line 1\n> Line 2\n> Line 3");
+    }
+
+    #[test]
+    fn test_coord_and_location_label_formatting() {
+        // 1. Single coordinate with new line: shows new line without labelling
+        //    it
+        let new_only = DiffCoord::new_side(42);
+        assert_eq!(new_only.label(), "42");
+        assert_eq!(NoteLocation::line(new_only).label(), "42");
+
+        // 2. Single coordinate with both old and new (same): shows line number
+        //    without labelling it
+        let both_same = DiffCoord::both(15, 15);
+        assert_eq!(both_same.label(), "15");
+        assert_eq!(NoteLocation::line(both_same).label(), "15");
+
+        // 3. Single coordinate with both old and new (different, e.g. on mod
+        //    row): only shows "new" coord without labelling it
+        let both_diff = DiffCoord::both(30, 32);
+        assert_eq!(both_diff.label(), "32");
+        assert_eq!(NoteLocation::line(both_diff).label(), "32");
+
+        // 4. Single coordinate with old line only (e.g. deletion row): shows
+        //    "old" coord
+        let old_only = DiffCoord::old_side(10);
+        assert_eq!(old_only.label(), "old 10");
+        assert_eq!(NoteLocation::line(old_only).label(), "old 10");
+
+        // 5. Range over modification rows: old 1615/new 1617 to old 1616/new
+        //    1618 -> simply "1617-1618"
+        let mod_start = DiffCoord::both(1615, 1617);
+        let mod_end = DiffCoord::both(1616, 1618);
+        let range_mod = NoteLocation::range(mod_start, mod_end);
+        assert_eq!(range_mod.label(), "1617-1618");
+
+        // 6. Range from modification row to deletion row: old 8/new 12 to old
+        //    10 -> "12-old 10"
+        let mixed_start = DiffCoord::both(8, 12);
+        let mixed_end = DiffCoord::old_side(10);
+        let range_mixed = NoteLocation::range(mixed_start, mixed_end);
+        assert_eq!(range_mixed.label(), "12-old 10");
+
+        // 7. Range over deletion rows only: old 5 to old 9 -> "old 5-old 9"
+        let del_start = DiffCoord::old_side(5);
+        let del_end = DiffCoord::old_side(9);
+        let range_del = NoteLocation::range(del_start, del_end);
+        assert_eq!(range_del.label(), "old 5-old 9");
+
+        // 8. Range from deletion row to addition row: old 5 to new 12 -> "old
+        //    5-12"
+        let del_to_add = NoteLocation::range(DiffCoord::old_side(5), DiffCoord::new_side(12));
+        assert_eq!(del_to_add.label(), "old 5-12");
+
+        // 9. File-level note -> "file"
+        assert_eq!(NoteLocation::File.label(), "file");
+
+        // 10. Empty coordinate (both None) -> empty string
+        let empty_coord = DiffCoord::from_numbers(None, None);
+        assert_eq!(empty_coord, None);
+    }
+}

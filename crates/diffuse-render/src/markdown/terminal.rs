@@ -13,15 +13,6 @@ pub mod table;
 pub mod types;
 pub mod wrap;
 
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-pub(crate) use crate::syntax::profile::SGR_BOLD;
-#[cfg(test)]
-pub(crate) use crate::width::display_width;
-#[cfg(test)]
-pub(crate) use std::borrow::Cow;
-
 use std::fmt::{self, Write};
 
 pub use types::{MarkdownLine, MarkdownRun};
@@ -116,4 +107,42 @@ pub fn render_markdown_line(
     let mut out = String::with_capacity(prefix.len() + 64);
     let _ = write_markdown_line(&mut out, line, prefix, syntax_on, theme);
     out
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    pub(crate) fn theme() -> DiffuseTheme {
+        DiffuseTheme::dark()
+    }
+
+    /// Plain text of a rendered line (prefix excluded).
+    pub(crate) fn plain(line: &MarkdownLine) -> String {
+        line.runs.iter().map(|r| r.text.to_string()).collect()
+    }
+
+    pub(crate) fn rendered(text: &str, width: usize) -> Vec<String> {
+        markdown_lines(text, width)
+            .iter()
+            .map(|l| render_markdown_line(l, "", true, &theme()))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{test_support::theme, *};
+
+    #[test]
+    fn test_link_inside_heading_dedupes_underline() {
+        let lines = markdown_lines("### See [docs](https://example.com) now", 80);
+        let out = lines
+            .iter()
+            .map(|l| render_markdown_line(l, "", true, &theme()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!out.contains("4;4"), "no doubled underline: {out:?}");
+        assert!(out.contains("https://example.com"), "{out:?}");
+    }
 }

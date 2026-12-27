@@ -799,3 +799,6 @@ fn trailing_operator_or_word(code: &str) -> Option<&str> {
         .map(|(idx, _)| idx)?;
     Some(&code[start..])
 }
+
+#[cfg(test)]
+mod tests;

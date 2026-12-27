@@ -27,3 +27,51 @@ pub const SGR_ITALIC: u32 = 3;
 pub const SGR_UNDERLINE: u32 = 4;
 pub const SGR_STRIKE: u32 = 9;
 pub const SGR_BOLD_UNDERLINE: u32 = 14;
+
+#[cfg(test)]
+mod tests {
+    use crate::registry::lang_profile;
+
+    use super::*;
+
+    #[test]
+    fn test_continuation_phrase_profile_and_default() {
+        let rs = lang_profile("rs").expect("rust profile");
+
+        // Rust profile continuation phrases
+        assert!(rs.is_continuation_phrase("=> {"));
+        assert!(rs.is_continuation_phrase(" => {"));
+        assert!(rs.is_continuation_phrase("-> {"));
+        assert!(rs.is_continuation_phrase(") {"));
+        assert!(rs.is_continuation_phrase("] {"));
+        assert!(rs.is_continuation_phrase("=>"));
+        assert!(rs.is_continuation_phrase("->"));
+
+        // Unicode variants
+        assert!(rs.is_continuation_phrase("=> ｛"));
+        assert!(rs.is_continuation_phrase("） ｛"));
+
+        // Negative tests: delimiters alone or with commas are NOT continuation
+        // phrases
+        assert!(!rs.is_continuation_phrase("}"));
+        assert!(!rs.is_continuation_phrase(")"));
+        assert!(!rs.is_continuation_phrase("};"));
+        assert!(!rs.is_continuation_phrase("),"));
+        assert!(!rs.is_continuation_phrase("],"));
+        assert!(!rs.is_continuation_phrase("let"));
+        assert!(!rs.is_continuation_phrase("foo"));
+        assert!(!rs.is_continuation_phrase("\"    let y = 2;\""));
+        assert!(!rs.is_continuation_phrase("| "));
+        assert!(!rs.is_continuation_phrase("::"));
+        assert!(!rs.is_continuation_phrase(""));
+
+        // Universal default fallback (no profile)
+        assert!(default_is_continuation_phrase("=> {"));
+        assert!(default_is_continuation_phrase(") {"));
+        assert!(default_is_continuation_phrase("=> ｛"));
+        assert!(!default_is_continuation_phrase("};"));
+        assert!(!default_is_continuation_phrase("),"));
+        assert!(!default_is_continuation_phrase("let"));
+        assert!(!default_is_continuation_phrase("foo"));
+    }
+}

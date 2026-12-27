@@ -186,3 +186,6 @@ impl AppState {
         results
     }
 }
+
+#[cfg(test)]
+mod tests;

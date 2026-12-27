@@ -11,9 +11,6 @@ pub mod pipeline;
 pub mod row;
 pub mod run;
 
-#[cfg(test)]
-mod tests;
-
 pub use diffuse_syntax::color::TokenColor;
 pub use file::*;
 pub use hunk::*;
@@ -25,7 +22,5 @@ pub use run::*;
 
 pub use crate::parse::{FileStatus, GroupId, PeerGroup};
 
-#[cfg(test)]
-pub(crate) use crate::counts::FileCounts;
 #[cfg(test)]
 pub(crate) use row::test_rows_pair_with;

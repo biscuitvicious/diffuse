@@ -392,31 +392,4 @@ pub fn classify_line_with_next<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_lazy_header_detection_preserves_markdown_and_doc_comment_tables() {
-        let md = lang_profile("md");
-        let md_hdr = classify_line_with_next("| Col A | Col B |", Some("| --- | --- |"), md, None);
-        let md_body = classify_line_with_next("| Col A | Col B |", Some("| 1 | 2 |"), md, None);
-        assert_ne!(
-            md_hdr, md_body,
-            "markdown table header should differ from body row"
-        );
-
-        let rs = lang_profile("rs");
-        let doc_hdr =
-            classify_line_with_next("/// | Col A | Col B |", Some("/// | --- | --- |"), rs, None);
-        let doc_body =
-            classify_line_with_next("/// | Col A | Col B |", Some("/// | 1 | 2 |"), rs, None);
-        assert_ne!(
-            doc_hdr, doc_body,
-            "doc-comment table header should still detect alignment row lazily"
-        );
-
-        let code_a = classify_line_with_next("let x = a | b;", Some("| --- | --- |"), rs, None);
-        let code_b = classify_line_with_next("let x = a | b;", None, rs, None);
-        assert_eq!(code_a, code_b, "non-comment code must ignore next_line");
-    }
-}
+mod tests;

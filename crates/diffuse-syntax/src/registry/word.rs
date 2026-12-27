@@ -26,3 +26,19 @@ pub fn first_word(s: &str) -> Option<&str> {
     let w = word_prefix(s.trim_start());
     if w.is_empty() { None } else { Some(w) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_first_word() {
+        assert_eq!(first_word("let x = 1;"), Some("let"));
+        assert_eq!(first_word("    fn main()"), Some("fn"));
+        assert_eq!(first_word("//! comment"), None);
+        assert_eq!(first_word(".map()"), None);
+        assert_eq!(first_word("+ x"), None);
+        assert_eq!(first_word("   "), None);
+        assert_eq!(first_word("!!!"), None);
+    }
+}

@@ -30,3 +30,84 @@ pub fn load_git_blob(
     }
     (None, None)
 }
+
+#[cfg(test)]
+mod tests {
+    use diffuse_git::testing::{commit_files, init_repo};
+
+    use super::*;
+
+    #[test]
+    fn test_load_git_blobs_batch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        let repo = init_repo(dir).unwrap();
+        commit_files(
+            &repo,
+            "commit1",
+            &[("f1.txt", "content 1\n"), ("f2.txt", "content 2\n")],
+        )
+        .unwrap();
+        commit_files(&repo, "commit2", &[("f1.txt", "content 1 mod\n")]).unwrap();
+
+        let specs = vec![
+            "HEAD:f1.txt".to_string(),
+            "HEAD:f2.txt".to_string(),
+            "HEAD~1:f1.txt".to_string(),
+            "HEAD:nonexistent.txt".to_string(),
+        ];
+
+        let blobs = load_git_blobs_batch(dir, &specs);
+        assert_eq!(
+            blobs.get("HEAD:f1.txt").map(|s| s.as_str()),
+            Some("content 1 mod\n")
+        );
+        assert_eq!(
+            blobs.get("HEAD:f2.txt").map(|s| s.as_str()),
+            Some("content 2\n")
+        );
+        assert_eq!(
+            blobs.get("HEAD~1:f1.txt").map(|s| s.as_str()),
+            Some("content 1\n")
+        );
+        assert!(!blobs.contains_key("HEAD:nonexistent.txt"));
+    }
+
+    #[test]
+    fn test_load_git_blobs_native() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        let repo = init_repo(dir).unwrap();
+        commit_files(
+            &repo,
+            "native1",
+            &[("f1.txt", "hello native\n"), ("f2.txt", "world native\n")],
+        )
+        .unwrap();
+        commit_files(&repo, "native2", &[("f1.txt", "hello native mod\n")]).unwrap();
+
+        let specs = vec![
+            "HEAD:f1.txt".to_string(),
+            "HEAD:f2.txt".to_string(),
+            "HEAD~1:f1.txt".to_string(),
+            "HEAD:missing.txt".to_string(),
+        ];
+
+        let blobs = load_git_blobs_native(dir, &specs);
+        assert_eq!(
+            blobs.get("HEAD:f1.txt").map(|s| s.as_str()),
+            Some("hello native mod\n")
+        );
+        assert_eq!(
+            blobs.get("HEAD:f2.txt").map(|s| s.as_str()),
+            Some("world native\n")
+        );
+        assert_eq!(
+            blobs.get("HEAD~1:f1.txt").map(|s| s.as_str()),
+            Some("hello native\n")
+        );
+        assert!(!blobs.contains_key("HEAD:missing.txt"));
+    }
+}

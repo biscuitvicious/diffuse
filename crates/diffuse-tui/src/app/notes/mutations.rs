@@ -278,3 +278,6 @@ impl AppState {
         self.set_status_message(msg.to_string(), true);
     }
 }
+
+#[cfg(test)]
+mod tests;

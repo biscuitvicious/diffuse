@@ -324,3 +324,6 @@ fn normalized_invariants_hold(h: &Hunk, out: &[Row]) -> bool {
         && super::invariants::check_del_add_topological_order(h, &out_copy).is_ok()
         && check_peer_token_conservation(&out_copy).is_ok()
 }
+
+#[cfg(test)]
+mod tests;

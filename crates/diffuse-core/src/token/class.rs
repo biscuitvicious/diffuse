@@ -282,3 +282,66 @@ pub fn is_anchor_content_token(t: &str, profile: Option<&LangProfile>) -> bool {
     let is_alnum = token_is_alnum(t);
     is_alnum || is_op
 }
+
+#[cfg(test)]
+mod tests {
+    use diffuse_syntax::registry::lang_profile;
+
+    use super::*;
+
+    #[test]
+    fn test_token_classification() {
+        let rs_profile = lang_profile("rs");
+
+        assert_eq!(classify_token("   ", None), TokenClass::Whitespace);
+        assert_eq!(classify_token("\t", None), TokenClass::Whitespace);
+        assert_eq!(classify_token(";", None), TokenClass::Delimiter);
+        assert_eq!(classify_token("(", None), TokenClass::Delimiter);
+        assert_eq!(classify_token(")", None), TokenClass::Delimiter);
+        assert_eq!(classify_token("{", None), TokenClass::Delimiter);
+        assert_eq!(classify_token("}", None), TokenClass::Delimiter);
+        assert_eq!(classify_token("（", None), TokenClass::Delimiter);
+        assert_eq!(classify_token("）", None), TokenClass::Delimiter);
+        assert_eq!(classify_token("【", None), TokenClass::Delimiter);
+        assert_eq!(classify_token("】", None), TokenClass::Delimiter);
+        assert_eq!(classify_token("«", None), TokenClass::Delimiter);
+        assert_eq!(classify_token("»", None), TokenClass::Delimiter);
+        assert_eq!(classify_token("；", None), TokenClass::Delimiter);
+
+        assert_eq!(classify_token("=", None), TokenClass::Operator);
+        assert_eq!(classify_token("=>", rs_profile), TokenClass::Operator);
+        assert_eq!(classify_token("->", rs_profile), TokenClass::Operator);
+
+        assert_eq!(classify_token("fn", rs_profile), TokenClass::Keyword);
+        assert_eq!(classify_token("let", rs_profile), TokenClass::Keyword);
+        assert_eq!(classify_token("struct", rs_profile), TokenClass::Keyword);
+
+        assert_eq!(
+            classify_token("first_ascii_word", None),
+            TokenClass::Identifier
+        );
+        assert_eq!(
+            classify_token("calculate_hash", None),
+            TokenClass::Identifier
+        );
+        assert_eq!(classify_token("MyStruct", None), TokenClass::Identifier);
+        assert_eq!(classify_token("résumé_count", None), TokenClass::Identifier);
+        assert_eq!(
+            classify_token("über_funktion", None),
+            TokenClass::Identifier
+        );
+        assert_eq!(classify_token("αριθμός_1", None), TokenClass::Identifier);
+        assert_eq!(classify_token("СчетчикСтрок", None), TokenClass::Identifier);
+        assert_eq!(classify_token("ユーザー_id", None), TokenClass::Identifier);
+
+        assert_eq!(classify_token("\u{00a0}", None), TokenClass::Whitespace);
+        assert_eq!(classify_token("\u{200b}", None), TokenClass::Whitespace);
+
+        assert_eq!(classify_token("123", None), TokenClass::Literal);
+        assert_eq!(classify_token("0x42", None), TokenClass::Literal);
+
+        assert_eq!(classify_token("the", None), TokenClass::FunctionWord);
+        assert_eq!(classify_token("workspace", None), TokenClass::ProseWord);
+        assert_eq!(classify_token("consumer", None), TokenClass::ProseWord);
+    }
+}

@@ -65,3 +65,30 @@ impl GitBlob {
         self.is_binary
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_git_diff_options_defaults() {
+        let opts = GitDiffOptions::default();
+        assert_eq!(opts.context_lines, 4);
+        assert!(opts.find_renames);
+        assert_eq!(opts.rename_threshold, 50);
+        assert!(!opts.ignore_indentation);
+    }
+
+    #[test]
+    fn test_git_blob_constructors() {
+        let blob = GitBlob::new("abc1234", b"hello world".to_vec(), false);
+        assert_eq!(blob.id, "abc1234");
+        assert_eq!(blob.data, b"hello world");
+        assert_eq!(blob.as_str(), Some("hello world"));
+        assert!(!blob.is_binary());
+
+        let invalid_utf8 = GitBlob::new("xyz", vec![0xFF, 0xFE, 0xFD], true);
+        assert_eq!(invalid_utf8.as_str(), None);
+        assert!(invalid_utf8.is_binary());
+    }
+}

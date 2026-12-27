@@ -674,3 +674,6 @@ impl<'a> AlignmentTape<'a> {
         tape
     }
 }
+
+#[cfg(test)]
+mod tests;

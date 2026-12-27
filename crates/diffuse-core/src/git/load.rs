@@ -447,3 +447,271 @@ pub fn load_single_file_diff(
     let compare = diffuse_git::GitCompare::from_args(base_args, false);
     load_single_file_diff_for_compare(repo_root, &compare, path, old_path, status, context, opts)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use diffuse_git::testing::{commit_files, init_repo};
+
+    use super::*;
+
+    /// Whether rendered rows link old line `old` with new line `new` — as a
+    /// Mod, or as an adjacent MovSrc/MovTgt pair (representation is engine
+    /// policy; the pairing is the contract).
+    fn git_rows_pair(rows: &[&crate::wire::OutputRow], old: u32, new: u32) -> bool {
+        crate::wire::test_rows_pair_with(rows, old, new)
+    }
+
+    #[test]
+    fn test_load_git_repo_non_repo_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let result = load_git_repo(tmp.path(), &[], &[], false, 6);
+        assert!(
+            result.is_err(),
+            "a non-git directory must error instead of silently yielding an empty diff"
+        );
+    }
+
+    #[test]
+    fn test_load_git_repo_includes_untracked_files_with_synthetic_diff() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        let repo = init_repo(dir).unwrap();
+        commit_files(&repo, "init", &[("tracked.rs", "fn tracked() {}\n")]).unwrap();
+
+        // Create untracked file
+        fs::write(dir.join("untracked.rs"), "fn untracked() {}\n").unwrap();
+
+        let res = load_git_repo(dir, &[], &[], false, 6).unwrap();
+        assert!(
+            res.diff.contains("untracked.rs"),
+            "diff must contain synthetic diff for untracked.rs"
+        );
+        assert!(
+            res.new_content.contains_key(Path::new("untracked.rs")),
+            "new_content must contain untracked.rs"
+        );
+
+        let out = crate::pipeline::run_pipeline_full(
+            &res.diff,
+            Some(res.new_content),
+            Some(res.old_content),
+            crate::pipeline::PipelineOptions::default(),
+        );
+        let untracked_file = out
+            .files
+            .iter()
+            .find(|f| f.path == Path::new("untracked.rs"))
+            .expect("untracked.rs must be in pipeline output");
+        assert_eq!(untracked_file.status, "untracked");
+        assert!(!untracked_file.hunks.is_empty());
+        assert_eq!(untracked_file.hunks[0].rows.len(), 1);
+        assert_eq!(untracked_file.hunks[0].rows[0].text(), "fn untracked() {}");
+    }
+
+    #[test]
+    fn test_load_git_repo_staged_excludes_untracked_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        let repo = init_repo(dir).unwrap();
+        commit_files(&repo, "init", &[("tracked.rs", "fn tracked() {}\n")]).unwrap();
+
+        // Create untracked file and stage a change to tracked.rs
+        fs::write(dir.join("untracked.rs"), "fn untracked() {}\n").unwrap();
+        fs::write(dir.join("tracked.rs"), "fn tracked() { 42 }\n").unwrap();
+        diffuse_git::stage_file(&repo, "tracked.rs").unwrap();
+
+        // 1. With staged param true: excludes untracked files
+        let res_staged = load_git_repo(dir, &[], &[], true, 6).unwrap();
+        assert!(
+            !res_staged.diff.contains("untracked.rs"),
+            "staged diff must NOT contain untracked.rs"
+        );
+        assert!(
+            !res_staged
+                .new_content
+                .contains_key(Path::new("untracked.rs")),
+            "staged new_content must NOT contain untracked.rs"
+        );
+        assert!(
+            res_staged.diff.contains("tracked.rs"),
+            "staged diff must contain staged tracked.rs"
+        );
+
+        // 2. With staged param false: includes untracked files
+        let res_unstaged = load_git_repo(dir, &[], &[], false, 6).unwrap();
+        assert!(
+            res_unstaged.diff.contains("untracked.rs"),
+            "unstaged diff must contain untracked.rs"
+        );
+        assert!(
+            res_unstaged
+                .new_content
+                .contains_key(Path::new("untracked.rs")),
+            "unstaged new_content must contain untracked.rs"
+        );
+    }
+
+    #[test]
+    fn test_load_git_repo_unmodified_files_with_notes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        let repo = init_repo(dir).unwrap();
+        commit_files(
+            &repo,
+            "init",
+            &[
+                ("modified.rs", "fn modified() { 1 }\n"),
+                (
+                    "untouched.rs",
+                    "fn untouched() {\n    println!(\"hello\");\n}\n",
+                ),
+            ],
+        )
+        .unwrap();
+
+        // Modify one file
+        fs::write(dir.join("modified.rs"), "fn modified() { 2 }\n").unwrap();
+
+        // Prepare NotesDB with a note on untouched.rs
+        let mut db = crate::notes::NotesDB::new();
+        let head = crate::notes::head_commit(dir).unwrap();
+        let note = crate::notes::ReviewNote {
+            id: "n1".into(),
+            file: "untouched.rs".into(),
+            location: crate::notes::NoteLocation::line(crate::notes::DiffCoord::new_side(2)),
+            text: "note on untouched file".into(),
+            created_at: 1000,
+            content_hash: None,
+            ..Default::default()
+        };
+        crate::notes::add_note(&mut db, "myrepo", &head, note);
+
+        let res = load_git_repo_with_notes(
+            dir,
+            &[],
+            &[],
+            false,
+            4,
+            Some(&db),
+            Some("myrepo"),
+            Some(&head),
+        )
+        .unwrap();
+        assert!(
+            res.diff.contains("untouched.rs"),
+            "diff must contain unmodified untouched.rs"
+        );
+        assert!(
+            !res.new_content.contains_key(Path::new("untouched.rs")),
+            "unanchored note must not load untouched.rs content"
+        );
+
+        let out = crate::pipeline::run_pipeline_full(
+            &res.diff,
+            Some(res.new_content),
+            Some(res.old_content),
+            crate::pipeline::PipelineOptions::default().with_notes(
+                Some(db.clone()),
+                Some("myrepo".to_string()),
+                Some(head.clone()),
+            ),
+        );
+        assert_eq!(out.files.len(), 2, "expected modified.rs and untouched.rs");
+        let untouched = out
+            .files
+            .iter()
+            .find(|f| f.path == Path::new("untouched.rs"))
+            .expect("untouched.rs present");
+        assert_eq!(untouched.status, "unmodified");
+        assert_eq!(untouched.counts.adds, 0);
+        assert_eq!(untouched.counts.dels, 0);
+        assert_eq!(untouched.counts.mods, 0);
+        assert_eq!(untouched.counts.notes, 1);
+        assert!(
+            untouched.hunks.is_empty(),
+            "unanchored note must not generate a synthetic context hunk"
+        );
+    }
+
+    #[test]
+    fn ws_only_changed_file_stays_visible_and_paired() {
+        // A file whose only change is a reindent is invisible to a
+        // whitespace-insensitive diff. The loader must keep it visible, and the
+        // pipeline must pair the reindent with its true source (as a Mod
+        // carrying only indent spans, or as a Mov — representation is engine
+        // policy).
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        let repo = init_repo(dir).unwrap();
+        commit_files(&repo, "commit1", &[("f.rs", "fn a() {\n    x();\n}\n")]).unwrap();
+
+        // Whitespace-only change: the line reindents.
+        fs::write(dir.join("f.rs"), "fn a() {\n\tx();\n}\n").unwrap();
+
+        let res = load_git_repo(dir, &[], &[], false, 6).unwrap();
+        assert!(
+            res.diff.contains("+++ b/f.rs"),
+            "a whitespace-only change must stay visible in the loaded diff"
+        );
+        assert!(
+            res.old_content.contains_key(Path::new("f.rs")),
+            "old snapshot loaded"
+        );
+        assert!(
+            res.new_content.contains_key(Path::new("f.rs")),
+            "new snapshot loaded"
+        );
+
+        let out = crate::pipeline::run_pipeline_full(
+            res.diff,
+            Some(res.new_content),
+            Some(res.old_content),
+            crate::pipeline::PipelineOptions::default(),
+        );
+        let rows: Vec<&crate::wire::OutputRow> = out
+            .files
+            .iter()
+            .filter(|f| f.path == Path::new("f.rs"))
+            .flat_map(|f| f.hunks.iter())
+            .flat_map(|h| h.rows.iter())
+            .collect();
+        assert!(
+            git_rows_pair(&rows, 2, 2),
+            "the reindented line must pair with its source, got {rows:#?}"
+        );
+    }
+
+    #[test]
+    fn ws_only_changed_file_pairs_through_single_file_diff() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        let repo = init_repo(dir).unwrap();
+        commit_files(&repo, "commit1", &[("f.rs", "fn a() {\n    x();\n}\n")]).unwrap();
+
+        fs::write(dir.join("f.rs"), "fn a() {\n\tx();\n}\n").unwrap();
+
+        let rendered = load_single_file_diff(
+            dir,
+            &[],
+            Path::new("f.rs"),
+            None,
+            "modified",
+            6,
+            &crate::pipeline::PipelineOptions::default(),
+        )
+        .expect("single-file render");
+        let rows: Vec<&crate::wire::OutputRow> =
+            rendered.hunks.iter().flat_map(|h| h.rows.iter()).collect();
+        assert!(
+            git_rows_pair(&rows, 2, 2),
+            "the reindented line must pair with its source, got {rows:#?}"
+        );
+    }
+}

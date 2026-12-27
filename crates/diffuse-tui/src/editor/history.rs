@@ -36,3 +36,19 @@ impl Editor {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_editor_undo() {
+        let mut editor = Editor::new("initial");
+        editor.move_end();
+        editor.insert_char('!');
+        assert_eq!(editor.text(), "initial!");
+
+        editor.undo();
+        assert_eq!(editor.text(), "initial");
+    }
+}

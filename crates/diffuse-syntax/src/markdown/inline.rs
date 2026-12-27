@@ -408,3 +408,162 @@ impl<'a> InlineBuilder<'a> {
         Inline(self.stack.pop().map(|f| f.children).unwrap_or_default())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span_debug_text(s: &Span<'_>) -> String {
+        match s {
+            Span::Text(t) => t.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    #[test]
+    fn test_bold_italic_strike_have_no_markers() {
+        let inline = spans("**bold** and *italic* and ~~strike~~");
+        let rendered: String = inline
+            .spans()
+            .iter()
+            .map(|s| match s {
+                Span::Text(t) => t.to_string(),
+                Span::Bold(inner) => inner.spans().iter().map(span_debug_text).collect(),
+                Span::Italic(inner) => inner.spans().iter().map(span_debug_text).collect(),
+                Span::Strike(inner) => inner.spans().iter().map(span_debug_text).collect(),
+                _ => String::new(),
+            })
+            .collect();
+        assert!(!rendered.contains('*') && !rendered.contains('~'));
+        assert!(matches!(inline.spans()[0], Span::Bold(_)));
+        assert!(inline.spans().iter().any(|s| matches!(s, Span::Italic(_))));
+        assert!(inline.spans().iter().any(|s| matches!(s, Span::Strike(_))));
+    }
+
+    #[test]
+    fn test_code_span_drops_backticks() {
+        let inline = spans("use `code` here");
+        assert!(inline.spans().iter().any(|s| matches!(
+            s,
+            Span::Code(c) if c.as_ref() == "code"
+        )));
+    }
+
+    #[test]
+    fn test_link_produces_label_and_url() {
+        let inline = spans("[label](https://example.com)");
+        assert!(inline.spans().iter().any(|s| matches!(
+            s,
+            Span::Link { label, url } if url.as_ref() == "https://example.com" && !label.spans().is_empty()
+        )));
+    }
+
+    #[test]
+    fn test_task_markers_classify_three_states() {
+        for (src, want) in [
+            ("[ ] todo", TaskState::Empty),
+            ("[·] doing", TaskState::InProgress),
+            ("[x] done", TaskState::Checked),
+        ] {
+            let inline = spans(src);
+            assert!(
+                matches!(inline.spans().first(), Some(Span::Task(s)) if *s == want),
+                "src={src:?} got={:?}",
+                inline.spans()
+            );
+        }
+    }
+
+    #[test]
+    fn test_literal_star_in_prose_survives() {
+        let inline = spans("2 * 3 = 6");
+        assert!(inline.spans().iter().any(|s| match s {
+            Span::Text(t) => t.contains('*'),
+            _ => false,
+        }));
+    }
+
+    #[test]
+    fn test_nested_emphasis_nests_spans() {
+        let inline = spans("*a **b** c*");
+        assert!(inline.spans().iter().any(|s| matches!(
+            s,
+            Span::Italic(inner) if inner.spans().iter().any(|c| matches!(c, Span::Bold(_)))
+        )));
+    }
+
+    #[test]
+    fn test_html_passes_through_as_text() {
+        let inline = spans("a <b>tag</b> here");
+        assert!(!inline.spans().is_empty());
+    }
+
+    #[test]
+    fn test_spans_borrow_without_rebuild() {
+        let inline = spans("plain prose");
+        assert!(matches!(inline.spans()[0], Span::Text(Cow::Borrowed(_))));
+    }
+
+    #[test]
+    fn test_inline_whitespace_folds_to_spaces() {
+        let inline = spans("a\tb\nc");
+        let joined: String = inline
+            .spans()
+            .iter()
+            .map(|s| match s {
+                Span::Text(t) => t.to_string(),
+                _ => String::new(),
+            })
+            .collect();
+        assert!(!joined.contains(['\t', '\n']), "{joined:?}");
+    }
+
+    #[test]
+    fn test_code_span_keeps_inner_spaces() {
+        // CommonMark strips one surrounding space; the classifier must not
+        // strip beyond that (``  y  `` keeps one).
+        let inline = spans("use ``  y  `` here");
+        assert!(inline.spans().iter().any(|s| matches!(
+            s,
+            Span::Code(c) if c.as_ref() == " y "
+        )));
+    }
+
+    #[test]
+    fn test_unicode_whitespace_folds_to_single_space() {
+        // NBSP, em space, and ideographic space all fold; runs collapse.
+        let inline = spans("a\u{a0}b\u{2003}c\u{3000}d");
+        let joined: String = inline
+            .spans()
+            .iter()
+            .map(|s| match s {
+                Span::Text(t) => t.to_string(),
+                _ => String::new(),
+            })
+            .collect();
+        assert_eq!(joined, "a b c d");
+    }
+
+    #[test]
+    fn test_whitespace_runs_collapse() {
+        let inline = spans("a  b\t\tc");
+        let joined: String = inline
+            .spans()
+            .iter()
+            .map(|s| match s {
+                Span::Text(t) => t.to_string(),
+                _ => String::new(),
+            })
+            .collect();
+        assert_eq!(joined, "a b c");
+    }
+
+    #[test]
+    fn test_task_marker_with_nbsp_separator() {
+        let inline = spans("[x]\u{a0}done");
+        assert!(matches!(
+            inline.spans().first(),
+            Some(Span::Task(TaskState::Checked))
+        ));
+    }
+}

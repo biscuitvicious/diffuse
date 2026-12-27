@@ -269,3 +269,124 @@ impl ColorExt for Color {
         write_sgr_color(out, *self, true)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use yansi::Condition;
+
+    use super::*;
+    use crate::theme::StyledColor;
+
+    #[test]
+    fn test_ansi_color_formatting() {
+        assert_eq!(AnsiColor::Reset.fg_code(), "\x1b[39m");
+        assert_eq!(AnsiColor::Reset.bg_code(), "\x1b[49m");
+
+        assert_eq!(AnsiColor::Index(120).fg_code(), "\x1b[38;5;120m");
+        assert_eq!(AnsiColor::Index(28).bg_code(), "\x1b[48;5;28m");
+
+        assert_eq!(
+            AnsiColor::Rgb(255, 128, 64).fg_code(),
+            "\x1b[38;2;255;128;64m"
+        );
+        assert_eq!(AnsiColor::Rgb(10, 20, 30).bg_code(), "\x1b[48;2;10;20;30m");
+    }
+
+    #[test]
+    fn test_yansi_color_roundtrip() {
+        assert_eq!(yansi::Color::from(AnsiColor::Reset), yansi::Color::Primary);
+        assert_eq!(AnsiColor::from(yansi::Color::Primary), AnsiColor::Reset);
+
+        assert_eq!(
+            yansi::Color::from(AnsiColor::Index(120)),
+            yansi::Color::Fixed(120)
+        );
+        assert_eq!(
+            AnsiColor::from(yansi::Color::Fixed(120)),
+            AnsiColor::Index(120)
+        );
+
+        assert_eq!(
+            yansi::Color::from(AnsiColor::Rgb(10, 20, 30)),
+            yansi::Color::Rgb(10, 20, 30)
+        );
+        assert_eq!(
+            AnsiColor::from(yansi::Color::Rgb(10, 20, 30)),
+            AnsiColor::Rgb(10, 20, 30)
+        );
+    }
+
+    #[test]
+    fn test_color_and_styled_color_write_parity_with_yansi() {
+        yansi::whenever(Condition::ALWAYS);
+        let colors = [
+            Color::Primary,
+            Color::Fixed(0),
+            Color::Fixed(9),
+            Color::Fixed(10),
+            Color::Fixed(99),
+            Color::Fixed(100),
+            Color::Fixed(255),
+            Color::Rgb(0, 12, 255),
+            Color::Rgb(100, 5, 42),
+            Color::Black,
+            Color::Red,
+            Color::Green,
+            Color::Yellow,
+            Color::Blue,
+            Color::Magenta,
+            Color::Cyan,
+            Color::White,
+            Color::BrightBlack,
+            Color::BrightRed,
+            Color::BrightGreen,
+            Color::BrightYellow,
+            Color::BrightBlue,
+            Color::BrightMagenta,
+            Color::BrightCyan,
+            Color::BrightWhite,
+        ];
+        for c in colors {
+            let mut fg = String::new();
+            c.write_fg(&mut fg).unwrap();
+            assert_eq!(fg, format!("{}", Style::new().fg(c).prefix()), "fg {c:?}");
+
+            let mut bg = String::new();
+            c.write_bg(&mut bg).unwrap();
+            assert_eq!(bg, format!("{}", Style::new().bg(c).prefix()), "bg {c:?}");
+
+            for &(bold, italic, dim, underline) in &[
+                (false, false, false, false),
+                (true, false, false, false),
+                (false, true, false, false),
+                (true, true, true, true),
+            ] {
+                let sc = StyledColor {
+                    color: c,
+                    bold,
+                    italic,
+                    dim,
+                    underline,
+                };
+                let mut out = String::new();
+                sc.write_fg(&mut out).unwrap();
+                assert_eq!(out, sc.fg_code(), "StyledColor::write_fg {sc:?}");
+            }
+        }
+
+        // Disabled yansi must suppress ColorExt::write_fg/write_bg identically
+        // to yansi.
+        yansi::whenever(Condition::NEVER);
+        let mut fg_off = String::new();
+        let mut bg_off = String::new();
+        Color::Rgb(1, 2, 3).write_fg(&mut fg_off).unwrap();
+        Color::Fixed(120).write_bg(&mut bg_off).unwrap();
+        assert!(fg_off.is_empty());
+        assert!(bg_off.is_empty());
+        let sc_off = StyledColor::new(Color::Fixed(120)).with_bold(true);
+        let mut sc_buf = String::new();
+        sc_off.write_fg(&mut sc_buf).unwrap();
+        assert_eq!(sc_buf, "\x1b[1;39m");
+        yansi::enable();
+    }
+}

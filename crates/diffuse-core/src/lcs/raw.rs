@@ -813,4 +813,157 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_repeated_identifier_raw_lcs_subproblem() {
+        // Directly test raw_lcs_pairs_with_lookahead on the sub-segment that
+        // lcs_pairs_anchored produces for the prefix before the "text" anchor.
+        // Note: '_' is an operator char, so "first_ascii_word" tokenizes into
+        // ["first", "_", "ascii", "_", "word"] — the variable-binding
+        // occurrence spans a[3..7], the function-call occurrence a[11..15],
+        // with "(" at a[16]. b = ["            ", "first", "_", "ascii", "_",
+        // "word", "("].
+        let a_sub: Vec<&str> =
+            tokenize_line("        let first_ascii_word = first_ascii_word(").collect();
+        let b_sub: Vec<&str> = tokenize_line("            first_ascii_word(").collect();
+        let pairs = raw_lcs_pairs_with_lookahead(&a_sub, &b_sub, Some("text"), Some("text"));
+        // Must match the SECOND "first_ascii_word" (the function call) and the
+        // trailing "(", NOT the variable-binding occurrence.
+        let a_matched: Vec<usize> = {
+            let mut v: Vec<usize> = pairs.keys().copied().collect();
+            v.sort();
+            v
+        };
+        assert_eq!(
+            a_matched,
+            vec![11, 12, 13, 14, 15, 16],
+            "must match the function-call occurrence (a[11..15]) + '(', not the \
+             variable binding (a[3..7]); got {a_matched:?}"
+        );
+    }
+
+    #[test]
+    fn test_lcs_preserves_intact_parentheses_over_subsequent_identical_delimiter() {
+        let old_line = "if !run.is_empty() && !moved_dels.contains(&run[0]) {";
+        let new_line = "if !run.is_empty() {";
+        let ot: Vec<&str> = tokenize_line(old_line).collect();
+        let nt: Vec<&str> = tokenize_line(new_line).collect();
+        let pairs = raw_lcs_pairs(&ot, &nt);
+        // In ot, token 7 is ')' from 'is_empty()' and token 21 is ')' from
+        // 'contains(&run[0])'. In nt, token 7 is ')' from 'is_empty()'.
+        // The LCS must pair nt[7] with ot[7], not ot[21].
+        assert_eq!(
+            pairs.get(&7),
+            Some(&7),
+            "closing paren of is_empty() must pair with intact paren, not distant delimiter"
+        );
+        let spans = crate::lcs::word_spans(old_line, new_line);
+        assert_eq!(spans.add.len(), 0, "no added spans");
+        assert_eq!(spans.del.len(), 1, "one contiguous deletion span");
+        assert_eq!(
+            crate::lcs::char_slice(old_line, spans.del[0].0, spans.del[0].1),
+            "&& !moved_dels.contains(&run[0]) "
+        );
+    }
+
+    #[test]
+    fn test_lcs_preserves_contiguous_chained_method_calls() {
+        let old_line = "builder.set_timeout(10).set_retries(3).build();";
+        let new_line = "builder.set_retries(3).build();";
+        let ot: Vec<&str> = tokenize_line(old_line).collect();
+        let nt: Vec<&str> = tokenize_line(new_line).collect();
+        let pairs = raw_lcs_pairs(&ot, &nt);
+        // In ot: 0: builder, 1: ., 2: set, 3: _, 4: timeout, 5: (, 6: 10, 7: ),
+        // 8: ., 9: set, 10: _, 11: retries ... In nt: 0: builder, 1: ., 2: set,
+        // 3: _, 4: retries, 5: (, 6: 3, 7: ), 8: ., 9: build ... set_retries in
+        // old_line (tokens 9..=11) should pair with set_retries in new_line
+        // (tokens 2..=4).
+        assert_eq!(
+            pairs.get(&9),
+            Some(&2),
+            "set in set_retries pairs correctly"
+        );
+        assert_eq!(
+            pairs.get(&11),
+            Some(&4),
+            "retries in set_retries pairs correctly"
+        );
+        let spans = crate::lcs::word_spans(old_line, new_line);
+        assert_eq!(spans.add.len(), 0, "no added spans");
+        assert_eq!(spans.del.len(), 1, "deletion must cover .set_timeout(10)");
+        assert_eq!(
+            crate::lcs::char_slice(old_line, spans.del[0].0, spans.del[0].1),
+            ".set_timeout(10)"
+        );
+    }
+
+    #[test]
+    fn test_lcs_tie_breaker_skips_in_b_for_longer_affinity() {
+        let a_tokens = vec!["target", "tail", "tail", "tail", "tail", "tail"];
+        let mut b_tokens = vec!["target"];
+        b_tokens.extend(["filler"; 5]);
+        b_tokens.push("target");
+        b_tokens.extend(["tail"; 5]);
+
+        let pairs = raw_lcs_pairs(&a_tokens, &b_tokens);
+        assert_eq!(pairs.get(&0), Some(&6));
+    }
+
+    #[test]
+    fn test_unweighted_lcs_fragments_unknown_extension_dot() {
+        let a = ["foo", ".", "custom1"];
+        let b = ["bar", ".", "custom2"];
+        let pairs = raw_lcs_pairs(&a, &b);
+        // In current code, because "custom1" is not in the hardcoded table of
+        // 40 extensions, raw_lcs_pairs fragments the edit and matches the lone
+        // dot! Under Gotoh affine gap scoring, this isolated dot will be
+        // cleanly rejected.
+        assert!(
+            pairs.is_empty(),
+            "Expected wholesale replacement without matching isolated dot between unknown extensions, got: {pairs:?}"
+        );
+    }
+
+    #[test]
+    fn test_leading_whitespace_does_not_match_internal_whitespace() {
+        let a = ["    ", "foo"];
+        let b = ["bar", "    ", "foo"];
+        let pairs = raw_lcs_pairs(&a, &b);
+        assert_eq!(
+            pairs.get(&0),
+            None,
+            "Leading indentation must not match internal formatting whitespace: {pairs:?}"
+        );
+    }
+
+    #[test]
+    fn test_trailing_whitespace_does_not_match_leading_whitespace() {
+        let a = ["foo", "   "];
+        let b = ["   ", "foo"];
+        let pairs = raw_lcs_pairs(&a, &b);
+        assert_eq!(
+            pairs.get(&1),
+            None,
+            "Trailing whitespace must not match leading indentation: {pairs:?}"
+        );
+    }
+
+    #[test]
+    fn test_scratch_arena_equivalence_and_reuse() {
+        let a1 = ["alpha", "beta", "gamma", "delta"];
+        let b1 = ["alpha", "gamma", "delta", "epsilon"];
+        let p1 = raw_lcs_pairs(&a1, &b1);
+
+        // Call with different sizes to exercise resize and dirty buffer
+        // overwrite
+        let a2 = ["x", "y"];
+        let b2 = ["x", "z", "y"];
+        let p2 = raw_lcs_pairs(&a2, &b2);
+
+        let p1_repeat = raw_lcs_pairs(&a1, &b1);
+        assert_eq!(p1, p1_repeat);
+
+        let p2_repeat = raw_lcs_pairs(&a2, &b2);
+        assert_eq!(p2, p2_repeat);
+    }
 }

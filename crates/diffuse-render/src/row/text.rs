@@ -431,3 +431,195 @@ pub fn slice_by_visual_width(text: &str, start_col: usize, max_cols: usize) -> C
     }
     Cow::Owned(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use diffuse_syntax::color::TokenColor;
+
+    use super::*;
+    use crate::core::{merge::RunKind, parse::RowKind, wire::OutputRun};
+
+    #[test]
+    fn test_expand_tabs_and_runs() {
+        assert_eq!(expand_tabs("hello world", 4), "hello world");
+        assert_eq!(expand_tabs("\thello", 4), "    hello");
+        assert_eq!(expand_tabs("a\tb", 4), "a   b");
+        assert_eq!(expand_tabs("abcd\te", 4), "abcd    e");
+        assert_eq!(expand_tabs("\t\t", 4), "        ");
+
+        let runs = vec![
+            OutputRun {
+                kind: RunKind::Ctx,
+                color: TokenColor::Default,
+                sgr: None,
+                text: "\t".into(),
+            },
+            OutputRun {
+                kind: RunKind::Add,
+                color: TokenColor::Default,
+                sgr: None,
+                text: "x\ty".into(),
+            },
+        ];
+        let exp = expand_runs_tabs(&runs, 4);
+        assert_eq!(exp[0].text, "    ");
+        assert_eq!(exp[1].text, "x   y");
+    }
+
+    #[test]
+    fn test_display_text_includes_moved_source_runs() {
+        // Geometry must measure what renders: moved-out cross-slot source text
+        // renders struck through on its source row, so display_text includes
+        // it.
+        let runs = vec![
+            OutputRun {
+                kind: RunKind::Ctx,
+                color: TokenColor::Default,
+                sgr: None,
+                text: "    assert_eq!(".into(),
+            },
+            OutputRun {
+                kind: RunKind::MovedSrc,
+                color: TokenColor::Default,
+                sgr: None,
+                text: "super::resolve_theme".into(),
+            },
+            OutputRun {
+                kind: RunKind::Del,
+                color: TokenColor::Default,
+                sgr: None,
+                text: " ".into(),
+            },
+        ];
+        let disp = display_text("    assert_eq!(", false, RowKind::Mod, &runs, 0, true);
+        assert_eq!(disp, "    assert_eq!(super::resolve_theme ");
+    }
+    #[test]
+    fn test_peer_add_row_use_merged_display_text() {
+        let runs = vec![
+            OutputRun {
+                kind: RunKind::Del,
+                color: TokenColor::Default,
+                sgr: None,
+                text: "old_part".into(),
+            },
+            OutputRun {
+                kind: RunKind::Add,
+                color: TokenColor::Default,
+                sgr: None,
+                text: "new_part".into(),
+            },
+        ];
+        // With is_peer_row = true, display_text merges the del and add runs.
+        let disp_peer = display_text("new_part", true, RowKind::Add, &runs, 0, true);
+        assert_eq!(disp_peer, "old_partnew_part");
+
+        // With is_peer_row = false, display_text does not merge; returns text.
+        let disp_plain = display_text("new_part", false, RowKind::Add, &runs, 0, true);
+        assert_eq!(disp_plain, "new_part");
+    }
+
+    #[test]
+    fn test_slice_by_visual_width_ascii_and_unicode_fast_paths() {
+        use std::borrow::Cow;
+
+        // Printable ASCII, tab-free fast path borrows directly without
+        // allocating (including start >= len and max_cols = usize::MAX).
+        assert!(matches!(
+            slice_by_visual_width("abcdef", 0, 3),
+            Cow::Borrowed("abc")
+        ));
+        assert!(matches!(
+            slice_by_visual_width("abcdef", 2, 3),
+            Cow::Borrowed("cde")
+        ));
+        assert!(matches!(
+            slice_by_visual_width("abcdef", 10, 3),
+            Cow::Borrowed("")
+        ));
+        assert!(matches!(
+            slice_by_visual_width("abcdef", 0, usize::MAX),
+            Cow::Borrowed("abcdef")
+        ));
+        assert!(matches!(
+            slice_by_visual_width("abcdef", 2, usize::MAX),
+            Cow::Borrowed("cdef")
+        ));
+
+        // Control characters, tabs, and wide Unicode fall back to tab-expanded
+        // / grapheme slicing, including graphemes and tabs straddling wrap
+        // boundaries.
+        // Control characters count as zero columns, so taking 2 visual columns
+        // from "a\x07bc" includes both 'a' and 'b'.
+        assert_eq!(slice_by_visual_width("a\x07bc", 0, 2), "a\x07b");
+        assert_eq!(slice_by_visual_width("\tabc", 2, 4), "  ab");
+        assert_eq!(slice_by_visual_width("a\tb", 2, 3), "  b");
+        assert_eq!(slice_by_visual_width("a✅b", 1, 2), "✅");
+        // Wide grapheme at columns 1..3 straddling end (cols 0..2) or start
+        // (cols 2..4)
+        assert_eq!(slice_by_visual_width("a✅b", 0, 2), "a");
+        assert_eq!(slice_by_visual_width("a✅b", 2, 2), "b");
+        assert_eq!(slice_by_visual_width("漢a字", 0, 3), "漢a");
+        assert_eq!(slice_by_visual_width("漢a字", 1, 2), "a");
+        assert_eq!(slice_by_visual_width("漢a字", 1, 3), "a字");
+        assert_eq!(slice_by_visual_width("漢a字", 3, 2), "字");
+    }
+
+    #[test]
+    fn test_chunked_ascii_width_and_slicing_match_naive_graphemes_exhaustively() {
+        use unicode_segmentation::UnicodeSegmentation;
+
+        use crate::width::grapheme_width;
+
+        let naive_slice = |text: &str, start_col: usize, max_cols: usize| -> String {
+            let exp = expand_tabs(text, 4);
+            let mut current_col = 0;
+            let mut out = String::new();
+            let mut accumulated = 0;
+            let end_col = start_col.saturating_add(max_cols);
+            for g in exp.graphemes(true) {
+                let gw = grapheme_width(g);
+                if current_col >= start_col && accumulated + gw <= max_cols {
+                    out.push_str(g);
+                    accumulated += gw;
+                }
+                current_col += gw;
+                if current_col >= end_col {
+                    break;
+                }
+            }
+            out
+        };
+
+        let corpus = [
+            "",
+            "plain printable ascii 1234567890",
+            "cafe\u{0301} and re\u{0301}sume\u{0301}!",
+            "a\u{0308}b\u{0301}c",
+            "line1\r\nline2\rline3\n",
+            "\x1b[38;5;208mhello ─ world → end\x1b[0m",
+            "bell\x07after\x7fdel\x00nul",
+            "prefix ── middle ── suffix",
+            "emoji 👨‍👩‍👧‍👦 flag 🇺🇸 check ✅ end",
+            "cjk 漢字abc日本語def",
+            "prepend \u{0600}123 after",
+            "\tindented\twith → arrow\tand ✅",
+            "a\tb\u{0301}c\x1b[1md",
+        ];
+
+        for &s in &corpus {
+            let naive_w: usize = s.graphemes(true).map(grapheme_width).sum();
+            assert_eq!(grapheme_sum_width(s), naive_w, "width mismatch for {s:?}");
+
+            for start in 0..=(naive_w + 2) {
+                for max_cols in [0, 1, 2, 3, 5, 8, 20, usize::MAX] {
+                    assert_eq!(
+                        slice_by_visual_width(s, start, max_cols).as_ref(),
+                        naive_slice(s, start, max_cols),
+                        "slice mismatch for {s:?} start={start} max={max_cols}"
+                    );
+                }
+            }
+        }
+    }
+}

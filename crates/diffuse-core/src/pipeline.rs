@@ -35,12 +35,7 @@ pub mod file;
 mod tests;
 
 #[cfg(test)]
-pub(crate) use crate::{
-    notes::ReviewNote,
-    wire::{MovSide, OutputRun},
-};
-#[cfg(test)]
-pub(crate) use classify::classify_ctx_line;
+pub(crate) use crate::{notes::ReviewNote, wire::MovSide};
 pub use classify::{
     build_hunk_output_row, colored_runs, colored_runs_with_next, context_line_runs, token_cow,
 };
@@ -48,8 +43,6 @@ pub use context::{
     markdown_file_rows, note_runs, render_plain_common_context, synthesize_note_context_hunks,
     synthesize_plain_common_context_hunk,
 };
-#[cfg(test)]
-pub(crate) use diffuse_syntax::{fence::FenceRegion, registry::lang_profile};
 pub use file::{
     T_RENDER_HUNKS, T_STAGE, is_initially_collapsed, process_single_diff_file,
     render_file_from_source, scan_raw_diff_sources,

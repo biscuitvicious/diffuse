@@ -390,3 +390,52 @@ pub(crate) fn expand_anchor_span(
 
     ((back_a, fwd_a), (back_b, fwd_b))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lcs::{tokenize_line, unique_token_anchors, word_spans};
+
+    #[test]
+    fn test_lcs_tie_break_minimizes_span_fragmentation() {
+        let old_line = "if k < floor {";
+        let new_line = "if let Some(floor) = floor";
+        let ot: Vec<&str> = tokenize_line(old_line).collect();
+        let nt: Vec<&str> = tokenize_line(new_line).collect();
+        let pairs = lcs_pairs(&ot, &nt);
+        assert_eq!(
+            pairs.get(&6),
+            Some(&11),
+            "old floor pairs with RHS floor at index 11"
+        );
+    }
+
+    #[test]
+    fn test_patience_unique_token_anchors() {
+        let old_line = "fn handle_request(&self, req: Request) -> Response";
+        let new_line =
+            "async fn handle_request(&self, cx: Context, req: Request) -> Result<Response>";
+        let ot: Vec<&str> = tokenize_line(old_line).collect();
+        let nt: Vec<&str> = tokenize_line(new_line).collect();
+        let anchors = unique_token_anchors(&ot, &nt, None);
+        assert!(!anchors.is_empty(), "patience anchors found");
+        let _pairs = lcs_pairs(&ot, &nt);
+        let spans = word_spans(old_line, new_line);
+        assert!(spans.add.len() >= 2, "adds isolated by patience anchors");
+    }
+
+    #[test]
+    fn test_recursive_patience_anchoring() {
+        let old_text = "fn transform(user: User, profile: Profile, db: Database) -> Result<Output>";
+        let new_text = "pub async fn transform(ctx: Context, user: User, metadata: Metadata, profile: Profile, db: Database) -> Result<Output, Error>";
+        let ot: Vec<&str> = tokenize_line(old_text).collect();
+        let nt: Vec<&str> = tokenize_line(new_text).collect();
+        let pairs = lcs_pairs(&ot, &nt);
+        assert!(!pairs.is_empty());
+        let ws = word_spans(old_text, new_text);
+        assert!(
+            ws.add.len() >= 3,
+            "isolated adds across multiple sub-intervals"
+        );
+    }
+}

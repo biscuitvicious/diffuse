@@ -644,3 +644,6 @@ pub fn delete_note_in_repo(db: &mut NotesDB, repo_key: &str, id_or_prefix: &str)
     }
     false
 }
+
+#[cfg(test)]
+mod tests;

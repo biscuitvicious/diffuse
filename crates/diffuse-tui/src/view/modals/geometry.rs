@@ -60,3 +60,50 @@ pub fn help_modal_area(area: Rect) -> Rect {
     }
     base
 }
+
+#[cfg(test)]
+mod tests {
+    use ratatui::layout::Rect;
+
+    use super::*;
+
+    #[test]
+    fn test_standard_modal_area_scaling_and_centering() {
+        let cases = [
+            // (input, expected)
+            (Rect::new(0, 0, 200, 60), Rect::new(50, 12, 100, 36)),
+            (Rect::new(0, 0, 160, 50), Rect::new(40, 10, 80, 30)),
+            (Rect::new(0, 0, 100, 30), Rect::new(25, 6, 50, 18)),
+            (Rect::new(0, 0, 80, 24), Rect::new(15, 4, 50, 16)),
+            (Rect::new(0, 0, 44, 24), Rect::new(0, 4, 44, 16)),
+            (Rect::new(0, 0, 80, 14), Rect::new(15, 0, 50, 14)),
+            (Rect::new(0, 0, 50, 12), Rect::new(0, 0, 50, 12)),
+        ];
+
+        for (input, expected) in cases {
+            assert_eq!(standard_modal_area(input), expected);
+            assert_eq!(finder_modal_area(input), expected);
+        }
+
+        let help_cases = [
+            // Tall terminals match standard_modal_area
+            (Rect::new(0, 0, 200, 60), Rect::new(50, 12, 100, 36)),
+            (Rect::new(0, 0, 160, 50), Rect::new(40, 10, 80, 30)),
+            (Rect::new(0, 0, 100, 30), Rect::new(25, 6, 50, 18)),
+            // Short terminals stretch across the diff viewport (top margin 2,
+            // bottom margin 1)
+            (Rect::new(0, 0, 80, 24), Rect::new(15, 2, 50, 21)),
+            (Rect::new(0, 0, 50, 22), Rect::new(0, 2, 50, 19)),
+            (Rect::new(0, 0, 44, 24), Rect::new(0, 2, 44, 21)),
+            // Very short terminals fall back to standard_modal_area instead of
+            // shrinking
+            (Rect::new(0, 0, 80, 19), Rect::new(15, 1, 50, 16)),
+            (Rect::new(0, 0, 80, 14), Rect::new(15, 0, 50, 14)),
+            (Rect::new(0, 0, 50, 12), Rect::new(0, 0, 50, 12)),
+        ];
+
+        for (input, expected) in help_cases {
+            assert_eq!(help_modal_area(input), expected, "input={input:?}");
+        }
+    }
+}

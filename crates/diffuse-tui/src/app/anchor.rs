@@ -266,3 +266,6 @@ impl AppState {
         self.scroll_pin = Some((self.scroll, self.row_idx));
     }
 }
+
+#[cfg(test)]
+mod tests;

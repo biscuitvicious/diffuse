@@ -2,6 +2,3 @@
 
 mod hunk;
 mod row;
-
-#[cfg(test)]
-mod tests;

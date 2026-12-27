@@ -223,3 +223,131 @@ pub fn open_editor(
         Ok(status.success())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_resolve_vim_single_line() {
+        let (args, detached) = resolve_editor_args("vim", "src/main.rs", 42, None);
+        assert_eq!(args, vec!["vim", "+42", "src/main.rs"]);
+        assert!(!detached);
+    }
+
+    #[test]
+    fn test_resolve_vim_range() {
+        let (args, detached) = resolve_editor_args("nvim", "src/main.rs", 42, Some((10, 15)));
+        assert_eq!(
+            args,
+            vec!["nvim", "-c", "10G", "-c", "normal! V5j", "src/main.rs"]
+        );
+        assert!(!detached);
+    }
+
+    #[test]
+    fn test_resolve_code_detached() {
+        let (args, detached) = resolve_editor_args("code", "src/main.rs", 100, None);
+        assert_eq!(args, vec!["code", "--goto", "src/main.rs:100:1"]);
+        assert!(detached);
+    }
+
+    #[test]
+    fn test_resolve_helix() {
+        let (args, detached) = resolve_editor_args("hx", "src/lib.rs", 25, None);
+        assert_eq!(args, vec!["hx", "src/lib.rs:25"]);
+        assert!(!detached);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_resolve_editor_args_preserves_non_utf8_paths() {
+        use std::{
+            ffi::{OsStr, OsString},
+            os::unix::ffi::OsStrExt,
+            path::Path,
+        };
+
+        let raw_file = Path::new(OsStr::from_bytes(b"/tmp/repo_\xff")).join("src/main.rs");
+        let (vim_args, _) = resolve_editor_args("vim", &raw_file, 12, None);
+        assert_eq!(vim_args[0], OsStr::new("vim"));
+        assert_eq!(vim_args[1], OsStr::new("+12"));
+        assert_eq!(
+            vim_args[2],
+            OsStr::from_bytes(b"/tmp/repo_\xff/src/main.rs")
+        );
+
+        let (hx_args, _) = resolve_editor_args("hx", &raw_file, 12, None);
+        assert_eq!(hx_args[0], OsStr::new("hx"));
+        assert_eq!(
+            hx_args[1],
+            OsString::from(OsStr::from_bytes(b"/tmp/repo_\xff/src/main.rs:12"))
+        );
+    }
+
+    #[test]
+    fn test_resolve_editor_args_macos_app_spaces_and_windows_extensions() {
+        // macOS .app bundle path containing spaces must recognize the editor
+        // basename (`code`) instead of truncating at the first space.
+        let mac_code = "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code";
+        let (args, detached) = resolve_editor_args(mac_code, "src/main.rs", 42, None);
+        assert_eq!(args, vec![mac_code, "--goto", "src/main.rs:42:1"]);
+        assert!(detached);
+
+        // Windows executable suffixes (.exe, .cmd, .bat) match known editor
+        // patterns case-insensitively.
+        let (nvim_args, nvim_detached) =
+            resolve_editor_args("NVIM.EXE", "src/main.rs", 10, Some((3, 5)));
+        assert_eq!(
+            nvim_args,
+            vec!["NVIM.EXE", "-c", "3G", "-c", "normal! V2j", "src/main.rs"]
+        );
+        assert!(!nvim_detached);
+
+        let (code_args, code_detached) = resolve_editor_args("code.cmd", "src/main.rs", 7, None);
+        assert_eq!(code_args, vec!["code.cmd", "--goto", "src/main.rs:7:1"]);
+        assert!(code_detached);
+
+        // Command string with extra flags still falls back to matching the
+        // first whitespace-delimited binary token.
+        let (flag_args, flag_detached) = resolve_editor_args("code --wait", "src/main.rs", 9, None);
+        assert_eq!(flag_args, vec!["code --wait", "--goto", "src/main.rs:9:1"]);
+        assert!(flag_detached);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_resolve_editor_args_windows_program_files_and_lone_surrogates() {
+        use std::{
+            ffi::{OsStr, OsString},
+            os::windows::ffi::OsStringExt,
+            path::PathBuf,
+        };
+
+        let win_nvim = r"C:\Program Files\Neovim\bin\nvim.exe";
+        let (args, detached) =
+            resolve_editor_args(win_nvim, r"C:\repo\src\main.rs", 10, Some((2, 4)));
+        assert_eq!(
+            args,
+            vec![
+                win_nvim,
+                "-c",
+                "2G",
+                "-c",
+                "normal! V2j",
+                r"C:\repo\src\main.rs"
+            ]
+        );
+        assert!(!detached);
+
+        let mut wide: Vec<u16> = r"C:\repo_".encode_utf16().collect();
+        wide.push(0xD800);
+        wide.extend(r"\main.rs".encode_utf16());
+        let raw_file = PathBuf::from(OsString::from_wide(&wide));
+        let (hx_args, _) = resolve_editor_args("hx.exe", &raw_file, 12, None);
+        assert_eq!(hx_args[0], OsStr::new("hx.exe"));
+        let mut expected = OsString::from_wide(&wide);
+        expected.push(":12");
+        assert_eq!(hx_args[1], expected);
+    }
+}

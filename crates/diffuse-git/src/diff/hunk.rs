@@ -194,3 +194,121 @@ pub fn diff_buffers_ast(old: &[u8], new: &[u8], context: u32, mode: WhitespaceMo
 pub fn diff_text(old: &str, new: &str, context: u32, mode: WhitespaceMode) -> (Vec<Hunk>, String) {
     diff_buffers(old.as_bytes(), new.as_bytes(), context, mode)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_diff_text_identical() {
+        let text = "fn foo() {\n    println!(\"hello\");\n}\n";
+        let (hunks, patch) = diff_text(text, text, 3, WhitespaceMode::TrimEquality);
+        assert!(hunks.is_empty());
+        assert!(patch.is_empty());
+    }
+
+    #[test]
+    fn test_diff_text_trim_equality_leading_trailing() {
+        let old = "fn foo() {\n    let a = 1;\n    let b = 2;\n}\n";
+        let new = "fn foo() {\n        let a = 1;\n        let b = 2;\n}\n";
+
+        // Exact mode catches indentation difference
+        let (exact_hunks, exact_patch) = diff_text(old, new, 3, WhitespaceMode::Exact);
+        assert_eq!(exact_hunks.len(), 1);
+        assert!(exact_patch.contains("-    let a = 1;"));
+        assert!(exact_patch.contains("+        let a = 1;"));
+
+        // TrimEquality mode treats re-indented lines as equivalent (0 hunks)
+        let (trim_hunks, trim_patch) = diff_text(old, new, 3, WhitespaceMode::TrimEquality);
+        assert!(trim_hunks.is_empty());
+        assert!(trim_patch.is_empty());
+    }
+
+    #[test]
+    fn test_diff_text_trim_equality_internal_whitespace_preserved() {
+        let old = "let a = 1;\n";
+        let new = "let  a = 1;\n";
+
+        // Internal whitespace differences are preserved under TrimEquality
+        let (hunks, patch) = diff_text(old, new, 3, WhitespaceMode::TrimEquality);
+        assert_eq!(hunks.len(), 1);
+        assert!(patch.contains("-let a = 1;\n"));
+        assert!(patch.contains("+let  a = 1;\n"));
+    }
+
+    #[test]
+    fn test_diff_text_structure_and_context() {
+        let old = "c1\nc2\nold_mid\nc3\nc4\n";
+        let new = "c1\nc2\nnew_mid\nc3\nc4\n";
+
+        let (hunks, patch) = diff_text(old, new, 2, WhitespaceMode::TrimEquality);
+        assert_eq!(hunks.len(), 1);
+        let h = &hunks[0];
+        assert_eq!(h.old_start, 1);
+        assert_eq!(h.old_count, 5);
+        assert_eq!(h.new_start, 1);
+        assert_eq!(h.new_count, 5);
+        assert_eq!(h.rows.len(), 6); // c1, c2, -old_mid, +new_mid, c3, c4
+
+        assert!(
+            matches!(&h.rows[0], Row::Ctx { line: c, .. } if c.old_pos == 1 && c.new_pos == 1 && c.text == "c1")
+        );
+        assert!(
+            matches!(&h.rows[1], Row::Ctx { line: c, .. } if c.old_pos == 2 && c.new_pos == 2 && c.text == "c2")
+        );
+        assert!(
+            matches!(&h.rows[2], Row::Del { line: d, .. } if d.num == 3 && d.text == "old_mid")
+        );
+        assert!(
+            matches!(&h.rows[3], Row::Add { line: a, .. } if a.num == 3 && a.text == "new_mid")
+        );
+        assert!(
+            matches!(&h.rows[4], Row::Ctx { line: c, .. } if c.old_pos == 4 && c.new_pos == 4 && c.text == "c3")
+        );
+        assert!(
+            matches!(&h.rows[5], Row::Ctx { line: c, .. } if c.old_pos == 5 && c.new_pos == 5 && c.text == "c4")
+        );
+
+        assert!(patch.starts_with("@@ -1,5 +1,5 @@\n"));
+    }
+
+    #[test]
+    fn test_trim_equality_preserves_indentation() {
+        let old = "\
+fn outer() {
+    fn inner() {
+        // level 2
+    }
+}
+fn other() {
+    let x = 1;
+}
+";
+        let new = "\
+fn outer() {
+    fn inner() {
+        // level 2 modified
+    }
+}
+fn other() {
+    let x = 2;
+}
+";
+        let (hunks, patch) = diff_text(old, new, 3, WhitespaceMode::TrimEquality);
+        assert!(!hunks.is_empty());
+        // Verify that the indentation of closing braces at different
+        // indentation levels is preserved accurately without interning bleed.
+        // In a unified diff, context lines are prefixed with ' ', so 4 leading
+        // spaces becomes 5 leading spaces.
+        assert!(patch.contains("     }\n }\n"));
+        for hunk in &hunks {
+            for row in &hunk.rows {
+                if row.text().trim() == "}" {
+                    // Must be either "    }" (4 spaces) or "}" (0 spaces), not
+                    // corrupted
+                    assert!(row.text() == "    }" || row.text() == "}");
+                }
+            }
+        }
+    }
+}

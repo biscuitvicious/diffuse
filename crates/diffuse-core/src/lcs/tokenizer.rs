@@ -922,3 +922,223 @@ pub(crate) fn is_method_decl_body_brace(prev: &[&str], tokens: &[&str], idx: usi
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tokenize_line_parity_with_regex() {
+        fn tokenize_regex(text: &str) -> Vec<&str> {
+            let re = regex::Regex::new(
+                r#"([\p{White_Space}\u200b]+|[<>!=+\-*\/\\|&^%~?:._]+|[()\[\]{};,@#`"]|[0-9]+)"#,
+            )
+            .unwrap();
+            let mut out = Vec::new();
+            let mut last = 0;
+            fn push_seg<'a>(out: &mut Vec<&'a str>, seg: &'a str) {
+                let bytes = seg.as_bytes();
+                let mut start = 0;
+                for i in 1..bytes.len() {
+                    if (bytes[i - 1].is_ascii_lowercase() && bytes[i].is_ascii_uppercase())
+                        || (i + 1 < bytes.len()
+                            && bytes[i - 1].is_ascii_uppercase()
+                            && bytes[i].is_ascii_uppercase()
+                            && bytes[i + 1].is_ascii_lowercase())
+                    {
+                        out.push(&seg[start..i]);
+                        start = i;
+                    }
+                }
+                if start < seg.len() {
+                    out.push(&seg[start..]);
+                }
+            }
+            for m in re.find_iter(text) {
+                if m.start() > last {
+                    let seg = &text[last..m.start()];
+                    if !seg.is_empty() {
+                        push_seg(&mut out, seg);
+                    }
+                }
+                let seg = m.as_str();
+                if !seg.is_empty() {
+                    out.push(seg);
+                }
+                last = m.end();
+            }
+            if last < text.len() {
+                let seg = &text[last..];
+                if !seg.is_empty() {
+                    push_seg(&mut out, seg);
+                }
+            }
+            out
+        }
+
+        let cases = [
+            "",
+            "   ",
+            "abc",
+            "let mut x: u32 = 123 + 456;",
+            "fn calculate(a: &str, b: &[u8]) -> Result<Option<Vec<String>>, Box<dyn Error>> {",
+            "// this is a comment with \t tabs \n and multiple spaces",
+            "let unicode = \"こんにちは世界 — 🚀 \u{200b} zero width\";",
+            "if (a >= b && c != d || !e) { return *ptr->val; }",
+            "`code_block` and ```inline``` with @decorator and #tag;",
+            "::path::to::Item<T, U>::new(..)",
+            "a => b -> c +++ --- === !=== <=>= //*/*\\",
+            "struct Foo<T: 'static + Send + Sync> { field: HashMap<String, (u32, i64)> }",
+            "word\u{00A0}nbsp\u{1680}ogham\u{2000}enquad\u{2001}emquad\u{2002}ensp\u{2003}emsp",
+            "thin\u{2009}hair\u{200A}line\u{2028}para\u{2029}narrow\u{202F}math\u{205F}ideo\u{3000}zw\u{200B}end",
+            "let\u{3000}x\u{00A0}=\u{2002}1;",
+        ];
+
+        for case in cases {
+            let actual: Vec<&str> = tokenize_line(case).collect();
+            let expected = tokenize_regex(case);
+            assert_eq!(
+                actual, expected,
+                "tokenize_line mismatch for case: {:?}",
+                case
+            );
+        }
+    }
+
+    #[test]
+    fn test_tokenize_line_camel_case() {
+        let tokens: Vec<&str> = tokenize_line("mConfig XMLParser getUserName FxHashMap").collect();
+        assert_eq!(
+            tokens,
+            vec![
+                "m", "Config", " ", "XML", "Parser", " ", "get", "User", "Name", " ", "Fx", "Hash",
+                "Map"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_char_slice_and_char_len() {
+        // ASCII tests
+        let s_ascii = "hello world";
+        assert_eq!(char_len(s_ascii), 11);
+        assert_eq!(char_slice(s_ascii, 0, 5), "hello");
+        assert_eq!(char_slice(s_ascii, 6, 11), "world");
+        assert_eq!(char_slice(s_ascii, 0, 0), "");
+        assert_eq!(char_slice(s_ascii, 5, 5), "");
+        assert_eq!(char_slice(s_ascii, 8, 4), "");
+        assert_eq!(char_slice(s_ascii, 6, 50), "world");
+        assert_eq!(char_slice(s_ascii, 50, 100), "");
+
+        // Unicode tests
+        let s_uni = "🦀 rocket 🚀 — world";
+        assert_eq!(char_len(s_uni), 18);
+        assert_eq!(char_slice(s_uni, 0, 1), "🦀");
+        assert_eq!(char_slice(s_uni, 2, 8), "rocket");
+        assert_eq!(char_slice(s_uni, 9, 10), "🚀");
+        assert_eq!(char_slice(s_uni, 11, 12), "—");
+        assert_eq!(char_slice(s_uni, 13, 18), "world");
+        assert_eq!(char_slice(s_uni, 0, 0), "");
+        assert_eq!(char_slice(s_uni, 5, 5), "");
+        assert_eq!(char_slice(s_uni, 10, 2), "");
+        assert_eq!(char_slice(s_uni, 13, 100), "world");
+        assert_eq!(char_slice(s_uni, 50, 100), "");
+    }
+
+    #[test]
+    fn test_unicode_camel_case_tokenization() {
+        let tokens: Vec<&str> = tokenize_line("мояФункция").collect();
+        assert_eq!(tokens, vec!["моя", "Функция"]);
+
+        let tokens: Vec<&str> = tokenize_line("ПРКлиент").collect();
+        assert_eq!(tokens, vec!["ПР", "Клиент"]);
+
+        let tokens: Vec<&str> = tokenize_line("monÉlément").collect();
+        assert_eq!(tokens, vec!["mon", "Élément"]);
+    }
+
+    #[test]
+    fn test_unicode_delimiter_tokenization() {
+        let text = "fn foo（x: i32） -> 【bar】；";
+        let tokens: Vec<&str> = tokenize_line(text).collect();
+        assert_eq!(
+            tokens,
+            vec![
+                "fn", " ", "foo", "（", "x", ":", " ", "i", "32", "）", " ", "->", " ", "【",
+                "bar", "】", "；"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_token_is_salient_profile_literals_and_keywords() {
+        let go = diffuse_syntax::registry::lang_profile("go");
+        let rs = diffuse_syntax::registry::lang_profile("rs");
+
+        // Rust: keywords, builtin types, and operator keywords
+        assert!(!token_is_salient("true", rs));
+        assert!(!token_is_salient("false", rs));
+        assert!(!token_is_salient("match", rs));
+        assert!(!token_is_salient("as", rs));
+        assert!(!token_is_salient("f64", rs));
+        assert!(!token_is_salient("usize", rs));
+        assert!(!token_is_salient("i32", rs));
+        assert!(!token_is_salient("bool", rs));
+        assert!(!line_has_salient_token("as f64", rs));
+        assert!(!line_has_salient_token("as usize", rs));
+        assert!(line_has_salient_token("let min_thumb = 42;", rs));
+        assert!(token_is_salient("my_var", rs));
+
+        // Go: literals vs keywords vs identifiers
+        assert!(!token_is_salient("true", go));
+        assert!(!token_is_salient("false", go));
+        assert!(!token_is_salient("nil", go));
+        assert!(!token_is_salient("func", go));
+        assert!(token_is_salient("myVar", go));
+
+        // Without profile fallback: all alphanumerics are salient
+        assert!(token_is_salient("true", None));
+        assert!(token_is_salient("false", None));
+        assert!(token_is_salient("ident", None));
+        assert!(!token_is_salient("   ", None));
+        assert!(!token_is_salient("==", None));
+
+        // ASCII and Unicode edge cases for token_is_ws / token_is_alnum /
+        // token_is_salient
+        assert!(!token_is_ws(""));
+        assert!(token_is_ws(" "));
+        assert!(token_is_ws("\x0b"));
+        assert!(token_is_ws("a b"));
+        assert!(!token_is_ws("abc"));
+        assert!(token_is_ws("\u{200b}"));
+        assert!(token_is_ws("\u{feff}"));
+        assert!(token_is_ws("α\u{00a0}β"));
+        assert!(!token_is_ws("αβ"));
+
+        assert!(!token_is_alnum(""));
+        assert!(token_is_alnum("a1"));
+        assert!(token_is_alnum("42"));
+        assert!(!token_is_alnum("::"));
+        assert!(token_is_alnum("αβ"));
+        assert!(token_is_alnum("２"));
+        assert!(!token_is_alnum("—"));
+
+        assert!(!token_is_salient("42", None));
+        assert!(token_is_salient("αβ", None));
+        assert!(!token_is_salient("２", None));
+
+        // is_common_keyword parity + line_has_salient_token ASCII & Unicode
+        // branches
+        for &kw in COMMON_KEYWORDS {
+            assert!(is_common_keyword(kw));
+        }
+        assert!(!is_common_keyword("my_var"));
+        assert!(!line_has_salient_token("", rs));
+        assert!(!line_has_salient_token("  123 ___ 456  ", rs));
+        assert!(!line_has_salient_token("pub fn let mut if else", rs));
+        assert!(line_has_salient_token("pub fn compute_sum()", rs));
+        assert!(line_has_salient_token("αβ", rs));
+        assert!(line_has_salient_token("let_café", rs));
+        assert!(!line_has_salient_token("  — ２  ", rs));
+    }
+}

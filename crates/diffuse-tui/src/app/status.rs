@@ -160,3 +160,290 @@ impl AppState {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use crate::{
+        app::{AppState, temp_notes_path, tests::sample_output},
+        core::wire::PipelineOutput,
+    };
+
+    #[test]
+    fn test_file_badge_omits_total_while_streaming() {
+        let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let output = crate::core::pipeline::run_pipeline_full(
+            diff,
+            None,
+            None,
+            crate::core::PipelineOptions::default(),
+        );
+        assert_eq!(output.files.len(), 2, "both files must be present");
+        let mut state = AppState::new(
+            output,
+            "repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+
+        state.is_streaming = true;
+        let streaming = state.render_frame(120, 20);
+        let plain_streaming = crate::render::strip_ansi(&streaming);
+        assert!(
+            plain_streaming.contains("▼ 1 a.rs "),
+            "streaming banner keeps the position:\n{plain_streaming}"
+        );
+        assert!(
+            !plain_streaming.contains("▼ 1/2 a.rs"),
+            "streaming banner must omit the still-growing total:\n{plain_streaming}"
+        );
+
+        state.is_streaming = false;
+        let loaded = state.render_frame(120, 20);
+        let plain_loaded = crate::render::strip_ansi(&loaded);
+        assert!(
+            plain_loaded.contains("▼ 1/2 a.rs"),
+            "the total appears once the diff is loaded:\n{plain_loaded}"
+        );
+    }
+
+    #[test]
+    fn test_app_streaming_dot_blinking_and_pause() {
+        let output = PipelineOutput {
+            files: vec![],
+            branch: "work".into(),
+            untracked_skipped: vec![],
+        };
+        let mut state = AppState::new(
+            output,
+            "repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+
+        // When not streaming, dot is always "●"
+        state.is_streaming = false;
+        assert_eq!(state.streaming_dot(), "●");
+
+        // When streaming, but no data received yet: steady dot "●"
+        state.is_streaming = true;
+        state.last_stream_activity = None;
+        assert_eq!(state.streaming_dot(), "●");
+
+        // When data is actively arriving (< 500ms):
+        let t0 = Instant::now();
+        state.start_time = t0;
+        state.record_stream_activity_at(t0);
+
+        // Active, phase 0 (0..200ms): dot is "●"
+        let t_100ms = t0 + Duration::from_millis(100);
+        assert_eq!(state.streaming_dot_at(t_100ms), "●");
+
+        // Active, phase 1 (200..400ms): dot is " " (blinking off)
+        let t_250ms = t0 + Duration::from_millis(250);
+        assert_eq!(state.streaming_dot_at(t_250ms), " ");
+
+        // Active, phase 2 (400..500ms): dot is "●" (blinking on)
+        let t_450ms = t0 + Duration::from_millis(450);
+        assert_eq!(state.streaming_dot_at(t_450ms), "●");
+
+        // Delay reached (>= 500ms without new data): pauses blinking (steady
+        // dot "●")
+        let t_600ms = t0 + Duration::from_millis(600);
+        assert_eq!(state.streaming_dot_at(t_600ms), "●");
+
+        // New data arrives at 600ms!
+        state.record_stream_activity_at(t_600ms);
+        // Active again at 600ms..800ms: phase at 700ms is (700/200)%2 = 1 -> "
+        // " (resumes blinking!)
+        let t_700ms = t0 + Duration::from_millis(700);
+        assert_eq!(state.streaming_dot_at(t_700ms), " ");
+    }
+
+    #[test]
+    fn test_status_message_moves_to_secondary_and_expires() {
+        use std::time::{Duration, Instant};
+
+        let mut state = AppState::new(
+            sample_output(),
+            "test_repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        state.num_buffer.clear();
+        let baseline = state.render_frame(100, 30);
+        let base_start = state.last_viewport_start;
+        let base_vh = state.viewport_height;
+        let base_lines: Vec<String> = baseline.lines().map(|l| l.to_string()).collect();
+
+        // Message goes to the secondary bar at the top, not a separate row.
+        state.set_status_message("staged hunk".to_string(), true);
+        let frame = state.render_frame(100, 30);
+        assert_eq!(
+            state.last_viewport_start, base_start,
+            "message must not add a row above the viewport"
+        );
+        assert_eq!(
+            state.viewport_height, base_vh,
+            "message must not shrink the viewport"
+        );
+        let lines: Vec<String> = frame.lines().map(|l| l.to_string()).collect();
+        assert_eq!(lines.len(), base_lines.len(), "frame stays stable");
+        assert!(
+            lines[..base_start]
+                .iter()
+                .any(|l| l.contains("staged hunk")),
+            "message must render in the secondary slot above diff"
+        );
+        assert!(
+            !lines
+                .iter()
+                .skip(base_start + base_vh)
+                .any(|l| l.contains("staged hunk")),
+            "message must not render below the viewport"
+        );
+
+        // `go` leads status message segment.
+        state.num_buffer = "42".to_string();
+        let frame2 = state.render_frame(100, 30);
+        let msg_line = frame2
+            .lines()
+            .map(crate::render::strip_ansi)
+            .find(|l| l.contains("staged hunk"))
+            .expect("message line must exist");
+        let (mi, gi) = (
+            msg_line.find("staged hunk").unwrap(),
+            msg_line.find("go 42").unwrap(),
+        );
+        assert!(gi < mi, "`go` segment leads message: {msg_line}");
+
+        // Expiry: ok messages time out, errors linger longer but also expire.
+        state.set_status_message_at(
+            "staged hunk".to_string(),
+            true,
+            Instant::now() - Duration::from_secs(60),
+        );
+        assert!(
+            state.visible_status_message().is_none(),
+            "stale ok message must read as expired"
+        );
+        let frame3 = state.render_frame(100, 30);
+        assert!(
+            !frame3.contains("staged hunk"),
+            "expired message must disappear from the frame"
+        );
+
+        state.set_status_message_at(
+            "no staged changes".to_string(),
+            false,
+            Instant::now() - Duration::from_secs(5),
+        );
+        assert!(
+            state.visible_status_message().is_some(),
+            "recent error must still be visible"
+        );
+        state.set_status_message_at(
+            "no staged changes".to_string(),
+            false,
+            Instant::now() - Duration::from_secs(60),
+        );
+        assert!(
+            state.visible_status_message().is_none(),
+            "stale error must eventually expire"
+        );
+        assert!(
+            state.poll_status_expiry(Instant::now()),
+            "poll must report clearing an expired message"
+        );
+        assert!(state.status_message.is_none());
+        assert!(
+            !state.poll_status_expiry(Instant::now()),
+            "poll on empty must report nothing cleared"
+        );
+        state.set_status_message("fresh".to_string(), true);
+        assert!(
+            !state.poll_status_expiry(Instant::now()),
+            "poll on fresh message must keep it"
+        );
+    }
+
+    #[test]
+    fn test_header_file_count_waits_for_the_stream() {
+        let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let output = crate::core::pipeline::run_pipeline_full(
+            diff,
+            None,
+            None,
+            crate::core::PipelineOptions::default(),
+        );
+        let mut state = AppState::new(
+            output,
+            "repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+
+        state.is_streaming = true;
+        assert_eq!(
+            state.header_file_count(),
+            crate::view::HeaderFileCount::Streaming
+        );
+        assert_eq!(state.file_badge(0).total, None);
+        let streaming = state.render_frame(120, 20);
+        assert!(
+            !streaming.contains("2 files") && !streaming.contains("1 file"),
+            "a growing total is not announced:\n{streaming}"
+        );
+        assert!(
+            streaming.contains("? files"),
+            "initial streaming displays '? files':\n{streaming}"
+        );
+
+        // Single-file re-streaming retains the constant file badge.
+        state.loading_files.insert(0);
+        assert_eq!(
+            state.header_file_count(),
+            crate::view::HeaderFileCount::Exact(2)
+        );
+        assert_eq!(state.file_badge(0).total, Some(2));
+        let single_file_streaming = state.render_frame(120, 20);
+        assert!(
+            single_file_streaming.contains("2 files"),
+            "single-file streaming preserves exact file badge:\n{single_file_streaming}"
+        );
+        assert!(
+            !single_file_streaming.contains("? files"),
+            "single-file streaming does not show '? files':\n{single_file_streaming}"
+        );
+        state.loading_files.clear();
+
+        state.is_streaming = false;
+        assert_eq!(
+            state.header_file_count(),
+            crate::view::HeaderFileCount::Exact(2)
+        );
+        assert_eq!(state.file_badge(0).total, Some(2));
+        let loaded = state.render_frame(120, 20);
+        assert!(
+            loaded.contains("2 files"),
+            "the loaded total is announced:\n{loaded}"
+        );
+
+        let empty_output = PipelineOutput {
+            files: Vec::new(),
+            branch: "main".into(),
+            untracked_skipped: Vec::new(),
+        };
+        let empty_state = AppState::new(
+            empty_output,
+            "repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        assert_eq!(
+            empty_state.header_file_count(),
+            crate::view::HeaderFileCount::None
+        );
+    }
+}

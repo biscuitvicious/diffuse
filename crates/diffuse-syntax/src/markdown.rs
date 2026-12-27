@@ -7,9 +7,6 @@
 pub mod block;
 pub mod inline;
 
-#[cfg(test)]
-mod tests;
-
 pub use block::{Block, ColumnAlign, Flow, ListItem, ListMarker, blocks};
 pub use inline::{Inline, Span, TaskState, spans};
 use pulldown_cmark::Options;

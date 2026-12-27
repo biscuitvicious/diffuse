@@ -284,3 +284,6 @@ pub fn bottom_gap_divider_line(
 ) -> Line<'static> {
     bottom_gap_divider_segment_line(hidden_gap, is_current, is_selected, 0, content_width, theme)
 }
+
+#[cfg(test)]
+mod tests;

@@ -1329,3 +1329,6 @@ pub fn render_side_by_side_row_segment(
     );
     out
 }
+
+#[cfg(test)]
+mod tests;

@@ -927,3 +927,28 @@ impl AppState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        app::{AppState, temp_notes_path, tests::sample_output},
+        command::TuiCommand,
+    };
+
+    #[test]
+    fn test_app_toggle_theme_command() {
+        let mut state = AppState::new(
+            sample_output(),
+            "test_repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        assert_eq!(state.theme, crate::render::DiffuseTheme::dark());
+
+        state.execute(TuiCommand::ToggleTheme);
+        assert_eq!(state.theme, crate::render::DiffuseTheme::light());
+
+        state.execute(TuiCommand::ToggleTheme);
+        assert_eq!(state.theme, crate::render::DiffuseTheme::dark());
+    }
+}

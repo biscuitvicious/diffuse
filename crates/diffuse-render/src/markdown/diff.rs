@@ -470,3 +470,6 @@ fn push_diff_row<'a>(
         out.push('\n');
     }
 }
+
+#[cfg(test)]
+mod tests;

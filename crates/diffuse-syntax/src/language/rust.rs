@@ -151,3 +151,19 @@ pub fn profile() -> LangProfile {
     }
     .finalize_non_salient()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Boolean literals are language lexemes in Rust: the keyword table must
+    /// list them so salience (`alnum && !keyword`) excludes them.
+    #[test]
+    fn test_rust_boolean_literals_are_keywords() {
+        let rs = profile();
+        assert!(rs.is_keyword("true"));
+        assert!(rs.is_keyword("false"));
+        assert!(!rs.is_keyword("None"), "None is a constant, not a keyword");
+        assert!(!rs.is_keyword("truthy"), "prefixes must not match");
+    }
+}

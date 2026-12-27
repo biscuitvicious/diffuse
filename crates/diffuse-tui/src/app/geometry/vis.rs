@@ -1007,3 +1007,6 @@ impl AppState {
         min_vis + self.vis_line.min(cur_row_nav.saturating_sub(1))
     }
 }
+
+#[cfg(test)]
+mod tests;

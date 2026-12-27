@@ -155,3 +155,6 @@ impl AppState {
         self.scroll = banner_vis.min(max_scroll);
     }
 }
+
+#[cfg(test)]
+mod tests;

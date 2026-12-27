@@ -154,3 +154,214 @@ pub(crate) fn convert_termina_event(event: TermEvent) -> Option<CtEvent> {
         TermEvent::Csi(_) | TermEvent::Osc(_) | TermEvent::Dcs(_) => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::{
+        Event, KeyCode as CtCode, KeyEventKind as CtKind, KeyModifiers as CtMod,
+        MouseButton as CtBtn, MouseEventKind as CtMouseKind,
+    };
+    use diffuse_render::theme::TerminalMode;
+    use ratatui::termina::{
+        WindowSize as TermSize,
+        escape::{
+            csi::{Csi, Mode},
+            osc::{ColorOrQuery, DynamicColorNumber, Osc},
+        },
+        event::{
+            Event as TEvent, KeyCode as TCode, KeyEvent as TKey, KeyEventKind as TKind,
+            KeyEventState as TState, MediaKeyCode, ModifierKeyCode, Modifiers as TMod,
+            MouseButton as TBtn, MouseEvent as TMouse, MouseEventKind as TMouseKind,
+        },
+        style::RgbColor,
+    };
+
+    use super::*;
+
+    #[test]
+    fn test_convert_termina_event_covers_keys_mouse_and_ignored_events() {
+        // Key press + modifiers + repeat vs ignored release
+        let all_mods =
+            TMod::SHIFT | TMod::CONTROL | TMod::ALT | TMod::SUPER | TMod::HYPER | TMod::META;
+        let press = convert_termina_event(TEvent::Key(TKey {
+            code: TCode::Char('j'),
+            kind: TKind::Press,
+            modifiers: all_mods,
+            state: TState::NONE,
+        }))
+        .unwrap();
+        let Event::Key(k) = press else {
+            panic!("expected key")
+        };
+        assert_eq!(k.code, CtCode::Char('j'));
+        assert_eq!(k.kind, CtKind::Press);
+        assert_eq!(
+            k.modifiers,
+            CtMod::SHIFT | CtMod::CONTROL | CtMod::ALT | CtMod::SUPER | CtMod::HYPER | CtMod::META
+        );
+
+        let repeat = convert_termina_event(TEvent::Key(TKey {
+            code: TCode::PageDown,
+            kind: TKind::Repeat,
+            modifiers: TMod::NONE,
+            state: TState::NONE,
+        }))
+        .unwrap();
+        assert!(matches!(
+            repeat,
+            Event::Key(ke) if ke.code == CtCode::PageDown && ke.kind == CtKind::Repeat
+        ));
+
+        assert!(
+            convert_termina_event(TEvent::Key(TKey {
+                code: TCode::Char('j'),
+                kind: TKind::Release,
+                modifiers: TMod::NONE,
+                state: TState::NONE,
+            }))
+            .is_none(),
+            "key release must be ignored"
+        );
+
+        // Exhaustive mapped key codes
+        for (tcode, ctcode) in [
+            (TCode::Enter, CtCode::Enter),
+            (TCode::Backspace, CtCode::Backspace),
+            (TCode::Tab, CtCode::Tab),
+            (TCode::Escape, CtCode::Esc),
+            (TCode::Left, CtCode::Left),
+            (TCode::Right, CtCode::Right),
+            (TCode::Up, CtCode::Up),
+            (TCode::Down, CtCode::Down),
+            (TCode::Home, CtCode::Home),
+            (TCode::End, CtCode::End),
+            (TCode::BackTab, CtCode::BackTab),
+            (TCode::PageUp, CtCode::PageUp),
+            (TCode::Insert, CtCode::Insert),
+            (TCode::Delete, CtCode::Delete),
+            (TCode::Function(3), CtCode::F(3)),
+            (TCode::Null, CtCode::Null),
+        ] {
+            let ev = convert_termina_event(TEvent::Key(TKey::new(tcode, TMod::NONE))).unwrap();
+            assert!(matches!(ev, Event::Key(ke) if ke.code == ctcode));
+        }
+
+        // Ignored key codes
+        for ignored in [
+            TCode::CapsLock,
+            TCode::Modifier(ModifierKeyCode::LeftShift),
+            TCode::Media(MediaKeyCode::Play),
+        ] {
+            assert!(convert_termina_event(TEvent::Key(TKey::new(ignored, TMod::NONE))).is_none());
+        }
+
+        // Mouse kinds & buttons
+        for (tkind, ctkind) in [
+            (TMouseKind::Down(TBtn::Left), CtMouseKind::Down(CtBtn::Left)),
+            (TMouseKind::Up(TBtn::Right), CtMouseKind::Up(CtBtn::Right)),
+            (
+                TMouseKind::Drag(TBtn::Middle),
+                CtMouseKind::Drag(CtBtn::Middle),
+            ),
+            (TMouseKind::Moved, CtMouseKind::Moved),
+            (TMouseKind::ScrollDown, CtMouseKind::ScrollDown),
+            (TMouseKind::ScrollUp, CtMouseKind::ScrollUp),
+            (TMouseKind::ScrollLeft, CtMouseKind::ScrollLeft),
+            (TMouseKind::ScrollRight, CtMouseKind::ScrollRight),
+        ] {
+            let ev = convert_termina_event(TEvent::Mouse(TMouse {
+                kind: tkind,
+                column: 12,
+                row: 34,
+                modifiers: TMod::SHIFT,
+            }))
+            .unwrap();
+            assert!(matches!(
+                ev,
+                Event::Mouse(m)
+                    if m.kind == ctkind
+                        && m.column == 12
+                        && m.row == 34
+                        && m.modifiers == CtMod::SHIFT
+            ));
+        }
+
+        // Wrapped u16::MAX from termina 0.3.3 `0u16 - 1` SGR mouse underflow
+        // clamps to 0.
+        let underflow = convert_termina_event(TEvent::Mouse(TMouse {
+            kind: TMouseKind::Drag(TBtn::Left),
+            column: u16::MAX,
+            row: u16::MAX,
+            modifiers: TMod::NONE,
+        }))
+        .unwrap();
+        assert!(matches!(
+            underflow,
+            Event::Mouse(m) if m.column == 0 && m.row == 0
+        ));
+
+        // Resize, Focus, Paste, and ignored CSI reply
+        assert_eq!(
+            convert_termina_event(TEvent::WindowResized(TermSize {
+                cols: 120,
+                rows: 40,
+                pixel_width: None,
+                pixel_height: None,
+            })),
+            Some(Event::Resize(120, 40))
+        );
+        assert_eq!(
+            convert_termina_event(TEvent::FocusIn),
+            Some(Event::FocusGained)
+        );
+        assert_eq!(
+            convert_termina_event(TEvent::FocusOut),
+            Some(Event::FocusLost)
+        );
+        assert_eq!(
+            convert_termina_event(TEvent::Paste("hi".into())),
+            Some(Event::Paste("hi".into()))
+        );
+        assert!(
+            convert_termina_event(TEvent::Csi(Csi::Mode(Mode::ResetMode(
+                ratatui::termina::escape::csi::TerminalMode::Code(
+                    ratatui::termina::escape::csi::TerminalModeCode::Insert
+                )
+            ))))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn test_extract_termina_osc11_mode_covers_light_dark_query_and_non_bg() {
+        assert_eq!(
+            extract_termina_osc11_mode(&TEvent::Osc(Osc::ChangeDynamicColors(
+                DynamicColorNumber::TextBackgroundColor,
+                vec![ColorOrQuery::Color(RgbColor::new(250, 250, 250))],
+            ))),
+            Some(TerminalMode::Light)
+        );
+        assert_eq!(
+            extract_termina_osc11_mode(&TEvent::Osc(Osc::ChangeDynamicColors(
+                DynamicColorNumber::TextBackgroundColor,
+                vec![ColorOrQuery::Color(RgbColor::new(28, 28, 31))],
+            ))),
+            Some(TerminalMode::Dark)
+        );
+        assert_eq!(
+            extract_termina_osc11_mode(&TEvent::Osc(Osc::ChangeDynamicColors(
+                DynamicColorNumber::TextBackgroundColor,
+                vec![ColorOrQuery::Query],
+            ))),
+            None
+        );
+        assert_eq!(
+            extract_termina_osc11_mode(&TEvent::Osc(Osc::ChangeDynamicColors(
+                DynamicColorNumber::TextForegroundColor,
+                vec![ColorOrQuery::Color(RgbColor::new(255, 255, 255))],
+            ))),
+            None
+        );
+        assert_eq!(extract_termina_osc11_mode(&TEvent::FocusIn), None);
+    }
+}

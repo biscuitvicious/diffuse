@@ -431,3 +431,317 @@ impl Repository {
         crate::objects::load_blobs_text_batch(&self.inner, specs)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::{
+        GitCompare,
+        diff::{WhitespaceMode, diff_repository},
+        testing::{
+            commit_files, commit_index_with_parents, create_tag, init_repo, init_test_git_repo,
+        },
+    };
+
+    use super::*;
+
+    #[test]
+    fn test_repository_native_methods() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (c1, c2, _c3, c4) = init_test_git_repo(dir);
+
+        let repo = Repository::open(dir).unwrap();
+        assert_eq!(repo.work_dir(), Some(dir));
+        assert_eq!(repo.head_commit_hash(), Some(c4.clone()));
+        assert_eq!(
+            repo.head_commit_id().map(|id| id.to_string()),
+            Some(c4.clone())
+        );
+
+        // Commit check
+        assert!(repo.is_commit("HEAD"));
+        assert!(repo.is_commit(&c1));
+        assert!(!repo.is_commit("nonexistent-rev-xyz"));
+        assert!(!repo.is_commit(""));
+
+        // Hash resolution
+        let short_head = repo.rev_to_short_hash("HEAD").unwrap();
+        assert_eq!(short_head.len(), 7);
+        assert!(c4.starts_with(&short_head));
+        assert_eq!(repo.rev_to_full_hash("HEAD"), Some(c4.clone()));
+        assert_eq!(repo.rev_to_short_hash(""), None);
+        assert_eq!(repo.rev_to_full_hash(""), None);
+
+        // Commit range resolution: single-commit range c1..c2 resolves to c2^!
+        let range_str = repo.resolve_commit_range(&[format!("{c1}..{c2}")]).unwrap();
+        assert_eq!(range_str, format!("{}^!", &c2[..7]));
+
+        let two_arg_range = repo
+            .resolve_commit_range(&[c1.clone(), c2.clone()])
+            .unwrap();
+        assert_eq!(two_arg_range, format!("{}^!", &c2[..7]));
+
+        // Multi-commit range c1..c4 remains c1..c4
+        let multi_range = repo.resolve_commit_range(&[format!("{c1}..{c4}")]).unwrap();
+        assert_eq!(multi_range, format!("{}..{}", &c1[..7], &c4[..7]));
+
+        // Notes commit resolution
+        let notes_commit = repo.notes_commit(&[format!("{c1}..{c4}")]);
+        assert!(notes_commit.is_some());
+    }
+
+    #[test]
+    fn test_is_single_commit_range() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init_repo(tmp.path()).expect("init_repo succeeds");
+
+        let c1 = commit_files(&repo, "c1", &[("a.txt", "1\n")]).expect("c1");
+        create_tag(&repo, "v1.0", c1).expect("tag v1.0");
+        let c2 = commit_files(&repo, "c2", &[("a.txt", "2\n")]).expect("c2");
+        let c3 = commit_files(&repo, "c3", &[("a.txt", "3\n")]).expect("c3");
+
+        // Exactly one commit
+        assert!(repo.is_single_commit_range(&c1.to_string(), &c2.to_string()));
+        assert!(repo.is_single_commit_range(&c2.to_string(), &c3.to_string()));
+        assert!(repo.is_single_commit_range("HEAD~1", "HEAD"));
+        assert!(repo.is_single_commit_range("HEAD~2", "HEAD~1"));
+        assert!(repo.is_single_commit_range("v1.0", "HEAD~1"));
+        assert!(repo.is_single_commit_range("HEAD~1", ""));
+
+        // Multi-commit ranges (>= 2 commits)
+        assert!(!repo.is_single_commit_range(&c1.to_string(), &c3.to_string()));
+        assert!(!repo.is_single_commit_range("HEAD~2", "HEAD"));
+
+        // Zero-commit ranges
+        assert!(!repo.is_single_commit_range("HEAD", "HEAD"));
+        assert!(!repo.is_single_commit_range(&c2.to_string(), &c2.to_string()));
+        assert!(!repo.is_single_commit_range("", "HEAD"));
+
+        // Root commit (c1 has 0 parents)
+        assert!(!repo.is_single_commit_range("HEAD", &c1.to_string()));
+
+        // Merge commit (has multiple parents)
+        let merge_commit =
+            commit_index_with_parents(&repo, "merge", &[c1, c2]).expect("create merge commit");
+        assert!(!repo.is_single_commit_range(&c1.to_string(), &merge_commit.to_string()));
+        assert!(!repo.is_single_commit_range(&c2.to_string(), &merge_commit.to_string()));
+
+        // Invalid / unresolvable
+        assert!(!repo.is_single_commit_range("no-such-ref", "HEAD"));
+        assert!(!repo.is_single_commit_range("HEAD", "no-such-ref"));
+
+        // Non-commit objects (e.g. blob)
+        let blob = repo.load_blob("HEAD", "a.txt").expect("blob");
+        assert!(!repo.is_single_commit_range(&blob.id, "HEAD"));
+        assert!(!repo.is_single_commit_range("HEAD", &blob.id));
+
+        // Test resolve_commit_range for single commit vs merge commit
+        let s1 = &c1.to_string()[..7];
+        let s2 = &c2.to_string()[..7];
+        let s3 = &c3.to_string()[..7];
+        let s_merge = &merge_commit.to_string()[..7];
+
+        // Single commit range: c1..c2 displays c2^!
+        assert_eq!(
+            repo.resolve_commit_range(&[format!("{c1}..{c2}")]),
+            Some(format!("{s2}^!"))
+        );
+        assert_eq!(
+            repo.resolve_commit_range(&[c1.to_string(), c2.to_string()]),
+            Some(format!("{s2}^!"))
+        );
+
+        // Multi-commit range: c1..c3 remains c1..c3
+        assert_eq!(
+            repo.resolve_commit_range(&[format!("{c1}..{c3}")]),
+            Some(format!("{s1}..{s3}"))
+        );
+
+        // Merge commit ranges: c1..merge and c2..merge have > 1 parent so they
+        // stay start..end
+        assert_eq!(
+            repo.resolve_commit_range(&[format!("{c1}..{merge_commit}")]),
+            Some(format!("{s1}..{s_merge}"))
+        );
+        assert_eq!(
+            repo.resolve_commit_range(&[format!("{c2}..{merge_commit}")]),
+            Some(format!("{s2}..{s_merge}"))
+        );
+
+        // Explicit caret-exclamation on merge commit
+        assert_eq!(
+            repo.resolve_commit_range(&[format!("{merge_commit}^!")]),
+            Some(format!("{s_merge}^!"))
+        );
+    }
+
+    #[test]
+    fn test_notes_scope_resolution() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init_repo(tmp.path()).expect("init_repo succeeds");
+
+        let c1 = commit_files(&repo, "c1", &[("a.txt", "1\n")]).expect("c1");
+        let c2 = commit_files(&repo, "c2", &[("a.txt", "2\n")]).expect("c2");
+        let c3 = commit_files(&repo, "c3", &[("a.txt", "3\n")]).expect("c3");
+
+        // 1. Working tree: resolves to HEAD (c3)
+        assert_eq!(repo.notes_commit(&[]), Some(c3.to_string()));
+
+        // 2. Single-commit range c1..c2 (1 commit): resolves to c1 (parent of
+        //    c2)
+        assert_eq!(
+            repo.notes_commit(&[format!("{c1}..{c2}")]),
+            Some(c1.to_string())
+        );
+
+        // 3. Single-commit notation c2^!: resolves to c1 (parent of c2)
+        assert_eq!(
+            repo.notes_commit(&[format!("{c2}^!")]),
+            Some(c1.to_string())
+        );
+
+        // 4. Multi-commit range c1..c3 (c2, c3): base c1, parent of tip c3 is
+        //    c2 -> "c1..c2"
+        assert_eq!(
+            repo.notes_commit(&[format!("{c1}..{c3}")]),
+            Some(format!("{c1}..{c2}"))
+        );
+
+        // 5. Single commit ref c1: resolves to c1
+        assert_eq!(repo.notes_commit(&[c1.to_string()]), Some(c1.to_string()));
+
+        // 6. Range c1.. (equivalent to c1..HEAD): base c1, parent of tip c3
+        //    (HEAD) is c2 -> "c1..c2"
+        assert_eq!(
+            repo.notes_commit(&[format!("{c1}..")]),
+            Some(format!("{c1}..{c2}"))
+        );
+    }
+
+    #[test]
+    fn test_repository_create_tag() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init_repo(tmp.path()).expect("init_repo succeeds");
+        let c1 = commit_files(&repo, "c1", &[("a.txt", "1\n")]).expect("c1");
+        let c2 = commit_files(&repo, "c2", &[("a.txt", "2\n")]).expect("c2");
+
+        // Tag commit 1
+        repo.create_tag("tag-c1", &c1.to_string())
+            .expect("create tag-c1");
+        assert_eq!(repo.rev_to_full_hash("tag-c1").unwrap(), c1.to_string());
+
+        // Tag commit 2 (default HEAD)
+        repo.create_tag("tag-head", "").expect("create tag-head");
+        assert_eq!(repo.rev_to_full_hash("tag-head").unwrap(), c2.to_string());
+
+        // Diff using tag^!
+        let cmp = GitCompare::resolve(&repo, &["tag-head^!".to_string()], false);
+        let res =
+            diff_repository(&repo, &cmp, &[], 3, WhitespaceMode::Exact).expect("diff with tag^!");
+        assert_eq!(res.files.len(), 1);
+        assert_eq!(res.files[0].path, Path::new("a.txt"));
+
+        // Invalid target fails
+        assert!(repo.create_tag("invalid", "no-such-ref").is_err());
+    }
+
+    #[test]
+    fn test_resolve_commit_display_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init_repo(tmp.path()).expect("init_repo succeeds");
+
+        let c1 = commit_files(&repo, "c1", &[("a.txt", "1\n")]).expect("c1");
+        create_tag(&repo, "v1.0", c1).expect("tag v1.0");
+
+        let c2 = commit_files(&repo, "c2", &[("a.txt", "2\n")]).expect("c2");
+
+        repo.raw()
+            .reference(
+                "refs/heads/scrollbar-grab-drag",
+                c2,
+                gix::refs::transaction::PreviousValue::Any,
+                "create branch scrollbar-grab-drag",
+            )
+            .expect("create branch");
+
+        let _c3 = commit_files(&repo, "c3", &[("a.txt", "3\n")]).expect("c3");
+
+        // 1. Exact branch name
+        assert_eq!(
+            repo.resolve_commit_display_name("scrollbar-grab-drag"),
+            Some("scrollbar-grab-drag".to_string())
+        );
+
+        // 2. Exact tag name
+        assert_eq!(
+            repo.resolve_commit_display_name("v1.0"),
+            Some("v1.0".to_string())
+        );
+
+        // 3. HEAD (case-insensitive)
+        assert_eq!(
+            repo.resolve_commit_display_name("HEAD"),
+            Some("HEAD".to_string())
+        );
+        assert_eq!(
+            repo.resolve_commit_display_name("head"),
+            Some("HEAD".to_string())
+        );
+
+        // 4. Commit hash falls back to 7-character short hash
+        let s1 = &c1.to_string()[..7];
+        let s2 = &c2.to_string()[..7];
+        assert_eq!(
+            repo.resolve_commit_display_name(&c1.to_string()),
+            Some(s1.to_string())
+        );
+        assert_eq!(
+            repo.resolve_commit_display_name(&c2.to_string()),
+            Some(s2.to_string())
+        );
+
+        // 5. Test resolve_commit_range preserving symbolic branch/tag/HEAD
+        //    names
+        assert_eq!(
+            repo.resolve_commit_range(&["scrollbar-grab-drag^!".to_string()]),
+            Some("scrollbar-grab-drag^!".to_string())
+        );
+        assert_eq!(
+            repo.resolve_commit_range(&["v1.0^!".to_string()]),
+            Some("v1.0^!".to_string())
+        );
+        assert_eq!(
+            repo.resolve_commit_range(&["HEAD^!".to_string()]),
+            Some("HEAD^!".to_string())
+        );
+        assert_eq!(
+            repo.resolve_commit_range(&["head^!".to_string()]),
+            Some("HEAD^!".to_string())
+        );
+
+        // Single-commit range c1..scrollbar-grab-drag resolves to
+        // scrollbar-grab-drag^!
+        assert_eq!(
+            repo.resolve_commit_range(&[format!("{c1}..scrollbar-grab-drag")]),
+            Some("scrollbar-grab-drag^!".to_string())
+        );
+        assert_eq!(
+            repo.resolve_commit_range(&[c1.to_string(), "scrollbar-grab-drag".to_string()]),
+            Some("scrollbar-grab-drag^!".to_string())
+        );
+
+        // Single-commit range HEAD~1..HEAD resolves to HEAD^!
+        assert_eq!(
+            repo.resolve_commit_range(&["HEAD~1..HEAD".to_string()]),
+            Some("HEAD^!".to_string())
+        );
+
+        // Single-commit range c1..c2 with commit hashes displays short hash ^!
+        assert_eq!(
+            repo.resolve_commit_range(&[format!("{c1}..{c2}")]),
+            Some(format!("{s2}^!"))
+        );
+    }
+}

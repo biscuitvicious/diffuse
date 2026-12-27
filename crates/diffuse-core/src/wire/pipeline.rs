@@ -251,3 +251,360 @@ pub fn format_byte_size(size: usize) -> String {
 
     format!("{}{}", formatted, unit)
 }
+
+#[cfg(test)]
+mod tests {
+    use compact_str::CompactString;
+    use diffuse_syntax::color::TokenColor;
+
+    use super::*;
+    use crate::{
+        counts::FileCounts,
+        merge::RunKind,
+        parse::{FileStatus, RowKind},
+        wire::{OutputHunk, OutputRow, OutputRun},
+    };
+
+    fn make_run(kind: RunKind, text: &str) -> OutputRun {
+        OutputRun {
+            kind,
+            color: TokenColor::Default,
+            sgr: None,
+            text: CompactString::new(text),
+        }
+    }
+
+    #[test]
+    fn test_pipeline_output_project_left_drops_added_and_zeroes_adds() {
+        // Build a minimal two-file output: one added, one modified.
+        let added_file = OutputFile {
+            path: PathBuf::from("added.rs"),
+            status: FileStatus::Added,
+            counts: FileCounts {
+                adds: 2,
+                ..Default::default()
+            },
+            hunks: vec![OutputHunk {
+                old_start: 0,
+                old_count: 0,
+                new_start: 1,
+                new_count: 2,
+                rows: vec![
+                    OutputRow {
+                        kind: RowKind::Add,
+                        mov_side: None,
+                        new_line: Some(1),
+                        old_line: None,
+                        runs: vec![make_run(RunKind::Add, "a")],
+                        wholesale: false,
+                        group: None,
+                    },
+                    OutputRow {
+                        kind: RowKind::Add,
+                        mov_side: None,
+                        new_line: Some(2),
+                        old_line: None,
+                        runs: vec![make_run(RunKind::Add, "b")],
+                        wholesale: false,
+                        group: None,
+                    },
+                ],
+            }],
+            ..Default::default()
+        };
+        let modified_file = OutputFile {
+            path: PathBuf::from("mod.rs"),
+            status: FileStatus::Modified,
+            counts: FileCounts {
+                adds: 1,
+                dels: 1,
+                mods: 0,
+                ..Default::default()
+            },
+            hunks: vec![OutputHunk {
+                old_start: 1,
+                old_count: 2,
+                new_start: 1,
+                new_count: 2,
+                rows: vec![
+                    OutputRow {
+                        kind: RowKind::Del,
+                        mov_side: None,
+                        new_line: None,
+                        old_line: Some(1),
+                        runs: vec![make_run(RunKind::Del, "old")],
+                        wholesale: false,
+                        group: None,
+                    },
+                    OutputRow {
+                        kind: RowKind::Add,
+                        mov_side: None,
+                        new_line: Some(1),
+                        old_line: None,
+                        runs: vec![make_run(RunKind::Add, "new")],
+                        wholesale: false,
+                        group: None,
+                    },
+                ],
+            }],
+            ..Default::default()
+        };
+        let out = PipelineOutput {
+            files: vec![added_file, modified_file],
+            branch: String::new(),
+            untracked_skipped: Vec::new(),
+        };
+
+        let left = out.project_left(4);
+        // added file dropped
+        assert_eq!(left.files.len(), 1);
+        assert_eq!(left.files[0].path, PathBuf::from("mod.rs"));
+        // adds count is 0
+        assert_eq!(left.files[0].counts.adds, 0);
+        // del row survives
+        assert!(
+            left.files[0].hunks[0]
+                .rows
+                .iter()
+                .any(|r| r.kind == RowKind::Del)
+        );
+        // no add rows
+        assert!(
+            !left.files[0].hunks[0]
+                .rows
+                .iter()
+                .any(|r| r.kind == RowKind::Add)
+        );
+    }
+
+    #[test]
+    fn test_pipeline_output_project_right_drops_deleted_and_zeroes_dels() {
+        let deleted_file = OutputFile {
+            path: PathBuf::from("deleted.rs"),
+            status: FileStatus::Deleted,
+            counts: FileCounts {
+                dels: 2,
+                ..Default::default()
+            },
+            hunks: vec![OutputHunk {
+                old_start: 1,
+                old_count: 2,
+                new_start: 0,
+                new_count: 0,
+                rows: vec![OutputRow {
+                    kind: RowKind::Del,
+                    mov_side: None,
+                    new_line: None,
+                    old_line: Some(1),
+                    runs: vec![make_run(RunKind::Del, "a")],
+                    wholesale: false,
+                    group: None,
+                }],
+            }],
+            ..Default::default()
+        };
+        let modified_file = OutputFile {
+            path: PathBuf::from("mod.rs"),
+            status: FileStatus::Modified,
+            counts: FileCounts {
+                adds: 1,
+                dels: 1,
+                ..Default::default()
+            },
+            hunks: vec![OutputHunk {
+                old_start: 1,
+                old_count: 2,
+                new_start: 1,
+                new_count: 2,
+                rows: vec![
+                    OutputRow {
+                        kind: RowKind::Del,
+                        mov_side: None,
+                        new_line: None,
+                        old_line: Some(1),
+                        runs: vec![make_run(RunKind::Del, "old")],
+                        wholesale: false,
+                        group: None,
+                    },
+                    OutputRow {
+                        kind: RowKind::Add,
+                        mov_side: None,
+                        new_line: Some(1),
+                        old_line: None,
+                        runs: vec![make_run(RunKind::Add, "new")],
+                        wholesale: false,
+                        group: None,
+                    },
+                ],
+            }],
+            ..Default::default()
+        };
+        let out = PipelineOutput {
+            files: vec![deleted_file, modified_file],
+            branch: String::new(),
+            untracked_skipped: Vec::new(),
+        };
+
+        let right = out.project_right(4);
+        assert_eq!(right.files.len(), 1);
+        assert_eq!(right.files[0].counts.dels, 0);
+        assert!(
+            right.files[0].hunks[0]
+                .rows
+                .iter()
+                .any(|r| r.kind == RowKind::Add)
+        );
+        assert!(
+            !right.files[0].hunks[0]
+                .rows
+                .iter()
+                .any(|r| r.kind == RowKind::Del)
+        );
+    }
+
+    #[test]
+    fn test_project_mod_row_keeps_mod_and_projects_runs() {
+        let row = OutputRow {
+            kind: RowKind::Mod,
+            mov_side: None,
+            new_line: Some(2),
+            old_line: Some(2),
+            runs: vec![
+                make_run(RunKind::Ctx, "x = "),
+                make_run(RunKind::Del, "1"),
+                make_run(RunKind::Add, "2"),
+            ],
+            wholesale: false,
+            group: None,
+        };
+        let hunk = OutputHunk {
+            old_start: 2,
+            old_count: 1,
+            new_start: 2,
+            new_count: 1,
+            rows: vec![row],
+        };
+        let file = OutputFile {
+            path: PathBuf::from("m.rs"),
+            status: FileStatus::Modified,
+            counts: FileCounts {
+                mods: 1,
+                ..Default::default()
+            },
+            hunks: vec![hunk],
+            ..Default::default()
+        };
+        let out = PipelineOutput {
+            files: vec![file],
+            branch: String::new(),
+            untracked_skipped: Vec::new(),
+        };
+        let left = out.project_left(4);
+        assert_eq!(left.files[0].hunks[0].rows[0].kind, RowKind::Mod);
+        assert_eq!(left.files[0].hunks[0].rows[0].old_line, Some(2));
+        assert_eq!(left.files[0].hunks[0].rows[0].new_line, Some(2));
+        // add run removed
+        assert!(
+            !left.files[0].hunks[0].rows[0]
+                .runs
+                .iter()
+                .any(|r| r.kind.is_add_like())
+        );
+        let right = out.project_right(4);
+        assert_eq!(right.files[0].hunks[0].rows[0].kind, RowKind::Mod);
+        assert_eq!(right.files[0].hunks[0].rows[0].old_line, Some(2));
+        assert_eq!(right.files[0].hunks[0].rows[0].new_line, Some(2));
+        assert!(
+            !right.files[0].hunks[0].rows[0]
+                .runs
+                .iter()
+                .any(|r| r.kind.is_del_like())
+        );
+    }
+
+    #[test]
+    fn test_project_slim_omits_ancillary_and_slices_expanded_context() {
+        let mut rows = Vec::new();
+        for line in 1..=30u32 {
+            let row = match line {
+                5 => OutputRow {
+                    kind: RowKind::Del,
+                    mov_side: None,
+                    new_line: None,
+                    old_line: Some(line),
+                    runs: vec![make_run(RunKind::Del, "removed")],
+                    wholesale: false,
+                    group: None,
+                },
+                25 => OutputRow {
+                    kind: RowKind::Add,
+                    mov_side: None,
+                    new_line: Some(line),
+                    old_line: None,
+                    runs: vec![make_run(RunKind::Add, "added")],
+                    wholesale: false,
+                    group: None,
+                },
+                _ => OutputRow {
+                    kind: RowKind::Ctx,
+                    mov_side: None,
+                    new_line: Some(line),
+                    old_line: Some(line),
+                    runs: vec![make_run(RunKind::Ctx, "ctx")],
+                    wholesale: false,
+                    group: None,
+                },
+            };
+            rows.push(row);
+        }
+        let hunk = OutputHunk {
+            old_start: 1,
+            old_count: 30,
+            new_start: 1,
+            new_count: 30,
+            rows,
+        };
+        let file = OutputFile {
+            path: PathBuf::from("big.rs"),
+            status: FileStatus::Modified,
+            counts: FileCounts {
+                adds: 1,
+                dels: 1,
+                ..Default::default()
+            },
+            old_content: vec!["old".into()],
+            new_content: vec!["new".into()],
+            content_runs: vec![vec![make_run(RunKind::Ctx, "old")]],
+            raw_hunks: vec![hunk.clone()],
+            hunks: vec![hunk],
+            ..Default::default()
+        };
+        let out = PipelineOutput {
+            files: vec![file],
+            branch: String::new(),
+            untracked_skipped: Vec::new(),
+        };
+
+        let left_full = out.project_left(2);
+        let left_slim = out.project_left_slim(2);
+        assert_eq!(left_slim.files[0].hunks, left_full.files[0].hunks);
+        assert_eq!(left_slim.files[0].counts, left_full.files[0].counts);
+        assert_eq!(left_slim.files[0].hunks.len(), 1);
+        assert_eq!(left_slim.files[0].hunks[0].rows.len(), 5);
+        assert!(left_slim.files[0].old_content.is_empty());
+        assert!(left_slim.files[0].new_content.is_empty());
+        assert!(left_slim.files[0].content_runs.is_empty());
+        assert!(left_slim.files[0].raw_hunks.is_empty());
+
+        let right_full = out.project_right(2);
+        let right_slim = out.project_right_slim(2);
+        assert_eq!(right_slim.files[0].hunks, right_full.files[0].hunks);
+        assert_eq!(right_slim.files[0].counts, right_full.files[0].counts);
+        assert_eq!(right_slim.files[0].hunks.len(), 1);
+        assert_eq!(right_slim.files[0].hunks[0].rows.len(), 5);
+        assert!(right_slim.files[0].old_content.is_empty());
+        assert!(right_slim.files[0].new_content.is_empty());
+        assert!(right_slim.files[0].content_runs.is_empty());
+        assert!(right_slim.files[0].raw_hunks.is_empty());
+    }
+}

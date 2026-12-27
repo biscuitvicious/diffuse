@@ -1106,3 +1106,312 @@ impl AppState {
             .map(|item| item.file_idx)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::HashMap, path::PathBuf};
+
+    use crate::{
+        app::{AppState, temp_notes_path, tests::two_hunk_gap_output},
+        command::TuiCommand,
+        core::{PipelineOptions, pipeline::run_pipeline_full},
+    };
+
+    #[test]
+    fn test_expand_all_and_reset_context_re_inserts_hunk_dividers() {
+        let diff = r#"diff --git a/cache.rs b/cache.rs
+index 111..222 100644
+--- a/cache.rs
++++ b/cache.rs
+@@ -1,3 +1,3 @@
+ fn h1() {
+-    let x = 1;
++    let x = 10;
+ }
+@@ -30,3 +30,3 @@
+ fn h2() {
+-    let y = 2;
++    let y = 20;
+ }
+@@ -60,3 +60,3 @@
+ fn h3() {
+-    let z = 3;
++    let z = 30;
+ }
+"#;
+        let mut new_lines = Vec::new();
+        for i in 1..=80 {
+            if i == 2 {
+                new_lines.push("    let x = 10;".to_string());
+            } else if i == 31 {
+                new_lines.push("    let y = 20;".to_string());
+            } else if i == 61 {
+                new_lines.push("    let z = 30;".to_string());
+            } else {
+                new_lines.push(format!("// context line {i}"));
+            }
+        }
+        let new_content: HashMap<PathBuf, String> =
+            [(PathBuf::from("cache.rs"), new_lines.join("\n"))]
+                .into_iter()
+                .collect();
+        let output = run_pipeline_full(diff, Some(new_content), None, PipelineOptions::default());
+
+        let mut state = AppState::new(
+            output,
+            "mirage".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        )
+        .with_expand_lines(6);
+
+        let fi = state
+            .base_output
+            .files
+            .iter()
+            .position(|f| f.path.to_string_lossy().contains("cache.rs"))
+            .expect("cache.rs must exist");
+
+        let init_hunks = state.base_output.files[fi].hunks.len();
+        assert_eq!(init_hunks, 3, "cache.rs starts with 3 hunks");
+
+        // 1. Expand all hidden context lines via 'a' shortcut
+        state.execute(TuiCommand::ExpandAllHidden);
+        assert_eq!(
+            state.base_output.files[fi].hunks.len(),
+            1,
+            "expanding all context merges cache.rs into 1 contiguous hunk"
+        );
+
+        // 2. Reset context back to -U via 'c' shortcut
+        //    (ResetCurrentHunkContext)
+        let cache_file_row = state
+            .flat
+            .iter()
+            .position(|fr| fr.file_idx == fi && !fr.is_file_header())
+            .expect("row in cache.rs");
+        state.jump_to_row(cache_file_row, false);
+        state.execute(TuiCommand::ResetCurrentHunkContext);
+
+        assert_eq!(
+            state.base_output.files[fi].hunks.len(),
+            3,
+            "resetting context splits hunk back wherever interior ctx > 2 * -U, restoring 3 hunks"
+        );
+
+        // Verify dividers are re-rendered
+        let frame = state.render_frame(140, 200);
+        assert!(frame.contains("──── 1/3"));
+        assert!(frame.contains("──── 2/3"));
+        assert!(frame.contains("──── 3/3"));
+    }
+
+    #[test]
+    fn test_expand_all_hidden_and_reset_all_context_one_shot_invariants() {
+        let diff = r#"diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -10,3 +10,3 @@
+ // ctx 10
+-let a = 1;
++let a = 2;
+ // ctx 12
+@@ -40,3 +40,3 @@
+ // ctx 40
+-let b = 3;
++let b = 4;
+ // ctx 42
+"#;
+        let old_lines: Vec<String> = (1..=60).map(|i| format!("// old {i}")).collect();
+        let new_lines: Vec<String> = (1..=60).map(|i| format!("// new {i}")).collect();
+        let make_state = |mode: crate::types::ProjectionMode| {
+            let old_map: HashMap<PathBuf, String> = [(PathBuf::from("a.rs"), old_lines.join("\n"))]
+                .into_iter()
+                .collect();
+            let new_map: HashMap<PathBuf, String> = [(PathBuf::from("a.rs"), new_lines.join("\n"))]
+                .into_iter()
+                .collect();
+            let out = run_pipeline_full(
+                diff,
+                Some(new_map),
+                Some(old_map),
+                PipelineOptions::default(),
+            );
+            AppState::new(
+                out,
+                "repo".into(),
+                temp_notes_path(),
+                crate::render::DiffuseTheme::dark(),
+            )
+            .with_expand_lines(5)
+            .with_projection_mode(mode)
+        };
+
+        for mode in [
+            crate::types::ProjectionMode::Unified,
+            crate::types::ProjectionMode::Left,
+            crate::types::ProjectionMode::Right,
+        ] {
+            let mut state = make_state(mode);
+            state.expand_all_hidden();
+            let f = &state.active_output().files[0];
+            assert_eq!(f.hunks.len(), 1, "mode {mode:?} merges all hunks into 1");
+            assert_eq!(
+                f.hunks[0].rows.len(),
+                60,
+                "all 60 lines expanded in {mode:?}"
+            );
+            if mode != crate::types::ProjectionMode::Right {
+                assert_eq!((f.hunks[0].old_start, f.hunks[0].old_count), (1, 60));
+            }
+            if mode != crate::types::ProjectionMode::Left {
+                assert_eq!((f.hunks[0].new_start, f.hunks[0].new_count), (1, 60));
+            }
+            // Calling again when already expanded is a clean no-op.
+            state.expand_all_hidden();
+            assert_eq!(state.active_output().files[0].hunks[0].rows.len(), 60);
+
+            state.reset_all_context();
+            let f = &state.active_output().files[0];
+            assert_eq!(f.hunks.len(), 2, "reset restores 2 hunks in {mode:?}");
+        }
+
+        // Verify single-step expand paths (partial above, partial below, and
+        // merge across the inter-hunk gap).
+        let mut state = make_state(crate::types::ProjectionMode::Unified);
+        assert!(state.expand_hunk_above(0, 1));
+        assert!(state.expand_hunk_below(0, 0));
+        while state.active_output().files[0].hunks.len() > 1 {
+            assert!(state.expand_hunk_above(0, 1));
+        }
+        assert_eq!(state.active_output().files[0].hunks[0].rows.len(), 33);
+    }
+
+    #[test]
+    fn test_expand_all_hidden_async_debounce_and_cancel() {
+        use std::time::{Duration, Instant};
+
+        let diff = r#"diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -10,3 +10,3 @@
+ // ctx 10
+-let a = 1;
++let a = 2;
+ // ctx 12
+"#;
+        let old_lines: Vec<String> = (1..=30).map(|i| format!("// old {i}")).collect();
+        let new_lines: Vec<String> = (1..=30).map(|i| format!("// new {i}")).collect();
+        let old_map: HashMap<PathBuf, String> = [(PathBuf::from("a.rs"), old_lines.join("\n"))]
+            .into_iter()
+            .collect();
+        let new_map: HashMap<PathBuf, String> = [(PathBuf::from("a.rs"), new_lines.join("\n"))]
+            .into_iter()
+            .collect();
+        let out = run_pipeline_full(
+            diff,
+            Some(new_map),
+            Some(old_map),
+            PipelineOptions::default(),
+        );
+        let mut state = AppState::new(
+            out,
+            "repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        state.enable_async_on_demand();
+
+        // Drive a controlled channel so debounce timing and dot blinking are
+        // exact.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let t0 = Instant::now();
+        state.gap_expand = Some(crate::app::context::reset::GapExpandState::test_new(
+            crate::types::ProjectionMode::Unified,
+            cancel.clone(),
+            rx,
+            t0,
+            1,
+        ));
+
+        // Before 120ms: indicator stays hidden.
+        assert!(!state.poll_gap_expand_at(t0 + Duration::from_millis(60)));
+        assert!(!state.is_expanding_gaps_visible());
+
+        // At 120ms: indicator surfaces and blinks on backend progress.
+        assert!(state.poll_gap_expand_at(t0 + crate::app::SETTLE_GRACE_DELAY));
+        assert!(state.is_expanding_gaps_visible());
+        let _ = tx.send(crate::app::context::reset::GapExpandMsg::Progress);
+        assert!(!state.poll_gap_expand_at(t0 + crate::app::SETTLE_GRACE_DELAY));
+        assert_eq!(
+            state.last_stream_activity,
+            Some(t0 + crate::app::SETTLE_GRACE_DELAY)
+        );
+
+        // Canceling sets the flag and clears state immediately.
+        state.cancel_gap_expand();
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!state.has_pending_gap_expand());
+        assert!(!state.is_expanding_gaps_visible());
+
+        // End-to-end async execution finishes cleanly and merges all 30 lines.
+        state.expand_all_hidden();
+        assert!(state.has_pending_gap_expand());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while state.has_pending_gap_expand() && Instant::now() < deadline {
+            let _ = state.poll_gap_expand();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!state.has_pending_gap_expand());
+        assert_eq!(state.active_output().files[0].hunks.len(), 1);
+        assert_eq!(state.active_output().files[0].hunks[0].rows.len(), 30);
+    }
+
+    #[test]
+    fn test_is_cursor_on_bottom_divider_and_enter_key() {
+        let mut state = AppState::new(
+            two_hunk_gap_output(),
+            "test_repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        )
+        .with_expand_lines(4);
+        let fi = 0;
+        let gap_before = state.hunk_trailing_gap(fi);
+        assert!(gap_before > 0);
+
+        // On file header (row 0), cursor is not on bottom divider
+        state.row_idx = 0;
+        state.vis_line = 0;
+        assert_eq!(state.is_cursor_on_bottom_divider(), None);
+
+        // On a content row, cursor is not on bottom divider
+        state.row_idx = 1;
+        state.vis_line = 0;
+        assert_eq!(state.is_cursor_on_bottom_divider(), None);
+
+        // Content row before bottom divider: not on bottom divider
+        let last_diff = state.last_row_of_file(fi) - 1;
+        state.row_idx = last_diff;
+        state.vis_line = 0;
+        assert_eq!(state.is_cursor_on_bottom_divider(), None);
+
+        // Bottom divider row itself
+        let last_row = state.last_row_of_file(fi);
+        state.row_idx = last_row;
+        state.vis_line = 0;
+        assert_eq!(state.is_cursor_on_bottom_divider(), Some(fi));
+
+        // Raw diff mode returns None
+        state.raw_diff = true;
+        assert_eq!(state.is_cursor_on_bottom_divider(), None);
+        state.raw_diff = false;
+        assert_eq!(state.is_cursor_on_bottom_divider(), Some(fi));
+
+        // Pressing Enter (ToggleCollapseFile(None)) expands the bottom gap
+        state.execute(TuiCommand::ToggleCollapseFile(None));
+        let gap_after = state.hunk_trailing_gap(fi);
+        assert_eq!(gap_after, gap_before.saturating_sub(4));
+    }
+}

@@ -246,3 +246,349 @@ pub fn bottom_ribbon_line_for(width: usize, ui: &UiPalette, mode: RibbonMode) ->
     ))
     .style(Style::default().bg(bg))
 }
+
+#[cfg(test)]
+mod tests {
+    use ratatui::style::{Color, Modifier};
+
+    use super::*;
+    use crate::{core::counts::FileCounts, render::DiffuseTheme};
+
+    #[test]
+    fn test_header_bar_none_file_no_diffs() {
+        let line = header_bar_line(
+            "my_repo",
+            &DiffuseTheme::dark(),
+            None,
+            None,
+            None,
+            false,
+            None,
+            usize::MAX,
+        );
+        assert!(line.to_string().contains("my_repo"));
+        assert!(
+            !line.to_string().contains("crates/"),
+            "header line must not contain the prefix"
+        );
+
+        let plain_line = header_bar_line(
+            "my_repo",
+            &DiffuseTheme::dark(),
+            None,
+            None,
+            None,
+            false,
+            None,
+            usize::MAX,
+        );
+        assert!(plain_line.to_string().contains("my_repo"));
+    }
+
+    #[test]
+    fn test_header_bar_shows_branch_indicator() {
+        // Ratatui header with branch — verify spans contain branch
+        let line = header_bar_line(
+            "diffuse",
+            &DiffuseTheme::dark(),
+            None,
+            Some("main"),
+            None,
+            false,
+            None,
+            usize::MAX,
+        );
+        let text = line.to_string();
+        assert!(
+            text.contains("\u{2387}"),
+            "header line must show branch glyph"
+        );
+        assert!(text.contains("main"), "header line must show branch name");
+
+        // Verify the branch spans are styled correctly
+        let branch_span = line
+            .spans
+            .iter()
+            .find(|s| s.content == "main")
+            .expect("must have branch span");
+        assert_eq!(branch_span.style.fg, Some(Color::Indexed(231)));
+        assert!(branch_span.style.add_modifier.contains(Modifier::BOLD));
+
+        // The branch glyph span must directly precede the branch name with no
+        // dot separator span in between.
+        let glyph_idx = line
+            .spans
+            .iter()
+            .position(|s| s.content == " \u{2387}")
+            .expect("must have branch glyph span");
+        assert!(
+            line.spans[..glyph_idx]
+                .iter()
+                .all(|s| !s.content.contains('\u{00b7}')),
+            "TUI header must not place a dot between repo name and branch glyph"
+        );
+        assert_eq!(
+            line.spans[glyph_idx + 1].content,
+            "main",
+            "branch glyph span must directly precede the branch name span"
+        );
+
+        // Commit range shows the same branch glyph in header
+        let line_range = header_bar_line(
+            "diffuse",
+            &DiffuseTheme::dark(),
+            None,
+            None,
+            Some("v1.0..v2.0"),
+            false,
+            None,
+            usize::MAX,
+        );
+        assert!(line_range.to_string().contains("v1.0..v2.0"));
+        assert!(line_range.to_string().contains("\u{2387}"));
+    }
+
+    #[test]
+    fn test_header_bar_shows_staged_indicator() {
+        // When is_staged is true, the header must show `(staged)` after the
+        // branch. Ratatui line with is_staged
+        let line = header_bar_line(
+            "diffuse",
+            &DiffuseTheme::dark(),
+            None,
+            Some("work"),
+            None,
+            true,
+            None,
+            usize::MAX,
+        );
+        let text = line.to_string();
+        assert!(text.contains("work"), "Ratatui line must show branch name");
+        assert!(
+            text.contains("(staged)"),
+            "Ratatui line must show (staged) indicator"
+        );
+
+        // Verify staged span styling: "staged" span has Color 120 (green) +
+        // bold
+        let staged_span = line
+            .spans
+            .iter()
+            .find(|s| s.content == "staged")
+            .expect("must have staged span");
+        assert_eq!(staged_span.style.fg, Some(Color::Indexed(120)));
+        assert!(staged_span.style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn test_header_bar_shows_staged_indicator_on_ref_range() {
+        let line = header_bar_line(
+            "diffuse",
+            &DiffuseTheme::dark(),
+            None,
+            Some("work"),
+            Some("HEAD~1.."),
+            true,
+            None,
+            usize::MAX,
+        );
+        let text = line.to_string();
+        assert!(
+            text.contains("HEAD~1.. (staged)"),
+            "header must display staged badge alongside base ref range, got: {text}"
+        );
+        let staged_span = line
+            .spans
+            .iter()
+            .find(|s| s.content == "staged")
+            .expect("must have staged span");
+        assert_eq!(staged_span.style.fg, Some(Color::Indexed(120)));
+        assert!(staged_span.style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn test_top_header_drops_file_section_and_counts_dot() {
+        let global = FileCounts {
+            adds: 15,
+            dels: 7,
+            mods: 6,
+            movs: 0,
+            notes: 2,
+            ..Default::default()
+        };
+        // Ratatui header renders the exact compact form.
+        let line = header_bar_line(
+            "diffuse",
+            &DiffuseTheme::dark(),
+            Some(global),
+            Some("main"),
+            None,
+            false,
+            None,
+            usize::MAX,
+        );
+        assert_eq!(
+            line.to_string(),
+            " diffuse \u{2387}main −7 +15 ~6 💬2",
+            "unexpected top header text"
+        );
+    }
+
+    #[test]
+    fn test_header_bar_carries_the_file_count() {
+        let theme = DiffuseTheme::dark();
+        let counts = FileCounts {
+            adds: 10,
+            mods: 73,
+            ..Default::default()
+        };
+
+        let line = header_bar_line(
+            "diffuse",
+            &theme,
+            Some(counts),
+            Some("work"),
+            None,
+            false,
+            Some(11),
+            usize::MAX,
+        )
+        .to_string();
+        let branch_at = line.find("work").expect("header must carry the branch");
+        let files_at = line
+            .find("11 files")
+            .expect("header must carry the file count");
+        let counts_at = line
+            .find("+10")
+            .expect("header must carry the change counts");
+        assert!(
+            branch_at < files_at && files_at < counts_at,
+            "the file count sits between the branch and the counts: {line}"
+        );
+
+        let singular = header_bar_line(
+            "diffuse",
+            &theme,
+            None,
+            Some("work"),
+            None,
+            false,
+            Some(1),
+            usize::MAX,
+        )
+        .to_string();
+        assert!(
+            singular.contains("1 file"),
+            "one file is singular: {singular}"
+        );
+        assert!(
+            !singular.contains("1 files"),
+            "no plural for one file: {singular}"
+        );
+
+        let unknown = header_bar_line(
+            "diffuse",
+            &theme,
+            None,
+            Some("work"),
+            None,
+            false,
+            None,
+            usize::MAX,
+        )
+        .to_string();
+        assert!(
+            !unknown.contains("file"),
+            "an unknown count is omitted: {unknown}"
+        );
+
+        let streaming = header_bar_line(
+            "diffuse",
+            &theme,
+            None,
+            Some("work"),
+            None,
+            false,
+            HeaderFileCount::Streaming,
+            usize::MAX,
+        )
+        .to_string();
+        assert!(
+            streaming.contains("? files"),
+            "streaming renders '? files': {streaming}"
+        );
+    }
+
+    #[test]
+    fn test_header_file_count_from_conversions() {
+        assert_eq!(HeaderFileCount::from(5), HeaderFileCount::Exact(5));
+        assert_eq!(HeaderFileCount::from(Some(3)), HeaderFileCount::Exact(3));
+        assert_eq!(HeaderFileCount::from(None), HeaderFileCount::None);
+        assert!(HeaderFileCount::Exact(5).is_some());
+        assert!(HeaderFileCount::Streaming.is_some());
+        assert!(!HeaderFileCount::None.is_some());
+        assert_eq!(
+            HeaderFileCount::Exact(1).badge_text(),
+            Some(" 1 file".to_string())
+        );
+        assert_eq!(
+            HeaderFileCount::Exact(4).badge_text(),
+            Some(" 4 files".to_string())
+        );
+        assert_eq!(
+            HeaderFileCount::Streaming.badge_text(),
+            Some(" ? files".to_string())
+        );
+        assert_eq!(HeaderFileCount::None.badge_text(), None);
+    }
+
+    #[test]
+    fn test_header_bar_drops_the_file_count_before_the_change_counts() {
+        let theme = DiffuseTheme::dark();
+        let counts = FileCounts {
+            adds: 10,
+            mods: 73,
+            ..Default::default()
+        };
+
+        let wide = header_bar_line(
+            "diffuse",
+            &theme,
+            Some(counts),
+            Some("work"),
+            None,
+            false,
+            Some(11),
+            80,
+        )
+        .to_string();
+        assert!(
+            wide.contains("11 files"),
+            "a wide header keeps the file count: {wide}"
+        );
+        assert!(
+            wide.contains("+10") && wide.contains("~73"),
+            "a wide header keeps the change counts: {wide}"
+        );
+
+        let narrow = header_bar_line(
+            "diffuse",
+            &theme,
+            Some(counts),
+            Some("work"),
+            None,
+            false,
+            Some(11),
+            25,
+        )
+        .to_string();
+        assert!(
+            !narrow.contains("11 files"),
+            "a narrow header drops the file count: {narrow}"
+        );
+        assert!(
+            narrow.contains("+10") && narrow.contains("~73"),
+            "a narrow header keeps the change counts: {narrow}"
+        );
+    }
+}

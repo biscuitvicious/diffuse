@@ -6,9 +6,6 @@ pub mod container;
 pub mod entropy;
 pub mod whitespace;
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) use class::is_function_word;
 pub use class::{TokenClass, classify_token, is_anchor_content_token};
 pub(crate) use container::get_enclosing_caller;

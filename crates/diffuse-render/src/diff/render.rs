@@ -517,3 +517,6 @@ pub fn render_raw_file_diff_with_width(
 
     out
 }
+
+#[cfg(test)]
+mod tests;

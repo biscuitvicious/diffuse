@@ -328,4 +328,38 @@ mod tests {
         // Header bar background color on row 0
         assert_ne!(buf[(0, 0)].bg, Color::Reset);
     }
+
+    #[test]
+    fn test_escape_ansi_for_diagnostic() {
+        assert_eq!(
+            escape_ansi_for_diagnostic("\x1b[38;5;220mhi\x1b[0m"),
+            "\\x1b[38;5;220mhi\\x1b[0m"
+        );
+        assert_eq!(escape_ansi_for_diagnostic("plain"), "plain");
+    }
+
+    #[test]
+    fn test_tui_frames_emit_optimal_ansi() {
+        // The TUI must not emit redundant SGR state: every frame line is
+        // already a fixed point of the optimizer (no-op codes would bloat
+        // every keystroke's worth of terminal bytes).
+        let mut state = AppState::new(
+            crate::app::tests::sample_output(),
+            "test_repo".into(),
+            crate::app::temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        for (w, h) in [(100, 30), (80, 24), (48, 24)] {
+            let frame = state.render_frame(w, h);
+            for line in frame.lines() {
+                let optimized = crate::render::ansi::optimize_ansi(line);
+                assert_eq!(
+                    optimized.as_ref(),
+                    line,
+                    "frame line carries redundant SGR at {w}x{h}: {line:?}"
+                );
+            }
+            state.move_down();
+        }
+    }
 }

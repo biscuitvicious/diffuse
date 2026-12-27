@@ -108,3 +108,26 @@ fn find_hunk_match(
 
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::diff::{WhitespaceMode, diff_text};
+
+    use super::*;
+
+    #[test]
+    fn test_mutation_apply_hunk_forward_and_reverse() {
+        let old = "fn main() {\n    let a = 1;\n    let b = 2;\n}\n";
+        let new = "fn main() {\n    let a = 10;\n    let b = 2;\n}\n";
+        let (hunks, _) = diff_text(old, new, 3, WhitespaceMode::Exact);
+        assert_eq!(hunks.len(), 1);
+
+        // Forward application to old buffer produces new buffer:
+        let applied = apply_hunk_to_buffer(old.as_bytes(), &hunks[0], false).unwrap();
+        assert_eq!(String::from_utf8(applied).unwrap(), new);
+
+        // Reverse application to new buffer restores old buffer:
+        let reverted = apply_hunk_to_buffer(new.as_bytes(), &hunks[0], true).unwrap();
+        assert_eq!(String::from_utf8(reverted).unwrap(), old);
+    }
+}

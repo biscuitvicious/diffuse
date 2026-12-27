@@ -46,3 +46,36 @@ pub(crate) fn has_verbatim_rival(text: &str, content: Option<&[&str]>) -> bool {
     }
     content.is_some_and(|lines| lines.iter().any(|l| trim_ascii_fast(l) == trimmed))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_residual_declaration_roles_and_rivals() {
+        // Declarations
+        assert_eq!(declaration_role("pub struct Foo {"), Some("struct"));
+        assert_eq!(declaration_role("pub(crate) enum Bar {"), Some("enum"));
+        assert_eq!(
+            declaration_role("export interface Baz {"),
+            Some("interface")
+        );
+        assert_eq!(declaration_role("async fn run()"), Some("fn"));
+        assert_eq!(
+            declaration_role("pub const MAX: usize = 10;"),
+            Some("const")
+        );
+        assert_eq!(declaration_role("let x = 1;"), None);
+        assert_eq!(declaration_role(""), None);
+
+        // Verbatim rivals
+        let snapshot = ["    pub enum Side {", "    fn run() {}"];
+        assert!(has_verbatim_rival("   ", Some(&snapshot)));
+        assert!(has_verbatim_rival("pub enum Side {", Some(&snapshot)));
+        assert!(!has_verbatim_rival(
+            "pub struct DiffCoord {",
+            Some(&snapshot)
+        ));
+        assert!(!has_verbatim_rival("pub enum Side {", None));
+    }
+}

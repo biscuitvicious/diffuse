@@ -230,3 +230,6 @@ pub fn raw_file_header_segment_line_for_focus(
         bg,
     )
 }
+
+#[cfg(test)]
+mod tests;

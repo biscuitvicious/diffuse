@@ -284,3 +284,169 @@ pub fn raw_hunk_header_spans_for_focus(
         line_bg,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        core::parse::RowKind,
+        row::gutter::styled_prefix_spans,
+        span::StyledSpan,
+        theme::{Cursor, DiffKind, DiffuseTheme},
+    };
+
+    fn span_text(spans: &[StyledSpan]) -> String {
+        spans.iter().map(|span| span.text.as_str()).collect()
+    }
+
+    #[test]
+    fn test_render_raw_row_colors() {
+        yansi::enable();
+        let theme = DiffuseTheme::dark();
+        let add = render_raw_row(
+            RowKind::Add,
+            &[StyledSpan::plain("  42 + ")],
+            "added_line",
+            false,
+            false,
+            true,
+            &theme,
+        );
+        assert!(add.contains("  42 + "));
+        assert!(add.contains("\x1b[38;5;120madded_line"));
+
+        let del = render_raw_row(
+            RowKind::Del,
+            &[StyledSpan::plain("  41 - ")],
+            "deleted_line",
+            false,
+            false,
+            true,
+            &theme,
+        );
+        assert!(del.contains("  41 - "));
+        assert!(del.contains("\x1b[38;5;203mdeleted_line"));
+
+        let ctx = render_raw_row(
+            RowKind::Ctx,
+            &[StyledSpan::plain("  40   ")],
+            "context_line",
+            false,
+            false,
+            true,
+            &theme,
+        );
+        assert!(ctx.contains("  40   "));
+        assert!(ctx.contains("context_line"));
+    }
+
+    #[test]
+    fn test_render_raw_row_trailing_whitespace() {
+        yansi::enable();
+        let theme = DiffuseTheme::dark();
+        let add_trailing = render_raw_row(
+            RowKind::Add,
+            &[StyledSpan::plain("  42 + ")],
+            "let x = 1;   ",
+            false,
+            false,
+            true,
+            &theme,
+        );
+        assert!(add_trailing.contains("  42 + "));
+        assert!(add_trailing.contains("\x1b[38;5;120mlet x = 1;"));
+        // add_fill_bg is Rgb(26,84,44) and add_gutter_num is Fixed(120)
+        assert!(
+            add_trailing.contains("\x1b[48;2;30;96;50m\x1b[38;5;120m   "),
+            "added trailing spaces must have fill bg + gutter-num fg: {add_trailing:?}"
+        );
+        assert!(
+            !add_trailing.contains("\x1b[9m"),
+            "added trailing spaces must not be crossed out"
+        );
+
+        // When highlight_trailing is false (intermediate wrapped segment), do
+        // not highlight
+        let add_wrapped_intermediate = render_raw_row(
+            RowKind::Add,
+            &[StyledSpan::plain("  42 + ")],
+            "let x = 1;   ",
+            false,
+            false,
+            false,
+            &theme,
+        );
+        assert!(
+            !add_wrapped_intermediate.contains("\x1b[48;2;30;96;50m"),
+            "intermediate wrapped segments must not highlight spaces at wrap boundary"
+        );
+
+        let del_trailing = render_raw_row(
+            RowKind::Del,
+            &[StyledSpan::plain("  41 - ")],
+            "foo();  ",
+            false,
+            false,
+            true,
+            &theme,
+        );
+        assert!(del_trailing.contains("  41 - "));
+        assert!(del_trailing.contains("\x1b[38;5;203mfoo();"));
+        // del_cursor_bg is Rgb(77,31,33), del_gutter_num is Fixed(203)
+        assert!(
+            del_trailing.contains("\x1b[48;2;77;31;33m\x1b[9m\x1b[38;5;203m  \x1b[29m"),
+            "deleted trailing spaces must have subline highlight: {del_trailing:?}"
+        );
+    }
+
+    #[test]
+    fn test_raw_row_spans_match_ansi_text_and_trailing_fill() {
+        let theme = DiffuseTheme::dark();
+        let prefix = styled_prefix_spans(
+            RowKind::Add,
+            None,
+            None,
+            None,
+            None,
+            Some(8),
+            None,
+            &[],
+            true,
+            None,
+            &theme,
+        );
+        let ansi = render_raw_row(
+            RowKind::Add,
+            &prefix,
+            "let x = 1;  ",
+            false,
+            false,
+            true,
+            &theme,
+        );
+        let line = raw_row_spans(
+            RowKind::Add,
+            prefix,
+            "let x = 1;  ",
+            false,
+            false,
+            true,
+            &theme,
+        );
+        assert_eq!(
+            span_text(&line.spans),
+            crate::ansi::strip_ansi(&ansi),
+            "raw span text must match ANSI raw text"
+        );
+        let trailing = line.spans.last().expect("trailing span");
+        assert_eq!(
+            trailing.text, "  ",
+            "trailing whitespace must be its own span"
+        );
+        assert_eq!(
+            trailing.bg,
+            theme.palette[Cursor::Rest][DiffKind::Add].surface.fill,
+            "trailing whitespace must sit on the add fill"
+        );
+    }
+}

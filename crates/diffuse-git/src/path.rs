@@ -134,14 +134,15 @@ pub fn path_to_bstring(path: &Path) -> BString {
     })
 }
 
-#[cfg(all(test, windows))]
-mod windows_tests {
-    use std::os::windows::ffi::OsStringExt;
-
+#[cfg(test)]
+mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn test_windows_strip_verbatim_prefix_and_path_helpers() {
+        use std::os::windows::ffi::OsStringExt;
+
         assert_eq!(
             strip_verbatim_prefix(PathBuf::from(r"\\?\C:\repo\src\lib.rs")),
             PathBuf::from(r"C:\repo\src\lib.rs")
@@ -172,6 +173,40 @@ mod windows_tests {
         assert_eq!(
             path_to_bstring(&surrogate_path).as_slice(),
             "dir_\u{FFFD}/file.rs".as_bytes()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_symlinked_repo_root_canonicalization_matches_macos_var_symlink() {
+        use std::{fs, os::unix::fs::symlink};
+
+        use crate::Repo;
+
+        // Simulates macOS `/var/folders/...` -> `/private/var/folders/...`
+        // where the repo root and current working directory arrive via
+        // different sides of a directory symlink.
+        let tmp = tempfile::tempdir().unwrap();
+        let real_root = tmp.path().join("private_root");
+        let link_root = tmp.path().join("var_link");
+        fs::create_dir_all(real_root.join("crates/pkg")).unwrap();
+        let _repo = crate::testing::init_repo(&real_root).unwrap();
+        symlink(&real_root, &link_root).unwrap();
+
+        assert_eq!(
+            subdir_prefix_bstring(&link_root, &real_root.join("crates/pkg")),
+            Some(BString::from("crates/pkg/"))
+        );
+        assert_eq!(
+            subdir_prefix_bstring(&real_root, &link_root.join("crates/pkg")),
+            Some(BString::from("crates/pkg/"))
+        );
+
+        let discovered =
+            Repo::discover(&link_root.join("crates/pkg")).expect("discover via symlink");
+        assert_eq!(
+            discovered.root().map(canonicalize_path),
+            Some(canonicalize_path(&real_root))
         );
     }
 }

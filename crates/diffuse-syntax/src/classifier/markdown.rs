@@ -845,3 +845,267 @@ pub fn markdown_document_tokens<'a>(text: &'a str) -> Vec<Vec<ClassifiedToken<'a
 
     lines
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_markdown_exact_text_preservation_invariant() {
+        let samples = [
+            "# Heading 1",
+            "### Subheading with `inline code` and **bold**",
+            "| Header A | Header B |\n|---|---|\n| cell 1 | cell 2 |",
+            "- [ ] open task item\n- [x] completed task item",
+            "> [!NOTE]\n> This is a helpful callout note with [link](https://example.com).",
+            "> [!WARNING]\n> High risk operation ahead.",
+            "<details open><summary>Summary Title</summary>Content</details>",
+            "Plain text with *italic*, ~~strikethrough~~, and `code` span.",
+            "---",
+            "***\n___",
+        ];
+
+        for sample in samples {
+            let mut reconstructed = String::new();
+            for_each_markdown_token(sample, |t| {
+                reconstructed.push_str(t.text);
+            });
+            assert_eq!(
+                reconstructed, sample,
+                "Reconstructed token stream must match original text byte-for-byte"
+            );
+        }
+    }
+
+    #[test]
+    fn test_markdown_tables_and_borders() {
+        let table = "| Col A | Col B |\n|---|---|\n| 1 | 2 |";
+        let toks = markdown_tokens(table);
+        assert!(
+            toks.iter()
+                .any(|t| t.color == TokenColor::TableBorder && t.text.contains('|')),
+            "table pipes must be styled as table borders"
+        );
+        assert!(
+            toks.iter().any(|t| {
+                t.color == TokenColor::TableHeader
+                    && t.sgr == Some(SGR_BOLD_UNDERLINE)
+                    && t.text.contains("Col A")
+            }),
+            "table head must be styled as table_header with bold+underline"
+        );
+    }
+
+    #[test]
+    fn test_markdown_table_alignment_and_inline_markup() {
+        let table = "| **Name** | `Type` | Description |\n| :--- | :---: | ---: |\n| foo | `u32` | A number |";
+        let toks = markdown_tokens(table);
+
+        // Pipes and alignment row must be table borders
+        let pipes_and_delims: Vec<_> = toks
+            .iter()
+            .filter(|t| t.color == TokenColor::TableBorder)
+            .collect();
+        assert!(
+            !pipes_and_delims.is_empty(),
+            "must have table_border borders and alignment row"
+        );
+        assert!(pipes_and_delims.iter().any(|t| t.text.contains("---")));
+
+        // Header cells:
+        assert!(toks.iter().any(|t| t.text == "Name"
+            && t.color == TokenColor::Bold
+            && t.sgr == Some(SGR_BOLD_UNDERLINE)));
+        assert!(toks.iter().any(|t| t.text == "Type"
+            && t.color == TokenColor::Code
+            && t.sgr == Some(SGR_BOLD_UNDERLINE)));
+        assert!(toks.iter().any(|t| t.text == "Description"
+            && t.color == TokenColor::TableHeader
+            && t.sgr == Some(SGR_BOLD_UNDERLINE)));
+
+        // Body cells:
+        assert!(
+            toks.iter()
+                .any(|t| t.text == "foo" && t.color.is_default() && t.sgr.is_none())
+        );
+        assert!(
+            toks.iter()
+                .any(|t| t.text == "A number" && t.color.is_default() && t.sgr.is_none())
+        );
+
+        // Reconstruct byte-for-byte
+        let reconstructed: String = toks.iter().map(|t| t.text).collect();
+        assert_eq!(reconstructed, table, "byte-for-byte preservation");
+    }
+
+    #[test]
+    fn test_markdown_single_line_table_row_and_alignment_row() {
+        let row = "| Col A | Col B |";
+        let toks = markdown_tokens(row);
+        assert!(
+            toks.iter()
+                .any(|t| t.color == TokenColor::TableBorder && t.text == "|"),
+            "single-line table row must classify pipes as table borders"
+        );
+        let reconstructed: String = toks.iter().map(|t| t.text).collect();
+        assert_eq!(reconstructed, row);
+
+        let align = "| :--- | :---: | ---: |";
+        let align_toks = markdown_tokens(align);
+        assert!(
+            align_toks
+                .iter()
+                .all(|t| t.color == TokenColor::TableBorder),
+            "single-line table alignment row must be entirely table borders"
+        );
+        let reconstructed_align: String = align_toks.iter().map(|t| t.text).collect();
+        assert_eq!(reconstructed_align, align);
+    }
+
+    #[test]
+    fn test_markdown_document_tokens() {
+        let doc = "# Header\n\n| Col A | Col B |\n|---|---|\n| 1 | 2 |";
+        let lines = markdown_document_tokens(doc);
+        assert_eq!(lines.len(), 5);
+        // Line 0: Header
+        assert!(
+            lines[0]
+                .iter()
+                .any(|t| t.color == TokenColor::Delimiter && t.text == "#")
+        );
+        assert!(lines[0].iter().any(|t| t.color == TokenColor::Delimiter
+            && t.sgr == Some(SGR_BOLD)
+            && t.text == "Header"));
+        // Line 1: Empty
+        assert!(lines[1].is_empty());
+        // Line 2: Table Head
+        assert!(
+            lines[2]
+                .iter()
+                .any(|t| t.color == TokenColor::TableBorder && t.text.contains('|'))
+        );
+        assert!(lines[2].iter().any(|t| t.color == TokenColor::TableHeader
+            && t.sgr == Some(SGR_BOLD_UNDERLINE)
+            && t.text == "Col A"));
+        // Line 3: Table Delimiter
+        assert!(lines[3].iter().all(|t| t.color == TokenColor::TableBorder));
+        // Line 4: Table Body
+        assert!(
+            lines[4]
+                .iter()
+                .any(|t| t.color == TokenColor::TableBorder && t.text.contains('|'))
+        );
+        assert!(
+            lines[4]
+                .iter()
+                .any(|t| t.color.is_default() && t.text == "1")
+        );
+        assert!(
+            lines[4]
+                .iter()
+                .all(|t| t.color == TokenColor::TableBorder || t.color.is_default())
+        );
+    }
+
+    #[test]
+    fn test_markdown_task_list_markers() {
+        let task = "- [ ] todo\n- [x] done";
+        let toks = markdown_tokens(task);
+        assert!(
+            toks.iter().any(|t| t.text.contains("[ ]")),
+            "unchecked task list marker"
+        );
+        assert!(
+            toks.iter().any(|t| t.text.contains("[x]")),
+            "checked task list marker"
+        );
+    }
+
+    #[test]
+    fn test_markdown_github_alerts_and_blockquotes() {
+        let note = "> [!NOTE]\n> Important note body";
+        let toks = markdown_tokens(note);
+        assert!(
+            toks.iter()
+                .any(|t| t.color == TokenColor::Delimiter && t.text.contains('>')),
+            "blockquote chevron must be delimiter"
+        );
+        assert!(
+            toks.iter()
+                .any(|t| t.color == TokenColor::Function && t.sgr == Some(SGR_BOLD)),
+            "note alert must have fun bold styling"
+        );
+
+        let warning = "> [!WARNING]\n> Be careful";
+        let w_toks = markdown_tokens(warning);
+        assert!(
+            w_toks
+                .iter()
+                .any(|t| t.color == TokenColor::Keyword && t.sgr == Some(SGR_BOLD)),
+            "warning alert must have kwd bold styling"
+        );
+    }
+
+    #[test]
+    fn test_markdown_html_tags() {
+        let html = "<summary><b>plan/Markdown Output Format.md</b> <code>(deleted: -118 +0 ~0)</code></summary>";
+        let toks = markdown_tokens(html);
+        let reconstructed: String = toks.iter().map(|t| t.text).collect();
+        assert_eq!(reconstructed, html);
+
+        assert!(
+            toks.iter()
+                .any(|t| t.color == TokenColor::Keyword && t.text == "<summary>")
+        );
+        assert!(
+            toks.iter()
+                .any(|t| t.color == TokenColor::Keyword && t.text == "<b>")
+        );
+        assert!(
+            toks.iter()
+                .any(|t| t.color == TokenColor::Bold && t.text == "plan/Markdown Output Format.md")
+        );
+        assert!(
+            toks.iter()
+                .any(|t| t.color == TokenColor::Code && t.text == "(deleted: -118 +0 ~0)")
+        );
+    }
+
+    #[test]
+    fn test_markdown_agents_md_lines() {
+        let lines = [
+            "Project-wide conventions live in the root [`AGENTS.md`](../AGENTS.md); this",
+            "1. **`<name>.json.gz`** (or `<name>.json`) — the frozen *input* fixture: the captured `git diff`,",
+            "2. **`<name>.wire.json.gz`** (or `<name>.wire.json`) — the frozen *wire-contract output* (the",
+            "3. **`<name>.render.txt.gz`** (or `<name>.render.txt`) — the frozen *terminal rendered* output.",
+            "The Rust acceptance (`tests/golden.rs`) proves the engine + the wire",
+        ];
+
+        for line in lines {
+            let toks = markdown_tokens(line);
+            let reconstructed: String = toks.iter().map(|t| t.text).collect();
+            println!("Original:      {line:?}");
+            println!("Reconstructed: {reconstructed:?}");
+            assert_eq!(reconstructed, line);
+        }
+    }
+
+    #[test]
+    fn test_markdown_list_item_with_code() {
+        let line = "1. Export `pub mod markdown;` and `pub use markdown::{MarkdownOptions, render_file_markdown, render_markdown_output};` from `diffuse-render`.";
+        let toks = markdown_tokens(line);
+        for t in &toks {
+            eprintln!("tok: text={:?} color={:?}", t.text, t.color);
+        }
+    }
+
+    #[test]
+    fn test_markdown_horizontal_rule_separator() {
+        let md = "---\n";
+        let toks = markdown_tokens(md);
+        assert_eq!(toks.len(), 1);
+        assert!(toks[0].text.starts_with("---"));
+        assert_eq!(toks[0].color, TokenColor::Rule);
+        assert_eq!(toks[0].sgr, Some(SGR_BOLD));
+    }
+}

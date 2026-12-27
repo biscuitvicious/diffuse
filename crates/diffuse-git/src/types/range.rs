@@ -168,3 +168,28 @@ impl RefPair {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::init_test_git_repo;
+
+    use super::*;
+
+    #[test]
+    fn test_revision_range_and_ref_pair() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (c1, c2, _, _) = init_test_git_repo(dir);
+
+        let range = RevisionRange::resolve(dir, &[format!("{c1}..{c2}")]).unwrap();
+        assert_eq!(range.bottom(), &c1[..7]);
+        assert_eq!(range.top(), &c2[..7]);
+        assert_eq!(format!("{range}"), format!("{}..{}", &c1[..7], &c2[..7]));
+
+        // RefPair resolution
+        let pair = RefPair::resolve(&[format!("{c1}..{c2}")], false);
+        assert!(!pair.worktree_new);
+        assert_eq!(pair.old_ref, Some(c1));
+        assert_eq!(pair.new_ref, Some(c2));
+    }
+}

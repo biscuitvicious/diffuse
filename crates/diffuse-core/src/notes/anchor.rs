@@ -445,3 +445,6 @@ pub fn note_anchors_in_context_lines<S: AsRef<str>>(note: &ReviewNote, file_line
         text == file_lines[(num - 1) as usize].as_ref()
     })
 }
+
+#[cfg(test)]
+mod tests;

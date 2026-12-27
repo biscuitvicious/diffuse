@@ -344,3 +344,6 @@ impl ScrollbarSubcellThumb {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -356,3 +356,210 @@ impl AppState {
         self
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::app::{AppState, temp_notes_path, tests::sample_output};
+
+    #[test]
+    fn test_with_theme_builder_sets_theme() {
+        let state = AppState::new(
+            sample_output(),
+            "test_repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        )
+        .with_theme(crate::render::DiffuseTheme::dark());
+        assert_eq!(state.theme, crate::render::DiffuseTheme::dark());
+    }
+
+    #[test]
+    fn test_is_reload_deferred_guards_active_interactions() {
+        let mut state = AppState::new(
+            sample_output(),
+            "repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+
+        // Initial state: not deferred
+        assert!(!state.is_reload_deferred());
+
+        // 1. Note draft
+        state.note_draft = Some("Drafting...".into());
+        assert!(state.is_reload_deferred());
+        state.note_draft = None;
+        assert!(!state.is_reload_deferred());
+
+        // 2. Help modal
+        state.show_help = true;
+        assert!(state.is_reload_deferred());
+        state.show_help = false;
+        assert!(!state.is_reload_deferred());
+
+        // 3. File finder
+        state.file_finder = Some(crate::finder::FileFinderState::new(
+            &state.base_output.files,
+            0,
+            0,
+        ));
+        assert!(state.is_reload_deferred());
+        state.file_finder = None;
+        assert!(!state.is_reload_deferred());
+
+        // 4. Scrollbar drag
+        state.is_dragging_scrollbar = true;
+        assert!(state.is_reload_deferred());
+        state.is_dragging_scrollbar = false;
+        assert!(!state.is_reload_deferred());
+
+        // 5. Selection anchor
+        state.anchor = Some(2);
+        assert!(state.is_reload_deferred());
+        state.anchor = None;
+        assert!(!state.is_reload_deferred());
+
+        // 6. Pending editor
+        state.pending_editor = Some(crate::editor::EditorRequest {
+            file: "a.rs".into(),
+            line: 1,
+            range: None,
+        });
+        assert!(state.is_reload_deferred());
+        state.pending_editor = None;
+        assert!(!state.is_reload_deferred());
+    }
+
+    #[test]
+    fn test_adaptive_line_number_width_from_hunk_headers() {
+        let diff = r#"diff --git a/test.rs b/test.rs
+--- a/test.rs
++++ b/test.rs
+@@ -1,3 +1,3 @@
+ fn main() {
+-    let x = 1;
++    let x = "this is a string";
+ }
+"#;
+        let output = crate::core::pipeline::run_pipeline_full(
+            diff,
+            None,
+            None,
+            crate::core::PipelineOptions::default(),
+        );
+
+        let state = AppState::new(
+            output,
+            "test_repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+
+        // Initial state calculated directly from hunk header: max 3, width 1
+        assert_eq!(state.new_line_num.max_num, 3);
+        assert_eq!(state.new_line_num.width, 1);
+        assert_eq!(state.old_line_num.max_num, 3);
+        assert_eq!(state.old_line_num.width, 1);
+
+        // Now test with larger line numbers (e.g. line 42)
+        let diff_large = r#"diff --git a/big.rs b/big.rs
+--- a/big.rs
++++ b/big.rs
+@@ -40,3 +40,3 @@
+ fn large() {
+-    let old = 1;
++    let new = 2;
+ }
+"#;
+        let output_large = crate::core::pipeline::run_pipeline_full(
+            diff_large,
+            None,
+            None,
+            crate::core::PipelineOptions::default(),
+        );
+        let state_large = AppState::new(
+            output_large,
+            "test_repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+
+        assert_eq!(state_large.new_line_num.max_num, 42);
+        assert_eq!(state_large.new_line_num.width, 2);
+        assert_eq!(state_large.old_line_num.max_num, 42);
+        assert_eq!(state_large.old_line_num.width, 2);
+    }
+
+    #[test]
+    fn test_explicit_line_num_width_override() {
+        let diff = r#"diff --git a/test.rs b/test.rs
+--- a/test.rs
++++ b/test.rs
+@@ -1000,2 +1000,2 @@
+-old 1
+-old 2
++new 1
++new 2
+"#;
+        let output = crate::core::pipeline::run_pipeline_full(
+            diff,
+            None,
+            None,
+            crate::core::PipelineOptions::default(),
+        );
+        let mut state = AppState::new(
+            output,
+            "test_repo".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+
+        // Default adaptive: max line is 1001, width is 4, gutter is 8
+        assert_eq!(state.new_line_num.width, 4);
+        assert_eq!(state.gutter_width(), 8);
+
+        // Override with 0 (hide line numbers entirely)
+        state = state.with_line_num_width(Some(0));
+        assert_eq!(state.new_line_num.width, 0);
+        assert_eq!(state.gutter_width(), 4);
+
+        let (lines, _, _, _, _) = state.render_diff_viewport_lines(80, 10, 0);
+        // Find a rendered row (e.g. line with "old 1")
+        let del_line = lines
+            .iter()
+            .find(|l| l.spans.iter().any(|s| s.content.contains("old 1")))
+            .expect("must find del row");
+        // With line_num_width 0, gutter has 4 columns: expand icon (" "),
+        // box+mov space span ("  "), and '-' span
+        assert_eq!(del_line.spans[0].content, " ");
+        assert_eq!(del_line.spans[1].content, "  ");
+        assert_eq!(del_line.spans[2].content, "-");
+
+        // Override with 2 (numbers >= 100 truncate with ellipsis)
+        state = state.with_line_num_width(Some(2));
+        assert_eq!(state.new_line_num.width, 2);
+        assert_eq!(state.gutter_width(), 6);
+
+        let (lines_w2, _, _, _, _) = state.render_diff_viewport_lines(80, 10, 0);
+        let del_line_w2 = lines_w2
+            .iter()
+            .find(|l| l.spans.iter().any(|s| s.content.contains("old 1")))
+            .expect("must find del row");
+        // Expand column " ", then leading box space + 1000 truncated to width 2
+        // becomes " 1…" followed by " " and "-"
+        assert_eq!(del_line_w2.spans[0].content, " ");
+        assert_eq!(del_line_w2.spans[1].content, " 1…");
+        assert_eq!(del_line_w2.spans[2].content, " ");
+        assert_eq!(del_line_w2.spans[3].content, "-");
+
+        // Override with 16
+        state = state.with_line_num_width(Some(16));
+        assert_eq!(state.new_line_num.width, 16);
+        assert_eq!(state.gutter_width(), 20);
+
+        // Reset override to None -> restores adaptive dynamic calculation
+        state = state.with_line_num_width(None);
+        assert_eq!(state.new_line_num.width, 4);
+        assert_eq!(state.gutter_width(), 8);
+    }
+}

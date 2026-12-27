@@ -21,6 +21,3 @@ pub use options::MarkdownOptions;
 pub use terminal::{
     MarkdownLine, MarkdownRun, markdown_lines, render_markdown_line, write_markdown_line,
 };
-
-#[cfg(test)]
-mod tests;

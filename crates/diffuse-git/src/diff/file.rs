@@ -167,3 +167,101 @@ pub fn generate_file_diff_ast_with_options(
     file.hunks = hunks;
     file
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_generate_file_diff_scenarios() {
+        // 1. Added text file
+        let added = generate_file_diff(FileDiffParams {
+            path: Path::new("added.rs"),
+            old_path: None,
+            old_bytes: None,
+            new_bytes: Some(b"fn new_func() {}\n"),
+            status: FileStatus::Added,
+            old_mode: None,
+            new_mode: Some("100644"),
+            is_binary: false,
+            context: 3,
+            mode: WhitespaceMode::TrimEquality,
+        });
+        assert_eq!(added.file.status, FileStatus::Added);
+        assert_eq!(added.file.hunks.len(), 1);
+        assert!(
+            added
+                .patch
+                .contains("new file mode 100644\n--- /dev/null\n+++ b/added.rs\n")
+        );
+        assert!(added.patch.contains("+fn new_func() {}\n"));
+
+        // 2. Deleted text file
+        let deleted = generate_file_diff(FileDiffParams {
+            path: Path::new("deleted.rs"),
+            old_path: None,
+            old_bytes: Some(b"fn old_func() {}\n"),
+            new_bytes: None,
+            status: FileStatus::Deleted,
+            old_mode: Some("100644"),
+            new_mode: None,
+            is_binary: false,
+            context: 3,
+            mode: WhitespaceMode::TrimEquality,
+        });
+        assert_eq!(deleted.file.status, FileStatus::Deleted);
+        assert_eq!(deleted.file.hunks.len(), 1);
+        assert!(
+            deleted
+                .patch
+                .contains("deleted file mode 100644\n--- a/deleted.rs\n+++ /dev/null\n")
+        );
+        assert!(deleted.patch.contains("-fn old_func() {}\n"));
+
+        // 3. Renamed file
+        let renamed = generate_file_diff(FileDiffParams {
+            path: Path::new("new_name.rs"),
+            old_path: Some(Path::new("old_name.rs")),
+            old_bytes: Some(b"same content\n"),
+            new_bytes: Some(b"same content\n"),
+            status: FileStatus::Renamed,
+            old_mode: Some("100644"),
+            new_mode: Some("100644"),
+            is_binary: false,
+            context: 3,
+            mode: WhitespaceMode::TrimEquality,
+        });
+        assert_eq!(renamed.file.status, FileStatus::Renamed);
+        assert_eq!(
+            renamed.file.old_path.as_deref(),
+            Some(Path::new("old_name.rs"))
+        );
+        assert!(renamed.file.hunks.is_empty());
+        assert!(
+            renamed
+                .patch
+                .contains("rename from old_name.rs\nrename to new_name.rs\n")
+        );
+
+        // 4. Binary file
+        let binary = generate_file_diff(FileDiffParams {
+            path: Path::new("image.png"),
+            old_path: None,
+            old_bytes: Some(b"\0\0PNG"),
+            new_bytes: Some(b"\0\0PNG2"),
+            status: FileStatus::Modified,
+            old_mode: Some("100644"),
+            new_mode: Some("100644"),
+            is_binary: true,
+            context: 3,
+            mode: WhitespaceMode::TrimEquality,
+        });
+        assert!(binary.file.is_binary);
+        assert!(binary.file.hunks.is_empty());
+        assert!(
+            binary
+                .patch
+                .contains("Binary files a/image.png and b/image.png differ\n")
+        );
+    }
+}

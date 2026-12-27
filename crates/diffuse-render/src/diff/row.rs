@@ -596,4 +596,58 @@ mod tests {
         assert_eq!(runs_display_visual_width(&wide_mod, Some(ModSide::Del)), 2);
         assert_eq!(runs_display_visual_width(&wide_mod, Some(ModSide::Add)), 2);
     }
+
+    #[test]
+    fn test_render_source_rows_mirrors_grid_rendering() {
+        use crate::{DiffuseTheme, ansi::strip_ansi};
+
+        yansi::enable();
+        let theme = DiffuseTheme::dark();
+        let rows = vec![
+            OutputRow {
+                kind: RowKind::Ctx,
+                mov_side: None,
+                old_line: Some(10),
+                new_line: Some(10),
+                runs: vec![OutputRun::new(RunKind::Ctx, "unchanged line".to_string())],
+                wholesale: false,
+                group: None,
+            },
+            OutputRow {
+                kind: RowKind::Add,
+                mov_side: None,
+                old_line: None,
+                new_line: Some(11),
+                runs: vec![OutputRun::new(RunKind::Add, "added line".to_string())],
+                wholesale: false,
+                group: None,
+            },
+        ];
+
+        // Styled prefixes: gutter line numbers and row tints match the diff
+        // grid.
+        let styled = render_source_rows(&rows, &theme, 0, true);
+        assert_eq!(styled.len(), 2, "one rendered line per row");
+        let plain_ctx = strip_ansi(&styled[0]);
+        assert!(
+            plain_ctx.starts_with("    10  "),
+            "ctx gutter: {plain_ctx:?}"
+        );
+        assert!(plain_ctx.contains("unchanged line"));
+        let plain_add = strip_ansi(&styled[1]);
+        assert!(
+            plain_add.starts_with("    11 +"),
+            "add row renders its number and sign: {plain_add:?}"
+        );
+        assert!(plain_add.contains("added line"));
+        assert!(styled[1].starts_with("\x1b["), "styled prefixes carry ANSI");
+
+        // Plain prefixes: bare sign gutters.
+        let plain = render_source_rows(&rows, &theme, 0, false);
+        let plain0 = strip_ansi(&plain[0]);
+        assert!(
+            plain0.starts_with("    10 "),
+            "plain ctx gutter: {plain0:?}"
+        );
+    }
 }

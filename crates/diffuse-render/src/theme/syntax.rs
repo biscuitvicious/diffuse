@@ -194,4 +194,189 @@ mod tests {
         assert_eq!(p.token_color(TokenColor::QuoteBorder), Some(p.quote_border));
         assert_eq!(p.token_color(TokenColor::FenceBorder), Some(p.fence_border));
     }
+
+    #[test]
+    fn test_table_border_and_header_aliases_resolve_to_palette_keys() {
+        use crate::theme::{Cursor, DiffKind, DiffuseTheme};
+
+        let theme = DiffuseTheme::dark();
+        let ctx = theme.palette[Cursor::Rest][DiffKind::Ctx].syntax;
+        let add = theme.palette[Cursor::Rest][DiffKind::Add].syntax;
+        let del = theme.palette[Cursor::Rest][DiffKind::Del].syntax;
+        assert_eq!(
+            ctx.token_color(TokenColor::TableBorder),
+            Some(ctx.table_border)
+        );
+        assert_eq!(
+            add.token_color(TokenColor::TableBorder),
+            Some(add.table_border)
+        );
+        assert_eq!(
+            del.token_color(TokenColor::TableBorder),
+            Some(del.table_border)
+        );
+
+        assert_eq!(
+            ctx.token_color(TokenColor::TableHeader),
+            Some(ctx.table_header)
+        );
+        assert_eq!(
+            add.token_color(TokenColor::TableHeader),
+            Some(add.table_header)
+        );
+        assert_eq!(
+            del.token_color(TokenColor::TableHeader),
+            Some(del.table_header)
+        );
+    }
+
+    #[test]
+    fn test_link_border_aliases_resolve_to_palette_key() {
+        use crate::theme::{Cursor, DiffKind, DiffuseTheme};
+
+        let theme = DiffuseTheme::dark();
+        let ctx = theme.palette[Cursor::Rest][DiffKind::Ctx].syntax;
+        let add = theme.palette[Cursor::Rest][DiffKind::Add].syntax;
+        let del = theme.palette[Cursor::Rest][DiffKind::Del].syntax;
+        // Border tokens share the theme's default border color (legacy
+        // `DEFAULT_BORDER_COLOR_DARK`).
+        assert_eq!(ctx.table_border, Color::Fixed(243));
+        assert_eq!(ctx.link_border, Color::Fixed(243));
+        assert_eq!(add.table_border, Color::Fixed(243));
+        assert_eq!(del.table_border, Color::Fixed(243));
+        assert_eq!(
+            ctx.token_color(TokenColor::LinkBorder),
+            Some(ctx.link_border)
+        );
+        assert_eq!(
+            add.token_color(TokenColor::LinkBorder),
+            Some(add.link_border)
+        );
+        assert_eq!(
+            del.token_color(TokenColor::LinkBorder),
+            Some(del.link_border)
+        );
+    }
+
+    #[test]
+    fn test_quote_and_fence_border_aliases_resolve_to_palette_keys() {
+        use crate::theme::{Cursor, DiffKind, DiffuseTheme};
+
+        let dark = DiffuseTheme::dark();
+        let light = DiffuseTheme::light();
+        // All border keys share the per-theme default border color (legacy
+        // `DEFAULT_BORDER_COLOR_{DARK,LIGHT}`).
+        for syntax in [
+            dark.palette[Cursor::Rest][DiffKind::Ctx].syntax,
+            light.palette[Cursor::Rest][DiffKind::Ctx].syntax,
+        ] {
+            assert_eq!(syntax.quote_border, syntax.table_border);
+            assert_eq!(syntax.fence_border, syntax.table_border);
+            assert_eq!(syntax.link_border, syntax.table_border);
+        }
+        assert_eq!(
+            dark.palette[Cursor::Rest][DiffKind::Ctx]
+                .syntax
+                .table_border,
+            Color::Fixed(243)
+        );
+        assert_eq!(
+            light.palette[Cursor::Rest][DiffKind::Ctx]
+                .syntax
+                .table_border,
+            Color::Rgb(101, 109, 118)
+        );
+        let ctx = dark.palette[Cursor::Rest][DiffKind::Ctx].syntax;
+        let add = dark.palette[Cursor::Rest][DiffKind::Add].syntax;
+        let del = dark.palette[Cursor::Rest][DiffKind::Del].syntax;
+        assert_eq!(
+            ctx.token_color(TokenColor::QuoteBorder),
+            Some(ctx.quote_border)
+        );
+        assert_eq!(
+            add.token_color(TokenColor::QuoteBorder),
+            Some(add.quote_border)
+        );
+        assert_eq!(
+            del.token_color(TokenColor::QuoteBorder),
+            Some(del.quote_border)
+        );
+
+        assert_eq!(
+            ctx.token_color(TokenColor::FenceBorder),
+            Some(ctx.fence_border)
+        );
+        assert_eq!(
+            add.token_color(TokenColor::FenceBorder),
+            Some(add.fence_border)
+        );
+        assert_eq!(
+            del.token_color(TokenColor::FenceBorder),
+            Some(del.fence_border)
+        );
+    }
+
+    #[test]
+    fn test_delim_palette_keys() {
+        use crate::theme::{Cursor, DiffKind, DiffuseTheme};
+
+        for theme in [DiffuseTheme::dark(), DiffuseTheme::light()] {
+            let ctx = theme.palette[Cursor::Rest][DiffKind::Ctx].syntax;
+            let add = theme.palette[Cursor::Rest][DiffKind::Add].syntax;
+            let del = theme.palette[Cursor::Rest][DiffKind::Del].syntax;
+            assert_eq!(ctx.token_color(TokenColor::Delimiter), Some(ctx.delim));
+            assert_eq!(add.token_color(TokenColor::Delimiter), Some(add.delim));
+            assert_eq!(del.token_color(TokenColor::Delimiter), Some(del.delim));
+        }
+    }
+
+    #[test]
+    fn test_channel_syntax_palettes_resolve_and_override_independently() {
+        use crate::theme::{Cursor, DiffKind, DiffuseTheme};
+
+        let theme = DiffuseTheme::dark();
+        let ctx = theme.palette[Cursor::Rest][DiffKind::Ctx].syntax;
+        let add = theme.palette[Cursor::Rest][DiffKind::Add].syntax;
+        let del = theme.palette[Cursor::Rest][DiffKind::Del].syntax;
+
+        // In the default theme, the add and del channels map to predefined
+        // per-kind keyword colors.
+        assert_eq!(
+            add.token_color(TokenColor::Keyword),
+            Some(Color::Fixed(147))
+        );
+        assert_eq!(
+            del.token_color(TokenColor::Keyword),
+            Some(Color::Fixed(183))
+        );
+        // Unstyled default tokens resolve to explicit theme colors.
+        assert_eq!(
+            ctx.token_color(TokenColor::Default),
+            Some(Color::Fixed(231))
+        );
+        assert_eq!(
+            add.token_color(TokenColor::Default),
+            Some(Color::Fixed(231))
+        );
+        assert_eq!(
+            del.token_color(TokenColor::Default),
+            Some(Color::Rgb(255, 116, 110))
+        );
+
+        // The syntax palettes are `Copy`, so an overridden clone resolves
+        // standalone without touching the shared palette.
+        let mut add_overlay = add;
+        add_overlay.keyword = Color::Rgb(10, 20, 30);
+        assert_eq!(
+            add_overlay.token_color(TokenColor::Keyword),
+            Some(Color::Rgb(10, 20, 30))
+        );
+        assert_eq!(
+            theme.palette[Cursor::Rest][DiffKind::Add]
+                .syntax
+                .token_color(TokenColor::Keyword),
+            Some(Color::Fixed(147)),
+            "the shared palette is unaffected by the local overlay"
+        );
+    }
 }

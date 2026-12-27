@@ -13,8 +13,6 @@ pub use counts::{CountCell, count_cells, count_color, format_counts_plain, forma
 pub use status::{
     SearchOverlayStatus, StatusBarContext, padded_line, search_prompt_bar_line, status_bar_line,
 };
-#[cfg(test)]
-pub(crate) use text::{file_status_tag, stripped_file_path};
 pub use text::{truncate_pad, truncate_status_path, visible_width, wrap_text_by_visual_width};
 
 #[cfg(test)]

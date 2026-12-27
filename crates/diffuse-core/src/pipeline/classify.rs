@@ -361,3 +361,77 @@ pub fn build_hunk_output_row(
         group: r.group(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use diffuse_syntax::{color::TokenColor, fence::FenceRegion, registry::lang_profile};
+
+    use super::*;
+    use crate::{
+        lcs::{merged_runs_for_evidence_with_profile, word_spans_with_profile},
+        merge::RunKind,
+        parse::{AddLine, DelLine, Row},
+        wire::OutputRun,
+    };
+
+    #[test]
+    fn test_fence_delimiter_line_preserves_comment_prefix_color() {
+        let profile = lang_profile("rs");
+        let regions = vec![FenceRegion {
+            start: 2,
+            end: 3,
+            lang: Some("rs".to_string()),
+        }];
+        let tokens = classify_ctx_line("/// ```ignore", Some(1), profile, &regions);
+        assert_eq!(
+            tokens.len(),
+            2,
+            "delimiter line produces 2 tokens (prefix + fence)"
+        );
+        assert_eq!(
+            tokens[0].color,
+            TokenColor::Comment,
+            "comment prefix is com"
+        );
+        assert_eq!(tokens[0].text, "/// ");
+        assert_eq!(tokens[1].color, TokenColor::FenceBorder, "fence is fbo");
+        assert_eq!(tokens[1].text, "```ignore");
+    }
+
+    // Render unification: a row carrying cached merged runs must render those
+    // cached runs verbatim, while an uncached row falls back to recomputing the
+    // polished render tape.
+    #[test]
+    fn test_colored_runs_prefers_cached_profiled_runs() {
+        let profile = lang_profile("rs");
+        let del = "    assert_eq!(f.hunks[0].rows.len(), 8); // lines 10..=17";
+        let add = "    assert_eq!(f.hunks[0].rows.len(), 18); // lines 5..=22 (6 above + mod11 + ctx12..15 + mod16 + 6 below)";
+        let spans = word_spans_with_profile(del, add, profile);
+        let plain = Row::mod_with_spans(DelLine::new(1, del), AddLine::new(1, add), spans.clone());
+        let kinds = |runs: &[OutputRun]| {
+            runs.iter()
+                .map(|r| (format!("{:?}", r.kind), r.text.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            kinds(&colored_runs(&plain, None, &[]))
+                .contains(&("Del".to_string(), "8); // lines 10..=17".to_string())),
+            "uncached row recomputes the polished render tape"
+        );
+
+        let cached: Vec<(RunKind, String)> =
+            merged_runs_for_evidence_with_profile(del, add, profile)
+                .into_iter()
+                .map(|r| (r.kind, r.text.to_string()))
+                .collect();
+        let stored =
+            Row::mod_with_alignment(DelLine::new(1, del), AddLine::new(1, add), spans, cached);
+        let rendered = kinds(&colored_runs(&stored, None, &[]));
+        for want in [("Del", "10"), ("Add", "5"), ("Ctx", "..="), ("Del", "17")] {
+            assert!(
+                rendered.contains(&(want.0.to_string(), want.1.to_string())),
+                "cached row must render its stored runs verbatim, missing {want:?}"
+            );
+        }
+    }
+}

@@ -143,3 +143,27 @@ impl<'a> AlignmentTape<'a> {
         Self { chunks }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_alignment_tape_monoidal_composition() {
+        let mut tape1 = AlignmentTape::default();
+        tape1.push(TapeChunk::Keep("let "));
+        tape1.push(TapeChunk::Strike("x"));
+        tape1.push(TapeChunk::Fill("y"));
+
+        let mut tape2 = AlignmentTape::default();
+        tape2.push(TapeChunk::Keep(" = "));
+        tape2.push(TapeChunk::Strike("10"));
+        tape2.push(TapeChunk::Fill("20"));
+        tape2.push(TapeChunk::Keep(";"));
+
+        tape1.compose(tape2);
+
+        assert_eq!(tape1.project_old(), "let x = 10;");
+        assert_eq!(tape1.project_new(), "let y = 20;");
+    }
+}

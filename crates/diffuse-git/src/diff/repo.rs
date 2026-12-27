@@ -731,3 +731,6 @@ pub fn diff_paths_with_pathspecs(
         ),
     ))
 }
+
+#[cfg(test)]
+mod tests;

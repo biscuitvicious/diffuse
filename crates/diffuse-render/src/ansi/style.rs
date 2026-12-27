@@ -126,3 +126,27 @@ impl AnsiStyle {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ansi_style_render() {
+        let style = AnsiStyle {
+            fg: Some(AnsiColor::Index(120)),
+            bg: Some(AnsiColor::Index(22)),
+            bold: true,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+        };
+
+        let rendered = style.render("added line");
+        assert!(rendered.starts_with("\x1b[1m"));
+        assert!(rendered.contains("\x1b[38;5;120m"));
+        assert!(rendered.contains("\x1b[48;5;22m"));
+        assert!(rendered.contains("added line"));
+        assert!(rendered.ends_with("\x1b[0m"));
+    }
+}

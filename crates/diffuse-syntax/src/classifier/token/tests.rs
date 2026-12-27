@@ -1,0 +1,432 @@
+//! Unit tests for semantic token classification and line token scanning.
+
+use crate::profile::SGR_BOLD_UNDERLINE;
+
+use super::*;
+
+// The semantic colors, per the TS test's theme codes.
+fn color_of(c: TokenColor) -> &'static str {
+    match c {
+        TokenColor::Keyword => "31",
+        TokenColor::Comment => "32",
+        TokenColor::String => "33",
+        TokenColor::Number => "34",
+        TokenColor::Type => "35",
+        TokenColor::Function => "36",
+        TokenColor::Operator => "37",
+        _ => "90",
+    }
+}
+
+fn has_color(text: &str, profile: Option<&LangProfile>, code: &str, needle: &str) -> bool {
+    classify_tokens(text, profile)
+        .iter()
+        .any(|t| t.text == needle && color_of(t.color) == code)
+}
+
+// Plain (`//`, `/*`, `#`) comments are NOT markdown: only inline `` `code` ``
+// spans render (accent backticks + Rust-classified inner); no `**bold**`,
+// `*italic*`, `~~strike~~`, `[link](url)`. Doc comments (`///`, `//!`) ARE
+// markdown — full emphasis. The split lives in
+// `for_each_comment_with_backticks`.
+fn colors_of<'a>(text: &'a str, profile: Option<&LangProfile>) -> Vec<(TokenColor, &'a str)> {
+    classify_tokens(text, profile)
+        .into_iter()
+        .map(|t| (t.color, t.text))
+        .collect()
+}
+
+#[test]
+fn test_lazy_header_detection_preserves_markdown_and_doc_comment_tables() {
+    let md = lang_profile("md");
+    let md_hdr = classify_line_with_next("| Col A | Col B |", Some("| --- | --- |"), md, None);
+    let md_body = classify_line_with_next("| Col A | Col B |", Some("| 1 | 2 |"), md, None);
+    assert_ne!(
+        md_hdr, md_body,
+        "markdown table header should differ from body row"
+    );
+
+    let rs = lang_profile("rs");
+    let doc_hdr =
+        classify_line_with_next("/// | Col A | Col B |", Some("/// | --- | --- |"), rs, None);
+    let doc_body =
+        classify_line_with_next("/// | Col A | Col B |", Some("/// | 1 | 2 |"), rs, None);
+    assert_ne!(
+        doc_hdr, doc_body,
+        "doc-comment table header should still detect alignment row lazily"
+    );
+
+    let code_a = classify_line_with_next("let x = a | b;", Some("| --- | --- |"), rs, None);
+    let code_b = classify_line_with_next("let x = a | b;", None, rs, None);
+    assert_eq!(code_a, code_b, "non-comment code must ignore next_line");
+}
+
+#[test]
+fn syntax_classification() {
+    let rust = lang_profile("rs").unwrap();
+    let rs = Some(rust);
+    assert!(has_color("fn main() {", rs, "31", "fn"), "fn keyword");
+    assert!(
+        has_color("let mut x = 42;", rs, "31", "let")
+            && has_color("let mut x = 42;", rs, "31", "mut"),
+        "let/mut keywords"
+    );
+    assert!(
+        has_color("// a comment", rs, "32", "// a comment"),
+        "line comment"
+    );
+    assert!(has_color("let s = \"hi\";", rs, "33", "\"hi\""), "string");
+    assert!(has_color("x = 0x1F;", rs, "34", "0x1F"), "hex number");
+    assert!(has_color("Foo::new()", rs, "35", "Foo"), "capitalized type");
+    assert!(has_color("call_it()", rs, "36", "call_it"), "function call");
+    assert!(has_color("plain", rs, "90", "plain"), "plain identifier");
+    // A comment after code keeps the rest tokenized.
+    let mixed = classify_tokens("fn f() { // note", rs);
+    assert!(
+        mixed
+            .iter()
+            .any(|t| t.color == TokenColor::Comment && t.text == "// note"),
+        "comment after code"
+    );
+    assert!(
+        mixed
+            .iter()
+            .any(|t| t.color == TokenColor::Keyword && t.text == "fn"),
+        "fn still a keyword"
+    );
+    // Hash comments only for hashComment languages (python vs rust attrs).
+    let py = lang_profile("py").unwrap();
+    let py_tokens = classify_tokens("# derive", Some(py));
+    assert!(
+        py_tokens.iter().any(|t| t.color == TokenColor::Comment),
+        "py hash comment"
+    );
+    let rust_attr = classify_tokens("#[derive]", rs);
+    assert!(
+        !rust_attr.iter().any(|t| t.color == TokenColor::Comment),
+        "rust # is not a comment"
+    );
+    // Unknown language → plain text.
+    let plain = classify_tokens("anything", None);
+    assert_eq!(plain.len(), 1);
+    assert_eq!(plain[0].color, TokenColor::Default);
+    assert_eq!(plain[0].text, "anything");
+
+    // Backticks inside doc comments get accent backticks + Rust syntax tokens.
+    let doc_bt = classify_tokens("/// Uses `VFS::resolve` to read.", rs);
+    assert!(
+        doc_bt
+            .iter()
+            .any(|t| t.color == TokenColor::Comment && t.text.contains("Uses"))
+    );
+
+    assert!(
+        doc_bt
+            .iter()
+            .any(|t| t.color == TokenColor::Delimiter && t.text == "`")
+    );
+    assert!(
+        doc_bt
+            .iter()
+            .any(|t| t.color == TokenColor::Type && t.text == "VFS")
+    );
+    assert!(
+        doc_bt
+            .iter()
+            .any(|t| t.color == TokenColor::Operator && t.text == ":")
+    );
+    assert!(
+        doc_bt
+            .iter()
+            .any(|t| t.color == TokenColor::Comment && t.text == " to read.")
+    );
+}
+
+#[test]
+fn test_builtin_type_and_operator_keyword_classification() {
+    let rs = lang_profile("rs");
+    let tokens = classify_tokens("let x = 1.0 as f64;", rs);
+    assert!(
+        tokens
+            .iter()
+            .any(|t| t.color == TokenColor::Type && t.text == "f64"),
+        "f64 should classify as TokenColor::Type: {tokens:?}"
+    );
+    assert!(
+        tokens
+            .iter()
+            .any(|t| t.color == TokenColor::Keyword && t.text == "as"),
+        "as should classify as TokenColor::Keyword: {tokens:?}"
+    );
+
+    let ts = lang_profile("ts");
+    let ts_tokens = classify_tokens("let val: number = 5;", ts);
+    assert!(
+        ts_tokens
+            .iter()
+            .any(|t| t.color == TokenColor::Type && t.text == "number"),
+        "TS number should classify as TokenColor::Type: {ts_tokens:?}"
+    );
+
+    let c = lang_profile("c");
+    let c_tokens = classify_tokens("int x = 5;", c);
+    assert!(
+        c_tokens
+            .iter()
+            .any(|t| t.color == TokenColor::Type && t.text == "int"),
+        "C int should classify as TokenColor::Type: {c_tokens:?}"
+    );
+}
+
+#[test]
+fn plain_comment_backtick_renders_as_rust_no_markdown() {
+    let rs = lang_profile("rs").unwrap();
+    // A `//` comment: the `` `if`/`k` `` backtick spans render as accent +
+    // Rust-classified, but the surrounding text (and the `**not bold**`,
+    // `*not italic*`, `[not link](url)`) stays comment-colored — no emphasis.
+    let toks = colors_of(
+        "// keep its `if`/`k`/`floor {` fragments; **not bold** *not italic* [not link](u)",
+        Some(rs),
+    );
+    // backtick delimiters are dlm
+    assert!(
+        toks.iter()
+            .any(|&(c, t)| c == TokenColor::Delimiter && t == "`"),
+        "backticks delimiter"
+    );
+    // inner `if` / `k` classify as Rust keyword (kwd), not comment
+    assert!(
+        toks.iter()
+            .any(|&(c, t)| c == TokenColor::Keyword && t == "if"),
+        "`if` inside backticks renders as a Rust keyword"
+    );
+    // the `**not bold**` text outside backticks stays com — no bld
+    assert!(
+        toks.iter()
+            .any(|&(c, t)| c == TokenColor::Comment && t.contains("**not bold**")),
+        "`**bold**` in a plain comment (outside backticks) stays comment-colored"
+    );
+    // `[not link](u)` outside backticks stays com — no url
+    assert!(
+        toks.iter()
+            .any(|&(c, t)| c == TokenColor::Comment && t.contains("[not link]")),
+        "`[link](url)` in a plain comment stays comment-colored"
+    );
+    // no bld / ita / stk / lnk / url tokens at all
+    assert!(
+        toks.iter().all(|&(c, _)| !matches!(
+            c,
+            TokenColor::Bold
+                | TokenColor::Italic
+                | TokenColor::Strike
+                | TokenColor::Link
+                | TokenColor::Url
+        )),
+        "no markdown emphasis tokens in a plain comment"
+    );
+}
+
+#[test]
+fn doc_comment_full_markdown_renders() {
+    let rs = lang_profile("rs").unwrap();
+    // A `///` doc comment: `**bold**` renders as dlm `**` + bld body,
+    // and `` `code` `` renders as dlm backticks + Rust inner.
+    let toks = colors_of("/// **bold** and `code`", Some(rs));
+    assert!(
+        toks.iter()
+            .any(|&(c, t)| c == TokenColor::Bold && t == "bold"),
+        "doc bold renders"
+    );
+    assert!(
+        toks.iter()
+            .any(|&(c, t)| c == TokenColor::Delimiter && t == "`"),
+        "doc backticks delimiter"
+    );
+    assert!(
+        toks.iter()
+            .any(|&(c, t)| c == TokenColor::Keyword || t == "code"),
+        "doc inner code classified"
+    );
+}
+
+#[test]
+fn test_doc_comment_table() {
+    let rs = lang_profile("rs").unwrap();
+    let toks = classify_line("/// | Col A | Col B |", Some(rs), None);
+    assert!(
+        toks.iter()
+            .any(|t| t.color == TokenColor::TableBorder && t.text.contains('|')),
+        "pipes in doc comment table must be table borders"
+    );
+    let align_toks = classify_line("/// |---|---|", Some(rs), None);
+    assert!(
+        align_toks
+            .iter()
+            .any(|t| t.color == TokenColor::TableBorder && t.text.contains('|')),
+        "pipes in doc comment alignment row must be table borders"
+    );
+    assert!(
+        align_toks
+            .iter()
+            .all(|t| t.color == TokenColor::TableBorder || t.color == TokenColor::Comment),
+        "alignment row must only contain table_border or comment prefix tokens"
+    );
+}
+
+#[test]
+fn test_doc_comment_table_with_header_and_body() {
+    let rs = lang_profile("rs").unwrap();
+    let header = "/// | Col A | Col B |";
+    let align = "/// |---|---|";
+    let body = "/// | 1 | 2 |";
+
+    let h_toks = classify_line_with_next(header, Some(align), Some(rs), None);
+    assert!(
+        h_toks
+            .iter()
+            .any(|t| t.color == TokenColor::TableBorder && t.text.contains('|')),
+        "header pipes must be table borders"
+    );
+    assert!(
+        h_toks.iter().any(|t| t.color == TokenColor::TableHeader
+            && t.sgr == Some(SGR_BOLD_UNDERLINE)
+            && t.text.contains("Col A")),
+        "header cells must be table_header with bold+underline"
+    );
+
+    let a_toks = classify_line_with_next(align, Some(body), Some(rs), None);
+    assert!(
+        a_toks
+            .iter()
+            .all(|t| t.color == TokenColor::TableBorder || t.color == TokenColor::Comment),
+        "alignment row must be table borders"
+    );
+
+    let b_toks = classify_line_with_next(body, None, Some(rs), None);
+    assert!(
+        b_toks
+            .iter()
+            .any(|t| t.color == TokenColor::TableBorder && t.text.contains('|')),
+        "body pipes must be table borders"
+    );
+    assert!(
+        b_toks
+            .iter()
+            .any(|t| t.color == TokenColor::Comment && t.text.contains('1')),
+        "body cells must be com"
+    );
+}
+
+#[test]
+fn plain_comment_without_backtick_is_uniform_comment() {
+    let rs = lang_profile("rs").unwrap();
+    // No backtick, no markdown triggers → the whole line is one com
+    // token.
+    let toks = colors_of(
+        "// a plain comment with **stars** and *italics* but no backticks",
+        Some(rs),
+    );
+    assert_eq!(toks.len(), 1, "one token");
+    assert_eq!(toks[0].0, TokenColor::Comment);
+}
+
+#[test]
+fn test_rust_lifetimes_and_char_literals() {
+    let rs = lang_profile("rs").unwrap();
+
+    // 1. Rust lifetimes must NOT parse as string or char literal!
+    // The `'` should be operator/dlm and `a` should be identifier.
+    let toks = colors_of("&'a str", Some(rs));
+    assert!(
+        toks.iter()
+            .all(|&(c, _)| c != TokenColor::String && c != TokenColor::CharLiteral),
+        "lifetime &'a must not parse as string or char literal: got {toks:?}"
+    );
+    assert!(
+        toks.iter()
+            .any(|&(c, t)| c == TokenColor::Default && t == "a"),
+        "lifetime identifier 'a' should be classified as identifier/default: got {toks:?}"
+    );
+
+    let toks_static = colors_of("&'static str", Some(rs));
+    assert!(
+        toks_static
+            .iter()
+            .all(|&(c, _)| c != TokenColor::String && c != TokenColor::CharLiteral),
+        "lifetime &'static must not parse as string or char literal: got {toks_static:?}"
+    );
+    assert!(
+        toks_static
+            .iter()
+            .any(|&(c, t)| c == TokenColor::Keyword && t == "static"),
+        "lifetime 'static' should classify 'static' as keyword: got {toks_static:?}"
+    );
+
+    // 2. Valid Rust char literals
+    for valid in &[
+        "'a'",
+        r"'\''",
+        r"'\\'",
+        r"'\n'",
+        r"'\t'",
+        r"'\0'",
+        r"'\x7f'",
+        r"'\u{1F980}'",
+        "'🦀'",
+    ] {
+        let toks_char = colors_of(valid, Some(rs));
+        assert_eq!(
+            toks_char,
+            vec![(TokenColor::CharLiteral, *valid)],
+            "char literal {valid} should parse as TokenColor::CharLiteral"
+        );
+    }
+
+    // 3. Invalid Rust char literals: multi-char strings or invalid escapes
+    for invalid in &["'abc'", "''", r"'\x80'", r"'\u{110000}'"] {
+        let toks_inv = colors_of(invalid, Some(rs));
+        assert!(
+            toks_inv
+                .iter()
+                .all(|&(c, _)| c != TokenColor::CharLiteral && c != TokenColor::String),
+            "invalid char literal {invalid} should not parse as TokenColor::CharLiteral or String: got {toks_inv:?}"
+        );
+    }
+
+    // 4. Languages with single-quote strings (e.g. Python, JS) must still parse
+    //    'abc' as String
+    let py = lang_profile("py").unwrap();
+    let toks_py = colors_of("'hello'", Some(py));
+    assert_eq!(
+        toks_py,
+        vec![(TokenColor::String, "'hello'")],
+        "python single-quoted string should remain TokenColor::String"
+    );
+
+    // 5. C-family char literals (e.g. octal \177, \xFF)
+    let c = lang_profile("c").unwrap();
+    let toks_c = colors_of(r"'\xFF'", Some(c));
+    assert_eq!(toks_c, vec![(TokenColor::CharLiteral, r"'\xFF'")]);
+    let toks_c_inv = colors_of("'hello'", Some(c));
+    assert!(
+        toks_c_inv
+            .iter()
+            .all(|&(col, _)| col != TokenColor::CharLiteral && col != TokenColor::String),
+        "multi-char 'hello' in C should not parse as CharLiteral or String"
+    );
+
+    // 6. Go rune literals
+    let go = lang_profile("go").unwrap();
+    let toks_go = colors_of(r"'\u0041'", Some(go));
+    assert_eq!(toks_go, vec![(TokenColor::CharLiteral, r"'\u0041'")]);
+
+    // 7. JSON does not support single quotes at all
+    let json = lang_profile("json").unwrap();
+    let toks_json = colors_of("'hello'", Some(json));
+    assert!(
+        toks_json
+            .iter()
+            .all(|&(col, _)| col != TokenColor::String && col != TokenColor::CharLiteral),
+        "JSON should not parse single quotes as String or CharLiteral"
+    );
+}

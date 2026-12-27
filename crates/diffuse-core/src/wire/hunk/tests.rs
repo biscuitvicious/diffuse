@@ -1,0 +1,738 @@
+//! Unit tests for `OutputHunk` invariants, `GroupGlyph`, and `plan_hunk_rows`.
+
+use compact_str::CompactString;
+use diffuse_syntax::color::TokenColor;
+
+use super::*;
+use crate::{
+    merge::RunKind,
+    parse::{GroupId, PeerGroup, RowKind},
+    wire::{MovSide, OutputRun},
+};
+
+fn peer_group(id: u32, slot: usize, n: usize, m: usize) -> Option<PeerGroup> {
+    Some(PeerGroup {
+        id: GroupId(id),
+        slot,
+        slots: n.max(m),
+        n,
+        m,
+    })
+}
+
+fn make_run(kind: RunKind, text: &str) -> OutputRun {
+    OutputRun {
+        kind,
+        color: TokenColor::Default,
+        sgr: None,
+        text: CompactString::new(text),
+    }
+}
+
+#[test]
+fn test_group_glyph_variants_and_helpers() {
+    assert_eq!(GroupGlyph::Top.as_char(), '┌');
+    assert_eq!(GroupGlyph::Top.as_str(), "┌");
+    assert!(!GroupGlyph::Top.is_bottom());
+
+    assert_eq!(GroupGlyph::Mid.as_char(), '│');
+    assert_eq!(GroupGlyph::Mid.as_str(), "│");
+    assert!(!GroupGlyph::Mid.is_bottom());
+
+    assert_eq!(GroupGlyph::Bottom.as_char(), '└');
+    assert_eq!(GroupGlyph::Bottom.as_str(), "└");
+    assert!(GroupGlyph::Bottom.is_bottom());
+
+    // Group slot helper (heavy strokes ┌ / │ / └)
+    assert_eq!(GroupGlyph::for_slot(true, false), GroupGlyph::Top);
+    assert_eq!(GroupGlyph::for_slot(false, false), GroupGlyph::Mid);
+    assert_eq!(GroupGlyph::for_slot(false, true), GroupGlyph::Bottom);
+    assert_eq!(GroupGlyph::for_slot(true, true), GroupGlyph::Mid);
+
+    // Slice neighbor lookup
+    let make_row = |group: Option<PeerGroup>| OutputRow {
+        kind: RowKind::Add,
+        mov_side: None,
+        old_line: None,
+        new_line: Some(1),
+        group,
+        runs: vec![],
+        wholesale: false,
+    };
+    let rows = vec![
+        make_row(None),
+        make_row(peer_group(1, 0, 1, 1)), // non-multiline
+        make_row(peer_group(2, 0, 1, 3)),
+        make_row(peer_group(2, 1, 1, 3)),
+        make_row(peer_group(2, 2, 1, 3)),
+        make_row(peer_group(3, 0, 2, 1)),
+        make_row(peer_group(3, 1, 2, 1)),
+    ];
+    assert_eq!(GroupGlyph::for_slice_row(&rows, 0), None);
+    assert_eq!(GroupGlyph::for_slice_row(&rows, 1), None);
+    assert_eq!(GroupGlyph::for_slice_row(&rows, 2), Some(GroupGlyph::Top));
+    assert_eq!(GroupGlyph::for_slice_row(&rows, 3), Some(GroupGlyph::Mid));
+    assert_eq!(
+        GroupGlyph::for_slice_row(&rows, 4),
+        Some(GroupGlyph::Bottom)
+    );
+    assert_eq!(GroupGlyph::for_slice_row(&rows, 5), Some(GroupGlyph::Top));
+    assert_eq!(
+        GroupGlyph::for_slice_row(&rows, 6),
+        Some(GroupGlyph::Bottom)
+    );
+    assert_eq!(GroupGlyph::for_slice_row(&rows, 99), None);
+
+    // Wrapped segment resolution
+    assert_eq!(GroupGlyph::for_wrapped_segment(None, 0, 2), None);
+    assert_eq!(
+        GroupGlyph::for_wrapped_segment(Some(GroupGlyph::Bottom), 0, 1),
+        Some(GroupGlyph::Bottom)
+    );
+    assert_eq!(
+        GroupGlyph::for_wrapped_segment(Some(GroupGlyph::Top), 0, 2),
+        Some(GroupGlyph::Top)
+    );
+    assert_eq!(
+        GroupGlyph::for_wrapped_segment(Some(GroupGlyph::Top), 1, 2),
+        Some(GroupGlyph::Mid)
+    );
+    assert_eq!(
+        GroupGlyph::for_wrapped_segment(Some(GroupGlyph::Bottom), 0, 3),
+        Some(GroupGlyph::Mid)
+    );
+    assert_eq!(
+        GroupGlyph::for_wrapped_segment(Some(GroupGlyph::Bottom), 1, 3),
+        Some(GroupGlyph::Mid)
+    );
+    assert_eq!(
+        GroupGlyph::for_wrapped_segment(Some(GroupGlyph::Bottom), 2, 3),
+        Some(GroupGlyph::Bottom)
+    );
+}
+
+#[test]
+fn test_plan_hunk_rows_reflows_expanded_mods_and_frames_groups() {
+    let mk = |kind: RowKind, group: Option<PeerGroup>| OutputRow {
+        kind,
+        mov_side: None,
+        old_line: matches!(kind, RowKind::Del | RowKind::Mod | RowKind::Ctx).then_some(1),
+        new_line: matches!(kind, RowKind::Add | RowKind::Mod | RowKind::Ctx).then_some(1),
+        group,
+        runs: vec![],
+        wholesale: false,
+    };
+
+    // 1. Grouped [Del, Mod, Del, Mod, Del] (app/geometry.rs pattern): dels
+    //    merge upward, adds merge downward, framed by heavy ┌ / │ / └
+    let g = |slot| peer_group(1, slot, 5, 2);
+    let grouped = vec![
+        mk(RowKind::Del, g(0)),
+        mk(RowKind::Mod, g(1)),
+        mk(RowKind::Del, g(2)),
+        mk(RowKind::Mod, g(3)),
+        mk(RowKind::Del, g(4)),
+    ];
+    let p_grouped = plan_hunk_rows(&grouped, |_, r| r.kind == RowKind::Mod);
+    assert_eq!(
+        p_grouped,
+        vec![
+            PlannedRow {
+                row_idx: 0,
+                mod_side: None,
+                group_glyph: Some(GroupGlyph::Top),
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: Some(ModSide::Del),
+                group_glyph: Some(GroupGlyph::Mid),
+            },
+            PlannedRow {
+                row_idx: 2,
+                mod_side: None,
+                group_glyph: Some(GroupGlyph::Mid),
+            },
+            PlannedRow {
+                row_idx: 3,
+                mod_side: Some(ModSide::Del),
+                group_glyph: Some(GroupGlyph::Mid),
+            },
+            PlannedRow {
+                row_idx: 4,
+                mod_side: None,
+                group_glyph: Some(GroupGlyph::Mid),
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: Some(ModSide::Add),
+                group_glyph: Some(GroupGlyph::Mid),
+            },
+            PlannedRow {
+                row_idx: 3,
+                mod_side: Some(ModSide::Add),
+                group_glyph: Some(GroupGlyph::Bottom),
+            },
+        ]
+    );
+
+    // 2. Ungrouped [Del, Mod, Del, Mod, Add]: all dels precede all adds, and
+    //    ungrouped rows carry no box drawing (None).
+    let ungrouped_del = vec![
+        mk(RowKind::Del, None),
+        mk(RowKind::Mod, None),
+        mk(RowKind::Del, None),
+        mk(RowKind::Mod, None),
+        mk(RowKind::Add, None),
+    ];
+    let p_u1 = plan_hunk_rows(&ungrouped_del, |_, r| r.kind == RowKind::Mod);
+    assert_eq!(
+        p_u1,
+        vec![
+            PlannedRow {
+                row_idx: 0,
+                mod_side: None,
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: Some(ModSide::Del),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 2,
+                mod_side: None,
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 3,
+                mod_side: Some(ModSide::Del),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: Some(ModSide::Add),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 3,
+                mod_side: Some(ModSide::Add),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 4,
+                mod_side: None,
+                group_glyph: None,
+            },
+        ]
+    );
+
+    // 3. Ungrouped [Mod, Add, Mod]: dels merge up, adds merge down, unframed.
+    let ungrouped_add = vec![
+        mk(RowKind::Mod, None),
+        mk(RowKind::Add, None),
+        mk(RowKind::Mod, None),
+    ];
+    let p_u2 = plan_hunk_rows(&ungrouped_add, |_, r| r.kind == RowKind::Mod);
+    assert_eq!(
+        p_u2,
+        vec![
+            PlannedRow {
+                row_idx: 0,
+                mod_side: Some(ModSide::Del),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 2,
+                mod_side: Some(ModSide::Del),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 0,
+                mod_side: Some(ModSide::Add),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: None,
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 2,
+                mod_side: Some(ModSide::Add),
+                group_glyph: None,
+            },
+        ]
+    );
+
+    // 4. Unexpanded Mod acts as a barrier
+    let p_partial = plan_hunk_rows(&grouped, |idx, _| idx == 1);
+    assert_eq!(p_partial.len(), 6);
+    assert_eq!(p_partial[0].row_idx, 0);
+    assert_eq!(p_partial[1].row_idx, 1);
+    assert_eq!(p_partial[1].mod_side, Some(ModSide::Del));
+    assert_eq!(p_partial[2].row_idx, 2);
+    assert_eq!(p_partial[3].row_idx, 1);
+    assert_eq!(p_partial[3].mod_side, Some(ModSide::Add));
+    assert_eq!(p_partial[4].row_idx, 3);
+    assert_eq!(p_partial[4].mod_side, None);
+    assert_eq!(p_partial[5].row_idx, 4);
+
+    // 5. MovSrc merges upward with Dels and MovTgt merges downward with Adds
+    let mk_mov = |side: MovSide, group: Option<PeerGroup>| OutputRow {
+        kind: RowKind::Mov,
+        mov_side: Some(side),
+        old_line: (side == MovSide::Src).then_some(1),
+        new_line: (side == MovSide::Tgt).then_some(1),
+        group,
+        runs: vec![],
+        wholesale: false,
+    };
+    let mov_ungrouped = vec![
+        mk_mov(MovSide::Src, None),
+        mk(RowKind::Mod, None),
+        mk_mov(MovSide::Src, None),
+        mk_mov(MovSide::Tgt, None),
+        mk(RowKind::Mod, None),
+        mk_mov(MovSide::Tgt, None),
+    ];
+    let p_mov = plan_hunk_rows(&mov_ungrouped, |_, r| r.kind == RowKind::Mod);
+    assert_eq!(
+        p_mov,
+        vec![
+            PlannedRow {
+                row_idx: 0,
+                mod_side: None,
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: Some(ModSide::Del),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 2,
+                mod_side: None,
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 4,
+                mod_side: Some(ModSide::Del),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 1,
+                mod_side: Some(ModSide::Add),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 3,
+                mod_side: None,
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 4,
+                mod_side: Some(ModSide::Add),
+                group_glyph: None,
+            },
+            PlannedRow {
+                row_idx: 5,
+                mod_side: None,
+                group_glyph: None,
+            },
+        ]
+    );
+}
+
+#[test]
+fn test_output_hunk_valid_invariants() {
+    let hunk = OutputHunk {
+        old_start: 1,
+        old_count: 3,
+        new_start: 1,
+        new_count: 3,
+        rows: vec![
+            OutputRow {
+                kind: RowKind::Ctx,
+                mov_side: None,
+                new_line: Some(1),
+                old_line: Some(1),
+                runs: vec![make_run(RunKind::Ctx, "fn main() {")],
+                wholesale: false,
+                group: None,
+            },
+            OutputRow {
+                kind: RowKind::Mod,
+                mov_side: None,
+                new_line: Some(2),
+                old_line: Some(2),
+                runs: vec![
+                    make_run(RunKind::Ctx, "    let x = "),
+                    make_run(RunKind::Del, "1"),
+                    make_run(RunKind::Add, "2"),
+                    make_run(RunKind::Ctx, ";"),
+                ],
+                wholesale: false,
+                group: None,
+            },
+            OutputRow {
+                kind: RowKind::Ctx,
+                mov_side: None,
+                new_line: Some(3),
+                old_line: Some(3),
+                runs: vec![make_run(RunKind::Ctx, "}")],
+                wholesale: false,
+                group: None,
+            },
+        ],
+    };
+
+    assert!(hunk.validate_invariants().is_ok());
+}
+
+#[test]
+fn test_output_hunk_monotonicity_violations() {
+    // Non-monotonic new_line
+    let hunk_bad_new = OutputHunk {
+        old_start: 1,
+        old_count: 2,
+        new_start: 1,
+        new_count: 2,
+        rows: vec![
+            OutputRow {
+                kind: RowKind::Add,
+                mov_side: None,
+                new_line: Some(10),
+                old_line: None,
+                runs: vec![make_run(RunKind::Add, "line 10")],
+                wholesale: false,
+                group: None,
+            },
+            OutputRow {
+                kind: RowKind::Add,
+                mov_side: None,
+                new_line: Some(10), // equal is also non-monotonic
+                old_line: None,
+                runs: vec![make_run(RunKind::Add, "line 10 duplicate")],
+                wholesale: false,
+                group: None,
+            },
+        ],
+    };
+    assert!(hunk_bad_new.validate_invariants().is_err());
+}
+
+#[test]
+fn test_output_hunk_row_kind_line_number_violations() {
+    // Add with old_line
+    let row_add_with_old = OutputRow {
+        kind: RowKind::Add,
+        mov_side: None,
+        new_line: Some(1),
+        old_line: Some(1),
+        runs: vec![make_run(RunKind::Add, "test")],
+        wholesale: false,
+        group: None,
+    };
+    let hunk = OutputHunk {
+        rows: vec![row_add_with_old],
+        ..Default::default()
+    };
+    assert!(hunk.validate_invariants().is_err());
+
+    // Del with new_line
+    let row_del_with_new = OutputRow {
+        kind: RowKind::Del,
+        mov_side: None,
+        new_line: Some(1),
+        old_line: Some(1),
+        runs: vec![make_run(RunKind::Del, "test")],
+        wholesale: false,
+        group: None,
+    };
+    let hunk = OutputHunk {
+        rows: vec![row_del_with_new],
+        ..Default::default()
+    };
+    assert!(hunk.validate_invariants().is_err());
+
+    // Mod missing old_line
+    let row_mod_no_old = OutputRow {
+        kind: RowKind::Mod,
+        mov_side: None,
+        new_line: Some(1),
+        old_line: None,
+        runs: vec![make_run(RunKind::Add, "test")],
+        wholesale: false,
+        group: None,
+    };
+    let hunk = OutputHunk {
+        rows: vec![row_mod_no_old],
+        ..Default::default()
+    };
+    assert!(hunk.validate_invariants().is_err());
+
+    // MovSrc with new_line
+    let row_mov_src_with_new = OutputRow {
+        kind: RowKind::Mov,
+        mov_side: Some(MovSide::Src),
+        new_line: Some(1),
+        old_line: Some(1),
+        runs: vec![make_run(RunKind::Del, "test")],
+        wholesale: false,
+        group: None,
+    };
+    let hunk = OutputHunk {
+        rows: vec![row_mov_src_with_new],
+        ..Default::default()
+    };
+    assert!(hunk.validate_invariants().is_err());
+
+    // MovTgt with old_line
+    let row_mov_tgt_with_old = OutputRow {
+        kind: RowKind::Mov,
+        mov_side: Some(MovSide::Tgt),
+        new_line: Some(1),
+        old_line: Some(1),
+        runs: vec![make_run(RunKind::Add, "test")],
+        wholesale: false,
+        group: None,
+    };
+    let hunk = OutputHunk {
+        rows: vec![row_mov_tgt_with_old],
+        ..Default::default()
+    };
+    assert!(hunk.validate_invariants().is_err());
+}
+
+#[test]
+fn test_output_hunk_wholesale_mod_violation() {
+    let row_wholesale = OutputRow {
+        kind: RowKind::Mod,
+        mov_side: None,
+        new_line: Some(1),
+        old_line: Some(1),
+        runs: vec![make_run(RunKind::Del, "old"), make_run(RunKind::Add, "new")],
+        wholesale: true,
+        group: None,
+    };
+    let hunk = OutputHunk {
+        rows: vec![row_wholesale],
+        ..Default::default()
+    };
+    assert!(hunk.validate_invariants().is_err());
+}
+
+#[test]
+fn test_output_hunk_disk_exact_violations() {
+    // Forward text mismatch: Mod row with text that does not equal non-del runs
+    // When a Del row contains non-Del runs (e.g. Add run):
+    let bad_del = OutputRow {
+        kind: RowKind::Del,
+        mov_side: None,
+        new_line: None,
+        old_line: Some(1),
+        runs: vec![make_run(RunKind::Del, "old"), make_run(RunKind::Add, "new")],
+        wholesale: false,
+        group: None,
+    };
+    let hunk_bad_del = OutputHunk {
+        rows: vec![bad_del],
+        ..Default::default()
+    };
+    assert!(hunk_bad_del.validate_invariants().is_err());
+    // When a Ctx row contains non-Ctx runs (e.g. Del run):
+    let bad_ctx = OutputRow {
+        kind: RowKind::Ctx,
+        mov_side: None,
+        new_line: Some(1),
+        old_line: Some(1),
+        runs: vec![
+            make_run(RunKind::Ctx, "abc"),
+            make_run(RunKind::Del, "extra del"),
+        ],
+        wholesale: false,
+        group: None,
+    };
+    let hunk_bad_ctx = OutputHunk {
+        rows: vec![bad_ctx],
+        ..Default::default()
+    };
+    assert!(hunk_bad_ctx.validate_invariants().is_err());
+}
+
+#[test]
+fn test_output_hunk_reflow_violations() {
+    // 1. Peer group atomicity violation: same group interrupted by a row from
+    //    another group.
+    let hunk_split = OutputHunk {
+        rows: vec![
+            OutputRow {
+                kind: RowKind::Del,
+                mov_side: None,
+                new_line: None,
+                old_line: Some(5),
+                runs: vec![make_run(RunKind::Del, "gone")],
+                wholesale: false,
+                group: peer_group(1, 0, 2, 2),
+            },
+            OutputRow {
+                kind: RowKind::Del,
+                mov_side: None,
+                new_line: None,
+                old_line: Some(6),
+                runs: vec![make_run(RunKind::Del, "other")],
+                wholesale: false,
+                group: peer_group(2, 0, 1, 1),
+            },
+            OutputRow {
+                kind: RowKind::Add,
+                mov_side: None,
+                new_line: Some(5),
+                old_line: None,
+                runs: vec![make_run(RunKind::Add, "novel")],
+                wholesale: false,
+                group: peer_group(1, 2, 2, 2),
+            },
+        ],
+        ..Default::default()
+    };
+    assert!(hunk_split.validate_invariants().is_err());
+
+    // 2. Peer group new lines non-monotonic.
+    let hunk_new_non_monotonic = OutputHunk {
+        rows: vec![
+            OutputRow {
+                kind: RowKind::Mod,
+                mov_side: None,
+                new_line: Some(10),
+                old_line: Some(10),
+                runs: vec![
+                    make_run(RunKind::Ctx, "use std::{"),
+                    make_run(RunKind::MovedSrc, "io, ops"),
+                ],
+                wholesale: false,
+                group: peer_group(1, 0, 1, 3),
+            },
+            OutputRow {
+                kind: RowKind::Add,
+                mov_side: None,
+                new_line: Some(12),
+                old_line: None,
+                runs: vec![make_run(RunKind::MovedTgt, "io,")],
+                wholesale: false,
+                group: peer_group(1, 1, 1, 3),
+            },
+            OutputRow {
+                kind: RowKind::Add,
+                mov_side: None,
+                new_line: Some(11), // 11 <= 12 non-monotonic!
+                old_line: None,
+                runs: vec![make_run(RunKind::MovedTgt, "ops")],
+                wholesale: false,
+                group: peer_group(1, 2, 1, 3),
+            },
+        ],
+        ..Default::default()
+    };
+    assert!(hunk_new_non_monotonic.validate_invariants().is_err());
+
+    // 3. Peer group slot indices non-monotonic.
+    let hunk_slot_non_monotonic = OutputHunk {
+        rows: vec![
+            OutputRow {
+                kind: RowKind::Del,
+                mov_side: None,
+                new_line: None,
+                old_line: Some(10),
+                runs: vec![make_run(RunKind::Del, "gone")],
+                wholesale: false,
+                group: peer_group(1, 1, 2, 1),
+            },
+            OutputRow {
+                kind: RowKind::Del,
+                mov_side: None,
+                new_line: None,
+                old_line: Some(11),
+                runs: vec![make_run(RunKind::Del, "also gone")],
+                wholesale: false,
+                group: peer_group(1, 0, 2, 1),
+            },
+        ],
+        ..Default::default()
+    };
+    assert!(hunk_slot_non_monotonic.validate_invariants().is_err());
+
+    // 4. Peer group character conservation mismatch.
+    let hunk_char_mismatch = OutputHunk {
+        rows: vec![
+            OutputRow {
+                kind: RowKind::Mod,
+                mov_side: None,
+                new_line: Some(10),
+                old_line: Some(10),
+                runs: vec![
+                    make_run(RunKind::Ctx, "items = ["),
+                    make_run(RunKind::MovedSrc, "alpha, beta"),
+                ],
+                wholesale: false,
+                group: peer_group(1, 0, 1, 2),
+            },
+            OutputRow {
+                kind: RowKind::Add,
+                mov_side: None,
+                new_line: Some(11),
+                old_line: None,
+                runs: vec![make_run(RunKind::MovedTgt, "alpha, gamma")], // gamma != beta
+                wholesale: false,
+                group: peer_group(1, 1, 1, 2),
+            },
+        ],
+        ..Default::default()
+    };
+    assert!(hunk_char_mismatch.validate_invariants().is_err());
+
+    // 5. Peer group declared slots count disagrees with member count.
+    let hunk_slots_mismatch = OutputHunk {
+        rows: vec![
+            OutputRow {
+                kind: RowKind::Mod,
+                mov_side: None,
+                new_line: Some(10),
+                old_line: Some(10),
+                runs: vec![
+                    make_run(RunKind::Ctx, "items = ["),
+                    make_run(RunKind::MovedSrc, "alpha"),
+                ],
+                wholesale: false,
+                group: Some(PeerGroup {
+                    id: GroupId(1),
+                    slot: 0,
+                    slots: 3,
+                    n: 1,
+                    m: 2,
+                }),
+            },
+            OutputRow {
+                kind: RowKind::Add,
+                mov_side: None,
+                new_line: Some(11),
+                old_line: None,
+                runs: vec![make_run(RunKind::MovedTgt, "alpha")],
+                wholesale: false,
+                group: Some(PeerGroup {
+                    id: GroupId(1),
+                    slot: 1,
+                    slots: 3,
+                    n: 1,
+                    m: 2,
+                }),
+            },
+        ],
+        ..Default::default()
+    };
+    let err = hunk_slots_mismatch.validate_invariants().unwrap_err();
+    assert!(
+        err.contains("slots count mismatch"),
+        "expected slots count mismatch error, got: {err}"
+    );
+}

@@ -325,3 +325,88 @@ pub fn detect_terminal_mode_interactive() -> Option<TerminalMode> {
 pub fn detect_terminal_mode_pager() -> Option<TerminalMode> {
     detect_terminal_mode().or_else(|| query_terminal_mode_osc11(PAGER_QUERY_TIMEOUT, true))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_colorfgbg_parsing() {
+        assert_eq!(parse_colorfgbg("15;0"), Some(TerminalMode::Dark));
+        assert_eq!(parse_colorfgbg("0;15"), Some(TerminalMode::Light));
+        assert_eq!(parse_colorfgbg("15;default;0"), Some(TerminalMode::Dark));
+        assert_eq!(parse_colorfgbg("0;default;15"), Some(TerminalMode::Light));
+        assert_eq!(parse_colorfgbg("15;7"), Some(TerminalMode::Light));
+        assert_eq!(parse_colorfgbg("15;8"), Some(TerminalMode::Dark));
+        assert_eq!(parse_colorfgbg("15;232"), Some(TerminalMode::Dark));
+        assert_eq!(parse_colorfgbg("0;255"), Some(TerminalMode::Light));
+        assert_eq!(parse_colorfgbg("invalid"), None);
+        assert_eq!(parse_colorfgbg(""), None);
+        assert_eq!(parse_colorfgbg("15;"), None);
+    }
+
+    #[test]
+    fn test_term_background_parsing() {
+        assert_eq!(parse_term_background("light"), Some(TerminalMode::Light));
+        assert_eq!(parse_term_background("LIGHT"), Some(TerminalMode::Light));
+        assert_eq!(parse_term_background("white"), Some(TerminalMode::Light));
+        assert_eq!(parse_term_background("dark"), Some(TerminalMode::Dark));
+        assert_eq!(parse_term_background("DARK"), Some(TerminalMode::Dark));
+        assert_eq!(parse_term_background("black"), Some(TerminalMode::Dark));
+        assert_eq!(parse_term_background("invalid"), None);
+    }
+
+    #[test]
+    fn test_osc11_response_parsing() {
+        // 4-digit hex
+        assert_eq!(
+            parse_osc11_response("\x1b]11;rgb:ffff/ffff/ffff\x1b\\"),
+            Some((65535, 65535, 65535))
+        );
+        assert_eq!(
+            parse_osc11_response("\x1b]11;rgb:0000/0000/0000\x07"),
+            Some((0, 0, 0))
+        );
+        assert_eq!(
+            parse_osc11_response("\x1b]11;rgb:1234/5678/9abc\x1b\\"),
+            Some((0x1234, 0x5678, 0x9abc))
+        );
+
+        // 2-digit hex
+        assert_eq!(
+            parse_osc11_response("\x1b]11;rgb:ff/ee/dd\x1b\\"),
+            Some((0xffff, 0xeeee, 0xdddd))
+        );
+
+        // 1-digit hex
+        assert_eq!(
+            parse_osc11_response("\x1b]11;rgb:f/e/d\x1b\\"),
+            Some((0xffff, 0xeeee, 0xdddd))
+        );
+
+        // Malformed cases
+        assert_eq!(parse_osc11_response(""), None);
+        assert_eq!(parse_osc11_response("invalid"), None);
+        assert_eq!(parse_osc11_response("\x1b]11;rgb:1234/5678\x1b\\"), None);
+        assert_eq!(
+            parse_osc11_response("\x1b]11;rgb:1234/5678/9abc/def0\x1b\\"),
+            None
+        );
+        assert_eq!(
+            parse_osc11_response("\x1b]11;rgb:gggg/0000/0000\x1b\\"),
+            None
+        );
+    }
+
+    #[test]
+    fn test_luminance_and_classification() {
+        assert_eq!(classify_luminance(0, 0, 0), TerminalMode::Dark);
+        assert_eq!(classify_luminance(65535, 65535, 65535), TerminalMode::Light);
+        // Dark gray
+        assert_eq!(classify_luminance(8000, 8000, 8000), TerminalMode::Dark);
+        // Pure white
+        assert!(relative_luminance(65535, 65535, 65535) > 0.99);
+        // Pure black
+        assert!(relative_luminance(0, 0, 0) < 0.01);
+    }
+}

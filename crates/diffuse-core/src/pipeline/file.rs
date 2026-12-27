@@ -966,36 +966,4 @@ fn precompute_next_new_texts(rows: &[Row]) -> Vec<Option<&str>> {
 }
 
 #[cfg(test)]
-mod next_line_tests {
-    use super::*;
-    use crate::parse::{AddLine, CtxLine, DelLine};
-
-    #[test]
-    fn test_precompute_next_new_texts_matches_linear_forward_scan() {
-        let rows = vec![
-            Row::del(DelLine::new(1, "d1")),
-            Row::del(DelLine::new(2, "d2")),
-            Row::add(AddLine::new(1, "a1")),
-            Row::del(DelLine::new(3, "d3")),
-            Row::ctx(CtxLine::new(4, 2, "c1")),
-            Row::add(AddLine::new(3, "a2")),
-        ];
-
-        let next_new = precompute_next_new_texts(&rows);
-        assert_eq!(next_new.len(), rows.len());
-        for i in 0..rows.len() {
-            let expected = rows[i + 1..]
-                .iter()
-                .find(|nr| nr.new_line().is_some())
-                .map(|nr| nr.text());
-            assert_eq!(next_new[i], expected, "next_new mismatch at {i}");
-        }
-
-        // Pure-deletion hunk returns empty vector without allocating
-        let pure_del = vec![
-            Row::del(DelLine::new(1, "only del 1")),
-            Row::del(DelLine::new(2, "only del 2")),
-        ];
-        assert!(precompute_next_new_texts(&pure_del).is_empty());
-    }
-}
+mod tests;

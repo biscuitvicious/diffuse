@@ -247,3 +247,91 @@ pub fn commit_tree_entries(
 
     Ok(commit_id)
 }
+
+#[cfg(test)]
+pub(crate) fn init_test_git_repo(dir: &Path) -> (String, String, String, String) {
+    let repo = init_repo(dir).unwrap();
+    let c1 = commit_files(&repo, "c1", &[("file.txt", "line 1\n")])
+        .unwrap()
+        .to_string();
+    let c2 = commit_files(&repo, "c2", &[("file.txt", "line 1\nline 2\n")])
+        .unwrap()
+        .to_string();
+    let c3 = commit_files(&repo, "c3", &[("file.txt", "line 1\nline 2\nline 3\n")])
+        .unwrap()
+        .to_string();
+    let c4 = commit_files(
+        &repo,
+        "c4",
+        &[("file.txt", "line 1\nline 2\nline 3\nline 4\n")],
+    )
+    .unwrap()
+    .to_string();
+
+    (c1, c2, c3, c4)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::{
+        GitCompare,
+        diff::{WhitespaceMode, diff_repository},
+    };
+
+    use super::*;
+
+    #[test]
+    fn test_testing_fixtures_builder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init_repo(tmp.path()).expect("init_repo succeeds");
+
+        // Commit 1: add two files
+        let c1 = commit_files(
+            &repo,
+            "initial commit",
+            &[("a.txt", "hello\n"), ("sub/b.txt", "world\n")],
+        )
+        .expect("commit 1 succeeds");
+
+        assert_eq!(repo.head_commit_hash().unwrap(), c1.to_string());
+        assert_eq!(repo.load_blob("HEAD", "a.txt").unwrap().data, b"hello\n");
+        assert_eq!(
+            repo.load_blob("HEAD", "sub/b.txt").unwrap().data,
+            b"world\n"
+        );
+
+        // Create branch & tag at c1
+        create_branch(&repo, "feature", c1).expect("create_branch succeeds");
+        create_tag(&repo, "v1.0", c1).expect("create_tag succeeds");
+
+        // Commit 2: update a.txt and add c.txt
+        let c2 = commit_files(
+            &repo,
+            "second commit",
+            &[("a.txt", "hello modified\n"), ("c.txt", "new file\n")],
+        )
+        .expect("commit 2 succeeds");
+
+        assert_eq!(repo.head_commit_hash().unwrap(), c2.to_string());
+        assert_eq!(repo.rev_to_full_hash("HEAD~1").unwrap(), c1.to_string());
+
+        // Commit 3: delete sub/b.txt
+        let c3 = delete_files(&repo, "delete b", &["sub/b.txt"]).expect("delete succeeds");
+        assert_eq!(repo.head_commit_hash().unwrap(), c3.to_string());
+        assert!(repo.load_blob("HEAD", "sub/b.txt").is_none());
+
+        // Diff commit 1 to commit 2 natively
+        let cmp = GitCompare::resolve(&repo, &[format!("{c1}..{c2}")], false);
+        let res =
+            diff_repository(&repo, &cmp, &[], 3, WhitespaceMode::Exact).expect("diff succeeds");
+        assert_eq!(res.files.len(), 2);
+        let a_file = res
+            .files
+            .iter()
+            .find(|f| f.path == Path::new("a.txt"))
+            .unwrap();
+        assert_eq!(a_file.status, diffuse_parse::FileStatus::Modified);
+    }
+}

@@ -535,3 +535,6 @@ fn apply_rename_ranges(spans: Vec<StyledSpan>, ranges: &[RenameStyleRange]) -> V
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

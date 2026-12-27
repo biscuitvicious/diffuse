@@ -225,3 +225,112 @@ fn bit_parallel_suffix_matched_chars_dyn(
 
     suffix_walk_ladder(a, b, id_ws, id_alnum, b_token_chars, dp)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lcs::bit_parallel::scalar_suffix_matched_chars_ref;
+
+    #[test]
+    fn test_suffix_matched_chars_above_128() {
+        let mut ws = vec![false; 64];
+        let mut alnum = vec![false; 64];
+        let mut token_lens = vec![1usize; 64];
+        ws[0..4].fill(true);
+        alnum[4..30].fill(true);
+        for i in 0..64 {
+            token_lens[i] = if ws[i] { 1 } else { (i % 7) + 1 };
+        }
+
+        let mut seed = 0x1234_5678_9abc_def0_u64;
+        let mut rng = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+
+        for len_a in [150, 250, 350, 600, 1200] {
+            let len_b = len_a + 50;
+            let mut a = Vec::with_capacity(len_a);
+            let mut b = Vec::with_capacity(len_b);
+            let mut b_chars = Vec::with_capacity(len_b);
+
+            for _ in 0..len_a {
+                a.push((rng() % 40) as u32);
+            }
+            for _ in 0..len_b {
+                let id = (rng() % 40) as u32;
+                b.push(id);
+                b_chars.push(token_lens[id as usize]);
+            }
+
+            let bp = bit_parallel_suffix_matched_chars(&a, &b, &ws, &alnum, &b_chars);
+            assert!(bp.is_some(), "Expected Some for len_a = {len_a}");
+            let sc = scalar_suffix_matched_chars_ref(&a, &b, &ws, &alnum, &b_chars);
+            assert_eq!(bp.unwrap(), sc, "Mismatch for len_a = {len_a}");
+        }
+    }
+
+    #[test]
+    fn test_suffix_matched_chars_scratch_reuse() {
+        let ws = vec![false; 64];
+        let alnum = vec![true; 64];
+        let a = vec![1, 2, 3, 4, 5, 6, 7, 8];
+        let b = vec![2, 4, 6, 8, 10];
+        let b_chars = vec![1; 5];
+        let mut scratch = Vec::new();
+        let res1 =
+            bit_parallel_suffix_matched_chars_scratch(&a, &b, &ws, &alnum, &b_chars, &mut scratch);
+        let cap_before = scratch.capacity();
+        assert!(cap_before > 0);
+        let res2 =
+            bit_parallel_suffix_matched_chars_scratch(&a, &b, &ws, &alnum, &b_chars, &mut scratch);
+        assert_eq!(res1, res2);
+        assert_eq!(
+            scratch.capacity(),
+            cap_before,
+            "scratch capacity should be reused without reallocating"
+        );
+    }
+
+    #[test]
+    fn test_suffix_pattern_matches_direct() {
+        let ws = vec![false; 64];
+        let alnum = vec![true; 64];
+        let mut scratch1 = Vec::new();
+        let mut scratch2 = Vec::new();
+
+        for len_a in [0, 10, 50, 100, 200, 400, 800, 1200, 2200] {
+            let len_b = len_a + 20;
+            let a: Vec<u32> = (0..len_a).map(|x| (x % 30) as u32).collect();
+            let b1: Vec<u32> = (0..len_b).map(|x| ((x * 2) % 30) as u32).collect();
+            let b2: Vec<u32> = (0..len_b).map(|x| ((x * 3) % 30) as u32).collect();
+            let b1_chars = vec![1; b1.len()];
+            let b2_chars = vec![1; b2.len()];
+
+            let pat = SuffixPattern::new(&a);
+            let m1_pat = pat.match_chars(&b1, &ws, &alnum, &b1_chars, &mut scratch1);
+            let m1_dir = bit_parallel_suffix_matched_chars_scratch(
+                &a,
+                &b1,
+                &ws,
+                &alnum,
+                &b1_chars,
+                &mut scratch2,
+            );
+            assert_eq!(m1_pat, m1_dir, "mismatch on b1 for len_a = {len_a}");
+
+            let m2_pat = pat.match_chars(&b2, &ws, &alnum, &b2_chars, &mut scratch1);
+            let m2_dir = bit_parallel_suffix_matched_chars_scratch(
+                &a,
+                &b2,
+                &ws,
+                &alnum,
+                &b2_chars,
+                &mut scratch2,
+            );
+            assert_eq!(m2_pat, m2_dir, "mismatch on b2 for len_a = {len_a}");
+        }
+    }
+}

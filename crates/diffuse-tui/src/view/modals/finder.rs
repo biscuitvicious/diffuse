@@ -274,3 +274,6 @@ pub fn render_finder_modal_widget(
     let preview_p = Paragraph::new(preview_lines).block(preview_block);
     f.render_widget(preview_p, preview_area);
 }
+
+#[cfg(test)]
+mod tests;

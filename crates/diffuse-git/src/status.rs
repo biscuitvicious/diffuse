@@ -984,3 +984,6 @@ fn collect_tree_changes(
     }
     statuses
 }
+
+#[cfg(test)]
+mod tests;

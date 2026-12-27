@@ -127,3 +127,50 @@ pub(crate) fn flatten_line(line: VisualLine) -> MarkdownLine {
     }
     MarkdownLine { runs }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::borrow::Cow;
+
+    use super::super::{markdown_lines, test_support::plain};
+
+    #[test]
+    fn test_soft_wrapped_paragraph_fills_width() {
+        // Hard wrap fills each line to the budget (trailing word spaces ride
+        // along — same slicing semantics as the existing segment renderer).
+        let lines = markdown_lines("line one\nline two\nline three", 14);
+        let texts: Vec<String> = lines.iter().map(plain).collect();
+        assert_eq!(texts, vec!["line one line ", "two line three"]);
+    }
+
+    #[test]
+    fn test_cow_discipline_borrowed_prefixes_owned_splits() {
+        // No wrapping: content runs copy exact source slices, prefixes borrow.
+        let lines = markdown_lines("> hi\n\n- item", 80);
+        let mut borrowed = 0usize;
+        let mut owned_exact = 0usize;
+        let src = "> hi\n\n- item";
+        for line in &lines {
+            for run in &line.runs {
+                match &run.text {
+                    Cow::Borrowed(_) => borrowed += 1,
+                    Cow::Owned(s) => {
+                        assert!(src.contains(s.as_str()), "split or rebuilt: {s:?}");
+                        owned_exact += 1;
+                    }
+                }
+            }
+        }
+        assert!(borrowed >= 2, "bars/bullets borrow statics");
+        assert!(owned_exact >= 2);
+        // Hard wrap introduces Owned splits at boundaries.
+        let wrapped = markdown_lines("word ".repeat(20).trim_end(), 10);
+        assert!(wrapped.len() > 1);
+        let total_width: usize = wrapped
+            .iter()
+            .map(|l| crate::width::display_width(plain(l)))
+            .max()
+            .unwrap_or(0);
+        assert!(total_width <= 10);
+    }
+}

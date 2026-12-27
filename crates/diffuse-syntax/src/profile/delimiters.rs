@@ -102,3 +102,28 @@ pub fn is_delimiter_run(text: &str, profile: Option<&LangProfile>) -> bool {
         && t.chars()
             .all(|c| c.is_whitespace() || is_delimiter_char(c, profile))
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::registry::lang_profile;
+
+    use super::*;
+
+    #[test]
+    fn test_is_delimiter_run() {
+        let rs = lang_profile("rs").unwrap();
+        assert!(is_delimiter_run("{", Some(rs)));
+        assert!(is_delimiter_run("}", Some(rs)));
+        assert!(is_delimiter_run(");", Some(rs)));
+        assert!(is_delimiter_run("};", Some(rs)));
+        assert!(is_delimiter_run(") {", Some(rs)));
+        assert!(is_delimiter_run(" [ (", Some(rs)));
+        assert!(is_delimiter_run("[ (", Some(rs)));
+        assert!(is_delimiter_run("[(", Some(rs)));
+        assert!(is_delimiter_run("\n    [ (", Some(rs)));
+        assert!(!is_delimiter_run("", Some(rs)));
+        assert!(!is_delimiter_run("foo", Some(rs)));
+        assert!(!is_delimiter_run("&&", Some(rs)));
+        assert!(!is_delimiter_run("let x = 1;", Some(rs)));
+    }
+}

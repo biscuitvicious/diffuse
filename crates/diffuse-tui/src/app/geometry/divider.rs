@@ -312,3 +312,6 @@ impl AppState {
         None
     }
 }
+
+#[cfg(test)]
+mod tests;

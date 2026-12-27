@@ -278,3 +278,43 @@ pub mod serde_opt_path_ref {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+    use super::*;
+    use crate::file::DiffFile;
+
+    #[test]
+    fn test_windows_path_display_drive_relative_unc_verbatim_and_surrogates() {
+        assert_eq!(path_display(Path::new(r"C:\a\b.rs")), "C:/a/b.rs");
+        // Drive-relative paths must NOT gain a `/` right after `C:`.
+        assert_eq!(path_display(Path::new(r"C:a\b.rs")), "C:a/b.rs");
+        assert_eq!(path_display(Path::new(r".\sub\file.rs")), "./sub/file.rs");
+        assert_eq!(
+            path_display(Path::new(r"\\server\share\a\b.rs")),
+            r"\\server\share/a/b.rs"
+        );
+        assert_eq!(path_display(Path::new(r"\\?\C:\a\b.rs")), r"\\?\C:/a/b.rs");
+
+        // Lone UTF-16 surrogates (WTF-8) split cleanly on ASCII delimiters and
+        // degrade to U+FFFD at the display/JSON boundary.
+        let mut wide: Vec<u16> = r"C:\dir_".encode_utf16().collect();
+        wide.push(0xD800);
+        wide.extend(r"\file.rs:42".encode_utf16());
+        let raw = OsString::from_wide(&wide);
+        let colon_pos = raw
+            .as_encoded_bytes()
+            .iter()
+            .rposition(|&b| b == b':')
+            .unwrap();
+        let (head, tail) = os_str_split_at_ascii_byte(&raw, colon_pos);
+        assert_eq!(tail, OsStr::new("42"));
+        assert_eq!(path_display(Path::new(head)), "C:/dir_\u{FFFD}/file.rs");
+
+        let file = DiffFile::new(PathBuf::from(head));
+        let json = serde_json::to_string(&file).unwrap();
+        assert!(json.contains("\"path\":\"C:/dir_\u{FFFD}/file.rs\""));
+    }
+}
