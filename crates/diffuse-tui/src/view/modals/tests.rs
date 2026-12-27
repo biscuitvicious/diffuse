@@ -575,7 +575,7 @@ fn test_finder_modal_preview_renders_standard_hunk_dividers() {
 
     // Must NOT contain expansion icons
     assert!(
-        !full_text.contains('⬍'),
+        !full_text.contains('◆'),
         "divider must not contain expansion icons"
     );
     assert!(

@@ -73,14 +73,12 @@ impl ViewMode {
 /// Context expansion indicator icon displayed in the TUI expand gutter column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HunkExpandIcon {
-    /// Upwards filled block arrow ("⬆"): more context available above this
-    /// hunk.
+    /// Upwards filled triangle ("▲"): more context available above this hunk.
     Up,
-    /// Downwards filled block arrow ("⬇"): more context available below this
-    /// hunk.
+    /// Downwards filled triangle ("▼"): more context available below this hunk.
     Down,
-    /// Up/down filled block arrow ("⬍"): single-line hunk with context
-    /// available in both directions.
+    /// Filled diamond ("◆"): single-line hunk with context available in both
+    /// directions.
     Both,
 }
 
@@ -88,9 +86,9 @@ impl HunkExpandIcon {
     #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Up => "⬆",
-            Self::Down => "⬇",
-            Self::Both => "⬍",
+            Self::Up => "▲",
+            Self::Down => "▼",
+            Self::Both => "◆",
         }
     }
 
@@ -474,9 +472,9 @@ mod tests {
 
     #[test]
     fn test_hunk_expand_icon_methods() {
-        assert_eq!(HunkExpandIcon::Up.as_str(), "⬆");
-        assert_eq!(HunkExpandIcon::Down.as_str(), "⬇");
-        assert_eq!(HunkExpandIcon::Both.as_str(), "⬍");
+        assert_eq!(HunkExpandIcon::Up.as_str(), "▲");
+        assert_eq!(HunkExpandIcon::Down.as_str(), "▼");
+        assert_eq!(HunkExpandIcon::Both.as_str(), "◆");
         assert_eq!(
             diffuse_render::display_width(HunkExpandIcon::Up.as_str()),
             1
