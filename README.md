@@ -1,7 +1,16 @@
-# diffuse
+# diffuse — terminal diff viewer & lightweight agent review
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Build & Test](https://img.shields.io/badge/checks-passing-brightgreen.svg)](scripts/check.sh)
+
+- 100% free & open source (MIT).
+- Colors any diff in the terminal.
+- Interactive terminal UI for viewing and editing diffs.
+- Side-by-side, unified, and raw modes.
+- High-level diff concepts: multiline reflows, moved blocks.
+- Leave notes for your agent to pick up and resolve using the `diffuse notes` subcommand.
+- Incremental streaming of large diffs (100k+ changed lines).
+- Embeddable diff solver and algorithm library (Rust).
 
 *diffuse* is a diff analysis engine, ANSI terminal renderer, and interactive
 code review interface, implemented natively in Rust.
