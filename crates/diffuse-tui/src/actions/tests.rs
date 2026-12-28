@@ -597,7 +597,7 @@ fn test_undo_git_stage_unstage_and_discard() {
 
 #[test]
 fn test_toggle_staged_for_single_ref_and_header_render() {
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use crate::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_git::testing::commit_files;
 
     let tmp = tempfile::tempdir().unwrap();

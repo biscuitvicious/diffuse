@@ -3181,11 +3181,10 @@ mod pty_tests {
     /// What a light terminal replies to the OSC 11 background query.
     const OSC11_LIGHT_REPLY: &[u8] = b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\";
 
-    /// The light palette's base background, as emitted by the crossterm
-    /// backend.
+    /// The light palette's base background.
     const LIGHT_PALETTE_BG: &[u8] = b"48;2;250;250;250";
 
-    /// The dark palette's base background, as emitted by the crossterm backend.
+    /// The dark palette's base background.
     const DARK_PALETTE_BG: &[u8] = b"48;5;233";
 
     /// A running interactive review attached to a pty, with the terminal on
@@ -3219,23 +3218,17 @@ mod pty_tests {
     /// theme. The pty answers no query, so any startup path that waits for a
     /// terminal reply shows up as a stall.
     fn spawn_review_on_pty(theme: Option<&str>) -> PtyReview {
-        spawn_on_pty(&[], theme, None)
-    }
-
-    /// Spawn the interactive review on an 80×24 pty with an explicit
-    /// `DIFFUSE_BACKEND`.
-    fn spawn_review_on_pty_with_backend(theme: Option<&str>, backend: &str) -> PtyReview {
-        spawn_on_pty(&[], theme, Some(backend))
+        spawn_on_pty(&[], theme)
     }
 
     /// Spawn the one-shot pager on an 80×24 pty, optionally pinning the theme.
     fn spawn_pager_on_pty(theme: Option<&str>) -> PtyReview {
-        spawn_on_pty(&["-p"], theme, None)
+        spawn_on_pty(&["-p"], theme)
     }
 
     /// Spawn `diffuse` with the terminal on both stdin and stdout, the only
     /// configuration in which background detection can reach the terminal.
-    fn spawn_on_pty(extra_args: &[&str], theme: Option<&str>, backend: Option<&str>) -> PtyReview {
+    fn spawn_on_pty(extra_args: &[&str], theme: Option<&str>) -> PtyReview {
         use std::os::{fd::AsRawFd, unix::process::CommandExt};
 
         let winsize = libc::winsize {
@@ -3261,12 +3254,8 @@ mod pty_tests {
             // environment of the machine running the tests.
             .env("TERM", "xterm")
             .env_remove("DIFFUSE_THEME")
-            .env_remove("DIFFUSE_BACKEND")
             .env_remove("COLORFGBG")
             .env_remove("TERM_BACKGROUND");
-        if let Some(backend) = backend {
-            cmd.env("DIFFUSE_BACKEND", backend);
-        }
 
         unsafe {
             cmd.pre_exec(move || {
@@ -3516,7 +3505,7 @@ mod pty_tests {
     fn tui_late_osc11_reply_never_echoes_and_updates_theme_on_termina() {
         use io::{Read, Write};
 
-        let mut pty = spawn_review_on_pty_with_backend(None, "termina");
+        let mut pty = spawn_review_on_pty(None);
         let started = Instant::now();
         let mut seen = Vec::new();
         let mut query_seen_at: Option<Instant> = None;
@@ -3577,67 +3566,6 @@ mod pty_tests {
             seen.windows(LIGHT_PALETTE_BG.len())
                 .any(|w| w == LIGHT_PALETTE_BG),
             "termina TUI must adopt the light palette when a delayed OSC 11 reply arrives, pty saw: {:?}",
-            String::from_utf8_lossy(&seen)
-        );
-    }
-
-    /// On the default `crossterm` backend, a delayed OSC 11 reply (60 ms RTT,
-    /// exceeding the old 30 ms pre-TUI raw-mode window) must never echo
-    /// `11;rgb:...` onto the main screen and must still select the light
-    /// palette.
-    #[test]
-    fn tui_slow_osc11_reply_never_echoes_on_crossterm() {
-        use io::{Read, Write};
-
-        let mut pty = spawn_review_on_pty_with_backend(None, "crossterm");
-        let started = Instant::now();
-        let mut seen = Vec::new();
-        let mut query_seen_at: Option<Instant> = None;
-        let mut answered = false;
-        let mut chunk = [0u8; 4096];
-        let delay = Duration::from_millis(60);
-        let budget = Duration::from_secs(2);
-
-        while started.elapsed() < budget {
-            match pty.master_mut().read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) => {
-                    seen.extend_from_slice(&chunk[..n]);
-                    if query_seen_at.is_none() && seen.windows(6).any(|w| w == b"\x1b]11;?") {
-                        query_seen_at = Some(Instant::now());
-                    }
-                }
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-                Err(_) => break,
-            }
-            if !answered
-                && let Some(t) = query_seen_at
-                && t.elapsed() >= delay
-            {
-                answered = true;
-                pty.master_mut()
-                    .write_all(OSC11_LIGHT_REPLY)
-                    .expect("failed to answer delayed OSC 11 query");
-            }
-            if answered
-                && seen
-                    .windows(LIGHT_PALETTE_BG.len())
-                    .any(|w| w == LIGHT_PALETTE_BG)
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-
-        assert!(
-            !seen.windows(7).any(|w| w == b"11;rgb:"),
-            "delayed OSC 11 reply must never be echoed onto the terminal, pty saw: {:?}",
-            String::from_utf8_lossy(&seen)
-        );
-        assert!(
-            seen.windows(LIGHT_PALETTE_BG.len())
-                .any(|w| w == LIGHT_PALETTE_BG),
-            "crossterm TUI must adopt the light palette when a 60ms OSC 11 reply arrives, pty saw: {:?}",
             String::from_utf8_lossy(&seen)
         );
     }

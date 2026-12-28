@@ -1,11 +1,6 @@
 //! Translation from `termina` typed terminal events to the canonical
-//! `crossterm::event::Event` model consumed by `diffuse-tui`.
+//! [`crate::event::Event`] model consumed by `diffuse-tui`.
 
-use crossterm::event::{
-    Event as CtEvent, KeyCode as CtKeyCode, KeyEvent as CtKeyEvent, KeyEventKind as CtKeyEventKind,
-    KeyEventState as CtKeyEventState, KeyModifiers as CtModifiers, MouseButton as CtMouseButton,
-    MouseEvent as CtMouseEvent, MouseEventKind as CtMouseEventKind,
-};
 use diffuse_render::theme::{TerminalMode, classify_luminance};
 use ratatui::termina::{
     escape::osc::{ColorOrQuery, DynamicColorNumber, Osc},
@@ -15,6 +10,12 @@ use ratatui::termina::{
         MouseButton as TermMouseButton, MouseEvent as TermMouseEvent,
         MouseEventKind as TermMouseEventKind,
     },
+};
+
+use crate::event::{
+    Event as CtEvent, KeyCode as CtKeyCode, KeyEvent as CtKeyEvent, KeyEventKind as CtKeyEventKind,
+    KeyEventState as CtKeyEventState, KeyModifiers as CtModifiers, MouseButton as CtMouseButton,
+    MouseEvent as CtMouseEvent, MouseEventKind as CtMouseEventKind,
 };
 
 fn convert_modifiers(mods: TermModifiers) -> CtModifiers {
@@ -139,7 +140,7 @@ pub(crate) fn extract_termina_osc11_mode(event: &TermEvent) -> Option<TerminalMo
     ))
 }
 
-/// Convert a [`termina::Event`](TermEvent) into a [`crossterm::event::Event`],
+/// Convert a [`termina::Event`](TermEvent) into a [`crate::event::Event`],
 /// returning `None` for key releases, non-actionable modifier/media keys, and
 /// raw protocol responses (`Csi` / `Osc` / `Dcs`).
 #[must_use]
@@ -157,10 +158,6 @@ pub(crate) fn convert_termina_event(event: TermEvent) -> Option<CtEvent> {
 
 #[cfg(test)]
 mod tests {
-    use crossterm::event::{
-        Event, KeyCode as CtCode, KeyEventKind as CtKind, KeyModifiers as CtMod,
-        MouseButton as CtBtn, MouseEventKind as CtMouseKind,
-    };
     use diffuse_render::theme::TerminalMode;
     use ratatui::termina::{
         WindowSize as TermSize,
@@ -177,6 +174,10 @@ mod tests {
     };
 
     use super::*;
+    use crate::event::{
+        Event, KeyCode as CtCode, KeyEventKind as CtKind, KeyModifiers as CtMod,
+        MouseButton as CtBtn, MouseEventKind as CtMouseKind,
+    };
 
     #[test]
     fn test_convert_termina_event_covers_keys_mouse_and_ignored_events() {

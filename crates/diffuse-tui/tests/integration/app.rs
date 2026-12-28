@@ -3701,13 +3701,13 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
 
 #[test]
 fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
     use diffuse_core::parse::RowKind;
     use diffuse_render::{
         ansi::Color as YColor,
         theme::{Cursor, DiffKind, DiffuseTheme},
     };
     use diffuse_tui::event::handle_event;
+    use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
     use ratatui::style::Color as RColor;
 
     let Some(out) = load_golden_corpus("expanded-diff-badge") else {
@@ -4065,12 +4065,12 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
 
 #[test]
 fn test_file_header_focus_does_not_highlight_hunk_and_active_header_fgs_brighten_golden() {
-    use crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
     use diffuse_render::{
         ansi::Color as YColor,
         theme::{Cursor, DiffuseTheme},
     };
     use diffuse_tui::event::handle_event;
+    use diffuse_tui::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
     use ratatui::style::Color as RColor;
 
     let Some(out) = load_golden_corpus("expanded-diff-badge") else {
@@ -4170,9 +4170,9 @@ fn test_file_header_focus_does_not_highlight_hunk_and_active_header_fgs_brighten
 
 #[test]
 fn test_hunk_edit_mode_gates_mutations_and_shows_orange_badge_golden() {
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_render::{ansi::Color as YColor, theme::DiffuseTheme};
     use diffuse_tui::event::handle_event;
+    use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::style::{Color as RColor, Modifier};
 
     let Some(out) = load_golden_corpus("expanded-diff-badge") else {
@@ -4308,8 +4308,8 @@ fn test_hunk_edit_mode_gates_mutations_and_shows_orange_badge_golden() {
 
 #[test]
 fn test_split_mode_duplicates_file_and_hunk_headers_when_both_panes_fit_golden() {
-    use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use diffuse_tui::event::handle_event;
+    use diffuse_tui::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
     let Some(out) = load_golden_corpus("ansi-optimizer") else {
         return;
@@ -4652,7 +4652,7 @@ fn test_gutter_box_left_of_numbers_and_mov_sign_icons() {
 
 #[test]
 fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
-    use crossterm::event::{
+    use diffuse_tui::event::{
         Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
     };
     use diffuse_tui::handle_event;
@@ -5220,7 +5220,7 @@ fn test_streaming_append_slots_files_in_files_first_tree_order() {
 
 #[test]
 fn test_secondary_status_bar_hides_common_prefix_when_file_browser_visible() {
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_tui::handle_event;
 
     let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
@@ -5650,8 +5650,8 @@ diff --git a/Cargo.lock b/Cargo.lock
 /// modal).
 #[test]
 fn test_jk_hunk_navigation_arrows_line_move_and_shift_jk_removed_golden() {
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_tui::event::handle_event;
+    use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
     let Some(out) = load_golden_corpus("expanded-diff-badge") else {
         return;
@@ -5785,7 +5785,7 @@ fn test_jk_hunk_navigation_arrows_line_move_and_shift_jk_removed_golden() {
 /// highlighting, and Esc cancel/restore).
 #[test]
 fn test_find_all_search_prompt_overlay_highlighting_and_help_relocation_golden() {
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_tui::{event::handle_event, view::to_color};
 
     let Some(out) = load_golden_corpus("expanded-diff-badge") else {
@@ -6057,13 +6057,13 @@ fn test_find_all_search_prompt_overlay_highlighting_and_help_relocation_golden()
 /// `"bar"` unhighlighted, while `"fobar"` produces zero matches).
 #[test]
 fn test_unified_search_splits_highlights_across_opposing_runs_and_rejects_cross_slot() {
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_core::{
         counts::FileCounts,
         merge::RunKind,
         parse::RowKind,
         wire::{OutputFile, OutputHunk, OutputRow, OutputRun, PipelineOutput},
     };
+    use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_tui::{event::handle_event, view::to_color};
 
     let row_post_split = OutputRow {
@@ -6262,7 +6262,7 @@ fn test_unified_search_splits_highlights_across_opposing_runs_and_rejects_cross_
 /// via `v`).
 #[test]
 fn test_shift_up_down_selection_and_v_toggle_clear_golden() {
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_tui::{event::handle_event, view::to_color};
 
     let Some(out) = load_golden_corpus("expanded-diff-badge") else {
@@ -6441,7 +6441,7 @@ fn test_shift_up_down_selection_and_v_toggle_clear_golden() {
 /// `Enter` or `n`/`p`.
 #[test]
 fn test_search_finds_and_loads_unloaded_collapsed_files_golden() {
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_tui::{event::handle_event, view::to_color};
 
     let Some(out) = load_golden_corpus("expanded-diff-badge") else {

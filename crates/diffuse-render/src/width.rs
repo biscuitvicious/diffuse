@@ -84,8 +84,9 @@ pub fn detect_terminal_width() -> usize {
 ///
 /// Evaluates:
 /// 1. `COLUMNS` environment variable
-/// 2. `crossterm::terminal::size()`
-/// 3. Unix `ioctl(TIOCGWINSZ)` on stderr or stdin
+/// 2. Unix `ioctl(TIOCGWINSZ)` on stdout, stderr, stdin, or `/dev/tty`
+/// 3. Windows `GetConsoleScreenBufferInfo` on `STD_OUTPUT_HANDLE` or
+///    `STD_ERROR_HANDLE`
 #[must_use]
 pub fn detect_terminal_width_opt() -> Option<usize> {
     if let Ok(val) = std::env::var("COLUMNS")
@@ -94,54 +95,87 @@ pub fn detect_terminal_width_opt() -> Option<usize> {
     {
         return Some(cols);
     }
-    if let Ok((cols, _)) = crossterm::terminal::size()
-        && cols > 0
-    {
-        return Some(cols as usize);
-    }
     #[cfg(unix)]
-    {
-        if let Some(cols) = query_terminal_cols_unix() {
-            return Some(cols);
-        }
+    if let Some(cols) = query_terminal_cols_unix() {
+        return Some(cols);
+    }
+    #[cfg(windows)]
+    if let Some(cols) = query_terminal_cols_windows() {
+        return Some(cols);
     }
     None
 }
 
 #[cfg(unix)]
+fn query_fd_cols_unix(fd: libc::c_int) -> Option<usize> {
+    let mut winsize = libc::winsize {
+        ws_row: 0,
+        ws_col: 0,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    if unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, &mut winsize) } == 0 && winsize.ws_col > 0 {
+        Some(winsize.ws_col as usize)
+    } else {
+        None
+    }
+}
+
+#[cfg(unix)]
 fn query_terminal_cols_unix() -> Option<usize> {
-    use std::{io::IsTerminal, os::fd::AsRawFd};
+    use std::{fs::File, io::IsTerminal, os::fd::AsRawFd};
 
+    let stdout = std::io::stdout();
+    if stdout.is_terminal()
+        && let Some(cols) = query_fd_cols_unix(stdout.as_raw_fd())
+    {
+        return Some(cols);
+    }
     let stderr = std::io::stderr();
-    if stderr.is_terminal() {
-        let mut winsize = libc::winsize {
-            ws_row: 0,
-            ws_col: 0,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        if unsafe { libc::ioctl(stderr.as_raw_fd(), libc::TIOCGWINSZ, &mut winsize) } == 0
-            && winsize.ws_col > 0
-        {
-            return Some(winsize.ws_col as usize);
-        }
+    if stderr.is_terminal()
+        && let Some(cols) = query_fd_cols_unix(stderr.as_raw_fd())
+    {
+        return Some(cols);
     }
-
     let stdin = std::io::stdin();
-    if stdin.is_terminal() {
-        let mut winsize = libc::winsize {
-            ws_row: 0,
-            ws_col: 0,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        if unsafe { libc::ioctl(stdin.as_raw_fd(), libc::TIOCGWINSZ, &mut winsize) } == 0
-            && winsize.ws_col > 0
-        {
-            return Some(winsize.ws_col as usize);
+    if stdin.is_terminal()
+        && let Some(cols) = query_fd_cols_unix(stdin.as_raw_fd())
+    {
+        return Some(cols);
+    }
+    if let Ok(tty) = File::open("/dev/tty")
+        && let Some(cols) = query_fd_cols_unix(tty.as_raw_fd())
+    {
+        return Some(cols);
+    }
+    None
+}
+
+#[cfg(windows)]
+fn query_terminal_cols_windows() -> Option<usize> {
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        System::Console::{
+            CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_ERROR_HANDLE,
+            STD_OUTPUT_HANDLE,
+        },
+    };
+
+    for std_handle in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: `GetStdHandle` and `GetConsoleScreenBufferInfo` only inspect
+        // the process's console handle and write into our initialized struct.
+        let handle = unsafe { GetStdHandle(std_handle) };
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            continue;
+        }
+        let mut info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { std::mem::zeroed() };
+        if unsafe { GetConsoleScreenBufferInfo(handle, &mut info) } != 0 {
+            let cols = info.srWindow.Right.saturating_sub(info.srWindow.Left) + 1;
+            if cols > 0 {
+                return Some(cols as usize);
+            }
         }
     }
-
     None
 }
 

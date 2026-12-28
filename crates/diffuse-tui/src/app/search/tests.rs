@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use crate::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
 use super::*;
 use crate::{
@@ -420,7 +420,7 @@ fn test_git_backed_unloaded_search_async_cancellation_and_manual_expand() {
     };
 
     let press = |st: &mut AppState, code: KeyCode, mods: KeyModifiers| {
-        crate::event::handle_event(st, crossterm::event::Event::Key(KeyEvent::new(code, mods)));
+        crate::event::handle_event(st, crate::event::Event::Key(KeyEvent::new(code, mods)));
     };
 
     // 1. Search for needle in unloaded modified git file beta.rs and press

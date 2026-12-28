@@ -410,7 +410,7 @@ fn test_event_paste_into_note_modal() {
 
     crate::event::handle_event(
         &mut state,
-        crossterm::event::Event::Paste(
+        crate::event::Event::Paste(
             "This is a pasted multiline note\nwith multiple lines of text.".to_string(),
         ),
     );
@@ -435,10 +435,7 @@ fn test_event_paste_into_file_finder() {
     state.execute(TuiCommand::OpenFileFinder);
     assert!(state.file_finder.is_some());
 
-    crate::event::handle_event(
-        &mut state,
-        crossterm::event::Event::Paste("main".to_string()),
-    );
+    crate::event::handle_event(&mut state, crate::event::Event::Paste("main".to_string()));
 
     assert_eq!(state.file_finder.as_ref().unwrap().query, "main");
 }

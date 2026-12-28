@@ -13,7 +13,6 @@ diffuse-core = { workspace = true }
 diffuse-git = { workspace = true }
 diffuse-render = { workspace = true }
 diffuse-syntax = { workspace = true }
-crossterm = { workspace = true }
 ratatui = { workspace = true }
 unicode-segmentation = { workspace = true }
 serde = { workspace = true }

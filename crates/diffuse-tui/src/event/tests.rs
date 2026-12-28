@@ -213,7 +213,7 @@ fn test_help_modal_key_handling_dismiss_and_swallow() {
 
 #[test]
 fn test_help_modal_scrolling_keys_space_and_wheel() {
-    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use crate::event::{MouseButton, MouseEvent, MouseEventKind};
     use ratatui::{Terminal, backend::TestBackend};
 
     let mut s = state_with_draft();
@@ -834,7 +834,7 @@ fn test_enter_key_toggles_file_collapse() {
 
 #[test]
 fn test_mouse_scrollbar_drag() {
-    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use crate::event::{MouseButton, MouseEvent, MouseEventKind};
     let mut s = state_with_rows();
     // Render once to populate viewport geometry
     s.render_frame(80, 10);
@@ -879,7 +879,7 @@ fn test_mouse_scrollbar_drag() {
 
 #[test]
 fn test_mouse_wrapped_negative_coords_clamp_to_zero() {
-    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use crate::event::{MouseButton, MouseEvent, MouseEventKind};
     let mut diff =
         String::from("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,1 +1,60 @@\n-old\n");
     for i in 1..=60 {
@@ -903,7 +903,7 @@ fn test_mouse_wrapped_negative_coords_clamp_to_zero() {
     let cw = s.last_content_width as u16;
 
     // Start dragging scrollbar at row 5, then receive a wrapped `u16::MAX` row
-    // (crossterm 0.29.0's `0u16.wrapping_sub(1)` when dragging above pane top).
+    // (termina 0.3.3's `0u16.wrapping_sub(1)` when dragging above pane top).
     handle_event(
         &mut s,
         Event::Mouse(MouseEvent {
@@ -957,7 +957,7 @@ fn test_mouse_wrapped_negative_coords_clamp_to_zero() {
 
 #[test]
 fn test_push_coalesced_event_collapses_drag_moved_resize_and_preserves_order() {
-    use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+    use crate::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 
     let drag = |button, row| {
         Event::Mouse(MouseEvent {
@@ -1023,7 +1023,7 @@ fn test_push_coalesced_event_collapses_drag_moved_resize_and_preserves_order() {
 #[test]
 fn test_dispatch_event_batch_global_coalescing_policies() {
     use crate::command::CoalescePolicy;
-    use crossterm::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
+    use crate::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
 
     // Policy classification spot-checks across all 4 algebraic classes:
     assert_eq!(
@@ -1220,7 +1220,7 @@ fn test_dispatch_event_batch_global_coalescing_policies() {
 
 #[test]
 fn test_mouse_hover_batch_repaint_gating_and_scroll_tracking() {
-    use crossterm::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
+    use crate::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
 
     let mut diff = String::from(
         "diff --git a/big.rs b/big.rs\n--- a/big.rs\n+++ b/big.rs\n@@ -1,20 +1,20 @@\n",
@@ -1769,7 +1769,7 @@ fn test_mouse_wheel_scroll_scales_with_viewport_height_and_preserves_scrollbar()
 
 #[test]
 fn test_hunk_edit_mode_preserves_note_cycle_and_layered_esc() {
-    use crossterm::event::{KeyCode, KeyEvent};
+    use crate::event::{KeyCode, KeyEvent};
 
     let mut s = state_with_rows();
     for _ in 0..3 {

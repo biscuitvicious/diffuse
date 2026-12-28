@@ -398,7 +398,7 @@ fn test_show_source_only_on_unanchored_notes() {
 
 #[test]
 fn test_event_keybindings_x_z_and_shift_s() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crate::event::{KeyCode, KeyEvent, KeyModifiers};
 
     let mut state = AppState::new(
         sample_output(),

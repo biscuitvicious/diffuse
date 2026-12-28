@@ -121,19 +121,38 @@ pub fn classify_luminance(r: u16, g: u16, b: u16) -> TerminalMode {
 }
 
 #[cfg(unix)]
-struct RawModeGuard;
+struct RawModeGuard {
+    orig: libc::termios,
+}
 
 #[cfg(unix)]
 impl RawModeGuard {
     fn acquire() -> Option<Self> {
-        crossterm::terminal::enable_raw_mode().ok().map(|()| Self)
+        // SAFETY: `libc::termios` is a plain C struct initialized by
+        // `tcgetattr`, and `cfmakeraw`/`tcsetattr` operate solely on our
+        // caller-owned copy for `STDIN_FILENO`.
+        unsafe {
+            let mut orig: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(libc::STDIN_FILENO, &mut orig) != 0 {
+                return None;
+            }
+            let mut raw = orig;
+            libc::cfmakeraw(&mut raw);
+            if libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw) != 0 {
+                return None;
+            }
+            Some(Self { orig })
+        }
     }
 }
 
 #[cfg(unix)]
 impl Drop for RawModeGuard {
     fn drop(&mut self) {
-        let _ = crossterm::terminal::disable_raw_mode();
+        // SAFETY: restores the saved `termios` snapshot captured on acquire.
+        unsafe {
+            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.orig);
+        }
     }
 }
 
@@ -213,24 +232,6 @@ fn read_osc11_in_raw_mode(timeout: Duration, one_shot: bool) -> Option<TerminalM
     let text = str::from_utf8(&buf).ok()?;
     let (r, g, b) = parse_osc11_response(text)?;
     Some(classify_luminance(r, g, b))
-}
-
-/// Query the terminal background color via OSC 11 while the caller already
-/// holds raw mode (`ECHO` disabled).
-///
-/// Keeping raw mode active across the probe prevents a late reply over
-/// high-latency links (e.g. SSH/VPN) from being echoed onto the main screen
-/// during a cooked-mode gap before TUI initialization.
-#[must_use]
-#[cfg(unix)]
-pub fn query_terminal_mode_osc11_in_raw_mode(timeout: Duration) -> Option<TerminalMode> {
-    read_osc11_in_raw_mode(timeout, false)
-}
-
-#[must_use]
-#[cfg(not(unix))]
-pub fn query_terminal_mode_osc11_in_raw_mode(_timeout: Duration) -> Option<TerminalMode> {
-    None
 }
 
 #[cfg(unix)]

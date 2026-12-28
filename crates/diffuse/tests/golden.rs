@@ -1684,7 +1684,7 @@ fn hermetic_bin_cmd() -> Command {
             cmd.env(key, val);
         }
     }
-    // Detach from the ambient terminal session: crossterm's width probe
+    // Detach from the ambient terminal session: the width probe
     // opens /dev/tty directly, bypassing piped stdio and the cleared env,
     // so a wide developer terminal would otherwise rewidth the fills even
     // with COLUMNS unset. In a fresh session there is no controlling

@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use diffuse_tui::{
     AppState, PollOutcome, Session,
     core::{

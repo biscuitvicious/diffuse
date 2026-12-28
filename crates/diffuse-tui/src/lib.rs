@@ -526,10 +526,6 @@ fn apply_detected_background_mode(
 pub trait Session {
     /// Poll the input source, waiting at most `timeout` for an event.
     fn poll_outcome(&self, timeout: Duration) -> PollOutcome;
-    /// Poll timeout used when draining queued input bursts.
-    fn drain_poll_timeout(&self) -> Duration {
-        Duration::ZERO
-    }
     /// Background luminance mode resolved synchronously during terminal
     /// initialization, if an in-session OSC 11 probe succeeded before frame 0.
     fn initial_background_mode(&self) -> Option<crate::render::theme::TerminalMode> {
@@ -548,10 +544,6 @@ pub trait Session {
 impl Session for TerminalGuard {
     fn poll_outcome(&self, timeout: Duration) -> PollOutcome {
         TerminalGuard::poll_outcome(self, timeout)
-    }
-
-    fn drain_poll_timeout(&self) -> Duration {
-        TerminalGuard::drain_poll_timeout(self)
     }
 
     fn initial_background_mode(&self) -> Option<crate::render::theme::TerminalMode> {
@@ -1015,8 +1007,6 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
             Duration::from_millis(100)
         };
 
-        let drain_timeout = session.drain_poll_timeout();
-
         match session.poll_outcome(poll_duration) {
             PollOutcome::Event(event) => {
                 let batch_started = Instant::now();
@@ -1029,7 +1019,7 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
                 let mut raw_events = 1usize;
                 event::push_coalesced_event(&mut batch, event);
                 loop {
-                    match session.poll_outcome(drain_timeout) {
+                    match session.poll_outcome(Duration::ZERO) {
                         PollOutcome::Event(next_event) => {
                             raw_events += 1;
                             event::push_coalesced_event(&mut batch, next_event);

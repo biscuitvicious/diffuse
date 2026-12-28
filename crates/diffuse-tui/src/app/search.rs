@@ -14,7 +14,7 @@ use std::{
     time::Instant,
 };
 
-use crossterm::event::KeyEvent;
+use crate::event::KeyEvent;
 
 use crate::{
     core::{

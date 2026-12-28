@@ -56,7 +56,7 @@ impl AppState {
     pub fn execute(&mut self, cmd: TuiCommand) {
         // New user input invalidates a viewport pin and any pending auto-scroll
         // on streaming load — except the trailing mouse-up of the very
-        // click that created it (crossterm delivers Down and Up, and
+        // click that created it (the terminal backend delivers Down and Up, and
         // both trigger a render).
         if !matches!(cmd, TuiCommand::EndMouseDrag) {
             self.scroll_pin = None;

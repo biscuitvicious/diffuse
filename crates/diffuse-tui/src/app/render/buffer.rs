@@ -207,30 +207,30 @@ impl AppState {
     }
 
     /// Send a key press event into the application.
-    pub fn send_key(&mut self, code: crossterm::event::KeyCode) {
-        self.send_key_with_modifiers(code, crossterm::event::KeyModifiers::NONE);
+    pub fn send_key(&mut self, code: crate::event::KeyCode) {
+        self.send_key_with_modifiers(code, crate::event::KeyModifiers::NONE);
     }
 
     /// Send a key press event with modifiers into the application.
     pub fn send_key_with_modifiers(
         &mut self,
-        code: crossterm::event::KeyCode,
-        modifiers: crossterm::event::KeyModifiers,
+        code: crate::event::KeyCode,
+        modifiers: crate::event::KeyModifiers,
     ) {
-        crate::event::handle_key_event(self, crossterm::event::KeyEvent::new(code, modifiers));
+        crate::event::handle_key_event(self, crate::event::KeyEvent::new(code, modifiers));
     }
 
     /// Send a character key press into the application.
     pub fn send_char(&mut self, c: char) {
         let (code, mods) = if c.is_uppercase() {
             (
-                crossterm::event::KeyCode::Char(c),
-                crossterm::event::KeyModifiers::SHIFT,
+                crate::event::KeyCode::Char(c),
+                crate::event::KeyModifiers::SHIFT,
             )
         } else {
             (
-                crossterm::event::KeyCode::Char(c),
-                crossterm::event::KeyModifiers::NONE,
+                crate::event::KeyCode::Char(c),
+                crate::event::KeyModifiers::NONE,
             )
         };
         self.send_key_with_modifiers(code, mods);
@@ -240,10 +240,10 @@ impl AppState {
     pub fn send_keys(&mut self, keys: &str) {
         for c in keys.chars() {
             match c {
-                '\n' | '\r' => self.send_key(crossterm::event::KeyCode::Enter),
-                '\t' => self.send_key(crossterm::event::KeyCode::Tab),
-                '\x08' => self.send_key(crossterm::event::KeyCode::Backspace),
-                '\x1b' => self.send_key(crossterm::event::KeyCode::Esc),
+                '\n' | '\r' => self.send_key(crate::event::KeyCode::Enter),
+                '\t' => self.send_key(crate::event::KeyCode::Tab),
+                '\x08' => self.send_key(crate::event::KeyCode::Backspace),
+                '\x1b' => self.send_key(crate::event::KeyCode::Esc),
                 ch => self.send_char(ch),
             }
         }
@@ -317,7 +317,7 @@ mod tests {
         assert!(help_plain.contains("KEY BINDINGS"));
 
         // Close help modal via Esc key press
-        state.send_key(crossterm::event::KeyCode::Esc);
+        state.send_key(crate::event::KeyCode::Esc);
         let closed_plain = state.render_plain_frame(80, 24);
         assert!(!closed_plain.contains("KEY BINDINGS"));
 

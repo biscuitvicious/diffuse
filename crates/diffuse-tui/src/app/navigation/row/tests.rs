@@ -983,8 +983,8 @@ fn test_jump_to_opposing_move_side() {
     // 6. Test Shift+M (TuiCommand::JumpOpposingSide)
     state.row_idx = src_pos;
     state.send_key_with_modifiers(
-        crossterm::event::KeyCode::Char('M'),
-        crossterm::event::KeyModifiers::SHIFT,
+        crate::event::KeyCode::Char('M'),
+        crate::event::KeyModifiers::SHIFT,
     );
     assert_eq!(state.row_idx, tgt_pos, "Shift+M jumps to opposing move");
 

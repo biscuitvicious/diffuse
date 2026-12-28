@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn test_command_palette_mouse_hover_highlights_and_click_executes() {
-        use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        use crate::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
         let diff =
             "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n-old\n+new\n";

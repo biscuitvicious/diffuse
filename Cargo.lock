@@ -380,7 +380,6 @@ dependencies = [
  "crossterm_winapi",
  "derive_more",
  "document-features",
- "filedescriptor",
  "mio",
  "parking_lot 0.12.5",
  "rustix",
@@ -632,7 +631,6 @@ dependencies = [
 name = "diffuse-render"
 version = "0.12.0"
 dependencies = [
- "crossterm",
  "diffuse-core",
  "diffuse-syntax",
  "libc",
@@ -645,6 +643,7 @@ dependencies = [
  "tracing",
  "unicode-segmentation",
  "unicode-width",
+ "windows-sys 0.101.0",
  "yansi",
 ]
 
@@ -663,7 +662,6 @@ dependencies = [
 name = "diffuse-tui"
 version = "0.12.0"
 dependencies = [
- "crossterm",
  "diffuse-core",
  "diffuse-git",
  "diffuse-render",

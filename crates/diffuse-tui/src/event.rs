@@ -1,7 +1,10 @@
 //! TUI Event Handling & Input Processing.
 
-use crossterm::event::{
-    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+mod types;
+
+pub use types::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 
 use super::{
@@ -369,7 +372,7 @@ pub(crate) fn push_coalesced_event(batch: &mut Vec<Event>, event: Event) {
     }
 }
 
-/// Handle incoming crossterm terminal events.
+/// Handle incoming terminal events.
 pub fn handle_event(state: &mut AppState, event: Event) {
     match event {
         Event::Key(key) => handle_key_event(state, key),
@@ -818,18 +821,17 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
 }
 
 fn resolve_mouse_command(state: &AppState, mouse: MouseEvent) -> Option<TuiCommand> {
-    // Workaround for upstream crossterm 0.29.0 bug in
-    // `event/sys/unix/parse.rs` (`parse_csi_sgr_mouse`): `crossterm` performs
-    // unchecked `cx - 1` / `cy - 1` on 1-based SGR mouse coordinates, which
-    // wraps `0u16 - 1` to `u16::MAX` (`65535`) in release builds (and in dev
-    // builds via `[profile.dev.package.crossterm] overflow-checks = false` in
-    // `Cargo.toml`) when a terminal/multiplexer (e.g. Ghostty + Zellij) emits
-    // `0` during out-of-pane drags. Reinterpreting as `i16` clamps wrapped
-    // negative coordinates back to `0` immediately before command dispatch or
+    // Workaround for upstream termina 0.3.3 bug in `src/parse.rs:838-839`
+    // (`parse_csi_sgr_mouse`): `termina` performs unchecked `cx - 1` / `cy - 1`
+    // on 1-based SGR mouse coordinates, which wraps `0u16 - 1` to `u16::MAX`
+    // (`65535`) in release builds (and in dev builds via
+    // `[profile.dev.package.termina] overflow-checks = false` in `Cargo.toml`)
+    // when a terminal/multiplexer (e.g. Ghostty + Zellij) emits `0` during
+    // out-of-pane drags. Reinterpreting as `i16` clamps wrapped negative
+    // coordinates back to `0` immediately before command dispatch or
     // rendering, preventing top-to-bottom drag teleports and dev panics.
-    // TODO(crossterm 0.30): Upstream switched to `.saturating_sub(1)` after
-    // 0.29.0; try removing this clamp and the `Cargo.toml` profile override
-    // once crossterm 0.30 is released (tracked in `TODO.md`).
+    // TODO(termina): Remove this clamp and the `Cargo.toml` profile override
+    // once upstream switches to `.saturating_sub(1)` (tracked in `TODO.md`).
     let col = (mouse.column as i16).max(0) as usize;
     let row = (mouse.row as i16).max(0) as usize;
     let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);

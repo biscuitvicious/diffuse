@@ -27,8 +27,7 @@ toml = "1"
 regex = "1"
 smallvec = "2"
 difflib = "0.4"
-crossterm = { version = "0.29", features = ["use-dev-tty"] }
-ratatui = { version = "0.30", default-features = false, features = ["crossterm", "termina", "scrolling-regions"] }
+ratatui = { version = "0.30", default-features = false, features = ["termina", "scrolling-regions"] }
 unicode-segmentation = "1.14"
 unicode-width = "0.2"
 gix = { version = "0.91", default-features = false, features = ["basic", "revision", "blob-diff", "parallel", "sha1", "attributes", "status", "excludes"] }
@@ -43,7 +42,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "registry"] }
 yansi = "1.0"
 notify = "9"
 libc = "0.2"
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Time"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading", "Win32_System_Time"] }
 mimalloc = { version = "3", default-features = false }
 
 [profile.dev]
@@ -56,22 +55,18 @@ debug = "line-tables-only"
 opt-level = 2
 debug = 0
 
-# Workaround for upstream `crossterm 0.29.0` (`event/sys/unix/parse.rs`) and
-# `termina 0.3.3` (`src/parse.rs:838-839`) SGR mouse underflow bugs: both
-# perform unchecked `cx - 1` / `cy - 1` on 1-based SGR mouse coordinates, which
-# panics in dev builds (`attempt to subtract with overflow`) and wraps to
-# `u16::MAX` (`65535`) in release builds when a terminal/multiplexer (e.g.
-# Ghostty + Zellij) emits `0` during out-of-pane drags. Disabling overflow
-# checks makes dev builds wrap cleanly like release builds, and both
-# `convert_mouse_event` (`crates/diffuse-tui/src/terminal/termina_input.rs`)
-# and `handle_mouse_event` (`crates/diffuse-tui/src/event.rs`) clamp wrapped
+# Workaround for upstream `termina 0.3.3` (`src/parse.rs:838-839`) SGR mouse
+# underflow bug: `parse_csi_sgr_mouse` performs unchecked `cx - 1` / `cy - 1`
+# on 1-based SGR mouse coordinates, which panics in dev builds (`attempt to
+# subtract with overflow`) and wraps to `u16::MAX` (`65535`) in release builds
+# when a terminal/multiplexer (e.g. Ghostty + Zellij) emits `0` during
+# out-of-pane drags. Disabling overflow checks makes dev builds wrap cleanly
+# like release builds, and both `convert_mouse_event`
+# (`crates/diffuse-tui/src/terminal/termina_input.rs`) and `resolve_mouse_command`
+# / `handle_mouse_event` (`crates/diffuse-tui/src/event.rs`) clamp wrapped
 # negative `i16` values back to `0` before dispatch/render.
-# TODO(crossterm 0.30 / termina): Remove these profile overrides and `i16`
-# clamps once upstream crates switch to `.saturating_sub(1)` (tracked in
-# `TODO.md`).
-[profile.dev.package.crossterm]
-overflow-checks = false
-
+# TODO(termina): Remove this profile override and `i16` clamps once upstream
+# switches to `.saturating_sub(1)` (tracked in `TODO.md`).
 [profile.dev.package.termina]
 overflow-checks = false
 

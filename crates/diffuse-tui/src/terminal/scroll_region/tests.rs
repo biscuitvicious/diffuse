@@ -388,20 +388,9 @@ fn test_real_diffuse_render_scroll_is_pixel_identical_and_cuts_cells() {
         "expected >50% cell reduction on real diffuse frame: shifted={shifted_cells}, full={full_cells}"
     );
 
-    // Measure actual ANSI wire bytes through CrosstermBackend: scroll-region
+    // Measure actual ANSI wire bytes through TerminaBackend: scroll-region
     // shifting should cut real wire bytes by well over 60%.
-    use ratatui::backend::{Backend, CrosstermBackend};
-    let mut full_wire = Vec::new();
-    CrosstermBackend::new(&mut full_wire)
-        .draw(frame0.diff_iter(&frame1))
-        .unwrap();
-    let mut shifted_wire = Vec::new();
-    write_scroll_region(&mut shifted_wire, plan).unwrap();
-    let mut shadow = frame0.clone();
-    apply_scroll_to_buffer(&mut shadow, plan);
-    CrosstermBackend::new(&mut shifted_wire)
-        .draw(shadow.diff_iter(&frame1))
-        .unwrap();
+    let (full_wire, shifted_wire) = measure_termina_wire_bytes(&frame0, &frame1, plan);
     assert!(
         shifted_wire.len() * 3 < full_wire.len(),
         "expected >66% ANSI wire-byte reduction on 3-line scroll: shifted={}B, full={}B",
@@ -433,7 +422,6 @@ fn test_wide_screen_page_down_selects_scroll_region_and_cuts_wire_bytes() {
         DEFAULT_EXPAND_LINES, PipelineOptions, ReviewSpec, pipeline::run_pipeline_full,
     };
     use diffuse_render::DiffuseTheme;
-    use ratatui::backend::{Backend, CrosstermBackend};
 
     use crate::{AppState, TuiCommand};
 
@@ -490,23 +478,87 @@ fn test_wide_screen_page_down_selects_scroll_region_and_cuts_wire_bytes() {
     let (vscreen, _) = simulate_terminal_with_scroll(&frame0, &frame1, plan);
     assert_eq!(vscreen, frame1);
 
-    let mut full_wire = Vec::new();
-    CrosstermBackend::new(&mut full_wire)
-        .draw(frame0.diff_iter(&frame1))
-        .unwrap();
-    let mut shifted_wire = Vec::new();
-    write_scroll_region(&mut shifted_wire, plan).unwrap();
-    let mut shadow = frame0.clone();
-    apply_scroll_to_buffer(&mut shadow, plan);
-    CrosstermBackend::new(&mut shifted_wire)
-        .draw(shadow.diff_iter(&frame1))
-        .unwrap();
+    let (full_wire, shifted_wire) = measure_termina_wire_bytes(&frame0, &frame1, plan);
     assert!(
         shifted_wire.len() * 3 < full_wire.len() * 2,
         "wide-screen PgDn with DECSTBM must cut real wire bytes: shifted={}B, full={}B",
         shifted_wire.len(),
         full_wire.len()
     );
+}
+
+fn measure_termina_wire_bytes(
+    prev: &Buffer,
+    next: &Buffer,
+    plan: ScrollPlan,
+) -> (Vec<u8>, Vec<u8>) {
+    use std::{cell::RefCell, rc::Rc};
+
+    use ratatui::{
+        backend::{Backend, TerminaBackend},
+        termina::{self, EventReader, PlatformHandle, Terminal as TerminaTerminal},
+    };
+
+    struct BufferTerminal(Rc<RefCell<Vec<u8>>>);
+
+    impl std::io::Write for BufferTerminal {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl TerminaTerminal for BufferTerminal {
+        fn enter_raw_mode(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn enter_cooked_mode(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn get_dimensions(&self) -> std::io::Result<termina::WindowSize> {
+            Ok(termina::WindowSize {
+                cols: 80,
+                rows: 24,
+                pixel_width: None,
+                pixel_height: None,
+            })
+        }
+        fn event_reader(&self) -> EventReader {
+            unimplemented!()
+        }
+        fn poll<F: Fn(&termina::Event) -> bool>(
+            &self,
+            _filter: F,
+            _timeout: Option<std::time::Duration>,
+        ) -> std::io::Result<bool> {
+            Ok(false)
+        }
+        fn read<F: Fn(&termina::Event) -> bool>(
+            &self,
+            _filter: F,
+        ) -> std::io::Result<termina::Event> {
+            unimplemented!()
+        }
+        fn set_panic_hook(&mut self, _f: impl Fn(&mut PlatformHandle) + Send + Sync + 'static) {}
+    }
+
+    let full_buf = Rc::new(RefCell::new(Vec::new()));
+    let mut full_backend = TerminaBackend::new(BufferTerminal(Rc::clone(&full_buf)));
+    full_backend.draw(prev.diff_iter(next)).unwrap();
+    let full_wire = full_buf.borrow().clone();
+
+    let shifted_buf = Rc::new(RefCell::new(Vec::new()));
+    let mut shifted_backend = TerminaBackend::new(BufferTerminal(Rc::clone(&shifted_buf)));
+    write_scroll_region(&mut shifted_backend, plan).unwrap();
+    let mut shadow = prev.clone();
+    apply_scroll_to_buffer(&mut shadow, plan);
+    shifted_backend.draw(shadow.diff_iter(next)).unwrap();
+    let shifted_wire = shifted_buf.borrow().clone();
+
+    (full_wire, shifted_wire)
 }
 
 #[test]

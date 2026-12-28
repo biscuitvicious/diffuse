@@ -1,5 +1,5 @@
-//! Terminal Session RAII wrapper, zero-copy Ratatui `Backend` facade
-//! (`Crossterm` / `Termina`), raw-mode lifecycle, and per-frame telemetry.
+//! Terminal Session RAII wrapper over Ratatui's `TerminaBackend`, raw-mode
+//! lifecycle, and per-frame telemetry.
 
 mod scroll_region;
 mod termina_input;
@@ -7,7 +7,7 @@ mod termina_input;
 use std::{
     cell::{Cell as StdCell, RefCell},
     collections::VecDeque,
-    io::{self, BufWriter, IsTerminal, Stdout, Write, stdout},
+    io::{self, IsTerminal, Write, stdout},
     ops::Range,
     panic,
     rc::Rc,
@@ -18,22 +18,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossterm::{
-    cursor,
-    event::{
-        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-    },
-    execute, queue,
-    terminal::{
-        BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
-        disable_raw_mode, enable_raw_mode, size as terminal_size,
-    },
-};
-use diffuse_render::theme::{OSC11_QUERY, TerminalMode, query_terminal_mode_osc11_in_raw_mode};
+use diffuse_render::theme::{OSC11_QUERY, TerminalMode};
 use ratatui::{
     Frame, Terminal,
-    backend::{Backend, ClearType, CrosstermBackend, TerminaBackend, WindowSize},
+    backend::{Backend, ClearType, TerminaBackend, WindowSize},
     buffer::{Buffer, Cell},
     layout::{Position, Rect, Size},
     termina::{
@@ -51,83 +39,17 @@ use self::{
     },
     termina_input::{convert_termina_event, extract_termina_osc11_mode},
 };
+use crate::event::Event;
 
 /// Buffer capacity for batched terminal frame output (large enough to hold a
 /// full `220×60` ANSI repaint in a single `write(2)` syscall).
 const TERMINAL_BUF_CAPACITY: usize = 64 * 1024;
 
-/// Maximum pre-first-frame wait for an OSC 11 reply on the `termina` backend.
-/// Replies arriving later over high-latency links (SSH/VPN) are delivered
-/// asynchronously via [`PollOutcome::BackgroundMode`] without ever blocking
-/// startup or leaving raw mode.
-const TUI_TERMINA_OSC11_INITIAL_TIMEOUT: Duration = Duration::from_millis(30);
-
-/// Maximum in-raw-mode wait for an OSC 11 reply on the `crossterm` backend.
-/// Local terminals answer in ~1 ms; 120 ms covers typical SSH/VPN round-trip
-/// times so late replies neither echo on the main screen nor leak into
-/// `crossterm`'s input parser (which lacks OSC support).
-const TUI_CROSSTERM_OSC11_TIMEOUT: Duration = Duration::from_millis(120);
-
-/// Active terminal communication backend selected via `DIFFUSE_BACKEND`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackendKind {
-    /// Crossterm fallback backend (`crossterm` + `CrosstermBackend`).
-    Crossterm,
-    /// Default Termina backend (`termina` + `TerminaBackend`).
-    Termina,
-}
-
-impl BackendKind {
-    /// Parse a backend selector value (case-insensitive), falling back to
-    /// [`Self::Termina`] when unset or unrecognized.
-    #[must_use]
-    pub fn parse(value: Option<&str>) -> Self {
-        match value.map(str::trim) {
-            Some(v) if v.eq_ignore_ascii_case("crossterm") => Self::Crossterm,
-            _ => Self::Termina,
-        }
-    }
-
-    /// Resolve the active backend from `DIFFUSE_BACKEND`.
-    #[must_use]
-    pub fn from_env() -> Self {
-        Self::parse(std::env::var("DIFFUSE_BACKEND").ok().as_deref())
-    }
-
-    /// Short canonical identifier used in telemetry logs.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Crossterm => "crossterm",
-            Self::Termina => "termina",
-        }
-    }
-}
-
-/// Zero-overhead `io::Write` adapter counting bytes emitted per frame so
-/// tracing diagnostics can report exact wire volume without changing buffering.
-pub(crate) struct CountingWriter<W> {
-    inner: W,
-    bytes: Arc<AtomicUsize>,
-}
-
-impl<W> CountingWriter<W> {
-    fn new(inner: W, bytes: Arc<AtomicUsize>) -> Self {
-        Self { inner, bytes }
-    }
-}
-
-impl<W: Write> Write for CountingWriter<W> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let n = self.inner.write(buf)?;
-        self.bytes.fetch_add(n, Ordering::Relaxed);
-        Ok(n)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
-    }
-}
+/// Maximum pre-first-frame wait for an OSC 11 reply. Replies arriving later
+/// over high-latency links (SSH/VPN) are delivered asynchronously via
+/// [`PollOutcome::BackgroundMode`] without ever blocking startup or leaving
+/// raw mode.
+const TUI_OSC11_INITIAL_TIMEOUT: Duration = Duration::from_millis(30);
 
 /// Buffered, byte-counting [`termina::Terminal`] wrapper shared with
 /// [`TerminalGuard`] so `TerminaBackend` flushes each frame in one write while
@@ -200,171 +122,29 @@ impl<T: TerminaTerminal> TerminaTerminal for CountingTerminaTerminal<T> {
     }
 }
 
-/// Zero-copy Ratatui [`Backend`] facade dispatching statically to either
-/// [`CrosstermBackend`] or [`TerminaBackend`].
-pub(crate) enum TerminalBackend {
-    Crossterm(CrosstermBackend<CountingWriter<BufWriter<Stdout>>>),
-    Termina(TerminaBackend<CountingTerminaTerminal<PlatformTerminal>>),
+fn begin_sync_update<W: Write>(out: &mut W) -> io::Result<()> {
+    write!(
+        out,
+        "{}",
+        Csi::Mode(Mode::SetDecPrivateMode(DecPrivateMode::Code(
+            DecPrivateModeCode::SynchronizedOutput
+        )))
+    )
 }
 
-impl TerminalBackend {
-    fn kind(&self) -> BackendKind {
-        match self {
-            Self::Crossterm(_) => BackendKind::Crossterm,
-            Self::Termina(_) => BackendKind::Termina,
-        }
-    }
-
-    fn begin_sync_update(&mut self) -> io::Result<()> {
-        match self {
-            Self::Crossterm(b) => {
-                let _ = queue!(b, BeginSynchronizedUpdate);
-                Ok(())
-            }
-            Self::Termina(b) => write!(
-                b,
-                "{}",
-                Csi::Mode(Mode::SetDecPrivateMode(DecPrivateMode::Code(
-                    DecPrivateModeCode::SynchronizedOutput
-                )))
-            ),
-        }
-    }
-
-    fn end_sync_update(&mut self) -> io::Result<()> {
-        match self {
-            Self::Crossterm(b) => {
-                let _ = queue!(b, EndSynchronizedUpdate);
-                Ok(())
-            }
-            Self::Termina(b) => write!(
-                b,
-                "{}",
-                Csi::Mode(Mode::ResetDecPrivateMode(DecPrivateMode::Code(
-                    DecPrivateModeCode::SynchronizedOutput
-                )))
-            ),
-        }
-    }
+fn end_sync_update<W: Write>(out: &mut W) -> io::Result<()> {
+    write!(
+        out,
+        "{}",
+        Csi::Mode(Mode::ResetDecPrivateMode(DecPrivateMode::Code(
+            DecPrivateModeCode::SynchronizedOutput
+        )))
+    )
 }
 
-impl Write for TerminalBackend {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        match self {
-            Self::Crossterm(b) => b.write(buf),
-            Self::Termina(b) => b.write(buf),
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        match self {
-            Self::Crossterm(b) => Write::flush(b),
-            Self::Termina(b) => Write::flush(b),
-        }
-    }
-}
-
-impl Backend for TerminalBackend {
-    type Error = io::Error;
-
-    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
-    where
-        I: Iterator<Item = (u16, u16, &'a Cell)>,
-    {
-        match self {
-            Self::Crossterm(b) => b.draw(content),
-            Self::Termina(b) => b.draw(content),
-        }
-    }
-
-    fn append_lines(&mut self, n: u16) -> io::Result<()> {
-        match self {
-            Self::Crossterm(b) => b.append_lines(n),
-            Self::Termina(b) => b.append_lines(n),
-        }
-    }
-
-    fn hide_cursor(&mut self) -> io::Result<()> {
-        match self {
-            Self::Crossterm(b) => b.hide_cursor(),
-            Self::Termina(b) => b.hide_cursor(),
-        }
-    }
-
-    fn show_cursor(&mut self) -> io::Result<()> {
-        match self {
-            Self::Crossterm(b) => b.show_cursor(),
-            Self::Termina(b) => b.show_cursor(),
-        }
-    }
-
-    fn get_cursor_position(&mut self) -> io::Result<Position> {
-        match self {
-            Self::Crossterm(b) => b.get_cursor_position(),
-            Self::Termina(b) => b.get_cursor_position(),
-        }
-    }
-
-    fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
-        match self {
-            Self::Crossterm(b) => b.set_cursor_position(position),
-            Self::Termina(b) => b.set_cursor_position(position),
-        }
-    }
-
-    fn clear(&mut self) -> io::Result<()> {
-        match self {
-            Self::Crossterm(b) => b.clear(),
-            Self::Termina(b) => b.clear(),
-        }
-    }
-
-    fn clear_region(&mut self, clear_type: ClearType) -> io::Result<()> {
-        match self {
-            Self::Crossterm(b) => b.clear_region(clear_type),
-            Self::Termina(b) => b.clear_region(clear_type),
-        }
-    }
-
-    fn size(&self) -> io::Result<Size> {
-        match self {
-            Self::Crossterm(b) => b.size(),
-            Self::Termina(b) => b.size(),
-        }
-    }
-
-    fn window_size(&mut self) -> io::Result<WindowSize> {
-        match self {
-            Self::Crossterm(b) => b.window_size(),
-            Self::Termina(b) => b.window_size(),
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        match self {
-            Self::Crossterm(b) => Backend::flush(b),
-            Self::Termina(b) => Backend::flush(b),
-        }
-    }
-
-    fn scroll_region_up(&mut self, region: Range<u16>, line_count: u16) -> io::Result<()> {
-        match self {
-            Self::Crossterm(b) => b.scroll_region_up(region, line_count),
-            Self::Termina(b) => b.scroll_region_up(region, line_count),
-        }
-    }
-
-    fn scroll_region_down(&mut self, region: Range<u16>, line_count: u16) -> io::Result<()> {
-        match self {
-            Self::Crossterm(b) => b.scroll_region_down(region, line_count),
-            Self::Termina(b) => b.scroll_region_down(region, line_count),
-        }
-    }
-}
-
-/// Write `termina` mode-enable escape sequences (alternate screen, button-event
-/// SGR mouse tracking without noisy hover reports, bracketed paste, hidden
-/// cursor, and Kitty keyboard disambiguation).
+/// Write `termina` mode-enable escape sequences (alternate screen, SGR mouse
+/// tracking including hover reports, bracketed paste, hidden cursor, and Kitty
+/// keyboard disambiguation).
 fn write_termina_enter_modes<W: Write>(out: &mut W) -> io::Result<()> {
     let set = |code| Csi::Mode(Mode::SetDecPrivateMode(DecPrivateMode::Code(code)));
     let reset = |code| Csi::Mode(Mode::ResetDecPrivateMode(DecPrivateMode::Code(code)));
@@ -406,17 +186,9 @@ fn write_termina_leave_modes<W: Write>(out: &mut W) -> io::Result<()> {
     out.flush()
 }
 
-enum TerminalInput {
-    Crossterm,
-    Termina {
-        reader: EventReader,
-        terminal: Rc<RefCell<PlatformTerminal>>,
-    },
-}
-
 /// In-memory no-op Ratatui [`Backend`] used to stage rendered frames and
 /// capture widget cursor requests before running `DECSTBM` scroll-region
-/// planning and flushing the diff to [`TerminalBackend`].
+/// planning and flushing the diff to [`TerminaBackend`].
 struct CaptureBackend {
     size: Size,
     cursor_pos: Option<Position>,
@@ -500,15 +272,16 @@ impl Backend for CaptureBackend {
 }
 
 /// RAII Guard that manages terminal raw mode, alternate screen buffer, and
-/// mouse capture using Ratatui over the selected [`TerminalBackend`].
+/// mouse capture using Ratatui over [`TerminaBackend`].
 pub struct TerminalGuard {
-    backend: TerminalBackend,
+    backend: TerminaBackend<CountingTerminaTerminal<PlatformTerminal>>,
     stage: Terminal<CaptureBackend>,
     screen_buf: Option<Buffer>,
     screen_fp: Option<RowFingerprints>,
     scroll_region_enabled: bool,
     cursor_visible: bool,
-    input: TerminalInput,
+    reader: EventReader,
+    terminal: Rc<RefCell<PlatformTerminal>>,
     frame_bytes: Arc<AtomicUsize>,
     initial_bg_mode: Option<TerminalMode>,
     awaiting_osc11: StdCell<bool>,
@@ -519,27 +292,16 @@ pub struct TerminalGuard {
 static PANIC_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 /// Install a process-wide panic hook that restores the terminal (leaving
-/// alternate screen, disabling raw mode, and showing cursor) before printing
-/// the panic information and aborting the process.
+/// alternate screen and showing cursor) before printing the panic information
+/// and aborting the process.
 pub fn install_panic_hook() {
     if PANIC_HOOK_INSTALLED.swap(true, Ordering::SeqCst) {
         return;
     }
     let default_hook = panic::take_hook();
     panic::set_hook(Box::new(move |panic_info| {
-        // Reset terminal immediately before printing panic info
-        let mut stdout = stdout();
-        let _ = execute!(
-            stdout,
-            EndSynchronizedUpdate,
-            PopKeyboardEnhancementFlags,
-            LeaveAlternateScreen,
-            DisableMouseCapture,
-            DisableBracketedPaste,
-            cursor::Show
-        );
-        let _ = disable_raw_mode();
-        let _ = stdout.flush();
+        let mut out = stdout();
+        let _ = write_termina_leave_modes(&mut out);
 
         eprintln!("\r\n========================================================");
         eprintln!("diffuse encountered an unexpected fatal error / panic:");
@@ -602,91 +364,22 @@ pub fn classify_poll(
 
 /// Clear the terminal without querying cursor position (avoiding 2 s stalls
 /// on terminals that never answer DSR) so the next draw paints a fresh grid.
-fn clear_backend_for_repaint(backend: &mut TerminalBackend) -> io::Result<()> {
+fn clear_backend_for_repaint<B: Backend<Error = io::Error>>(backend: &mut B) -> io::Result<()> {
     backend.clear_region(ClearType::All)?;
     Backend::flush(backend)
 }
 
 impl TerminalGuard {
-    /// Enter raw mode, alternate screen buffer, and enable mouse capture using
-    /// the backend selected by `DIFFUSE_BACKEND` (`termina` by default, or
-    /// `crossterm`).
+    /// Enter raw mode, alternate screen buffer, and enable mouse capture.
     pub fn enter() -> io::Result<Self> {
         Self::enter_with_osc11_probe(false)
     }
 
-    /// Enter raw mode using the configured backend, optionally probing the
-    /// terminal's background luminance via OSC 11 while raw mode is active.
+    /// Enter raw mode, optionally probing the terminal's background luminance
+    /// via OSC 11 while raw mode is active.
     pub fn enter_with_osc11_probe(probe_osc11: bool) -> io::Result<Self> {
-        Self::enter_with_backend(BackendKind::from_env(), probe_osc11)
-    }
-
-    /// Enter raw mode and initialize the specified [`BackendKind`].
-    pub fn enter_with_backend(kind: BackendKind, probe_osc11: bool) -> io::Result<Self> {
         install_panic_hook();
-        tracing::info!(
-            backend = kind.as_str(),
-            probe_osc11,
-            "entering TUI terminal backend"
-        );
-        match kind {
-            BackendKind::Crossterm => Self::enter_crossterm(probe_osc11),
-            BackendKind::Termina => Self::enter_termina(probe_osc11),
-        }
-    }
-
-    fn enter_crossterm(probe_osc11: bool) -> io::Result<Self> {
-        let mut stdout = stdout();
-        enable_raw_mode()?;
-        // Announce the flags without asking first: a terminal that does not
-        // implement the kitty keyboard protocol ignores the sequence, while
-        // querying support blocks startup for seconds when a terminal does
-        // not answer the query.
-        let _ = execute!(
-            stdout,
-            PushKeyboardEnhancementFlags(
-                KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-                    | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
-            )
-        );
-        execute!(
-            stdout,
-            EnterAlternateScreen,
-            EnableMouseCapture,
-            EnableBracketedPaste,
-            cursor::Hide
-        )?;
-        stdout.flush()?;
-        let initial_bg_mode = if probe_osc11 {
-            query_terminal_mode_osc11_in_raw_mode(TUI_CROSSTERM_OSC11_TIMEOUT)
-        } else {
-            None
-        };
-        let frame_bytes = Arc::new(AtomicUsize::new(0));
-        let mut backend = TerminalBackend::Crossterm(CrosstermBackend::new(CountingWriter::new(
-            BufWriter::with_capacity(TERMINAL_BUF_CAPACITY, stdout),
-            Arc::clone(&frame_bytes),
-        )));
-        clear_backend_for_repaint(&mut backend)?;
-        let size = backend.size().unwrap_or(Size::new(80, 24));
-        let stage = Terminal::new(CaptureBackend::new(size))?;
-        Ok(Self {
-            backend,
-            stage,
-            screen_buf: None,
-            screen_fp: None,
-            scroll_region_enabled: scroll_region_enabled_from_env(),
-            cursor_visible: false,
-            input: TerminalInput::Crossterm,
-            frame_bytes,
-            initial_bg_mode,
-            awaiting_osc11: StdCell::new(false),
-            pending_events: RefCell::new(VecDeque::new()),
-            active: true,
-        })
-    }
-
-    fn enter_termina(probe_osc11: bool) -> io::Result<Self> {
+        tracing::info!(probe_osc11, "entering TUI terminal backend");
         let mut raw_term = PlatformTerminal::new()?;
         raw_term.set_panic_hook(|out| {
             let _ = write_termina_leave_modes(out);
@@ -702,7 +395,7 @@ impl TerminalGuard {
             raw_term.write_all(OSC11_QUERY)?;
             raw_term.flush()?;
             awaiting_osc11 = true;
-            let deadline = Instant::now() + TUI_TERMINA_OSC11_INITIAL_TIMEOUT;
+            let deadline = Instant::now() + TUI_OSC11_INITIAL_TIMEOUT;
             while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
                 if remaining.is_zero() || !reader.poll(Some(remaining), |_| true)? {
                     break;
@@ -721,8 +414,9 @@ impl TerminalGuard {
 
         let shared = Rc::new(RefCell::new(raw_term));
         let frame_bytes = Arc::new(AtomicUsize::new(0));
-        let mut backend = TerminalBackend::Termina(TerminaBackend::new(
-            CountingTerminaTerminal::new(Rc::clone(&shared), Arc::clone(&frame_bytes)),
+        let mut backend = TerminaBackend::new(CountingTerminaTerminal::new(
+            Rc::clone(&shared),
+            Arc::clone(&frame_bytes),
         ));
         clear_backend_for_repaint(&mut backend)?;
         let size = backend.size().unwrap_or(Size::new(80, 24));
@@ -734,10 +428,8 @@ impl TerminalGuard {
             screen_fp: None,
             scroll_region_enabled: scroll_region_enabled_from_env(),
             cursor_visible: false,
-            input: TerminalInput::Termina {
-                reader,
-                terminal: shared,
-            },
+            reader,
+            terminal: shared,
             frame_bytes,
             initial_bg_mode,
             awaiting_osc11: StdCell::new(awaiting_osc11),
@@ -752,51 +444,12 @@ impl TerminalGuard {
         self.initial_bg_mode
     }
 
-    /// Active backend kind (`Crossterm` or `Termina`).
-    #[must_use]
-    pub fn backend_kind(&self) -> BackendKind {
-        self.backend.kind()
-    }
-
-    /// Optimal drain-loop poll timeout for the active backend.
-    ///
-    /// - `Termina`: `Duration::ZERO` (checks buffered parsed events and
-    ///   performs a non-blocking `poll(0)` immediately).
-    /// - `Crossterm`: `Duration::from_millis(1)` to work around `crossterm
-    ///   0.29.0`'s `tty.rs:126` bug where `poll(Duration::ZERO)` skips
-    ///   already-buffered events under `use-dev-tty`.
-    #[must_use]
-    pub fn drain_poll_timeout(&self) -> Duration {
-        match self.backend_kind() {
-            BackendKind::Termina => Duration::ZERO,
-            BackendKind::Crossterm => Duration::from_millis(1),
-        }
-    }
-
     /// Suspend terminal raw mode and alternate screen (e.g. to run an external
     /// editor).
     pub fn suspend(&mut self) -> io::Result<()> {
         if self.active {
-            match &mut self.backend {
-                TerminalBackend::Crossterm(b) => {
-                    let _ = execute!(b, PopKeyboardEnhancementFlags);
-                    execute!(
-                        b,
-                        LeaveAlternateScreen,
-                        DisableMouseCapture,
-                        DisableBracketedPaste,
-                        cursor::Show
-                    )?;
-                    disable_raw_mode()?;
-                    Write::flush(b)?;
-                }
-                TerminalBackend::Termina(b) => {
-                    write_termina_leave_modes(b)?;
-                    if let TerminalInput::Termina { terminal, .. } = &self.input {
-                        terminal.borrow_mut().enter_cooked_mode()?;
-                    }
-                }
-            }
+            write_termina_leave_modes(&mut self.backend)?;
+            self.terminal.borrow_mut().enter_cooked_mode()?;
             self.active = false;
         }
         Ok(())
@@ -805,32 +458,8 @@ impl TerminalGuard {
     /// Resume terminal raw mode and alternate screen after suspension.
     pub fn resume(&mut self) -> io::Result<()> {
         if !self.active {
-            match &mut self.backend {
-                TerminalBackend::Crossterm(b) => {
-                    enable_raw_mode()?;
-                    let _ = execute!(
-                        b,
-                        PushKeyboardEnhancementFlags(
-                            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-                                | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
-                        )
-                    );
-                    execute!(
-                        b,
-                        EnterAlternateScreen,
-                        EnableMouseCapture,
-                        EnableBracketedPaste,
-                        cursor::Hide
-                    )?;
-                    Write::flush(b)?;
-                }
-                TerminalBackend::Termina(b) => {
-                    if let TerminalInput::Termina { terminal, .. } = &self.input {
-                        terminal.borrow_mut().enter_raw_mode()?;
-                    }
-                    write_termina_enter_modes(b)?;
-                }
-            }
+            self.terminal.borrow_mut().enter_raw_mode()?;
+            write_termina_enter_modes(&mut self.backend)?;
             clear_backend_for_repaint(&mut self.backend)?;
             self.screen_buf = None;
             self.screen_fp = None;
@@ -845,7 +474,7 @@ impl TerminalGuard {
         self.backend
             .size()
             .map(|s| (s.width, s.height))
-            .unwrap_or_else(|_| terminal_size().unwrap_or((80, 24)))
+            .unwrap_or((80, 24))
     }
 
     /// Poll for a terminal event, measuring how long the wait took so that a
@@ -855,23 +484,11 @@ impl TerminalGuard {
             return PollOutcome::Event(ev);
         }
         let started = Instant::now();
-        match &self.input {
-            TerminalInput::Crossterm => {
-                let result = match event::poll(timeout) {
-                    Ok(true) => event::read().map(Some),
-                    Ok(false) => Ok(None),
-                    Err(err) => Err(err),
-                };
-                classify_poll(timeout, started.elapsed(), result)
-            }
-            TerminalInput::Termina { reader, .. } => {
-                match poll_termina_event(reader, timeout, started, &self.awaiting_osc11) {
-                    Ok(TerminaPoll::BackgroundMode(mode)) => PollOutcome::BackgroundMode(mode),
-                    Ok(TerminaPoll::Event(ev)) => PollOutcome::Event(ev),
-                    Ok(TerminaPoll::None) => classify_poll(timeout, started.elapsed(), Ok(None)),
-                    Err(err) => classify_poll(timeout, started.elapsed(), Err(err)),
-                }
-            }
+        match poll_termina_event(&self.reader, timeout, started, &self.awaiting_osc11) {
+            Ok(TerminaPoll::BackgroundMode(mode)) => PollOutcome::BackgroundMode(mode),
+            Ok(TerminaPoll::Event(ev)) => PollOutcome::Event(ev),
+            Ok(TerminaPoll::None) => classify_poll(timeout, started.elapsed(), Ok(None)),
+            Err(err) => classify_poll(timeout, started.elapsed(), Err(err)),
         }
     }
 
@@ -898,7 +515,7 @@ impl TerminalGuard {
         let next_buf = completed.buffer;
 
         self.frame_bytes.store(0, Ordering::Relaxed);
-        let _ = self.backend.begin_sync_update();
+        let _ = begin_sync_update(&mut self.backend);
         if resized {
             self.backend.clear_region(ClearType::All)?;
         }
@@ -943,12 +560,11 @@ impl TerminalGuard {
         }
 
         let t_draw = Instant::now();
-        let _ = self.backend.end_sync_update();
+        let _ = end_sync_update(&mut self.backend);
         Backend::flush(&mut self.backend)?;
         let t_flush = Instant::now();
         let bytes = self.frame_bytes.load(Ordering::Relaxed);
         tracing::debug!(
-            backend = self.backend_kind().as_str(),
             scroll_region = self.scroll_region_enabled,
             scroll_shift,
             cols = size.width,
@@ -964,7 +580,7 @@ impl TerminalGuard {
 
     /// Write raw ANSI bytes directly to the terminal stdout.
     pub fn write_frame(&mut self, frame: &str) -> io::Result<()> {
-        execute!(&mut self.backend, cursor::MoveTo(0, 0))?;
+        self.backend.write_all(b"\x1b[H")?;
         self.backend.write_all(frame.as_bytes())?;
         Write::flush(&mut self.backend)?;
         self.screen_buf = None;
@@ -1020,7 +636,6 @@ impl Drop for TerminalGuard {
 mod tests {
     use std::{io, time::Duration};
 
-    use crossterm::event::Event;
     use ratatui::{
         Terminal,
         backend::TestBackend,
@@ -1029,6 +644,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::event::Event;
 
     #[test]
     fn test_ratatui_test_backend_draw() {
@@ -1047,27 +663,6 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer[(1, 1)].symbol(), "d");
-    }
-
-    #[test]
-    fn test_counting_writer_tracks_and_resets_bytes() {
-        use std::{
-            io::Write,
-            sync::{
-                Arc,
-                atomic::{AtomicUsize, Ordering},
-            },
-        };
-        let counter = Arc::new(AtomicUsize::new(0));
-        let mut cw = CountingWriter::new(Vec::new(), Arc::clone(&counter));
-        cw.write_all(b"hello ").unwrap();
-        cw.write_all(b"world").unwrap();
-        cw.flush().unwrap();
-        assert_eq!(counter.load(Ordering::Relaxed), 11);
-        counter.store(0, Ordering::Relaxed);
-        assert_eq!(counter.load(Ordering::Relaxed), 0);
-        cw.write_all(b"!").unwrap();
-        assert_eq!(counter.load(Ordering::Relaxed), 1);
     }
 
     #[test]
@@ -1098,9 +693,6 @@ mod tests {
 
     #[test]
     fn test_classify_poll_rejects_early_empty_return() {
-        // A hung-up descriptor never blocks: poll reports "no event"
-        // immediately instead of waiting out the timeout, which would spin the
-        // render loop.
         let outcome = classify_poll(
             Duration::from_millis(100),
             Duration::from_micros(200),
@@ -1114,8 +706,6 @@ mod tests {
 
     #[test]
     fn test_classify_poll_ignores_zero_timeout_drain() {
-        // The drain loop polls with a zero timeout, where an immediate empty
-        // return is the expected result rather than a disconnect signal.
         let outcome = classify_poll(Duration::ZERO, Duration::ZERO, Ok(None));
         assert!(
             matches!(outcome, PollOutcome::Idle),
@@ -1147,25 +737,6 @@ mod tests {
             matches!(outcome, PollOutcome::Idle),
             "an interrupted wait is not a disconnect: {outcome:?}"
         );
-    }
-
-    #[test]
-    fn test_backend_kind_parse_and_label() {
-        assert_eq!(BackendKind::parse(None), BackendKind::Termina);
-        assert_eq!(BackendKind::parse(Some("")), BackendKind::Termina);
-        assert_eq!(BackendKind::parse(Some("unknown")), BackendKind::Termina);
-        assert_eq!(BackendKind::parse(Some("termina")), BackendKind::Termina);
-        assert_eq!(BackendKind::parse(Some(" TERMINA ")), BackendKind::Termina);
-        assert_eq!(
-            BackendKind::parse(Some("crossterm")),
-            BackendKind::Crossterm
-        );
-        assert_eq!(
-            BackendKind::parse(Some(" CROSSTERM ")),
-            BackendKind::Crossterm
-        );
-        assert_eq!(BackendKind::Crossterm.as_str(), "crossterm");
-        assert_eq!(BackendKind::Termina.as_str(), "termina");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Terminal key event handling and Readline shortcut dispatch.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::buffer::Editor;
 
@@ -286,7 +286,7 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crate::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
 
