@@ -1,4 +1,4 @@
-//! CLI handler for `diffuse prune`.
+//! CLI handler for `diffuse logs`.
 
 use std::{
     io::{self, BufRead, IsTerminal, Write},
@@ -9,10 +9,16 @@ use std::{
 
 use diffuse::logging::{default_state_dir, delete_pruned_logs, format_bytes, scan_prunable_logs};
 
-use crate::PruneArgs;
+use crate::{LogsAction, LogsArgs, PruneArgs};
 
-/// Execute `diffuse prune` against the platform default diffuse state directory.
-pub fn run_prune_command(args: &PruneArgs) -> io::Result<()> {
+/// Execute a `diffuse logs` subcommand.
+pub fn run_logs_command(args: &LogsArgs) -> io::Result<()> {
+    match &args.action {
+        LogsAction::Prune(prune_args) => run_prune_command(prune_args),
+    }
+}
+
+fn run_prune_command(args: &PruneArgs) -> io::Result<()> {
     let Some(state_dir) = default_state_dir() else {
         eprintln!("diffuse: could not determine default state directory");
         process::exit(2);

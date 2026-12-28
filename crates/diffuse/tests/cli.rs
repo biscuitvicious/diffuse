@@ -4893,7 +4893,7 @@ fn prune_cli_dry_run_non_tty_guard_and_yes_deletion() {
     let mut dry_cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
     configure_isolated_log_env(&mut dry_cmd, tmp.path());
     let dry_out = dry_cmd
-        .args(["prune", "--days", "0", "--dry-run"])
+        .args(["logs", "prune", "--days", "0", "--dry-run"])
         .output()
         .unwrap();
     assert_eq!(dry_out.status.code(), Some(0));
@@ -4908,7 +4908,7 @@ fn prune_cli_dry_run_non_tty_guard_and_yes_deletion() {
     let mut refuse_cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
     configure_isolated_log_env(&mut refuse_cmd, tmp.path());
     let refuse_out = refuse_cmd
-        .args(["prune", "--days", "0"])
+        .args(["logs", "prune", "--days", "0"])
         .stdin(Stdio::piped())
         .output()
         .unwrap();
@@ -4920,7 +4920,7 @@ fn prune_cli_dry_run_non_tty_guard_and_yes_deletion() {
     let mut yes_cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
     configure_isolated_log_env(&mut yes_cmd, tmp.path());
     let yes_out = yes_cmd
-        .args(["prune", "--days", "0", "--yes"])
+        .args(["logs", "prune", "--days", "0", "--yes"])
         .output()
         .unwrap();
     assert_eq!(
@@ -4941,7 +4941,7 @@ fn prune_cli_dry_run_non_tty_guard_and_yes_deletion() {
     let mut keep_cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
     configure_isolated_log_env(&mut keep_cmd, tmp.path());
     let keep_out = keep_cmd
-        .args(["prune", "--days", "7", "--yes"])
+        .args(["logs", "prune", "--days", "7", "--yes"])
         .output()
         .unwrap();
     assert_eq!(keep_out.status.code(), Some(0));

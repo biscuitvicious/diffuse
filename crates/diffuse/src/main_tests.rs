@@ -4,7 +4,7 @@ use clap::Parser;
 
 use diffuse::prelude::*;
 
-use super::{Args, SubCommand, ThemeTarget, is_terminal_interactive, route_mode};
+use super::{Args, LogsAction, SubCommand, ThemeTarget, is_terminal_interactive, route_mode};
 
 #[test]
 fn piped_diff_is_stream_mode() {
@@ -595,39 +595,44 @@ fn test_cli_args_structure() {
 }
 
 #[test]
-fn test_cli_args_prune() {
-    let args = Args::try_parse_from(["diffuse", "prune"]).unwrap();
-    if let Some(SubCommand::Prune(prune)) = args.command {
+fn test_cli_args_logs_prune() {
+    let args = Args::try_parse_from(["diffuse", "logs", "prune"]).unwrap();
+    if let Some(SubCommand::Logs(logs)) = args.command {
+        let LogsAction::Prune(prune) = logs.action;
         assert_eq!(prune.days, 7);
         assert!(!prune.dry_run);
         assert!(!prune.yes);
     } else {
-        panic!("expected Prune subcommand");
+        panic!("expected Logs subcommand");
     }
 
-    let args = Args::try_parse_from(["diffuse", "prune", "--days", "3", "--dry-run"]).unwrap();
-    if let Some(SubCommand::Prune(prune)) = args.command {
+    let args =
+        Args::try_parse_from(["diffuse", "logs", "prune", "--days", "3", "--dry-run"]).unwrap();
+    if let Some(SubCommand::Logs(logs)) = args.command {
+        let LogsAction::Prune(prune) = logs.action;
         assert_eq!(prune.days, 3);
         assert!(prune.dry_run);
         assert!(!prune.yes);
     } else {
-        panic!("expected Prune subcommand");
+        panic!("expected Logs subcommand");
     }
 
-    let args = Args::try_parse_from(["diffuse", "prune", "--days", "0", "-y"]).unwrap();
-    if let Some(SubCommand::Prune(prune)) = args.command {
+    let args = Args::try_parse_from(["diffuse", "logs", "prune", "--days", "0", "-y"]).unwrap();
+    if let Some(SubCommand::Logs(logs)) = args.command {
+        let LogsAction::Prune(prune) = logs.action;
         assert_eq!(prune.days, 0);
         assert!(!prune.dry_run);
         assert!(prune.yes);
     } else {
-        panic!("expected Prune subcommand");
+        panic!("expected Logs subcommand");
     }
 
-    let args = Args::try_parse_from(["diffuse", "prune", "--yes"]).unwrap();
-    if let Some(SubCommand::Prune(prune)) = args.command {
+    let args = Args::try_parse_from(["diffuse", "log", "prune", "--yes"]).unwrap();
+    if let Some(SubCommand::Logs(logs)) = args.command {
+        let LogsAction::Prune(prune) = logs.action;
         assert!(prune.yes);
     } else {
-        panic!("expected Prune subcommand");
+        panic!("expected Logs subcommand");
     }
 }
 
@@ -687,7 +692,7 @@ fn test_clap_subcommands_help() {
     use clap::CommandFactory;
     let cmd = Args::command();
 
-    let subcommands = ["review", "parse", "notes", "prune"];
+    let subcommands = ["review", "parse", "notes", "logs"];
     for sub in subcommands {
         let sub_cmd = cmd
             .find_subcommand(sub)
@@ -695,6 +700,18 @@ fn test_clap_subcommands_help() {
         let help = sub_cmd.clone().render_help().to_string();
         assert!(!help.is_empty(), "empty help for {sub}");
     }
+
+    let logs_cmd = cmd.find_subcommand("logs").unwrap();
+    let logs_prune_help = logs_cmd
+        .find_subcommand("prune")
+        .expect("missing logs prune subcommand")
+        .clone()
+        .render_help()
+        .to_string();
+    assert!(
+        logs_prune_help.contains("EXAMPLES:"),
+        "missing EXAMPLES section in logs prune"
+    );
 
     let notes_cmd = cmd.find_subcommand("notes").unwrap();
     let notes_subcommands = [

@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// Default retention window in days for `diffuse prune`.
+/// Default retention window in days for `diffuse logs prune`.
 pub const DEFAULT_PRUNE_DAYS: u64 = 7;
 
 /// Seconds in one calendar day used for age cutoff calculations.

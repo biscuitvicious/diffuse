@@ -18,15 +18,15 @@ use diffuse::init_logging;
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod cli;
+mod logs_cli;
 mod notes_cli;
-mod prune_cli;
 
 #[path = "main_tests.rs"]
 #[cfg(test)]
 mod tests;
 
 pub use cli::{
-    args::{Args, NotesAction, NotesArgs, PruneArgs, RevisionArgs},
+    args::{Args, LogsAction, LogsArgs, NotesAction, NotesArgs, PruneArgs, RevisionArgs},
     theme::init_color_mode,
 };
 

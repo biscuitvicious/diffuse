@@ -29,7 +29,7 @@ reviewer (TUI). When piping input (`git diff | diffuse`) or specifying output fl
     diffuse --json                  Emit structured token-stream wire JSON
     git diff | diffuse              Process arbitrary diff piped into stdin
     diffuse notes                   List active review notes for current repo
-    diffuse prune                   Prune old log files with confirmation
+    diffuse logs prune              Prune old log files with confirmation
 
 ENVIRONMENT VARIABLES:
     DIFFUSE_THEME    Default color theme: auto (default), dark/default, light
@@ -739,6 +739,28 @@ quoted replies, and can be inspected in terminal, JSON, or Markdown formats.",
     )]
     Notes(Box<NotesArgs>),
 
+    /// Manage session log files.
+    #[command(
+        alias = "log",
+        about = "Manage session log files",
+        long_about = "Manage per-instance session log files stored under the diffuse logs directory.",
+        after_help = "TYPICAL USAGE & EXAMPLES:
+    diffuse logs prune              Prompt before deleting logs older than 7 days
+    diffuse logs prune --days 3     Prompt before deleting logs older than 3 days
+    diffuse logs prune --dry-run    List matching log files without deleting
+    diffuse logs prune --yes        Delete matching log files without prompting"
+    )]
+    Logs(LogsArgs),
+}
+
+#[derive(clap::Args, Debug, Clone)]
+pub struct LogsArgs {
+    #[command(subcommand)]
+    pub action: LogsAction,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum LogsAction {
     /// Prune old session log files with confirmation.
     #[command(
         about = "Prune old session log files with confirmation",
@@ -746,10 +768,10 @@ quoted replies, and can be inspected in terminal, JSON, or Markdown formats.",
 inactive managed log files older than --days days, skips actively locked sessions, \
 and deletes matching files after confirmation.",
         after_help = "TYPICAL USAGE & EXAMPLES:
-    diffuse prune                   Prompt before deleting logs older than 7 days
-    diffuse prune --days 3          Prompt before deleting logs older than 3 days
-    diffuse prune --dry-run         List matching log files without deleting
-    diffuse prune --yes             Delete matching log files without prompting"
+    diffuse logs prune              Prompt before deleting logs older than 7 days
+    diffuse logs prune --days 3     Prompt before deleting logs older than 3 days
+    diffuse logs prune --dry-run    List matching log files without deleting
+    diffuse logs prune --yes        Delete matching log files without prompting"
     )]
     Prune(PruneArgs),
 }
