@@ -31,7 +31,7 @@ TARGET="${TARGET:-${DIFFUSE_TARGET:-}}"
 echo "Target platform: ${TARGET:-$HOST_TARGET (cargo default)} (host: $HOST_TARGET)"
 
 # Ensure required toolchain and target are installed before performing operations
-ensure_toolchain_and_target "$TARGET" false
+ensure_toolchain_and_target "$TARGET"
 
 CARGO=(cargo)
 if [ -n "$PINNED_TOOLCHAIN" ] && command -v rustup >/dev/null 2>&1; then

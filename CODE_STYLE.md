@@ -6,25 +6,25 @@ This document specifies the code style, import conventions, formatting rules, an
 
 ## 1. Toolchain and formatting
 
-### Nightly formatter and linter
+### Formatter and linter
 
-Formatting and linting use nightly tooling:
+Formatting and linting use the pinned stable toolchain:
 
 - **Pinned stable toolchain**: Defined in [`rust-toolchain.toml`](rust-toolchain.toml).
-- **Formatter**: `cargo +nightly fmt` with [`rustfmt.toml`](rustfmt.toml). Relies on the nightly features `imports_granularity = "Crate"`, `wrap_comments = true`, and `format_code_in_doc_comments = true`.
+- **Formatter**: `cargo fmt` with [`rustfmt.toml`](rustfmt.toml) (stable `rustfmt` only). Crate-level import granularity, comment wrapping, and doc-comment formatting are maintained manually or via editor configuration.
 - **Linter**: `cargo clippy`, with zero warnings permitted.
 - **Line length**: `max_width = 100`.
 
 To format the workspace:
 
 ```bash
-cargo +nightly fmt
+cargo fmt
 ```
 
 To verify formatting:
 
 ```bash
-cargo +nightly fmt --all -- --check
+cargo fmt --all -- --check
 ```
 
 ---
@@ -41,7 +41,7 @@ Imports are organized into distinct groups, separated by a single blank line, or
 4. **Current crate**: `use crate::{...};`
 5. **Parent / super modules**: `use super::*;` (primarily in test submodules)
 
-Within each group, `rustfmt` alphabetizes and merges imports from the same crate into a single `use` block (`imports_granularity = "Crate"`).
+Within each group, `rustfmt` alphabetizes imports; merge imports from the same crate into a single `use` block manually or via editor configuration.
 
 ### Top-level imports and inline qualification
 

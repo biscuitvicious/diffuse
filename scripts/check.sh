@@ -116,18 +116,14 @@ else
 fi
 
 # Ensure required toolchain, components, and target are installed before performing operations
-ensure_toolchain_and_target "$TARGET" true
+ensure_toolchain_and_target "$TARGET"
 
 # 1. Format (apply directly in a single pass; unchanged files are left untouched)
 if [ "$fmt_mode" != "no" ]; then
     echo
-    echo "-----{ FORMAT: APPLY (NIGHTLY) }-----"
+    echo "-----{ FORMAT: APPLY }-----"
     t_start=$(date +%s%N)
-    FMT_CMD=(cargo fmt)
-    if command -v rustup >/dev/null 2>&1; then
-        FMT_CMD=(cargo +nightly fmt)
-    fi
-    "${FMT_CMD[@]}" --all
+    cargo fmt --all
     t_end=$(date +%s%N)
     echo "-----{ FORMAT: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"
 fi
@@ -268,7 +264,7 @@ if [ "$cross" != false ] && [ "$TARGET_EXPLICIT" != true ]; then
         runner="${cross_runners[$i]}"
         detail="${cross_details[$i]}"
 
-        ensure_toolchain_and_target "$cross_target" false
+        ensure_toolchain_and_target "$cross_target"
         if [ "$cross" = "test" ]; then
             echo
             echo "[$cross_target] running $tier ($detail)..."

@@ -24,24 +24,18 @@ jobs:
         with:
           submodules: true
 
-      - name: Install nightly rustfmt
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: nightly
-          components: rustfmt
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.101.0
-          components: clippy
+          components: clippy, rustfmt
           targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,x86_64-apple-darwin,aarch64-apple-darwin,x86_64-pc-windows-msvc
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Check formatting (nightly rustfmt)
-        run: cargo +nightly fmt --all -- --check
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
       - name: Check clippy
         run: cargo clippy --no-deps --workspace --all-targets -- -D warnings

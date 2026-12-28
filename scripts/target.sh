@@ -219,7 +219,6 @@ detect_native_target() {
 # An empty target skips the triple provisioning (cargo default target).
 ensure_toolchain_and_target() {
     local target="$1"
-    local need_nightly="${2:-false}"
 
     if ! command -v rustup >/dev/null 2>&1; then
         return 0
@@ -243,16 +242,6 @@ ensure_toolchain_and_target() {
         && [ -z "${CC_x86_64_unknown_linux_musl:-}" ] \
         && command -v musl-gcc >/dev/null 2>&1; then
         export CC_x86_64_unknown_linux_musl=musl-gcc
-    fi
-
-    # 2. Nightly toolchain (for check.sh fmt)
-    if [ "$need_nightly" = "true" ]; then
-        if ! rustup toolchain list 2>/dev/null | grep -Fq "nightly"; then
-            echo "Installing nightly toolchain..."
-            rustup toolchain install nightly --profile minimal --component rustfmt
-        fi
-        # Ensure nightly has rustfmt component
-        rustup component add --toolchain nightly rustfmt 2>/dev/null || true
     fi
 }
 

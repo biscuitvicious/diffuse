@@ -321,7 +321,7 @@ integrators embedding *diffuse* and contributors navigating the codebase:
 Review the contributor guidelines and project standards before submitting
 pull requests:
 
-- [Code Style & Conventions](CODE_STYLE.md) — Nightly formatting rules, import grouping, and top-down component layout.
+- [Code Style & Conventions](CODE_STYLE.md) — Formatting rules, import grouping, and top-down component layout.
 - [Architecture & Implementation Guidelines](GUIDELINES.md) — Subsystem boundaries, fail-fast invariants, and algorithmic decoupling rules.
 - [Agent & Contributor Guidelines](AGENTS.md) — Standard development workflows, test-first discipline, and engineering plan conventions.
 - [Golden Acceptance Test Guidelines](tests/AGENTS.md) — Review discipline, golden corpus validation gates, and fixture regeneration mechanics.

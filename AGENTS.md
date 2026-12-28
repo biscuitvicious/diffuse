@@ -3,7 +3,7 @@
 ## Bootstrap
 
 - Read and apply [`GUIDELINES.md`](GUIDELINES.md) as a global imperative. Track and internalize any changes made.
-- Read and adhere to [`CODE_STYLE.md`](CODE_STYLE.md) for code style, nightly formatting, import hierarchy, top-down component ordering, and data modeling invariants.
+- Read and adhere to [`CODE_STYLE.md`](CODE_STYLE.md) for code style, formatting, import hierarchy, top-down component ordering, and data modeling invariants.
 - Read and enforce [`tests/AGENTS.md`](tests/AGENTS.md) for acceptance criteria, frozen golden corpus immutability, dual-leg verification, and visual sign-off discipline.
 - Follow [`plan/Plan Guidelines.md`](plan/Plan%20Guidelines.md) for active engineering proposals, phase status markers (`[ ]`, `[·]`, `[x]`), and plan lifecycle management.
 
@@ -80,7 +80,7 @@ Every modification, bug fix, or feature must expand the automated test suite und
 
 1. **Failing tests**: Author the golden-driven integration test (reproducing defect or specifying behavior) plus any complementary unit tests for non-golden edge branches, and confirm their failure.
 2. **Implementation**: Make the minimal changes required; verify all existing and new tests pass.
-3. **Verification gate**: Execute `scripts/check.sh` after every change (applies nightly `rustfmt`, runs `clippy --fix`, and executes all cargo tests). All checks must pass with zero warnings. Do not run `cargo fmt` or `cargo clippy` separately — `scripts/check.sh` already applies both to the maximum extent.
+3. **Verification gate**: Execute `scripts/check.sh` after every change (applies `rustfmt`, runs `clippy --fix`, and executes all cargo tests). All checks must pass with zero warnings. Do not run `cargo fmt` or `cargo clippy` separately — `scripts/check.sh` already applies both to the maximum extent.
 4. **Golden review**: If golden outputs change, review diffs per [`tests/AGENTS.md`](tests/AGENTS.md) to confirm that changes are strictly improvements or equivalent.
 5. **Installation**: `scripts/check.sh` installs the development binary (`~/.cargo/bin/diffuse`) automatically. Release builds are compiled via `scripts/install.sh`.
 6. **Pre-commit review, cleanup & sign-off**: At the end of each task, perform a code review and cleanup pass of the changes, and perform any refactorings motivated by the changes so code quality does not deteriorate. Present the result together with the change summary, always pausing before committing to allow for user testing. Do not commit changes without explicit instruction.
@@ -88,7 +88,7 @@ Every modification, bug fix, or feature must expand the automated test suite und
 ## Conventions and standards
 
 - **Rust toolchain**: Pinned in [`rust-toolchain.toml`](rust-toolchain.toml) (Edition 2024).
-- **Code style and formatting**: Nightly `cargo fmt` and `cargo clippy -- -D warnings`, enforced by `scripts/check.sh`. Detailed component layout and import conventions are specified in [`CODE_STYLE.md`](CODE_STYLE.md).
+- **Code style and formatting**: `cargo fmt` and `cargo clippy -- -D warnings`, enforced by `scripts/check.sh`. Detailed component layout and import conventions are specified in [`CODE_STYLE.md`](CODE_STYLE.md).
 - **Architectural guidelines**: Decoupling, fail-fast invariants, and algorithmic rules are specified in [`GUIDELINES.md`](GUIDELINES.md).
 - **Documentation and tone standards**: All official project documentation (including [`README.md`](README.md), user guides, API docstrings, and architectural specifications) must maintain a clean, neutral, and academic tone. Avoid colloquialisms, promotional phrasing, and informal conversational commentary. Use American spelling per the GOV.UK spelling exception in [`GUIDELINES.md`](GUIDELINES.md).
 - **Engineering plans**: Active design proposals follow [`plan/Plan Guidelines.md`](plan/Plan%20Guidelines.md). Completed plans are archived under `plan/done/`.
