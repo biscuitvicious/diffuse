@@ -397,6 +397,18 @@ featuring summary count badges, syntax-highlighted code blocks, and review notes
     )]
     pub markdown: bool,
 
+    /// Emit plain-text structural diff output (row classifications and runs).
+    #[arg(
+        long,
+        global = true,
+        help_heading = "Output Formats",
+        help = "Emit plain-text structural diff output (row classifications and runs)",
+        long_help = "Emit a style-free plain-text structural representation of the analyzed \
+diff, showing file headers, hunk headers, and each row's classification, move group, and merged \
+subword runs."
+    )]
+    pub structure: bool,
+
     // Theme & Styling
     /// Control ANSI colorization ('always', 'never', or 'auto').
     #[arg(
@@ -597,16 +609,18 @@ pub enum SubCommand {
         revision: RevisionArgs,
     },
 
-    /// Parse a diff and emit structured token-stream JSON, JSON Lines, or
-    /// Markdown.
+    /// Parse a diff and emit structured token-stream JSON, JSON Lines,
+    /// Markdown, or plain-text structure output.
     #[command(
-        about = "Parse diff and emit structured token-stream JSON, JSONL, or Markdown",
+        about = "Parse diff and emit JSON, JSONL, Markdown, or structure output",
         long_about = "Parses a unified diff and executes the full diffuse analysis pipeline \
 (hunk pairing, shift minimization, relocation detection, token alignment, and \
-review notes integration). Emits the structured result as JSON, JSON Lines, or Markdown.",
+review notes integration). Emits the structured result as JSON, JSON Lines, Markdown, or \
+plain-text structural row output.",
         after_help = "TYPICAL USAGE & PIPELINES:
     git diff | diffuse parse --json
     git diff | diffuse parse --jsonl
+    git diff | diffuse parse --structure
     git diff | diffuse parse -m > diff_summary.md
     diffuse parse --diff changes.patch --show-source -m"
     )]
@@ -658,6 +672,18 @@ review notes integration). Emits the structured result as JSON, JSON Lines, or M
             long_help = "Emit raw colorized diff without subword token alignment or relocation detection."
         )]
         raw: bool,
+
+        /// Emit plain-text structural diff output (row classifications and
+        /// runs).
+        #[arg(
+            long,
+            help_heading = "Format Options",
+            help = "Emit plain-text structural diff output (row classifications and runs)",
+            long_help = "Emit a style-free plain-text structural representation of the analyzed \
+diff, showing file headers, hunk headers, and each row's classification, move group, and merged \
+subword runs."
+        )]
+        structure: bool,
 
         /// Include resolved notes in output.
         #[arg(

@@ -575,6 +575,26 @@ fn test_cli_args_resolved_all_show_source() {
 }
 
 #[test]
+fn test_cli_args_structure() {
+    let args = Args::try_parse_from(["diffuse", "--structure"]).unwrap();
+    assert!(args.structure);
+
+    let args = Args::try_parse_from(["diffuse", "review", "--structure"]).unwrap();
+    assert!(args.structure);
+
+    let args = Args::try_parse_from(["diffuse", "parse", "--structure"]).unwrap();
+    if let Some(SubCommand::Parse { structure, .. }) = args.command {
+        assert!(structure);
+    } else {
+        panic!("expected Parse subcommand");
+    }
+
+    let args = Args::try_parse_from(["diffuse", "--structure", "parse"]).unwrap();
+    assert!(args.structure);
+    assert!(matches!(args.command, Some(SubCommand::Parse { .. })));
+}
+
+#[test]
 fn test_clap_debug_assert() {
     use clap::CommandFactory;
     Args::command().debug_assert();
@@ -600,6 +620,7 @@ fn test_clap_root_help_sections_and_options() {
     assert!(help.contains("--json"));
     assert!(help.contains("--jsonl"));
     assert!(help.contains("-m, --markdown"));
+    assert!(help.contains("--structure"));
     assert!(help.contains("--theme"));
     assert!(help.contains("--notes-file"));
     assert!(help.contains("~/.local/state/diffuse/notes.json"));

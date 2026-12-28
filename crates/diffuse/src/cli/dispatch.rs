@@ -21,7 +21,8 @@ use diffuse::{
     prelude::*,
     render::{
         Badge, GutterSide, MarkdownFileSummary, render_file_diff_projected, render_file_markdown,
-        render_markdown_summary, render_raw_file_diff_with_width, summarize_file_markdown,
+        render_file_structure, render_markdown_summary, render_raw_file_diff_with_width,
+        summarize_file_markdown,
     },
     streaming::{
         self, GitRepoMeta, StreamParseOutcome, spawn_git_compare_stream_pipeline,
@@ -128,67 +129,70 @@ pub fn dispatch(args: &Args) -> io::Result<()> {
         .max(1);
     streaming::init_thread_pool(workers);
 
-    let (explicit_cmd, git_revs, pathspecs, is_json, is_jsonl, is_markdown, is_raw, diff_opt) =
-        match &args.command {
-            Some(SubCommand::Review {
-                revision: sub_revision,
-            }) => {
-                let mut ga = args.revision.git_revs.clone();
-                ga.extend(sub_revision.git_revs.iter().cloned());
-                let mut ps = args.revision.pathspecs.clone();
-                ps.extend(sub_revision.pathspecs.iter().cloned());
-                (
-                    Some("review"),
-                    ga,
-                    ps,
+    let (explicit_cmd, git_revs, pathspecs, explicit_format, diff_opt) = match &args.command {
+        Some(SubCommand::Review {
+            revision: sub_revision,
+        }) => {
+            let mut ga = args.revision.git_revs.clone();
+            ga.extend(sub_revision.git_revs.iter().cloned());
+            let mut ps = args.revision.pathspecs.clone();
+            ps.extend(sub_revision.pathspecs.iter().cloned());
+            (
+                Some("review"),
+                ga,
+                ps,
+                resolve_explicit_format(
                     args.json,
                     args.jsonl,
                     args.markdown,
                     args.raw,
-                    args.diff.clone(),
-                )
-            }
-            Some(SubCommand::Parse {
-                diff,
-                json,
-                jsonl,
-                markdown,
-                raw,
-                resolved: _,
-                all: _,
-                show_source: _,
-            }) => {
-                let md = *markdown || args.markdown;
-                let rw = *raw || args.raw;
-                let j = if !*json && !*jsonl && !md && !rw {
-                    true
-                } else {
-                    *json || args.json
-                };
-                let jl = *jsonl || args.jsonl;
-                (
-                    Some("parse"),
-                    Vec::new(),
-                    Vec::new(),
-                    j,
-                    jl,
-                    md,
-                    rw,
-                    diff.clone().or_else(|| args.diff.clone()),
-                )
-            }
-            None => (
-                None,
-                args.revision.git_revs.clone(),
-                args.revision.pathspecs.clone(),
+                    args.structure,
+                ),
+                args.diff.clone(),
+            )
+        }
+        Some(SubCommand::Parse {
+            diff,
+            json,
+            jsonl,
+            markdown,
+            raw,
+            structure,
+            resolved: _,
+            all: _,
+            show_source: _,
+        }) => {
+            let format = resolve_explicit_format(
+                *json || args.json,
+                *jsonl || args.jsonl,
+                *markdown || args.markdown,
+                *raw || args.raw,
+                *structure || args.structure,
+            )
+            .or(Some(OneShotMode::Json));
+            (
+                Some("parse"),
+                Vec::new(),
+                Vec::new(),
+                format,
+                diff.clone().or_else(|| args.diff.clone()),
+            )
+        }
+        None => (
+            None,
+            args.revision.git_revs.clone(),
+            args.revision.pathspecs.clone(),
+            resolve_explicit_format(
                 args.json,
                 args.jsonl,
                 args.markdown,
                 args.raw,
-                args.diff.clone(),
+                args.structure,
             ),
-            Some(SubCommand::Notes(_)) => unreachable!(),
-        };
+            args.diff.clone(),
+        ),
+        Some(SubCommand::Notes(_)) => unreachable!(),
+    };
 
     let show_resolved = match &args.command {
         Some(SubCommand::Parse { resolved, all, .. }) => {
@@ -201,14 +205,7 @@ pub fn dispatch(args: &Args) -> io::Result<()> {
         _ => args.show_source,
     };
 
-    let no_tui = args.no_tui
-        || args.pager
-        || args.left
-        || args.right
-        || is_markdown
-        || is_raw
-        || is_json
-        || is_jsonl;
+    let no_tui = args.no_tui || args.pager || args.left || args.right || explicit_format.is_some();
 
     // Direct path diffing: `diffuse <file1> <file2>` or `diffuse <dir1>
     // <dir2>`.
@@ -221,10 +218,7 @@ pub fn dispatch(args: &Args) -> io::Result<()> {
                 p1,
                 p2,
                 &pathspecs,
-                is_json,
-                is_jsonl,
-                is_markdown,
-                is_raw,
+                explicit_format,
                 show_resolved,
                 show_source,
                 no_tui,
@@ -266,10 +260,7 @@ pub fn dispatch(args: &Args) -> io::Result<()> {
             reader,
             diff_opt.as_deref(),
             &pathspecs,
-            is_json,
-            is_jsonl,
-            is_markdown,
-            is_raw,
+            explicit_format,
             show_resolved,
             show_source,
             no_tui,
@@ -283,10 +274,7 @@ pub fn dispatch(args: &Args) -> io::Result<()> {
         args,
         &git_revs,
         &pathspecs,
-        is_json,
-        is_jsonl,
-        is_markdown,
-        is_raw,
+        explicit_format,
         show_resolved,
         show_source,
         no_tui,
@@ -302,10 +290,7 @@ fn dispatch_path_diff(
     p1: &Path,
     p2: &Path,
     pathspecs: &[OsString],
-    is_json: bool,
-    is_jsonl: bool,
-    is_markdown: bool,
-    is_raw: bool,
+    explicit_format: Option<OneShotMode>,
     show_resolved: bool,
     show_source: bool,
     no_tui: bool,
@@ -345,7 +330,11 @@ fn dispatch_path_diff(
     };
 
     let is_tui = !no_tui && stdout_tty && is_terminal_interactive(stdin_tty);
-    let include_raw_hunks = is_tui || is_raw || is_markdown;
+    let include_raw_hunks = is_tui
+        || matches!(
+            explicit_format,
+            Some(OneShotMode::Raw | OneShotMode::Markdown)
+        );
 
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
@@ -394,10 +383,7 @@ fn dispatch_path_diff(
 
     let one_shot = OneShotPlan::from_args(
         args,
-        is_json,
-        is_jsonl,
-        is_markdown,
-        is_raw,
+        explicit_format.unwrap_or(OneShotMode::Pager),
         show_resolved,
         show_source,
         stdout_tty,
@@ -421,10 +407,7 @@ fn dispatch_diff_stream(
     reader: Option<Box<dyn io::BufRead + Send + 'static>>,
     diff_opt: Option<&Path>,
     pathspecs: &[OsString],
-    is_json: bool,
-    is_jsonl: bool,
-    is_markdown: bool,
-    is_raw: bool,
+    explicit_format: Option<OneShotMode>,
     show_resolved: bool,
     show_source: bool,
     no_tui: bool,
@@ -454,7 +437,11 @@ fn dispatch_diff_stream(
     };
 
     let is_tui = !no_tui && stdout_tty && is_terminal_interactive(stdin_tty);
-    let include_raw_hunks = is_tui || is_raw || is_markdown;
+    let include_raw_hunks = is_tui
+        || matches!(
+            explicit_format,
+            Some(OneShotMode::Raw | OneShotMode::Markdown)
+        );
 
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
@@ -526,10 +513,7 @@ fn dispatch_diff_stream(
 
     let one_shot = OneShotPlan::from_args(
         args,
-        is_json,
-        is_jsonl,
-        is_markdown,
-        is_raw,
+        explicit_format.unwrap_or(OneShotMode::Pager),
         show_resolved,
         show_source,
         stdout_tty,
@@ -580,10 +564,7 @@ fn dispatch_git_review(
     args: &Args,
     git_revs: &[OsString],
     pathspecs: &[OsString],
-    is_json: bool,
-    is_jsonl: bool,
-    is_markdown: bool,
-    is_raw: bool,
+    explicit_format: Option<OneShotMode>,
     show_resolved: bool,
     show_source: bool,
     no_tui: bool,
@@ -635,7 +616,11 @@ fn dispatch_git_review(
     };
 
     let is_tui = !no_tui && stdout_tty && is_terminal_interactive(stdin_tty);
-    let include_raw_hunks = is_tui || is_raw || is_markdown;
+    let include_raw_hunks = is_tui
+        || matches!(
+            explicit_format,
+            Some(OneShotMode::Raw | OneShotMode::Markdown)
+        );
 
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
@@ -687,10 +672,7 @@ fn dispatch_git_review(
 
     let one_shot = OneShotPlan::from_args(
         args,
-        is_json,
-        is_jsonl,
-        is_markdown,
-        is_raw,
+        explicit_format.unwrap_or(OneShotMode::Pager),
         show_resolved,
         show_source,
         stdout_tty,
@@ -710,10 +692,38 @@ fn dispatch_git_review(
     write_one_shot_stream(consumer, &one_shot, Some(meta_rx))
 }
 
+fn resolve_explicit_format(
+    json: bool,
+    jsonl: bool,
+    markdown: bool,
+    raw: bool,
+    structure: bool,
+) -> Option<OneShotMode> {
+    if markdown {
+        Some(OneShotMode::Markdown)
+    } else if raw {
+        Some(OneShotMode::Raw)
+    } else if structure {
+        Some(OneShotMode::Structure)
+    } else if jsonl {
+        Some(OneShotMode::Jsonl)
+    } else if json {
+        Some(OneShotMode::Json)
+    } else {
+        None
+    }
+}
+
 /// Pager output is the terminal the user is reading, so it may ask the
 /// terminal for its background once; every other one-shot mode stays
 /// query-free and relies on the environment indicators alone.
-fn one_shot_target(args: &Args) -> ThemeTarget {
+fn one_shot_target(args: &Args, mode: OneShotMode) -> ThemeTarget {
+    if matches!(
+        mode,
+        OneShotMode::Json | OneShotMode::Jsonl | OneShotMode::Structure
+    ) {
+        return ThemeTarget::Batch;
+    }
     if args.pager || args.no_tui {
         ThemeTarget::Pager
     } else {
@@ -727,6 +737,7 @@ enum OneShotMode {
     Jsonl,
     Markdown,
     Raw,
+    Structure,
     Pager,
 }
 
@@ -749,30 +760,15 @@ enum OneShotItem {
 }
 
 impl OneShotPlan {
-    #[allow(clippy::too_many_arguments)]
     fn from_args(
         args: &Args,
-        is_json: bool,
-        is_jsonl: bool,
-        is_markdown: bool,
-        is_raw: bool,
+        mode: OneShotMode,
         show_resolved: bool,
         show_source: bool,
         stdout_tty: bool,
         colorize: bool,
     ) -> Self {
-        let theme = resolve_theme(args.theme.as_deref(), one_shot_target(args));
-        let mode = if is_markdown {
-            OneShotMode::Markdown
-        } else if is_raw {
-            OneShotMode::Raw
-        } else if is_jsonl {
-            OneShotMode::Jsonl
-        } else if is_json {
-            OneShotMode::Json
-        } else {
-            OneShotMode::Pager
-        };
+        let theme = resolve_theme(args.theme.as_deref(), one_shot_target(args, mode));
         let term_width = if matches!(mode, OneShotMode::Raw | OneShotMode::Pager) {
             detect_terminal_width()
         } else {
@@ -853,6 +849,7 @@ impl OneShotPlan {
                 }
                 OneShotItem::Bytes(rendered.into_bytes())
             }
+            OneShotMode::Structure => OneShotItem::Bytes(render_file_structure(&file).into_bytes()),
             OneShotMode::Pager => {
                 // Stream each file as it is parsed. The total is only known
                 // once the stream ends, so the banner carries the position
@@ -950,7 +947,7 @@ fn write_one_shot_stream(
                 return Err(e);
             }
         }
-        OneShotMode::Jsonl | OneShotMode::Pager => {
+        OneShotMode::Jsonl | OneShotMode::Pager | OneShotMode::Structure => {
             for item in consumer {
                 let OneShotItem::Bytes(bytes) = item else {
                     unreachable!();

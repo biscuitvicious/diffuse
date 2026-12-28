@@ -14,6 +14,7 @@ pub mod markdown;
 pub mod notes;
 pub mod row;
 pub mod span;
+pub mod structure;
 pub mod theme;
 pub mod width;
 
@@ -25,5 +26,6 @@ pub use markdown::*;
 pub use notes::*;
 pub use row::*;
 pub use span::*;
+pub use structure::*;
 pub use theme::*;
 pub use width::*;

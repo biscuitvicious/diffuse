@@ -1575,32 +1575,6 @@ fn assert_markdown_matches(output: &PipelineOutput, name: &str) {
     }
 }
 
-/// Render every row of every file through its `Display` form: one
-/// `=== path ===` line per file, one `@@ … @@` line per hunk, then one line
-/// per row. A structural, style-free view of the engine's row classification,
-/// run merging and peer grouping, for review and regression diffing.
-fn render_structure(output: &PipelineOutput) -> String {
-    let mut out = String::new();
-    for file in &output.files {
-        out.push_str(&format!(
-            "=== {} ===\n",
-            diffuse::core::parse::path_display(&file.path)
-        ));
-        for hunk in &file.hunks {
-            out.push_str(&format!(
-                "@@ -{},{} +{},{} @@\n",
-                hunk.old_start, hunk.old_count, hunk.new_start, hunk.new_count
-            ));
-            for row in &hunk.rows {
-                out.push_str(&row.to_string());
-                out.push('\n');
-            }
-        }
-        out.push('\n');
-    }
-    out
-}
-
 fn format_structure_diff(name: &str, actual: &str, expected: &str) -> String {
     use std::fmt::Write as _;
 
@@ -1678,7 +1652,7 @@ fn print_structure_diff(name: &str, actual: &str, expected: &str) {
 }
 
 fn assert_structure_matches(output: &PipelineOutput, name: &str) {
-    let actual = render_structure(output);
+    let actual = diffuse::render_structure_output(output);
     let path = expected_structure_path(name);
     if env::var("GEN_GOLDEN").is_ok() || env::var("UPDATE_STRUCTURE").is_ok() {
         write_file_plain(&path, actual.as_bytes())
@@ -1728,6 +1702,63 @@ fn hermetic_bin_cmd() -> Command {
         }
     }
     cmd
+}
+
+fn run_bin_structure_leg(name: &str) {
+    if env::var("GEN_GOLDEN").is_ok() || env::var("UPDATE_STRUCTURE").is_ok() {
+        return;
+    }
+    let fixture = load_fixture(name);
+    let old_dir = fixture_old_dir(name);
+    let new_dir = fixture_new_dir(name);
+    let input = fixture.diff.as_bytes();
+    let mut cmd = hermetic_bin_cmd();
+    cmd.arg("parse").arg("--structure");
+    if let Some(ref notes_path) = fixture.notes_file {
+        cmd.arg("--notes-file").arg(notes_path);
+    }
+    if let Some(ref repo_key) = fixture.repo_key {
+        cmd.arg("--repo-key").arg(repo_key);
+    }
+    if let Some(ref rev_key) = fixture.rev_key {
+        cmd.arg("--rev-key").arg(rev_key);
+    }
+    if let Some(ref old_dir) = old_dir {
+        cmd.arg("--old-dir").arg(old_dir);
+    }
+    if let Some(ref new_dir) = new_dir {
+        cmd.arg("--new-dir").arg(new_dir);
+    }
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the diffuse binary in structure mode");
+    {
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(input)
+            .expect("write the diff");
+    }
+    let out = child.wait_with_output().expect("wait for the bin");
+    assert!(
+        out.status.success(),
+        "[{name}] the bin exited non-zero in structure mode: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bin_structure = String::from_utf8_lossy(&out.stdout).into_owned();
+    let path = expected_structure_path(name);
+    let expected = load_expected_file(&path, &format!("{name} structure"));
+    if bin_structure != *expected.as_ref() {
+        print_structure_diff(name, &bin_structure, expected.as_ref());
+        panic!(
+            "[{name}] bin structure output deviates from expected static golden ({}). See structure diff above.",
+            path.display()
+        );
+    }
 }
 
 fn run_bin_markdown_leg(name: &str) {
@@ -2382,6 +2413,7 @@ fn run_binary_test_impl(is_inited: bool, name: &str, num_files: usize) -> bool {
         return false;
     }
     run_bin_leg(name, num_files);
+    run_bin_structure_leg(name);
     run_bin_markdown_leg(name);
     run_bin_raw_leg(name);
     true

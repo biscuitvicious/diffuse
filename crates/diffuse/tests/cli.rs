@@ -4567,3 +4567,201 @@ fn test_cli_windows_backslash_pathspec() {
     assert_eq!(wire.files.len(), 1);
     assert_eq!(wire.files[0].path, Path::new("sub/mod.rs"));
 }
+
+#[test]
+fn structure_flag_git_review_and_review_subcommand() {
+    let dir = setup_repo();
+
+    let out_root = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .current_dir(dir.path())
+        .arg("--structure")
+        .output()
+        .unwrap();
+    assert_eq!(
+        out_root.status.code(),
+        Some(0),
+        "diffuse --structure failed: {}",
+        String::from_utf8_lossy(&out_root.stderr)
+    );
+
+    let out_review = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .current_dir(dir.path())
+        .args(["review", "--structure"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out_review.status.code(),
+        Some(0),
+        "diffuse review --structure failed: {}",
+        String::from_utf8_lossy(&out_review.stderr)
+    );
+
+    let stdout_root = String::from_utf8(out_root.stdout).unwrap();
+    let stdout_review = String::from_utf8(out_review.stdout).unwrap();
+    assert_eq!(stdout_root, stdout_review);
+    assert!(stdout_root.contains("=== a.txt ==="));
+    assert!(stdout_root.contains("@@ "));
+    assert!(!stdout_root.contains('\x1b'));
+
+    let out_json = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .current_dir(dir.path())
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(out_json.status.code(), Some(0));
+    let wire: diffuse::core::wire::PipelineOutput =
+        serde_json::from_slice(&out_json.stdout).unwrap();
+    assert_eq!(stdout_root, diffuse::render_structure_output(&wire));
+}
+
+#[test]
+fn structure_flag_piped_stdin_and_parse_subcommand() {
+    let diff = concat!(
+        "diff --git a/mod.rs b/mod.rs\n",
+        "--- a/mod.rs\n",
+        "+++ b/mod.rs\n",
+        "@@ -1,2 +1,2 @@\n",
+        "-let x = 1;\n",
+        "+let x = 2;\n",
+        " let y = 3;\n",
+        "diff --git a/added.rs b/added.rs\n",
+        "new file mode 100644\n",
+        "--- /dev/null\n",
+        "+++ b/added.rs\n",
+        "@@ -0,0 +1,1 @@\n",
+        "+fn added() {}\n",
+        "diff --git a/old_name.rs b/new_name.rs\n",
+        "similarity index 100%\n",
+        "rename from old_name.rs\n",
+        "rename to new_name.rs\n",
+    );
+    let expected = diffuse::render_structure_output(&diffuse::run_pipeline(diff, None));
+    assert!(expected.contains("=== mod.rs ===\n"));
+    assert!(expected.contains("=== added.rs ===\n"));
+    assert!(expected.contains("=== new_name.rs ===\n\n"));
+
+    for args in [
+        vec!["--structure"],
+        vec!["parse", "--structure"],
+        vec!["--structure", "parse"],
+        vec!["--structure", "--color=always"],
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(diff.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "diffuse {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(!stdout.contains('\x1b'), "must never emit ANSI: {args:?}");
+        assert_eq!(stdout, expected, "mismatch for diffuse {args:?}");
+    }
+}
+
+#[test]
+fn structure_flag_direct_path_diff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old_file = tmp.path().join("old.rs");
+    let new_file = tmp.path().join("new.rs");
+    fs::write(&old_file, "fn alpha() {}\n").unwrap();
+    fs::write(&new_file, "fn beta() {}\n").unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .args(["--structure", "--color=always"])
+        .arg(&old_file)
+        .arg(&new_file)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "direct path --structure failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.starts_with("=== "));
+    assert!(stdout.contains(" ===\n@@ -1,1 +1,1 @@\n"));
+    assert!(stdout.contains("alpha"));
+    assert!(stdout.contains("beta"));
+    assert!(!stdout.contains('\x1b'));
+}
+
+#[test]
+fn structure_flag_empty_diff() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .args(["parse", "--structure"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdin.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stdout.is_empty());
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_repo(dir.path()).unwrap();
+    commit_files(&repo, "init", &[("a.txt", "one\n")]).unwrap();
+    let clean_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
+        .current_dir(dir.path())
+        .arg("--structure")
+        .output()
+        .unwrap();
+    assert_eq!(clean_out.status.code(), Some(0));
+    assert!(clean_out.stdout.is_empty());
+}
+
+#[test]
+fn structure_flag_golden_corpus_parity() {
+    let corpus =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/diffuse-2026-08");
+    let diff_path = corpus.join("fixture/diff.patch");
+    let expected_path = corpus.join("expect/structure.txt");
+    if !diff_path.exists() || !expected_path.exists() {
+        return;
+    }
+
+    let diff = fs::read(&diff_path).unwrap();
+    let expected = fs::read_to_string(&expected_path).unwrap();
+
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
+    cmd.args(["parse", "--structure"]);
+    let old_dir = corpus.join("fixture/old");
+    let new_dir = corpus.join("fixture/new");
+    if old_dir.is_dir() {
+        cmd.arg("--old-dir").arg(&old_dir);
+    }
+    if new_dir.is_dir() {
+        cmd.arg("--new-dir").arg(&new_dir);
+    }
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&diff).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "parse --structure failed on diffuse-2026-08: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+}
