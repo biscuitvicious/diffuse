@@ -3359,17 +3359,17 @@ fn test_format_structure_diff_reports_enclosing_file_and_hunk() {
     let expected = "\
 === src/a.rs ===
 @@ -1,3 +1,3 @@
-   1    1   │fn main() {
-   2    2  ~│    let [-x][+y] = 1;
-   3    3   │}
+    1    1  │fn main() {
+    2    2 ~│    let [-x][+y] = 1;
+    3    3  │}
 ";
     let actual = "\
 === src/a.rs ===
 @@ -1,3 +1,3 @@
-   1    1   │fn main() {
-   2       -│    let x = 1;
-        2  +│    let y = 1;
-   3    3   │}
+    1    1  │fn main() {
+    2      -│    let x = 1;
+         2 +│    let y = 1;
+    3    3  │}
 ";
     let diff = format_structure_diff("demo", actual, expected);
     assert!(
@@ -3386,19 +3386,19 @@ fn test_format_structure_diff_reports_enclosing_file_and_hunk() {
         "must label diff with structure.txt paths:\n{diff}"
     );
     assert!(
-        diff.contains("EXP:    2    2  ~│    let [-x][+y] = 1;")
-            && diff.contains("ACT:    2       -│    let x = 1;"),
+        diff.contains("EXP:     2    2 ~│    let [-x][+y] = 1;")
+            && diff.contains("ACT:     2      -│    let x = 1;"),
         "must show first mismatch line:\n{diff}"
     );
 
     // Trailing-line mismatch when one side is a prefix of the other.
-    let shorter = "=== src/a.rs ===\n@@ -1,1 +1,1 @@\n   1    1   │ok\n";
-    let longer = "=== src/a.rs ===\n@@ -1,1 +1,1 @@\n   1    1   │ok\n   2    2   │extra\n";
+    let shorter = "=== src/a.rs ===\n@@ -1,1 +1,1 @@\n    1    1  │ok\n";
+    let longer = "=== src/a.rs ===\n@@ -1,1 +1,1 @@\n    1    1  │ok\n    2    2  │extra\n";
     let len_diff = format_structure_diff("demo", longer, shorter);
     assert!(
         len_diff.contains("First mismatch at line 4")
             && len_diff.contains("EXP: <EOF>")
-            && len_diff.contains("ACT:    2    2   │extra"),
+            && len_diff.contains("ACT:     2    2  │extra"),
         "must report EOF mismatch clearly:\n{len_diff}"
     );
 }
@@ -3692,24 +3692,33 @@ fn test_peer_group_slots_and_display_closing_corner_golden() {
                     );
                     let rendered = row.to_string();
                     let expected_rail = if idx == 0 {
-                        '╭'
+                        '┌'
                     } else if idx + 1 == expected_slots {
-                        '╰'
+                        '└'
                     } else {
                         '│'
                     };
-                    // Gutter format is `{old:>4} {new:>4} {rail}{icon}│...`, so
-                    // after the ASCII line-number columns the next three chars
-                    // are `(rail, icon, '│')`.
-                    let mut gutter = rendered
-                        .trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ')
-                        .chars();
-                    let rail_char = gutter.next().expect("formatted gutter has rail");
-                    let _icon = gutter.next().expect("formatted gutter has icon");
-                    let sep = gutter.next().expect("formatted gutter has separator");
-                    assert_eq!(
-                        sep, '│',
-                        "expected gutter separator after rail+icon: {rendered}"
+                    // Gutter format is `{rail}{old:>4} {new:>4} {icon}│...`:
+                    // the peer-group rail occupies column 0, followed by the
+                    // ASCII line-number columns, the row icon, and `'│'`.
+                    let mut chars = rendered.chars();
+                    let rail_char = chars.next().expect("formatted gutter has rail");
+                    let (gutter_rest, _body) = chars
+                        .as_str()
+                        .split_once('│')
+                        .expect("formatted gutter has separator");
+                    let mut gutter_chars = gutter_rest.chars();
+                    let icon = gutter_chars.next_back().expect("formatted gutter has icon");
+                    assert!(
+                        matches!(icon, ' ' | '~' | '-' | '+' | '<' | '>'),
+                        "expected row icon before separator: {rendered}"
+                    );
+                    assert!(
+                        gutter_chars
+                            .as_str()
+                            .chars()
+                            .all(|c| c.is_ascii_digit() || c == ' '),
+                        "expected only ASCII digits and spaces between rail and icon: {rendered}"
                     );
                     assert_eq!(
                         rail_char, expected_rail,

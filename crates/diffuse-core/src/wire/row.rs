@@ -477,7 +477,7 @@ mod tests {
             wholesale: false,
             group: grp,
         };
-        assert_eq!(mod_row.to_string(), " 999 1000 ╭~│    if [-a][+b] {");
+        assert_eq!(mod_row.to_string(), "┌ 999 1000 ~│    if [-a][+b] {");
         assert_eq!(mod_row.reconstruct().to_string(), mod_row.to_string());
 
         let grouped_cont = OutputRow {
@@ -489,7 +489,7 @@ mod tests {
             wholesale: false,
             group: peer_group(1, 1, 1, 2),
         };
-        assert_eq!(grouped_cont.to_string(), "     1001 ╰+│    c();");
+        assert_eq!(grouped_cont.to_string(), "└     1001 +│    c();");
         assert_eq!(
             grouped_cont.reconstruct().to_string(),
             grouped_cont.to_string()
@@ -506,7 +506,7 @@ mod tests {
             wholesale: false,
             group: None,
         };
-        assert_eq!(del_row.to_string(), "  10       -│let x;");
+        assert_eq!(del_row.to_string(), "   10      -│let x;");
         assert_eq!(del_row.reconstruct().to_string(), del_row.to_string());
 
         let add_row = OutputRow {
@@ -526,7 +526,7 @@ mod tests {
             wholesale: false,
             group: None,
         };
-        assert_eq!(add_row.to_string(), "       11  +│let y;");
+        assert_eq!(add_row.to_string(), "        11 +│let y;");
         assert_eq!(add_row.reconstruct().to_string(), add_row.to_string());
 
         let mov_src = OutputRow {
@@ -538,7 +538,7 @@ mod tests {
             wholesale: false,
             group: None,
         };
-        assert_eq!(mov_src.to_string(), "  46       <│foo();");
+        assert_eq!(mov_src.to_string(), "   46      <│foo();");
         assert_eq!(mov_src.reconstruct().to_string(), mov_src.to_string());
 
         let mov_tgt = OutputRow {
@@ -550,7 +550,7 @@ mod tests {
             wholesale: false,
             group: None,
         };
-        assert_eq!(mov_tgt.to_string(), "       52  >│foo();");
+        assert_eq!(mov_tgt.to_string(), "        52 >│foo();");
         assert_eq!(mov_tgt.reconstruct().to_string(), mov_tgt.to_string());
 
         // Indent-only Ctx row retains bracketed leading indent edit
@@ -566,7 +566,7 @@ mod tests {
             wholesale: false,
             group: None,
         };
-        assert_eq!(indent_ctx.to_string(), "   5    6   │[+    ]body();");
+        assert_eq!(indent_ctx.to_string(), "    5    6  │[+    ]body();");
 
         // File and Sep rows use F / S in the group slot
         let file_row = OutputRow {
@@ -578,7 +578,7 @@ mod tests {
             wholesale: false,
             group: None,
         };
-        assert_eq!(file_row.to_string(), "          F │src/lib.rs");
+        assert_eq!(file_row.to_string(), "F           │src/lib.rs");
 
         let sep_row = OutputRow {
             kind: RowKind::Sep,
@@ -589,7 +589,7 @@ mod tests {
             wholesale: false,
             group: None,
         };
-        assert_eq!(sep_row.to_string(), "          S │@@ -1,2 +1,3 @@");
+        assert_eq!(sep_row.to_string(), "S           │@@ -1,2 +1,3 @@");
 
         // Control characters and backslashes are escaped identically to `Row`.
         let tab_row = OutputRow {
@@ -601,7 +601,7 @@ mod tests {
             wholesale: false,
             group: None,
         };
-        assert_eq!(tab_row.to_string(), "        3  +│\\t\\\\x\\n");
+        assert_eq!(tab_row.to_string(), "         3 +│\\t\\\\x\\n");
         assert_eq!(tab_row.reconstruct().to_string(), tab_row.to_string());
     }
 }

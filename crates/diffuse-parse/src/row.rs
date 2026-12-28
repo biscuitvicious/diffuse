@@ -678,7 +678,7 @@ impl Row {
 }
 
 /// Format a diff row in canonical structural display form:
-/// `{old:>4} {new:>4} {group}{icon}│{runs}`
+/// `{group}{old:>4} {new:>4} {icon}│{runs}`
 ///
 /// Adjacent runs of the same [`RunKind`] are merged without syntax/styling.
 /// When a row consists solely of a single merged run whose kind is listed in
@@ -697,6 +697,7 @@ pub fn fmt_diff_row<'a, I>(
 where
     I: IntoIterator<Item = (RunKind, &'a str)>,
 {
+    write!(f, "{group}")?;
     match old_line {
         Some(n) => write!(f, "{n:>4} ")?,
         None => f.write_str("     ")?,
@@ -705,7 +706,7 @@ where
         Some(n) => write!(f, "{n:>4} ")?,
         None => f.write_str("     ")?,
     }
-    write!(f, "{group}{icon}│")?;
+    write!(f, "{icon}│")?;
 
     let mut merged: Vec<(RunKind, Cow<'a, str>)> = Vec::new();
     for (kind, text) in runs {
@@ -775,14 +776,14 @@ fn write_escaped(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
     f.write_str(&text[start..])
 }
 
-/// Single-character peer-group gutter rail for `Display`: `╭` on the opening
-/// slot, `╰` on the closing slot, `│` on intermediate (or single-slot) rows,
+/// Single-character peer-group gutter rail for `Display`: `┌` on the opening
+/// slot, `└` on the closing slot, `│` on intermediate (or single-slot) rows,
 /// and `' '` when ungrouped.
 #[inline]
 pub const fn peer_group_char(group: Option<PeerGroup>) -> char {
     match group {
-        Some(g) if g.is_first() && !g.is_last() => '╭',
-        Some(g) if g.is_last() && !g.is_first() => '╰',
+        Some(g) if g.is_first() && !g.is_last() => '┌',
+        Some(g) if g.is_last() && !g.is_first() => '└',
         Some(_) => '│',
         None => ' ',
     }
@@ -986,7 +987,7 @@ mod tests {
 
         // Legacy persisted snapshots (e.g. saved `notes.json`) may omit
         // `"slots"`; deserialization defaults `slots` to 0, omits `"slots":0`
-        // on re-encode, and keeps legacy `╭`/`│` display without falsely
+        // on re-encode, and keeps legacy `┌`/`│` display without falsely
         // claiming `is_last()`.
         let legacy_json = r#"{"id":1,"slot":2,"n":5,"m":6}"#;
         let legacy: PeerGroup = serde_json::from_str(legacy_json).unwrap();
@@ -1056,9 +1057,9 @@ mod tests {
         let grp_end = Some(end);
 
         assert_eq!(peer_group_char(None), ' ');
-        assert_eq!(peer_group_char(grp_top), '╭');
+        assert_eq!(peer_group_char(grp_top), '┌');
         assert_eq!(peer_group_char(grp_cont), '│');
-        assert_eq!(peer_group_char(grp_end), '╰');
+        assert_eq!(peer_group_char(grp_end), '└');
         assert_eq!(peer_group_char(Some(single)), '│');
         assert!(top.is_first() && !top.is_last());
         assert!(!cont.is_first() && !cont.is_last());
@@ -1067,18 +1068,18 @@ mod tests {
 
         // Ctx (plain, blank, grouped middle and closing)
         let ctx = Row::ctx(CtxLine::new(999, 1000, "    fn main() {"));
-        assert_eq!(ctx.to_string(), " 999 1000   │    fn main() {");
+        assert_eq!(ctx.to_string(), "  999 1000  │    fn main() {");
         let blank_ctx = Row::ctx(CtxLine::new(10, 10, ""));
-        assert_eq!(blank_ctx.to_string(), "  10   10   │");
+        assert_eq!(blank_ctx.to_string(), "   10   10  │");
         let grouped_ctx = Row::ctx(CtxLine::new(12, 14, "}")).with_group(grp_cont);
-        assert_eq!(grouped_ctx.to_string(), "  12   14 │ │}");
+        assert_eq!(grouped_ctx.to_string(), "│  12   14  │}");
         let grouped_end = Row::ctx(CtxLine::new(13, 15, "}")).with_group(grp_end);
-        assert_eq!(grouped_end.to_string(), "  13   15 ╰ │}");
+        assert_eq!(grouped_end.to_string(), "└  13   15  │}");
 
         // Del (plain unwrapped, merged same-kind unwrapped, mixed with
         // MovedSrc, all MovedSrc)
         let del = Row::del(DelLine::new(42, "    old();"));
-        assert_eq!(del.to_string(), "  42       -│    old();");
+        assert_eq!(del.to_string(), "   42      -│    old();");
         let del_merged = Row::Del {
             line: DelLine::new(42, "ab"),
             spans: Spans::default(),
@@ -1089,7 +1090,7 @@ mod tests {
             ],
             group: None,
         };
-        assert_eq!(del_merged.to_string(), "  42       -│ab");
+        assert_eq!(del_merged.to_string(), "   42      -│ab");
         let del_moved = Row::Del {
             line: DelLine::new(42, "let x = foo;"),
             spans: Spans::default(),
@@ -1100,18 +1101,18 @@ mod tests {
             ],
             group: grp_top,
         };
-        assert_eq!(del_moved.to_string(), "  42      ╭-│[-let x = ][<foo][-;]");
+        assert_eq!(del_moved.to_string(), "┌  42      -│[-let x = ][<foo][-;]");
         let del_all_moved = Row::Del {
             line: DelLine::new(42, "foo"),
             spans: Spans::default(),
             cached_runs: vec![(RunKind::MovedSrc, "foo".to_string())],
             group: grp_cont,
         };
-        assert_eq!(del_all_moved.to_string(), "  42      │-│[<foo]");
+        assert_eq!(del_all_moved.to_string(), "│  42      -│[<foo]");
 
         // Add (plain unwrapped, mixed with MovedTgt, all MovedTgt)
         let add = Row::add(AddLine::new(7, "    new();"));
-        assert_eq!(add.to_string(), "        7  +│    new();");
+        assert_eq!(add.to_string(), "         7 +│    new();");
         let add_moved = Row::Add {
             line: AddLine::new(8, "    fmt,}"),
             spans: Spans::default(),
@@ -1123,14 +1124,14 @@ mod tests {
             ],
             group: grp_cont,
         };
-        assert_eq!(add_moved.to_string(), "        8 │+│[+    ][>fmt,][+}]");
+        assert_eq!(add_moved.to_string(), "│        8 +│[+    ][>fmt,][+}]");
         let add_all_moved = Row::Add {
             line: AddLine::new(9, "};"),
             spans: Spans::default(),
             cached_runs: vec![(RunKind::MovedTgt, "};".to_string())],
             group: grp_cont,
         };
-        assert_eq!(add_all_moved.to_string(), "        9 │+│[>};]");
+        assert_eq!(add_all_moved.to_string(), "│        9 +│[>};]");
 
         // Mod (merged runs, uncached fallback, identical uncached, 5-digit
         // lines)
@@ -1147,14 +1148,14 @@ mod tests {
             ],
             group: grp_top,
         };
-        assert_eq!(mod_row.to_string(), " 999 1000 ╭~│    if [-a][+b] {");
+        assert_eq!(mod_row.to_string(), "┌ 999 1000 ~│    if [-a][+b] {");
 
         let mod_uncached = Row::mod_row(DelLine::new(1, "old"), AddLine::new(2, "new"));
-        assert_eq!(mod_uncached.to_string(), "   1    2  ~│[-old][+new]");
+        assert_eq!(mod_uncached.to_string(), "    1    2 ~│[-old][+new]");
 
         let mod_identical_uncached =
             Row::mod_row(DelLine::new(10000, "same"), AddLine::new(10001, "same"));
-        assert_eq!(mod_identical_uncached.to_string(), "10000 10001  ~│same");
+        assert_eq!(mod_identical_uncached.to_string(), " 10000 10001 ~│same");
 
         // MovSrc / MovTgt (plain unwrapped and edited)
         let mov_src = Row::MovSrc {
@@ -1163,7 +1164,7 @@ mod tests {
             cached_runs: Vec::new(),
             group: None,
         };
-        assert_eq!(mov_src.to_string(), "  46       <│foo();");
+        assert_eq!(mov_src.to_string(), "   46      <│foo();");
         let mov_src_edited = Row::MovSrc {
             line: DelLine::new(46, "    foo();"),
             spans: Spans::default(),
@@ -1173,7 +1174,7 @@ mod tests {
             ],
             group: grp_top,
         };
-        assert_eq!(mov_src_edited.to_string(), "  46      ╭<│[-    ]foo();");
+        assert_eq!(mov_src_edited.to_string(), "┌  46      <│[-    ]foo();");
 
         let mov_tgt = Row::MovTgt {
             line: AddLine::new(52, "foo();"),
@@ -1181,7 +1182,7 @@ mod tests {
             cached_runs: Vec::new(),
             group: None,
         };
-        assert_eq!(mov_tgt.to_string(), "       52  >│foo();");
+        assert_eq!(mov_tgt.to_string(), "        52 >│foo();");
         let mov_tgt_edited = Row::MovTgt {
             line: AddLine::new(52, "    foo();"),
             spans: Spans::default(),
@@ -1191,11 +1192,11 @@ mod tests {
             ],
             group: None,
         };
-        assert_eq!(mov_tgt_edited.to_string(), "       52  >│[+    ]foo();");
+        assert_eq!(mov_tgt_edited.to_string(), "        52 >│[+    ]foo();");
 
         // Sep
         let sep = Row::Sep("@@ -1,2 +1,3 @@".to_string());
-        assert_eq!(sep.to_string(), "          S │@@ -1,2 +1,3 @@");
+        assert_eq!(sep.to_string(), "S           │@@ -1,2 +1,3 @@");
     }
 
     #[test]
@@ -1206,7 +1207,7 @@ mod tests {
         let ctx = Row::ctx(CtxLine::new(1, 1, "\0\x07\x08\t\n\x0b\x0c\r\x1b\x7f|\\|→"));
         assert_eq!(
             ctx.to_string(),
-            "   1    1   │\\0\\a\\b\\t\\n\\v\\f\\r\\x1b\\x7f|\\\\|→"
+            "    1    1  │\\0\\a\\b\\t\\n\\v\\f\\r\\x1b\\x7f|\\\\|→"
         );
 
         let modified = Row::Mod {
@@ -1220,12 +1221,12 @@ mod tests {
             ],
             group: None,
         };
-        assert_eq!(modified.to_string(), "   2    2  ~│\\t[-old][+new\\r]");
+        assert_eq!(modified.to_string(), "    2    2 ~│\\t[-old][+new\\r]");
 
         // Uncached Mod fallback and Sep escape too.
         let uncached = Row::mod_row(DelLine::new(3, "a\tb"), AddLine::new(3, "a\nb"));
-        assert_eq!(uncached.to_string(), "   3    3  ~│[-a\\tb][+a\\nb]");
+        assert_eq!(uncached.to_string(), "    3    3 ~│[-a\\tb][+a\\nb]");
         let sep = Row::Sep("\x0c".to_string());
-        assert_eq!(sep.to_string(), "          S │\\f");
+        assert_eq!(sep.to_string(), "S           │\\f");
     }
 }
