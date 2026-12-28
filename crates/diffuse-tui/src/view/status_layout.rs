@@ -48,15 +48,27 @@ fn push_segment(
 }
 
 /// Build the ordered segment list from most persistent to most ephemeral:
-/// common prefix -> search overlay -> hunk edit -> active `ViewMode` badge ->
-/// expanded diff -> col -> go -> error/status message ->
-/// persistent empty-state notice (zero files) -> streaming / expanding hunk
-/// gaps.
+/// common prefix -> persistent empty-state notice (zero files) -> search
+/// overlay -> hunk edit -> active `ViewMode` badge -> expanded diff -> col ->
+/// go -> error/status message -> streaming / expanding hunk gaps.
 fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     let p = &ctx.theme.palette.ui;
 
     // Collect trailing segments following the common prefix
     let mut trailing: Vec<(Cow<'_, str>, Color, bool)> = Vec::new();
+
+    // Persistent empty state (no timeout): with no files the bar carries the
+    // notice instead of the main area, so the reserved slot stays meaningful
+    // and the viewport keeps its geometry. While the diff is still streaming
+    // the absence of files says nothing — the first file may be milliseconds
+    // away — so the notice waits for the stream to finish.
+    if ctx.total_files == 0 && !ctx.is_streaming {
+        trailing.push((
+            Cow::Borrowed("No diff to display."),
+            p.status_bar_dim,
+            false,
+        ));
+    }
 
     if let Some(search) = ctx.search_overlay {
         let prefix = search.direction.prefix_char();
@@ -114,18 +126,6 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     if let Some((msg, is_ok)) = ctx.status_message {
         let color = if is_ok { p.header_staged } else { p.count_dels };
         trailing.push((Cow::Borrowed(msg), color, true));
-    }
-    // Persistent empty state (no timeout): with no files the bar carries the
-    // notice instead of the main area, so the reserved slot stays meaningful
-    // and the viewport keeps its geometry. While the diff is still streaming
-    // the absence of files says nothing — the first file may be milliseconds
-    // away — so the notice waits for the stream to finish.
-    if ctx.total_files == 0 && !ctx.is_streaming {
-        trailing.push((
-            Cow::Borrowed("No diff to display."),
-            p.status_bar_dim,
-            false,
-        ));
     }
     if ctx.is_streaming {
         let dot = if ctx.streaming_dot.is_empty() {
@@ -555,11 +555,27 @@ mod empty_state_tests {
     }
 
     #[test]
-    fn test_layout_empty_state_trails_status_message() {
+    fn test_layout_empty_state_leads_status_message() {
         let mut c = empty_ctx(80);
+        c.status_message = Some(("↻ reloaded diff", true));
+        assert_eq!(
+            plain(&status_layout(&c)),
+            "No diff to display. · ↻ reloaded diff"
+        );
+
         c.status_message = Some(("staged hunk", true));
-        let layout = status_layout(&c);
-        assert_eq!(plain(&layout), "staged hunk · No diff to display.");
+        assert_eq!(
+            plain(&status_layout(&c)),
+            "No diff to display. · staged hunk"
+        );
+
+        let mut c = empty_ctx(100);
+        c.view_mode = crate::types::ViewMode::RawDiff;
+        c.status_message = Some(("↻ reloaded diff", true));
+        assert_eq!(
+            plain(&status_layout(&c)),
+            "No diff to display. · raw diff · ↻ reloaded diff"
+        );
     }
 
     #[test]
