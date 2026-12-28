@@ -561,6 +561,16 @@ mod tests {
             contrast_ratio(del_rest.fill_fg_or_fg(), del_rest.fill.expect("del fill")) >= 4.5,
             "dark del fill_fg must maintain >= 4.5 contrast on del fill"
         );
+        let del_fill_fg = del_rest.fill_fg_or_fg();
+        assert!(
+            matches!(del_fill_fg, Color::Rgb(255, g, b) if g > b),
+            "dark del fill_fg ({del_fill_fg:?}) must use full red channel without a blue/pink cast"
+        );
+        assert!(
+            color_luminance(del_fill_fg) >= 0.41,
+            "dark del fill_fg luminance ({:.4}) must remain >= 0.41",
+            color_luminance(del_fill_fg)
+        );
 
         // Cursor row and inline strike fill must step cleanly brighter than the
         // resting line tint for both `del` and `movsrc`.
@@ -571,6 +581,46 @@ mod tests {
         assert!(
             mov_lum < mov_cursor_lum && mov_cursor_lum < mov_fill_lum,
             "expected monotonic movsrc luminance: rest={mov_lum:.4} < cursor={mov_cursor_lum:.4} < fill={mov_fill_lum:.4}"
+        );
+    }
+
+    #[test]
+    fn test_dark_hunk_divider_purple_ramp_and_contrast() {
+        use crate::theme::DiffuseTheme;
+
+        let d = DiffuseTheme::dark();
+        let bg_base = d.palette.ui.bg_base;
+        let rest_fg = d.palette[Cursor::Rest].hunk_divider.fg;
+        let file_fg = d.palette[Cursor::File].hunk_divider.fg;
+        let row_fg = d.palette[Cursor::Row].hunk_divider.fg;
+        let row_bg = d.palette[Cursor::Row].hunk_divider.bg;
+
+        for (tier, fg) in [("rest", rest_fg), ("file", file_fg), ("row", row_fg)] {
+            assert!(
+                matches!(fg, Color::Rgb(r, g, b) if b > r && r > g),
+                "dark {tier} hunk_divider.fg ({fg:?}) must be true purple (b > r > g)"
+            );
+        }
+
+        let rest_lum = color_luminance(rest_fg);
+        let file_lum = color_luminance(file_fg);
+        let row_lum = color_luminance(row_fg);
+        assert!(
+            rest_lum < file_lum && file_lum < row_lum,
+            "expected monotonic hunk_divider luminance: rest={rest_lum:.4} < file={file_lum:.4} < row={row_lum:.4}"
+        );
+
+        assert!(
+            contrast_ratio(rest_fg, bg_base) >= 4.5,
+            "dark rest hunk_divider.fg must have >= 4.5 contrast on bg_base"
+        );
+        assert!(
+            contrast_ratio(file_fg, bg_base) >= 4.5,
+            "dark file hunk_divider.fg must have >= 4.5 contrast on bg_base"
+        );
+        assert!(
+            contrast_ratio(row_fg, row_bg) >= 4.5,
+            "dark row hunk_divider.fg must have >= 4.5 contrast on row.hunk_divider.bg"
         );
     }
 

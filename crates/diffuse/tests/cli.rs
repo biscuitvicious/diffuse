@@ -923,8 +923,8 @@ index 0000000..1111111 100644
         "raw header plus line must be colored in file header yellow (214), got: {stdout}"
     );
     assert!(
-        stdout.contains("\x1b[38;5;213m@@ -1,3 +1,3 @@"),
-        "raw hunk header must be colored in hunk header purple (213), got: {stdout}"
+        stdout.contains("\x1b[38;2;196;102;255m@@ -1,3 +1,3 @@"),
+        "raw hunk header must be colored in hunk header purple, got: {stdout}"
     );
     assert!(
         stdout.contains("\x1b[38;5;120m") || stdout.contains("\x1b[38;5;203m"),

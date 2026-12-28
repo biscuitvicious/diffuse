@@ -32,8 +32,8 @@ fn test_hunk_divider_is_orange() {
     );
     assert_eq!(
         regular.spans[0].style.fg,
-        Some(Color::Indexed(213)),
-        "regular hunk divider must use yellow-orange 213 foreground"
+        Some(Color::Rgb(196, 102, 255)),
+        "regular hunk divider must use dark purple foreground"
     );
 
     let current = hunk_divider_line(
@@ -49,7 +49,7 @@ fn test_hunk_divider_is_orange() {
     );
     assert_eq!(
         current.spans[0].style.fg,
-        Some(Color::Rgb(255, 160, 255)),
+        Some(Color::Rgb(205, 132, 255)),
         "current hunk divider must have brighter purple foreground"
     );
     assert_eq!(
@@ -73,7 +73,7 @@ fn test_hunk_divider_is_orange() {
     );
     assert_eq!(
         selected.spans[0].style.fg,
-        Some(Color::Rgb(255, 184, 255)),
+        Some(Color::Rgb(213, 156, 255)),
         "selected hunk divider must have brightest purple foreground"
     );
     assert_eq!(

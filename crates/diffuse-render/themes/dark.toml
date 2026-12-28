@@ -58,7 +58,7 @@ path = 251              # legacy `file_header_path_rest`
 
 [rest.hunk_divider]     # rest state
 bg = "primary"          # legacy `hunk_divider_bg_rest` = Color::Primary
-fg = 213
+fg = "#c466ff"
 
 [rest.band]             # visual-selection band (legacy `band_bg`)
 bg = 235
@@ -87,7 +87,7 @@ url = 250               # explicit `add_url` (differs from the ctx comment mappi
 bg = "#301214"
 fill = "#571e23"
 fg = "#ff746e"
-fill_fg = "#eb9595"
+fill_fg = "#ff8c80"
 num = { color = 203, italic = true }
 icon = 203
 
@@ -141,7 +141,7 @@ path = "#e9e9e9"        # legacy `file_header_path_current`
 
 [file.hunk_divider]
 bg = "primary"
-fg = "#ffa0ff"
+fg = "#cd84ff"
 
 [hunk.ctx]              # context rows inside the current hunk
 num = 245
@@ -154,7 +154,7 @@ path = 255              # legacy `file_header_path_selected`
 
 [row.hunk_divider]
 bg = 238
-fg = "#ffb8ff"
+fg = "#d59cff"
 
 [row.ctx]               # legacy `ctx_cursor_bg`
 bg = 237
@@ -186,7 +186,7 @@ path = "#e9e9e9"
 
 [hover.file.hunk_divider]
 bg = "primary"
-fg = "#ffa0ff"
+fg = "#cd84ff"
 
 [hover.hunk.ctx]        # context rows inside the hovered hunk
 num = 245
@@ -199,7 +199,7 @@ path = 255
 
 [hover.row.hunk_divider]
 bg = 238
-fg = "#ffb8ff"
+fg = "#d59cff"
 
 [hover.row.ctx]         # hovered context row
 bg = 237

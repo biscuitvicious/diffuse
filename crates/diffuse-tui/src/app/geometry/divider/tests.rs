@@ -67,7 +67,7 @@ fn test_hunk_divider_renders_and_extent_lift() {
         frame
     );
     assert!(
-        frame.contains("\x1b[38;2;255;160;255m"),
+        frame.contains("\x1b[38;2;205;132;255m"),
         "the current hunk's divider uses the brightened current hunk fg"
     );
     assert!(

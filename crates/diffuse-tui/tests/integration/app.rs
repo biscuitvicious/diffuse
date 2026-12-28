@@ -2448,15 +2448,15 @@ fn test_raw_diff_file_and_hunk_headers_colored() {
         "plus line must be colored in current file header yellow"
     );
 
-    // Check color of hunk header: hunk header purple (213 in dark mode)
+    // Check color of hunk header: hunk header purple in dark mode
     let at_x = (0..w)
         .find(|&x| buf[(x, hy)].symbol() == "@")
         .expect("must find @ in hunk header row");
     let hunk_cell = &buf[(at_x, hy)];
     assert_eq!(
         hunk_cell.fg,
-        ratatui::style::Color::Indexed(213),
-        "hunk header @@ must be colored in hunk header purple (213)"
+        ratatui::style::Color::Rgb(196, 102, 255),
+        "hunk header @@ must be colored in hunk header purple"
     );
 }
 
