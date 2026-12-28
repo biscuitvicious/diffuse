@@ -166,7 +166,9 @@ fn build_pathspec_context(
         let (git_revs, use_fs_fallback) = match parsed.command {
             None => (parsed.revision.git_revs, parsed.diff.is_some()),
             Some(SubCommand::Review { revision }) => (revision.git_revs, parsed.diff.is_some()),
-            Some(SubCommand::Parse { .. } | SubCommand::Notes(_)) => (Vec::new(), true),
+            Some(SubCommand::Parse { .. } | SubCommand::Notes(_) | SubCommand::Prune(_)) => {
+                (Vec::new(), true)
+            }
         };
         return PathspecCompleteContext {
             cwd,

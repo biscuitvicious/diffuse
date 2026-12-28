@@ -19,13 +19,14 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod cli;
 mod notes_cli;
+mod prune_cli;
 
 #[path = "main_tests.rs"]
 #[cfg(test)]
 mod tests;
 
 pub use cli::{
-    args::{Args, NotesAction, NotesArgs, RevisionArgs},
+    args::{Args, NotesAction, NotesArgs, PruneArgs, RevisionArgs},
     theme::init_color_mode,
 };
 

@@ -4765,3 +4765,185 @@ fn structure_flag_golden_corpus_parity() {
     );
     assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
 }
+
+fn isolated_log_state_dir(base: &Path) -> PathBuf {
+    let base_str = base.to_string_lossy().into_owned();
+    diffuse::logging::default_state_dir_for(
+        std::env::consts::OS,
+        |k| match k {
+            "XDG_STATE_HOME" | "HOME" | "LOCALAPPDATA" => Some(base_str.clone()),
+            _ => None,
+        },
+        |_| false,
+    )
+    .expect("state dir for current OS")
+}
+
+fn configure_isolated_log_env(cmd: &mut Command, base: &Path) {
+    cmd.env("XDG_STATE_HOME", base)
+        .env("HOME", base)
+        .env("LOCALAPPDATA", base)
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("DIFFUSE_LOG_FILE")
+        .env_remove("RUST_LOG_FILE")
+        .env_remove("DIFFUSE_LOG")
+        .env_remove("RUST_LOG");
+}
+
+#[test]
+fn logging_off_does_not_create_log_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_dir = isolated_log_state_dir(tmp.path());
+
+    for val in [None, Some("off")] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
+        configure_isolated_log_env(&mut cmd, tmp.path());
+        if let Some(v) = val {
+            cmd.env("DIFFUSE_LOG", v);
+        }
+        let mut child = cmd
+            .args(["parse", "--structure"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdin.take());
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        assert!(!state_dir.join("logs").exists());
+        assert!(!state_dir.join("diffuse.log").exists());
+    }
+}
+
+#[test]
+fn logging_enabled_creates_per_instance_uncompressed_logs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_dir = isolated_log_state_dir(tmp.path());
+    let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\n";
+
+    for _ in 0..2 {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
+        configure_isolated_log_env(&mut cmd, tmp.path());
+        cmd.env("DIFFUSE_LOG", "debug");
+        let mut child = cmd
+            .args(["parse", "--structure"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(diff.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0));
+    }
+
+    let logs_dir = state_dir.join("logs");
+    let mut entries: Vec<PathBuf> = fs::read_dir(&logs_dir)
+        .expect("logs dir created when logging enabled")
+        .map(|e| e.unwrap().path())
+        .collect();
+    entries.sort();
+    assert_eq!(
+        entries.len(),
+        2,
+        "each process must write its own log file: {entries:?}"
+    );
+    for entry in &entries {
+        let name = entry.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with("diffuse-") && name.ends_with(".log"));
+        assert!(!name.ends_with(".gz"));
+        let contents = fs::read_to_string(entry).expect("active log stays plain UTF-8 text");
+        assert!(!contents.is_empty());
+    }
+}
+
+#[test]
+fn prune_cli_dry_run_non_tty_guard_and_yes_deletion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_dir = isolated_log_state_dir(tmp.path());
+    let logs_dir = state_dir.join("logs");
+    fs::create_dir_all(&logs_dir).unwrap();
+
+    let inactive_log = logs_dir.join("diffuse-2020-01-01T00-00-00-1.log");
+    let inactive_gz = logs_dir.join("diffuse-2020-01-01T00-00-00-1.part1.log.gz");
+    let legacy_log = state_dir.join("diffuse.log");
+    let notes_file = state_dir.join("notes.json");
+    let active_log = logs_dir.join("diffuse-2026-12-28T00-00-00-99999.log");
+
+    fs::write(&inactive_log, "old-log").unwrap();
+    fs::write(&inactive_gz, "old-gz").unwrap();
+    fs::write(&legacy_log, "old-legacy").unwrap();
+    fs::write(&notes_file, "{}").unwrap();
+    fs::write(&active_log, "active").unwrap();
+
+    let _active_lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&active_log)
+        .unwrap();
+    _active_lock.try_lock().unwrap();
+
+    // Dry run prints candidates without deleting.
+    let mut dry_cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
+    configure_isolated_log_env(&mut dry_cmd, tmp.path());
+    let dry_out = dry_cmd
+        .args(["prune", "--days", "0", "--dry-run"])
+        .output()
+        .unwrap();
+    assert_eq!(dry_out.status.code(), Some(0));
+    let dry_stdout = String::from_utf8_lossy(&dry_out.stdout);
+    assert!(dry_stdout.contains("Dry run"));
+    assert!(dry_stdout.contains("diffuse-2020-01-01T00-00-00-1.log"));
+    assert!(inactive_log.exists());
+    assert!(inactive_gz.exists());
+    assert!(legacy_log.exists());
+
+    // Non-interactive stdin without --yes refuses with exit 2.
+    let mut refuse_cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
+    configure_isolated_log_env(&mut refuse_cmd, tmp.path());
+    let refuse_out = refuse_cmd
+        .args(["prune", "--days", "0"])
+        .stdin(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(refuse_out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refuse_out.stderr).contains("--yes"));
+    assert!(inactive_log.exists());
+
+    // --yes deletes unlocked managed logs and skips active locked log & notes.
+    let mut yes_cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
+    configure_isolated_log_env(&mut yes_cmd, tmp.path());
+    let yes_out = yes_cmd
+        .args(["prune", "--days", "0", "--yes"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        yes_out.status.code(),
+        Some(0),
+        "prune --yes failed: {}",
+        String::from_utf8_lossy(&yes_out.stderr)
+    );
+    assert!(!inactive_log.exists());
+    assert!(!inactive_gz.exists());
+    assert!(!legacy_log.exists());
+    assert!(active_log.exists());
+    assert!(notes_file.exists());
+
+    // Fresh unlocked log is kept under default --days 7.
+    let fresh_log = logs_dir.join("diffuse-2026-12-28T16-00-00-123.log");
+    fs::write(&fresh_log, "fresh").unwrap();
+    let mut keep_cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
+    configure_isolated_log_env(&mut keep_cmd, tmp.path());
+    let keep_out = keep_cmd
+        .args(["prune", "--days", "7", "--yes"])
+        .output()
+        .unwrap();
+    assert_eq!(keep_out.status.code(), Some(0));
+    assert!(fresh_log.exists());
+}

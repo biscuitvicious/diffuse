@@ -38,7 +38,7 @@ use super::{
     args::{Args, SubCommand},
     theme::{ThemeTarget, init_color_mode, resolve_theme, resolve_tui_theme},
 };
-use crate::notes_cli;
+use crate::{notes_cli, prune_cli};
 
 /// Surface a refused corrupt diff or unmatched positive pathspecs discovered
 /// while streaming a patch file or stdin diff.
@@ -118,6 +118,9 @@ pub fn dispatch(args: &Args) -> io::Result<()> {
     if let Some(SubCommand::Notes(ref notes_args)) = args.command {
         return notes_cli::run_notes_command(notes_args, args);
     }
+    if let Some(SubCommand::Prune(ref prune_args)) = args.command {
+        return prune_cli::run_prune_command(prune_args);
+    }
 
     let stdin_tty = io::stdin().is_terminal();
     let stdout_tty = io::stdout().is_terminal();
@@ -191,7 +194,7 @@ pub fn dispatch(args: &Args) -> io::Result<()> {
             ),
             args.diff.clone(),
         ),
-        Some(SubCommand::Notes(_)) => unreachable!(),
+        Some(SubCommand::Notes(_) | SubCommand::Prune(_)) => unreachable!(),
     };
 
     let show_resolved = match &args.command {

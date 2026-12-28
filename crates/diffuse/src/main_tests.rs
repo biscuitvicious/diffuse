@@ -595,6 +595,43 @@ fn test_cli_args_structure() {
 }
 
 #[test]
+fn test_cli_args_prune() {
+    let args = Args::try_parse_from(["diffuse", "prune"]).unwrap();
+    if let Some(SubCommand::Prune(prune)) = args.command {
+        assert_eq!(prune.days, 7);
+        assert!(!prune.dry_run);
+        assert!(!prune.yes);
+    } else {
+        panic!("expected Prune subcommand");
+    }
+
+    let args = Args::try_parse_from(["diffuse", "prune", "--days", "3", "--dry-run"]).unwrap();
+    if let Some(SubCommand::Prune(prune)) = args.command {
+        assert_eq!(prune.days, 3);
+        assert!(prune.dry_run);
+        assert!(!prune.yes);
+    } else {
+        panic!("expected Prune subcommand");
+    }
+
+    let args = Args::try_parse_from(["diffuse", "prune", "--days", "0", "-y"]).unwrap();
+    if let Some(SubCommand::Prune(prune)) = args.command {
+        assert_eq!(prune.days, 0);
+        assert!(!prune.dry_run);
+        assert!(prune.yes);
+    } else {
+        panic!("expected Prune subcommand");
+    }
+
+    let args = Args::try_parse_from(["diffuse", "prune", "--yes"]).unwrap();
+    if let Some(SubCommand::Prune(prune)) = args.command {
+        assert!(prune.yes);
+    } else {
+        panic!("expected Prune subcommand");
+    }
+}
+
+#[test]
 fn test_clap_debug_assert() {
     use clap::CommandFactory;
     Args::command().debug_assert();
@@ -650,7 +687,7 @@ fn test_clap_subcommands_help() {
     use clap::CommandFactory;
     let cmd = Args::command();
 
-    let subcommands = ["review", "parse", "notes"];
+    let subcommands = ["review", "parse", "notes", "prune"];
     for sub in subcommands {
         let sub_cmd = cmd
             .find_subcommand(sub)

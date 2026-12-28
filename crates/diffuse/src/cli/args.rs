@@ -29,6 +29,7 @@ reviewer (TUI). When piping input (`git diff | diffuse`) or specifying output fl
     diffuse --json                  Emit structured token-stream wire JSON
     git diff | diffuse              Process arbitrary diff piped into stdin
     diffuse notes                   List active review notes for current repo
+    diffuse prune                   Prune old log files with confirmation
 
 ENVIRONMENT VARIABLES:
     DIFFUSE_THEME    Default color theme: auto (default), dark/default, light
@@ -737,6 +738,51 @@ quoted replies, and can be inspected in terminal, JSON, or Markdown formats.",
     diffuse notes status <id> <status>     Set status (open, in-progress, resolved)"
     )]
     Notes(Box<NotesArgs>),
+
+    /// Prune old session log files with confirmation.
+    #[command(
+        about = "Prune old session log files with confirmation",
+        long_about = "Scans the diffuse logs directory (and any legacy diffuse.log) for \
+inactive managed log files older than --days days, skips actively locked sessions, \
+and deletes matching files after confirmation.",
+        after_help = "TYPICAL USAGE & EXAMPLES:
+    diffuse prune                   Prompt before deleting logs older than 7 days
+    diffuse prune --days 3          Prompt before deleting logs older than 3 days
+    diffuse prune --dry-run         List matching log files without deleting
+    diffuse prune --yes             Delete matching log files without prompting"
+    )]
+    Prune(PruneArgs),
+}
+
+#[derive(clap::Args, Debug, Clone)]
+pub struct PruneArgs {
+    /// Delete inactive log files older than DAYS days.
+    #[arg(
+        long,
+        default_value_t = diffuse::logging::DEFAULT_PRUNE_DAYS,
+        value_name = "DAYS",
+        help = "Delete inactive log files older than DAYS days (0 matches all ages)",
+        long_help = "Select inactive managed log files whose modification age is at least \
+DAYS days. Passing 0 matches all inactive managed log files regardless of age."
+    )]
+    pub days: u64,
+
+    /// Show matching log files without deleting them.
+    #[arg(
+        long,
+        help = "List matching log files without deleting them",
+        long_help = "Print matching log files and total reclaimable size without deleting anything."
+    )]
+    pub dry_run: bool,
+
+    /// Delete matching log files without prompting for confirmation.
+    #[arg(
+        short = 'y',
+        long,
+        help = "Delete matching log files without prompting for confirmation",
+        long_help = "Skip the interactive confirmation prompt and delete matching log files immediately."
+    )]
+    pub yes: bool,
 }
 
 #[derive(clap::Args, Debug, Clone)]
