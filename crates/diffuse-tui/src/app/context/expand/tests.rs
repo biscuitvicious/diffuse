@@ -258,6 +258,7 @@ fn test_hunk_divider_arrow_click_and_syntax_highlighted_expansion() {
         row: arrow_screen_row,
         col: state.last_diff_x,
         shift: false,
+        ctrl: false,
     });
 
     // Verify cursor is on the expanded hunk divider and divider line y position
@@ -337,6 +338,7 @@ index 1111111..2222222 100644
         row: click_row,
         col: state.last_diff_x,
         shift: false,
+        ctrl: false,
     });
 
     // Frame after clicking down arrow: H1 should now start at line 1 and file
@@ -422,6 +424,7 @@ index 1111111..2222222 100644
         row: click_row,
         col: state.last_diff_x,
         shift: false,
+        ctrl: false,
     });
     assert!(
         state.hunk_leading_gap(0, 0) < gap_above_pre,

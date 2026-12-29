@@ -587,6 +587,18 @@ impl TerminalGuard {
         self.screen_fp = None;
         Ok(())
     }
+
+    /// Write an OSC 52 clipboard-copy escape sequence to the terminal and
+    /// flush immediately.
+    pub fn write_osc52(&mut self, text: &str) -> io::Result<()> {
+        write_osc52_to(&mut self.backend, text)
+    }
+}
+
+fn write_osc52_to<W: Write>(out: &mut W, text: &str) -> io::Result<()> {
+    let seq = crate::clipboard::format_osc52(text);
+    out.write_all(seq.as_bytes())?;
+    out.flush()
 }
 
 enum TerminaPoll {
@@ -818,5 +830,12 @@ mod tests {
         cap.reset_cursor_capture();
         assert_eq!(cap.cursor_pos, None);
         assert!(!cap.cursor_visible);
+    }
+
+    #[test]
+    fn test_write_osc52_to_emits_osc52_sequence() {
+        let mut buf = Vec::new();
+        write_osc52_to(&mut buf, "copied").unwrap();
+        assert_eq!(buf, b"\x1b]52;c;Y29waWVk\x07");
     }
 }

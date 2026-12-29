@@ -358,6 +358,7 @@ fn test_render_ratatui_frame_mouse_hit_testing() {
         row: 3,
         col: 10,
         shift: false,
+        ctrl: false,
     });
     assert_eq!(state.row_idx, 1);
 }

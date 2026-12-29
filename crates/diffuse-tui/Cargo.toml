@@ -9,6 +9,7 @@ description = "Interactive terminal review application for diffuse"
 doctest = false
 
 [dependencies]
+arboard = { workspace = true }
 diffuse-core = { workspace = true }
 diffuse-git = { workspace = true }
 diffuse-render = { workspace = true }

@@ -92,6 +92,7 @@ impl AppState {
             streaming_dot: self.streaming_dot(),
             status_message: status_msg,
             search_overlay: self.search_overlay_status(),
+            subline_drag_side: self.subline_sel.filter(|s| s.dragging).map(|s| s.side),
             file: file_ref,
             hunk_counts,
             theme: self.theme,

@@ -45,6 +45,8 @@ pub struct StatusBarContext<'a> {
     pub status_message: Option<(&'a str, bool)>,
     /// Active find-all search overlay summary, when in `SearchMode::Overlay`.
     pub search_overlay: Option<SearchOverlayStatus<'a>>,
+    /// Active subline drag selection side, when dragging in the diff code area.
+    pub subline_drag_side: Option<crate::types::SelectionSide>,
     /// Current file (optional; file path and stats render in sticky file
     /// banners).
     pub file: Option<&'a OutputFile>,

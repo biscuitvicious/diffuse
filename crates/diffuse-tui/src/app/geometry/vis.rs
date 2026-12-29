@@ -136,6 +136,9 @@ impl AppState {
         self.file_browser_tree = None;
         self.hover = None;
         self.file_browser_hover = None;
+        self.subline_sel = None;
+        self.pending_subline_anchor = None;
+        self.subline_pivot = None;
         tracing::debug!(
             caller = %Location::caller(),
             "geometry cache invalidated (content)"
@@ -149,6 +152,9 @@ impl AppState {
         self.geo_cache.iter_mut().for_each(|slot| *slot = None);
         self.hover = None;
         self.file_browser_hover = None;
+        self.subline_sel = None;
+        self.pending_subline_anchor = None;
+        self.subline_pivot = None;
         tracing::debug!(
             caller = %Location::caller(),
             "geometry cache invalidated (notes)"

@@ -53,6 +53,9 @@ impl AppState {
     pub fn clear_selection(&mut self) {
         self.anchor = None;
         self.confirmed_sel = None;
+        self.subline_sel = None;
+        self.pending_subline_anchor = None;
+        self.subline_pivot = None;
         self.sel_pivot = None;
         self.shift_selecting = false;
     }

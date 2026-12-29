@@ -35,6 +35,7 @@ pub mod search;
 mod selection;
 mod settle;
 mod status;
+mod subline;
 mod sync;
 mod undo;
 
@@ -86,6 +87,19 @@ pub struct AppState {
     pub anchor: Option<usize>,
     pub sel_pivot: Option<usize>,
     pub confirmed_sel: Option<Selection>,
+    /// Active or confirmed character-/word-/line-level subline selection.
+    pub subline_sel: Option<crate::types::SublineSelection>,
+    /// Single-click code-area anchor waiting for drag movement before
+    /// promoting into `subline_sel`.
+    pub(crate) pending_subline_anchor: Option<subline::PendingSublineAnchor>,
+    /// Last code-area click anchor preserved across `Up` and scrolling so
+    /// `Shift+Click` / right-click can start a subline selection from it.
+    pub(crate) subline_pivot: Option<subline::PendingSublineAnchor>,
+    /// Last left-click timestamp/coordinates for double-/triple-click detection.
+    pub(crate) last_click: Option<subline::LastClick>,
+    /// Text queued by selection copy for the live TUI loop to emit via OSC 52
+    /// and `arboard`. Kept on `AppState` so tests never touch the OS clipboard.
+    pub pending_clipboard: Option<String>,
     /// Whether the current `confirmed_sel` was created/extended by an active
     /// `Shift+Up`/`Shift+Down` selection round (cleared on any unshifted
     /// navigation or selection clear).

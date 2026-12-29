@@ -213,6 +213,7 @@ fn test_file_collapse_toggle_and_click() {
         row: click_row,
         col: state.last_diff_x + FILE_HEADER_INDICATOR_COL,
         shift: false,
+        ctrl: false,
     });
     assert!(state.collapsed_files.contains(&0));
 }
@@ -477,6 +478,7 @@ fn test_hunk_divider_click_expands_and_stays_pinned() {
         row: click_row,
         col: state.last_diff_x,
         shift: false,
+        ctrl: false,
     });
     let gap_after = state.hunk_leading_gap(fi, 1);
     assert!(gap_after < gap_before_click, "click must expand gap");
@@ -1085,6 +1087,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
         row: first_row_screen,
         col: dx,
         shift: false,
+        ctrl: false,
     });
     let gap_after_col0 = state.hunk_leading_gap(fi, hi);
     assert_eq!(
@@ -1103,6 +1106,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
         row: first_row_screen,
         col: dx + 1,
         shift: false,
+        ctrl: false,
     });
     let gap_after_col1 = state.hunk_leading_gap(fi, hi);
     assert_eq!(
@@ -1121,6 +1125,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
         row: first_row_screen + 1,
         col: dx,
         shift: false,
+        ctrl: false,
     });
     let gap_after_row1 = state.hunk_leading_gap(fi, hi);
     assert_eq!(
@@ -1141,6 +1146,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
         row: first_row_screen,
         col: dx + 2,
         shift: false,
+        ctrl: false,
     });
     let gap_after_col2 = state.hunk_leading_gap(fi, hi);
     assert_eq!(
@@ -3076,6 +3082,7 @@ fn test_hunk_and_bottom_gap_divider_expansion_arrows_and_clicks() {
         row: y0 as usize,
         col: up0_col - 1,
         shift: false,
+        ctrl: false,
     });
     assert!(
         state.base_output.files[fi].hunks[0].rows.len() > rows0_before,
@@ -3114,6 +3121,7 @@ fn test_hunk_and_bottom_gap_divider_expansion_arrows_and_clicks() {
         row: y1 as usize,
         col: down1_col + 1,
         shift: false,
+        ctrl: false,
     });
     assert!(
         state.base_output.files[fi].hunks[0].rows.len() > h0_rows_before,
@@ -3137,6 +3145,7 @@ fn test_hunk_and_bottom_gap_divider_expansion_arrows_and_clicks() {
         row: y1_after as usize,
         col: up1_col,
         shift: false,
+        ctrl: false,
     });
     assert!(
         state.base_output.files[fi].hunks[1].rows.len() > h1_rows_before,
@@ -3169,6 +3178,7 @@ fn test_hunk_and_bottom_gap_divider_expansion_arrows_and_clicks() {
         row: yb as usize,
         col: down_bot_col,
         shift: false,
+        ctrl: false,
     });
     assert!(
         state.base_output.files[fi].hunks[last_hi].rows.len() > last_rows_before,
@@ -3278,6 +3288,7 @@ fn test_scrollbar_subcell_half_block_across_all_interactions() {
             row: r,
             col: cw,
             shift: false,
+            ctrl: false,
         });
         state.execute(TuiCommand::EndMouseDrag);
         let buf_click = state.render_to_buffer(w, h);
@@ -3301,6 +3312,7 @@ fn test_scrollbar_subcell_half_block_across_all_interactions() {
         row: 0,
         col: cw,
         shift: false,
+        ctrl: false,
     });
     assert!(state.is_dragging_scrollbar);
     assert_eq!(
@@ -3624,6 +3636,7 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
         col: right_icon_col as usize,
         row: first_y as usize,
         shift: false,
+        ctrl: false,
     });
     assert!(
         state.base_output.files[0].hunks[0].rows.len() > rows_before_up,
@@ -3654,6 +3667,7 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
         col: (right_icon_col + 1) as usize,
         row: last_y2 as usize,
         shift: false,
+        ctrl: false,
     });
     let added_below = state.base_output.files[0].hunks[0].rows.len() - rows_before_down;
     assert!(
@@ -3687,6 +3701,7 @@ fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
         col: (right_icon_col + 2) as usize,
         row: last_y3 as usize,
         shift: false,
+        ctrl: false,
     });
     assert_eq!(
         state.base_output.files[0].hunks[0].rows.len(),

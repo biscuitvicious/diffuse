@@ -465,6 +465,25 @@ pub const COMMAND_CATALOG: &[CommandEntry] = &[
         help: None,
     },
     CommandEntry {
+        label: "Copy selection",
+        shortcut: "y",
+        scope: CommandScope::Row,
+        build_command: |_| TuiCommand::CopySelection,
+        is_available: has_selection,
+        help: Some((
+            "drag / Ctrl+drag / r-click / Tab",
+            "select / old / extend / flip",
+        )),
+    },
+    CommandEntry {
+        label: "Flip selection side",
+        shortcut: "Tab",
+        scope: CommandScope::Row,
+        build_command: |_| TuiCommand::FlipSelectionSide,
+        is_available: |s| s.subline_sel.is_some(),
+        help: None,
+    },
+    CommandEntry {
         label: "Add note",
         shortcut: "m",
         scope: CommandScope::Row,
@@ -550,7 +569,7 @@ fn has_search(state: &AppState) -> bool {
 }
 
 fn has_selection(state: &AppState) -> bool {
-    state.anchor.is_some() || state.confirmed_sel.is_some()
+    state.has_any_selection()
 }
 
 fn can_collapse_file(state: &AppState) -> bool {

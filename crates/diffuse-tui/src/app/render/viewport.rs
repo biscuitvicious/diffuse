@@ -24,7 +24,7 @@ use crate::{
             bottom_gap_divider_segment_line_for_focus, file_header_segment_line_for_focus,
             hunk_divider_segment_line_for_focus, raw_file_header_segment_line_for_focus,
         },
-        span::{fit_line, overlay_search_highlights},
+        span::{fit_line, overlay_search_highlights, overlay_selection_highlights},
     },
 };
 
@@ -437,6 +437,7 @@ impl AppState {
                 break;
             }
             let in_band = band.contains(self, idx);
+            let row_in_band = in_band && self.subline_sel.is_none();
             let hunk_focus = if in_band {
                 None
             } else if hunk_extent.is_some_and(|e| e.contains(self, idx)) {
@@ -696,6 +697,14 @@ impl AppState {
                             row_in_hunk,
                             SearchSide::New,
                         );
+                        let left_sel = self.subline_highlights_for_row(
+                            idx,
+                            Some(crate::types::SelectionSide::Old),
+                        );
+                        let right_sel = self.subline_highlights_for_row(
+                            idx,
+                            Some(crate::types::SelectionSide::New),
+                        );
                         for s_idx in 0..seg_count {
                             if vis_i >= content_start_vis && vis_i < content_end_vis {
                                 let is_selected =
@@ -776,7 +785,7 @@ impl AppState {
                                     l_pref,
                                     r_pref,
                                     row_focus,
-                                    in_band && row_focus.is_none(),
+                                    row_in_band && row_focus.is_none(),
                                     self.col_offset,
                                     self.word_diff,
                                     self.syntax_on,
@@ -805,6 +814,28 @@ impl AppState {
                                         &self.theme,
                                     );
                                 }
+                                if !left_sel.is_empty() && sbs_left_w > left_pref_w {
+                                    let left_text_cols = sbs_left_w - left_pref_w;
+                                    spans = overlay_selection_highlights(
+                                        spans,
+                                        left_pref_w,
+                                        left_text_cols,
+                                        s_idx * left_text_cols + self.col_offset,
+                                        &left_sel,
+                                        &self.theme,
+                                    );
+                                }
+                                if !right_sel.is_empty() && sbs_right_w > right_pref_w {
+                                    let right_text_cols = sbs_right_w - right_pref_w;
+                                    spans = overlay_selection_highlights(
+                                        spans,
+                                        sbs_left_w + 1 + right_pref_w,
+                                        right_text_cols,
+                                        s_idx * right_text_cols + self.col_offset,
+                                        &right_sel,
+                                        &self.theme,
+                                    );
+                                }
                                 line_src.push(Some(idx));
                                 lines.push(fit_line(spans, content_width, row.line_bg));
                             }
@@ -824,6 +855,7 @@ impl AppState {
                             row_in_hunk,
                             search_side,
                         );
+                        let row_sel = self.subline_highlights_for_row(idx, None);
                         let row_text = match mod_side {
                             Some(diffuse_core::ModSide::Del) => r.old_text(),
                             Some(diffuse_core::ModSide::Add) => r.new_text(),
@@ -898,7 +930,7 @@ impl AppState {
                                         prefix,
                                         &piece,
                                         row_focus,
-                                        in_band && row_focus.is_none(),
+                                        row_in_band && row_focus.is_none(),
                                         is_last_seg,
                                         &self.theme,
                                     );
@@ -908,6 +940,14 @@ impl AppState {
                                         diff_text_cols,
                                         s_idx * diff_text_cols,
                                         &row_hl,
+                                        &self.theme,
+                                    );
+                                    let spans = overlay_selection_highlights(
+                                        spans,
+                                        pref_w,
+                                        diff_text_cols,
+                                        s_idx * diff_text_cols,
+                                        &row_sel,
                                         &self.theme,
                                     );
                                     fit_line(spans, content_width, raw.line_bg)
@@ -925,7 +965,7 @@ impl AppState {
                                         seg_end,
                                         prefix,
                                         row_focus,
-                                        in_band && row_focus.is_none(),
+                                        row_in_band && row_focus.is_none(),
                                         self.col_offset,
                                         self.word_diff,
                                         self.syntax_on,
@@ -937,6 +977,14 @@ impl AppState {
                                         diff_text_cols,
                                         seg_start + self.col_offset,
                                         &row_hl,
+                                        &self.theme,
+                                    );
+                                    let spans = overlay_selection_highlights(
+                                        spans,
+                                        pref_w,
+                                        diff_text_cols,
+                                        seg_start + self.col_offset,
+                                        &row_sel,
                                         &self.theme,
                                     );
                                     fit_line(spans, content_width, row.line_bg)

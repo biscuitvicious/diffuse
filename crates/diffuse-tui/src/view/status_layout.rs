@@ -123,6 +123,16 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
             true,
         ));
     }
+    if let Some(side) = ctx.subline_drag_side {
+        trailing.push((
+            Cow::Owned(format!(
+                "selecting ({}) \u{00b7} Tab flip \u{00b7} Esc cancel",
+                side.label()
+            )),
+            p.accent,
+            true,
+        ));
+    }
     if let Some((msg, is_ok)) = ctx.status_message {
         let color = if is_ok { p.header_staged } else { p.count_dels };
         trailing.push((Cow::Borrowed(msg), color, true));
@@ -267,6 +277,7 @@ mod tests {
                 streaming_dot: "●",
                 status_message: None,
                 search_overlay: None,
+                subline_drag_side: None,
                 file: None,
                 hunk_counts: None,
                 theme: crate::render::DiffuseTheme::dark(),
@@ -515,6 +526,7 @@ mod empty_state_tests {
             streaming_dot: "●",
             status_message: None,
             search_overlay: None,
+            subline_drag_side: None,
             file: None,
             hunk_counts: None,
             theme: crate::render::DiffuseTheme::dark(),
@@ -619,5 +631,26 @@ mod empty_state_tests {
             .expect("expanding hunk gaps segment");
         assert_eq!(seg.color, c.theme.palette.ui.accent);
         assert!(seg.bold);
+    }
+
+    #[test]
+    fn test_layout_subline_drag_indicator() {
+        let mut c = empty_ctx(100);
+        c.total_files = 1;
+        assert!(!plain(&status_layout(&c)).contains("selecting"));
+
+        c.subline_drag_side = Some(crate::types::SelectionSide::New);
+        let text_new = plain(&status_layout(&c));
+        assert_eq!(
+            text_new,
+            "unified · selecting (new) · Tab flip · Esc cancel"
+        );
+
+        c.subline_drag_side = Some(crate::types::SelectionSide::Old);
+        let text_old = plain(&status_layout(&c));
+        assert_eq!(
+            text_old,
+            "unified · selecting (old) · Tab flip · Esc cancel"
+        );
     }
 }

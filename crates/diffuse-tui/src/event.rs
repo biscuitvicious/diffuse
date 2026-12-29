@@ -610,6 +610,21 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
         return;
     }
 
+    // Active Subline Mouse Drag Mode: `Tab` flips Old <-> New live before
+    // release, `Esc` cancels without copying, and all other keys are swallowed.
+    if state.is_subline_dragging() {
+        match (key.modifiers, key.code) {
+            (KeyModifiers::NONE, KeyCode::Tab) => {
+                if key.kind != KeyEventKind::Repeat {
+                    state.execute(TuiCommand::FlipSelectionSide);
+                }
+            }
+            (_, KeyCode::Esc) => state.cancel_subline_drag(),
+            _ => {}
+        }
+        return;
+    }
+
     // Normal Reviewer Navigation & Commands
     if let Some(cmd) = resolve_normal_key_command(state, key) {
         state.execute(cmd);
@@ -734,9 +749,16 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
         {
             Some(TuiCommand::MoveToBottom)
         }
-        (KeyModifiers::NONE, KeyCode::Char('n'))
-        | (KeyModifiers::NONE, KeyCode::Char(']'))
-        | (KeyModifiers::NONE, KeyCode::Tab) => Some(TuiCommand::JumpFileNext),
+        (KeyModifiers::NONE, KeyCode::Char('n')) | (KeyModifiers::NONE, KeyCode::Char(']')) => {
+            Some(TuiCommand::JumpFileNext)
+        }
+        (KeyModifiers::NONE, KeyCode::Tab) => {
+            if state.subline_sel.is_some() {
+                (key.kind != KeyEventKind::Repeat).then_some(TuiCommand::FlipSelectionSide)
+            } else {
+                Some(TuiCommand::JumpFileNext)
+            }
+        }
         (KeyModifiers::NONE, KeyCode::Char('p'))
         | (KeyModifiers::NONE, KeyCode::Char('['))
         | (KeyModifiers::SHIFT, KeyCode::BackTab)
@@ -757,7 +779,13 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
             Some(TuiCommand::ResetAllContext)
         }
         (KeyModifiers::NONE, KeyCode::Char('z')) => Some(TuiCommand::ToggleShowResolvedNotes),
-        (KeyModifiers::NONE, KeyCode::Char('y')) => Some(TuiCommand::ToggleSyntax),
+        (KeyModifiers::NONE, KeyCode::Char('y')) => {
+            if state.has_any_selection() {
+                Some(TuiCommand::CopySelection)
+            } else {
+                Some(TuiCommand::ToggleSyntax)
+            }
+        }
         (KeyModifiers::NONE, KeyCode::Char('R')) | (KeyModifiers::SHIFT, KeyCode::Char('R')) => {
             Some(TuiCommand::ToggleRawDiff)
         }
@@ -835,8 +863,9 @@ fn resolve_mouse_command(state: &AppState, mouse: MouseEvent) -> Option<TuiComma
     let col = (mouse.column as i16).max(0) as usize;
     let row = (mouse.row as i16).max(0) as usize;
     let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);
+    let ctrl = mouse.modifiers.contains(KeyModifiers::CONTROL);
 
-    tracing::debug!(kind = ?mouse.kind, row, col, shift, "tui raw mouse event");
+    tracing::debug!(kind = ?mouse.kind, row, col, shift, ctrl, "tui raw mouse event");
 
     match mouse.kind {
         MouseEventKind::ScrollDown => Some(TuiCommand::MouseScrollDown {
@@ -849,9 +878,20 @@ fn resolve_mouse_command(state: &AppState, mouse: MouseEvent) -> Option<TuiComma
             row,
             col,
         }),
-        MouseEventKind::Down(MouseButton::Left) => Some(TuiCommand::MouseClick { row, col, shift }),
+        MouseEventKind::Down(MouseButton::Left) => Some(TuiCommand::MouseClick {
+            row,
+            col,
+            shift,
+            ctrl,
+        }),
+        MouseEventKind::Down(MouseButton::Right) => {
+            Some(TuiCommand::MouseExtendSelection { row, col })
+        }
         MouseEventKind::Drag(MouseButton::Left) => Some(TuiCommand::MouseDrag { row, col, shift }),
-        MouseEventKind::Up(MouseButton::Left) => Some(TuiCommand::EndMouseDrag),
+        MouseEventKind::Drag(MouseButton::Right) => Some(TuiCommand::MouseExtendDrag { row, col }),
+        MouseEventKind::Up(MouseButton::Left | MouseButton::Right) => {
+            Some(TuiCommand::EndMouseDrag)
+        }
         _ => None,
     }
 }

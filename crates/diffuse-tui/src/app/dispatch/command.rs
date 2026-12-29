@@ -97,6 +97,8 @@ impl AppState {
                     | TuiCommand::Dismiss
                     | TuiCommand::ToggleSelection
                     | TuiCommand::ClearSelection
+                    | TuiCommand::FlipSelectionSide
+                    | TuiCommand::CopySelection
                     | TuiCommand::StartNoteDraft
                     | TuiCommand::CommitNoteDraft
                     | TuiCommand::CancelNoteDraft
@@ -105,6 +107,8 @@ impl AppState {
                     | TuiCommand::OpenEditor
                     | TuiCommand::MouseClick { shift: true, .. }
                     | TuiCommand::MouseDrag { shift: true, .. }
+                    | TuiCommand::MouseExtendSelection { .. }
+                    | TuiCommand::MouseExtendDrag { .. }
                     | TuiCommand::MouseScrollUp { .. }
                     | TuiCommand::MouseScrollDown { .. }
                     | TuiCommand::EndMouseDrag
@@ -127,7 +131,7 @@ impl AppState {
                 } else if self.show_help {
                     self.show_help = false;
                     self.help_scroll = 0;
-                } else if self.anchor.is_some() || self.confirmed_sel.is_some() {
+                } else if self.has_any_selection() {
                     self.clear_selection();
                 } else if self.search.is_some() {
                     self.cancel_search();
@@ -481,7 +485,16 @@ impl AppState {
             }
             TuiCommand::ToggleShowResolvedNotes => self.toggle_show_resolved_notes(),
             TuiCommand::ToggleShowNoteSource => self.toggle_show_note_source(),
-            TuiCommand::MouseClick { row, col, shift } => {
+            TuiCommand::FlipSelectionSide => self.flip_subline_selection_side(),
+            TuiCommand::CopySelection => {
+                let _ = self.copy_selection_to_clipboard();
+            }
+            TuiCommand::MouseClick {
+                row,
+                col,
+                shift,
+                ctrl,
+            } => {
                 let header_offset = self.last_viewport_start;
                 let vh = self.viewport_height;
                 let diff_x = self.last_diff_x;
@@ -753,6 +766,19 @@ impl AppState {
                                     }
                                 }
 
+                                if shift && self.extend_selection_to(row, col, false) {
+                                    break;
+                                }
+                                if self.on_diff_code_click_at(
+                                    row,
+                                    col,
+                                    shift,
+                                    ctrl,
+                                    std::time::Instant::now(),
+                                ) {
+                                    break;
+                                }
+
                                 let prev_row = self.row_idx;
                                 self.row_idx = i;
                                 self.vis_line =
@@ -777,6 +803,97 @@ impl AppState {
                     }
                 }
             }
+            TuiCommand::MouseExtendSelection { row, col } => {
+                self.clear_hover();
+                self.is_dragging_scrollbar = false;
+                self.scrollbar_drag_grab = None;
+                self.is_dragging_file_browser_scrollbar = false;
+                self.file_browser_scrollbar_drag_grab = None;
+                let header_offset = self.last_viewport_start;
+                let vh = self.viewport_height;
+                let diff_x = self.last_diff_x;
+                let cw = self.last_content_width;
+                if row >= header_offset
+                    && row < header_offset + vh
+                    && col >= diff_x
+                    && col < diff_x + cw
+                    && !self.extend_selection_to(row, col, false)
+                    && (self.sel_pivot.is_some()
+                        || self.confirmed_sel.is_some()
+                        || self.anchor.is_some())
+                {
+                    let prev_row = self.row_idx;
+                    let row_in_viewport = row - header_offset;
+                    let geo = self.cached_geometry(cw);
+                    let target_vis = self.viewport_row_to_visual_from_layout(
+                        &geo.starts,
+                        &geo.seg_counts,
+                        geo.content_width,
+                        row_in_viewport,
+                    );
+                    let i = geo
+                        .starts
+                        .partition_point(|&s| s <= target_vis)
+                        .saturating_sub(1);
+                    if let (Some(&s), Some(&c)) = (geo.starts.get(i), geo.counts.get(i))
+                        && target_vis >= s
+                        && target_vis < s + c
+                    {
+                        self.row_idx = i;
+                        self.vis_line = (target_vis - s).min(geo.nav_counts[i].saturating_sub(1));
+                        let pivot = self.sel_pivot.unwrap_or(prev_row);
+                        self.anchor = Some(pivot);
+                        self.confirmed_sel = self.compute_selection();
+                        self.anchor = None;
+                        self.shift_selecting = false;
+                        let _ = self.copy_selection_to_clipboard();
+                    }
+                }
+            }
+            TuiCommand::MouseExtendDrag { row, col } => {
+                self.clear_hover();
+                let header_offset = self.last_viewport_start;
+                let vh = self.viewport_height;
+                let diff_x = self.last_diff_x;
+                let cw = self.last_content_width;
+                if !self.on_extend_drag(row, col)
+                    && row >= header_offset
+                    && row < header_offset + vh
+                    && col >= diff_x
+                    && col < diff_x + cw
+                    && (self.sel_pivot.is_some()
+                        || self.confirmed_sel.is_some()
+                        || self.anchor.is_some())
+                {
+                    let prev_row = self.row_idx;
+                    if self.anchor.is_none() {
+                        let pivot = self.sel_pivot.unwrap_or(prev_row);
+                        self.anchor = Some(pivot);
+                        self.sel_pivot = Some(pivot);
+                        self.confirmed_sel = None;
+                        self.shift_selecting = false;
+                    }
+                    let row_in_viewport = row.saturating_sub(header_offset);
+                    let geo = self.cached_geometry(cw);
+                    let target_vis = self.viewport_row_to_visual_from_layout(
+                        &geo.starts,
+                        &geo.seg_counts,
+                        geo.content_width,
+                        row_in_viewport,
+                    );
+                    let i = geo
+                        .starts
+                        .partition_point(|&s| s <= target_vis)
+                        .saturating_sub(1);
+                    if let (Some(&s), Some(&c)) = (geo.starts.get(i), geo.counts.get(i))
+                        && target_vis >= s
+                        && target_vis < s + c
+                    {
+                        self.row_idx = i;
+                        self.vis_line = 0;
+                    }
+                }
+            }
             TuiCommand::MouseDrag { row, col, shift } => {
                 self.clear_hover();
                 let header_offset = self.last_viewport_start;
@@ -794,6 +911,10 @@ impl AppState {
                     self.on_file_browser_scrollbar_drag(row.saturating_sub(header_offset));
                 } else if self.is_dragging_scrollbar {
                     self.on_scrollbar_drag(row);
+                } else if shift && self.on_extend_drag(row, col) {
+                    // Extended active subline selection via Shift+Drag.
+                } else if !shift && self.on_subline_drag(row, col) {
+                    // Handled as character/word/line subline drag.
                 } else if row >= header_offset
                     && row < header_offset + vh
                     && col >= diff_x

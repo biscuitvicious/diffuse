@@ -187,6 +187,7 @@ index 1111111..2222222 100644
         row: click_row,
         col: state.last_diff_x + crate::view::diff_grid::FILE_HEADER_INDICATOR_COL,
         shift: false,
+        ctrl: false,
     });
     assert!(
         state.collapsed_files.contains(&0),
@@ -199,6 +200,7 @@ index 1111111..2222222 100644
         row: click_row,
         col: state.last_diff_x + crate::view::diff_grid::FILE_HEADER_INDICATOR_COL,
         shift: false,
+        ctrl: false,
     });
     assert!(
         !state.collapsed_files.contains(&0),
@@ -211,6 +213,7 @@ index 1111111..2222222 100644
         row: click_row,
         col: state.last_diff_x + crate::view::diff_grid::FILE_HEADER_INDICATOR_COL + 10,
         shift: false,
+        ctrl: false,
     });
     assert!(
         !state.collapsed_files.contains(&0),

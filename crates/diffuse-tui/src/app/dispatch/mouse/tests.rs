@@ -153,6 +153,7 @@ index 1111111..2222222 100644
         row: ho + div_screen,
         col: cw,
         shift: false,
+        ctrl: false,
     });
 
     assert!(
@@ -213,6 +214,7 @@ fn test_scrollbar_click_seeks_from_pointer_row() {
         row: track_row,
         col: cw,
         shift: false,
+        ctrl: false,
     });
     assert!(
         state.is_dragging_scrollbar,
@@ -230,6 +232,7 @@ fn test_scrollbar_click_seeks_from_pointer_row() {
         row: 0,
         col: cw,
         shift: false,
+        ctrl: false,
     });
     assert_eq!(state.scroll, 0, "top row click must seek to the top");
 
@@ -237,6 +240,7 @@ fn test_scrollbar_click_seeks_from_pointer_row() {
         row: track_h - 1,
         col: cw,
         shift: false,
+        ctrl: false,
     });
     assert_eq!(
         state.scroll, max_scroll,
@@ -282,6 +286,7 @@ fn test_scrollbar_click_on_thumb_does_not_snap() {
         row: last_thumb_row,
         col: cw,
         shift: false,
+        ctrl: false,
     });
 
     assert!(
@@ -324,6 +329,7 @@ fn test_scrollbar_click_on_thumb_does_not_snap() {
         row: 0,
         col: cw,
         shift: false,
+        ctrl: false,
     });
     assert!(state.is_dragging_scrollbar);
     assert_eq!(state.scroll, 0, "clicking on empty track must snap");
@@ -367,6 +373,7 @@ fn test_scrollbar_drag_follows_formula_monotonically() {
         row: top_thumb_row,
         col: cw,
         shift: false,
+        ctrl: false,
     });
     assert!(state.is_dragging_scrollbar);
     assert_eq!(state.scrollbar_drag_grab, Some(expected_grab));
@@ -450,6 +457,7 @@ fn test_scrollbar_drag_extremes_from_any_grab() {
             row: grab_row,
             col: cw,
             shift: false,
+            ctrl: false,
         });
         state.execute(TuiCommand::MouseDrag {
             row: 0,
@@ -527,6 +535,7 @@ fn test_scrollbar_touch_scroll_inverts_and_scales_speed() {
         row: 10,
         col: cw.saturating_sub(1),
         shift: false,
+        ctrl: false,
     });
     assert!(
         !state.is_dragging_scrollbar,
@@ -539,6 +548,7 @@ fn test_scrollbar_touch_scroll_inverts_and_scales_speed() {
         row: 10,
         col: cw,
         shift: false,
+        ctrl: false,
     });
     assert!(
         state.is_dragging_scrollbar,
@@ -697,6 +707,7 @@ index 1111111..2222222 100644
         row: click_row,
         col: state.last_diff_x,
         shift: false,
+        ctrl: false,
     });
     let gap_after_col0 = state.hunk_leading_gap(fi, 1);
     assert!(
@@ -714,6 +725,7 @@ index 1111111..2222222 100644
         row: click_row,
         col: state.last_diff_x + 1,
         shift: false,
+        ctrl: false,
     });
     let gap_after_col1 = state.hunk_leading_gap(fi, 1);
     assert!(
@@ -731,6 +743,7 @@ index 1111111..2222222 100644
         row: click_row,
         col: state.last_diff_x + 2,
         shift: false,
+        ctrl: false,
     });
     assert_eq!(
         state.hunk_leading_gap(fi, 1),
@@ -760,6 +773,7 @@ fn test_file_header_indicator_hit_rectangle_three_chars_wide() {
         row: click_row,
         col: c - 2,
         shift: false,
+        ctrl: false,
     });
     assert!(
         !state.collapsed_files.contains(&0),
@@ -771,6 +785,7 @@ fn test_file_header_indicator_hit_rectangle_three_chars_wide() {
         row: click_row,
         col: c + 2,
         shift: false,
+        ctrl: false,
     });
     assert!(
         !state.collapsed_files.contains(&0),
@@ -782,6 +797,7 @@ fn test_file_header_indicator_hit_rectangle_three_chars_wide() {
         row: click_row,
         col: c - 1,
         shift: false,
+        ctrl: false,
     });
     assert!(
         state.collapsed_files.contains(&0),
@@ -793,6 +809,7 @@ fn test_file_header_indicator_hit_rectangle_three_chars_wide() {
         row: click_row,
         col: c + 1,
         shift: false,
+        ctrl: false,
     });
     assert!(
         !state.collapsed_files.contains(&0),
@@ -829,6 +846,7 @@ fn test_mouse_click_hunk_header_selects_hunk_divider() {
         row: click_row,
         col: state.last_diff_x,
         shift: false,
+        ctrl: false,
     });
 
     assert_eq!(
@@ -877,6 +895,7 @@ fn test_mouse_click_note_line_selects_note() {
         row: click_row,
         col: state.last_diff_x + 10,
         shift: false,
+        ctrl: false,
     });
 
     assert_eq!(state.row_idx, 1, "cursor must move to row with the note");
@@ -927,6 +946,7 @@ fn test_mouse_click_multiline_note_selects_specific_line() {
         row: click_row,
         col: state.last_diff_x + 10,
         shift: false,
+        ctrl: false,
     });
 
     assert_eq!(state.row_idx, 1);
@@ -966,6 +986,7 @@ fn test_mouse_click_diff_row_with_hunk_divider_selects_code_row() {
         row: click_row,
         col: state.last_diff_x + 10,
         shift: false,
+        ctrl: false,
     });
 
     assert_eq!(state.row_idx, 1);
@@ -1007,6 +1028,7 @@ fn test_mouse_click_end_of_hunks_divider_selects() {
         row: click_row,
         col: state.last_diff_x,
         shift: false,
+        ctrl: false,
     });
 
     assert_eq!(
@@ -1062,6 +1084,7 @@ fn test_clicking_sticky_header_toggles_collapse() {
         row: 2, // header offset (2) + viewport row (0) = 2
         col,
         shift: false,
+        ctrl: false,
     });
 
     assert!(
@@ -1101,6 +1124,7 @@ fn test_clicking_sticky_hunk_header_selects_hunk() {
         row: 3,
         col: 10,
         shift: false,
+        ctrl: false,
     });
 
     let hunk_row = state.hunk_starts[0].flat;

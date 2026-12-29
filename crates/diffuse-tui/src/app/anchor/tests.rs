@@ -114,6 +114,7 @@ index 1111111..2222222 100644
         row: arrow_screen_row,
         col: state.last_diff_x,
         shift: false,
+        ctrl: false,
     });
 
     // Render like the real event loop does — this is where the clamp fired
@@ -257,6 +258,7 @@ index 1111111..2222222 100644
             row: state.last_viewport_start + last_h0_sy,
             col: 0,
             shift: false,
+            ctrl: false,
         });
 
         let merged = state.base_output.files[fi].hunks.len() == 1;
@@ -335,6 +337,7 @@ fn test_hunk_bar_click_pivots_and_retains_cursor_visual_position() {
         row: click_row,
         col,
         shift: false,
+        ctrl: false,
     });
 
     let (starts_after, _, _, _) = state.visual_geometry(state.last_content_width);
@@ -372,6 +375,7 @@ fn test_hunk_bar_click_pivots_and_retains_cursor_visual_position() {
         row: click_row,
         col,
         shift: false,
+        ctrl: false,
     });
 
     let (starts_after2, _, _, _) = state.visual_geometry(state.last_content_width);
@@ -402,6 +406,7 @@ fn test_hunk_bar_click_pivots_and_retains_cursor_visual_position() {
         row: click_row,
         col,
         shift: false,
+        ctrl: false,
     });
 
     let cursor_screen_after3 = state.cursor_visual_line().saturating_sub(state.scroll);
@@ -466,6 +471,7 @@ fn test_hunk_bar_click_retains_cursor_visual_position_outside_screen_above_and_b
             row: click_row,
             col,
             shift: false,
+            ctrl: false,
         });
 
         let (starts_after, _, _, _) = state.visual_geometry(state.last_content_width);
@@ -536,6 +542,7 @@ fn test_hunk_bar_click_retains_cursor_visual_position_outside_screen_above_and_b
             row: click_row,
             col,
             shift: false,
+            ctrl: false,
         });
 
         let (starts_after, _, _, _) = state.visual_geometry(state.last_content_width);
@@ -742,6 +749,7 @@ fn test_expand_below_cursor_above_divider() {
                 row: click_row,
                 col: state.last_diff_x,
                 shift: false,
+                ctrl: false,
             });
             state.render_frame(120, 16);
 
@@ -786,6 +794,7 @@ fn test_expand_below_cursor_above_divider() {
                 row: click_row,
                 col: state.last_diff_x,
                 shift: false,
+                ctrl: false,
             });
             state.render_frame(120, 16);
 

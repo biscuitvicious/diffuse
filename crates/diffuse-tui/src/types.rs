@@ -134,6 +134,110 @@ impl LineNumTracking {
     }
 }
 
+/// Which diff side a subline selection captures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SelectionSide {
+    Old,
+    New,
+}
+
+impl SelectionSide {
+    /// Return the opposing diff side.
+    #[inline]
+    #[must_use]
+    pub const fn flip(self) -> Self {
+        match self {
+            Self::Old => Self::New,
+            Self::New => Self::Old,
+        }
+    }
+
+    /// Human-readable label shown in the status bar and copy notifications.
+    #[inline]
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Old => "old",
+            Self::New => "new",
+        }
+    }
+}
+
+/// Logical coordinate inside a diff row's tab-expanded display text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SublinePos {
+    pub flat_idx: usize,
+    pub vis_col: usize,
+}
+
+/// Selection snapping granularity established by click count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SelectionGranularity {
+    Char,
+    Word,
+    Line,
+}
+
+/// Character-, word-, or line-granularity subline selection over one file.
+///
+/// Column bounds (`anchor_range` / `head_range`) are half-open `[start, end)`
+/// display-column ranges inside each row's tab-expanded logical text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SublineSelection {
+    pub file_idx: usize,
+    pub anchor_flat: usize,
+    pub anchor_range: (usize, usize),
+    pub head_flat: usize,
+    pub head_range: (usize, usize),
+    pub side: SelectionSide,
+    pub granularity: SelectionGranularity,
+    pub dragging: bool,
+}
+
+impl SublineSelection {
+    /// Normalized inclusive flat-row range `(lo, hi)`.
+    #[inline]
+    #[must_use]
+    pub const fn normalized_row_range(&self) -> (usize, usize) {
+        if self.anchor_flat <= self.head_flat {
+            (self.anchor_flat, self.head_flat)
+        } else {
+            (self.head_flat, self.anchor_flat)
+        }
+    }
+
+    /// Half-open `[start, end)` display-column range selected on `flat_idx`,
+    /// or `None` when `flat_idx` lies outside the selection.
+    #[inline]
+    #[must_use]
+    pub fn col_range_for_row(&self, flat_idx: usize) -> Option<(usize, usize)> {
+        let (lo, hi) = self.normalized_row_range();
+        if flat_idx < lo || flat_idx > hi {
+            return None;
+        }
+        if self.anchor_flat == self.head_flat {
+            Some((
+                self.anchor_range.0.min(self.head_range.0),
+                self.anchor_range.1.max(self.head_range.1),
+            ))
+        } else if self.anchor_flat < self.head_flat {
+            if flat_idx == self.anchor_flat {
+                Some((self.anchor_range.0, usize::MAX))
+            } else if flat_idx == self.head_flat {
+                Some((0, self.head_range.1))
+            } else {
+                Some((0, usize::MAX))
+            }
+        } else if flat_idx == self.head_flat {
+            Some((self.head_range.0, usize::MAX))
+        } else if flat_idx == self.anchor_flat {
+            Some((0, self.anchor_range.1))
+        } else {
+            Some((0, usize::MAX))
+        }
+    }
+}
+
 /// A contiguous line selection within a file, bounded by diff-row
 /// coordinates in display order. Each bound carries both the old and new
 /// line numbers when the selected rows provide them.

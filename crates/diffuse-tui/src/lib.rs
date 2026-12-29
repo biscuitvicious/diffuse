@@ -7,6 +7,7 @@ pub use diffuse_syntax as syntax;
 
 pub mod actions;
 pub mod app;
+pub mod clipboard;
 pub mod command;
 pub mod editor;
 pub mod event;
@@ -30,7 +31,8 @@ pub use palette::CommandPaletteState;
 pub use terminal::{PollOutcome, TerminalGuard};
 pub use types::{
     CursorSnapshot, FlatRow, FlatRowKind, HunkExpandIcon, HunkMeta, HunkStart, LineNumTracking,
-    ModRowKey, Selection, StickyHeaderInfo, StickyHunkInfo,
+    ModRowKey, Selection, SelectionGranularity, SelectionSide, StickyHeaderInfo, StickyHunkInfo,
+    SublinePos, SublineSelection,
 };
 
 use std::{
@@ -539,6 +541,10 @@ pub trait Session {
     fn suspend(&mut self) -> io::Result<()>;
     /// Reclaim the terminal after an external program exits.
     fn resume(&mut self) -> io::Result<()>;
+    /// Write an OSC 52 clipboard-copy escape sequence to the terminal.
+    fn write_osc52(&mut self, _text: &str) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Session for TerminalGuard {
@@ -564,6 +570,10 @@ impl Session for TerminalGuard {
 
     fn resume(&mut self) -> io::Result<()> {
         TerminalGuard::resume(self)
+    }
+
+    fn write_osc52(&mut self, text: &str) -> io::Result<()> {
+        TerminalGuard::write_osc52(self, text)
     }
 }
 
@@ -756,6 +766,7 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
         active_stream = None;
     }
     let mut last_dot = state.streaming_dot();
+    let mut clipboard = clipboard::ClipboardSink::new();
 
     let cur_size = session.size();
     state.adapt_side_by_side_to_width(cur_size.0 as usize);
@@ -1039,6 +1050,9 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
                 let coalesced_events = batch.len();
                 let prev_theme = state.theme;
                 let handled = event::dispatch_event_batch(&mut state, batch);
+                if let Some(text) = state.take_pending_clipboard() {
+                    clipboard.copy(&text, |s| session.write_osc52(s));
+                }
                 if state.theme != prev_theme {
                     theme_overridden = true;
                 }

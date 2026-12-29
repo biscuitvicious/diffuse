@@ -204,6 +204,113 @@ pub fn fit_line(spans: Vec<StyledSpan>, width: usize, pad_bg: Option<Color>) -> 
     line_from_spans(pad_spans(spans, width, pad_bg))
 }
 
+/// Subline selection background tint for dark themes.
+pub const DARK_SELECTION_BG: Color = Color::Rgb(38, 79, 120);
+/// Subline selection background tint for light themes.
+pub const LIGHT_SELECTION_BG: Color = Color::Rgb(173, 214, 255);
+
+/// Active subline selection background tint matching `theme.mode`.
+#[inline]
+#[must_use]
+pub const fn selection_highlight_bg(theme: &DiffuseTheme) -> Color {
+    match theme.mode {
+        crate::render::Mode::Dark => DARK_SELECTION_BG,
+        crate::render::Mode::Light => LIGHT_SELECTION_BG,
+    }
+}
+
+/// Overlay subline selection background highlights onto a rendered row's
+/// [`StyledSpan`] list.
+///
+/// Each `(vis_start, vis_end)` entry in `highlights` is a half-open display-
+/// column range in the row's tab-expanded logical text. Ranges are clipped to
+/// `[win_start, win_start + body_col_width)` and shifted by `body_col_start`.
+/// Preserves syntax/diff foregrounds while applying
+/// [`selection_highlight_bg`]. Returns `spans` untouched with zero allocation
+/// when no highlight overlaps this segment.
+#[must_use]
+pub fn overlay_selection_highlights(
+    spans: Vec<StyledSpan>,
+    body_col_start: usize,
+    body_col_width: usize,
+    win_start: usize,
+    highlights: &[(usize, usize)],
+    theme: &DiffuseTheme,
+) -> Vec<StyledSpan> {
+    if highlights.is_empty() || body_col_width == 0 {
+        return spans;
+    }
+    let win_end = win_start.saturating_add(body_col_width);
+    let mut clipped: Vec<(usize, usize)> = Vec::new();
+    for &(vs, ve) in highlights {
+        let cs = vs.max(win_start);
+        let ce = ve.min(win_end);
+        if cs < ce {
+            clipped.push((
+                body_col_start + (cs - win_start),
+                body_col_start + (ce - win_start),
+            ));
+        }
+    }
+    if clipped.is_empty() {
+        return spans;
+    }
+
+    let sel_bg = selection_highlight_bg(theme);
+    let mut out = Vec::with_capacity(spans.len() + clipped.len() * 2);
+    let mut col = 0usize;
+    for span in spans {
+        let span_w = display_width(&span.text);
+        let span_start = col;
+        let span_end = col + span_w;
+        col = span_end;
+
+        let overlaps = clipped
+            .iter()
+            .any(|&(cs, ce)| cs < span_end && ce > span_start);
+        if !overlaps || span_w == 0 {
+            out.push(span);
+            continue;
+        }
+
+        let mut cur_col = span_start;
+        let mut cur_sel = false;
+        let mut chunk = String::new();
+        let mut first = true;
+
+        for g in span.text.graphemes(true) {
+            let gw = grapheme_width(g);
+            let is_sel = clipped
+                .iter()
+                .any(|&(cs, ce)| cur_col >= cs && cur_col < ce);
+
+            if !first && is_sel != cur_sel {
+                let mut piece = span.clone();
+                piece.text = std::mem::take(&mut chunk);
+                if cur_sel {
+                    piece.bg = Some(sel_bg);
+                    piece.dim = false;
+                }
+                out.push(piece);
+            }
+            first = false;
+            cur_sel = is_sel;
+            chunk.push_str(g);
+            cur_col += gw;
+        }
+        if !chunk.is_empty() {
+            let mut piece = span;
+            piece.text = chunk;
+            if cur_sel {
+                piece.bg = Some(sel_bg);
+                piece.dim = false;
+            }
+            out.push(piece);
+        }
+    }
+    out
+}
+
 /// Overlay search match highlights onto a rendered row's [`StyledSpan`] list.
 ///
 /// Each `(vis_start, vis_end, is_active)` entry in `highlights` is a display-
@@ -492,5 +599,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_overlay_selection_highlights_clips_and_splits_graphemes() {
+        let dark = DiffuseTheme::dark();
+        let light = DiffuseTheme::light();
+        assert_eq!(selection_highlight_bg(&dark), DARK_SELECTION_BG);
+        assert_eq!(selection_highlight_bg(&light), LIGHT_SELECTION_BG);
+
+        // Empty highlights or zero window width return spans untouched.
+        let base = vec![
+            StyledSpan::styled("  ", None, None),
+            StyledSpan::styled("ab日cd", Some(Color::Rgb(10, 20, 30)), None).with_dim(true),
+        ];
+        assert_eq!(
+            overlay_selection_highlights(base.clone(), 2, 6, 0, &[], &dark),
+            base
+        );
+        assert_eq!(
+            overlay_selection_highlights(base.clone(), 2, 0, 0, &[(0, 4)], &dark),
+            base
+        );
+        // Non-overlapping window returns untouched.
+        assert_eq!(
+            overlay_selection_highlights(base.clone(), 2, 3, 10, &[(0, 4)], &dark),
+            base
+        );
+
+        // Highlight [1, 4) in logical text covers 'b' (col 1) and '日' (cols 2..4),
+        // shifted by body_col_start=2.
+        let out = overlay_selection_highlights(base, 2, 6, 0, &[(1, 4)], &dark);
+        let texts: Vec<_> = out.iter().map(|s| (s.text.as_str(), s.bg)).collect();
+        assert_eq!(
+            texts,
+            vec![
+                ("  ", None),
+                ("a", None),
+                ("b日", Some(DARK_SELECTION_BG)),
+                ("cd", None),
+            ]
+        );
+        assert_eq!(out[2].fg, Some(Color::Rgb(10, 20, 30)));
+        assert!(!out[2].dim, "selected span clears dim for readability");
     }
 }

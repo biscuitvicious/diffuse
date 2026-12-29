@@ -268,6 +268,9 @@ impl AppState {
         self.scrollbar_drag_grab = None;
         self.is_dragging_file_browser_scrollbar = false;
         self.file_browser_scrollbar_drag_grab = None;
+        if self.finish_subline_drag() {
+            return;
+        }
         if let Some(anchor) = self.anchor {
             if anchor != self.row_idx {
                 self.confirmed_sel = self.compute_selection();

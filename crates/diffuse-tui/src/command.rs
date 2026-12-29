@@ -110,11 +110,24 @@ pub enum TuiCommand {
     ToggleShowResolvedNotes,
     ToggleShowNoteSource,
 
+    // --- Selection & Clipboard ---
+    FlipSelectionSide,
+    CopySelection,
+
     // --- Mouse & Layout Interaction ---
     MouseClick {
         row: usize,
         col: usize,
         shift: bool,
+        ctrl: bool,
+    },
+    MouseExtendSelection {
+        row: usize,
+        col: usize,
+    },
+    MouseExtendDrag {
+        row: usize,
+        col: usize,
     },
     MouseScrollUp {
         n: usize,
@@ -163,9 +176,11 @@ impl TuiCommand {
             | Self::MouseScrollDown { .. } => CoalescePolicy::Additive,
 
             // Absolute-state overwrite:
-            Self::MouseDrag { .. } | Self::MoveToTop | Self::MoveToBottom | Self::ForceReload => {
-                CoalescePolicy::ReplaceLast
-            }
+            Self::MouseDrag { .. }
+            | Self::MouseExtendDrag { .. }
+            | Self::MoveToTop
+            | Self::MoveToBottom
+            | Self::ForceReload => CoalescePolicy::ReplaceLast,
 
             // Self-inverse toggles:
             Self::ToggleSyntax
@@ -210,6 +225,8 @@ impl TuiCommand {
             | Self::SearchCancel
             | Self::ToggleSelection
             | Self::ClearSelection
+            | Self::FlipSelectionSide
+            | Self::CopySelection
             | Self::OpenEditor
             | Self::Stage
             | Self::Unstage
@@ -223,6 +240,7 @@ impl TuiCommand {
             | Self::DeleteNote
             | Self::CycleNoteStatus
             | Self::MouseClick { .. }
+            | Self::MouseExtendSelection { .. }
             | Self::EndMouseDrag => CoalescePolicy::Never,
         }
     }
