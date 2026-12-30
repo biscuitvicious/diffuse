@@ -1217,3 +1217,65 @@ fn test_peer_group_box_frame_unified_wrapped_expanded_and_split() {
         s_lines[2]
     );
 }
+
+#[test]
+fn test_render_pipeline_output_projected_left_right_and_empty() {
+    let diff = "\
+diff --git a/mod.rs b/mod.rs
+--- a/mod.rs
++++ b/mod.rs
+@@ -1,2 +1,2 @@
+-old_val
++new_val
+ keep
+diff --git a/added.rs b/added.rs
+new file mode 100644
+--- /dev/null
++++ b/added.rs
+@@ -0,0 +1,1 @@
++only_new
+";
+    let out =
+        crate::core::pipeline::run_pipeline_full(diff, None, None, PipelineOptions::default());
+    let theme = DiffuseTheme::dark();
+
+    let left_out = out.project_left(crate::core::DEFAULT_CONTEXT_LINES);
+    let left_rendered = strip_ansi(&render_pipeline_output_projected(
+        &left_out,
+        &theme,
+        true,
+        80,
+        None,
+        None,
+        GutterSide::Left,
+    ));
+    assert!(left_rendered.contains("1/1"));
+    assert!(left_rendered.contains("old_val"));
+    assert!(!left_rendered.contains("new_val"));
+    assert!(!left_rendered.contains("added.rs"));
+
+    let right_out = out.project_right(crate::core::DEFAULT_CONTEXT_LINES);
+    let right_rendered = strip_ansi(&render_pipeline_output_projected(
+        &right_out,
+        &theme,
+        true,
+        80,
+        None,
+        None,
+        GutterSide::Right,
+    ));
+    assert!(right_rendered.contains("1/2"));
+    assert!(right_rendered.contains("2/2"));
+    assert!(right_rendered.contains("new_val"));
+    assert!(!right_rendered.contains("old_val"));
+    assert!(right_rendered.contains("added.rs"));
+
+    let empty = PipelineOutput {
+        files: Vec::new(),
+        branch: String::new(),
+        untracked_skipped: Vec::new(),
+    };
+    let empty_rendered =
+        render_pipeline_output_projected(&empty, &theme, true, 80, None, None, GutterSide::Left);
+    assert_eq!(empty_rendered, "\x1b[0m");
+}

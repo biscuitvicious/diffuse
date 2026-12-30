@@ -21,9 +21,10 @@ pub use hunk::{
 pub use render::{
     render_file_diff, render_file_diff_projected, render_file_diff_with_all_options,
     render_file_diff_with_options, render_file_diff_with_width, render_pipeline_output,
-    render_pipeline_output_with_all_options, render_pipeline_output_with_options,
-    render_pipeline_output_with_width, render_raw_file_diff, render_raw_file_diff_with_width,
-    render_raw_pipeline_output, render_raw_pipeline_output_with_width,
+    render_pipeline_output_projected, render_pipeline_output_with_all_options,
+    render_pipeline_output_with_options, render_pipeline_output_with_width, render_raw_file_diff,
+    render_raw_file_diff_with_width, render_raw_pipeline_output,
+    render_raw_pipeline_output_with_width,
 };
 pub use row::{GutterSide, render_source_rows};
 

@@ -130,6 +130,52 @@ pub fn render_pipeline_output_with_all_options(
     line_num_width: Option<usize>,
     side_by_side: bool,
 ) -> String {
+    render_pipeline_output_with_gutter_side(
+        output,
+        theme,
+        styled_prefixes,
+        width,
+        expand_mods,
+        line_num_width,
+        side_by_side,
+        GutterSide::Auto,
+    )
+}
+
+/// Render complete projected pipeline output (`--left` or `--right`), showing
+/// only the requested side's line coordinates in the gutter.
+pub fn render_pipeline_output_projected(
+    output: &PipelineOutput,
+    theme: &DiffuseTheme,
+    styled_prefixes: bool,
+    width: usize,
+    expand_mods: Option<bool>,
+    line_num_width: Option<usize>,
+    side: GutterSide,
+) -> String {
+    render_pipeline_output_with_gutter_side(
+        output,
+        theme,
+        styled_prefixes,
+        width,
+        expand_mods,
+        line_num_width,
+        false,
+        side,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_pipeline_output_with_gutter_side(
+    output: &PipelineOutput,
+    theme: &DiffuseTheme,
+    styled_prefixes: bool,
+    width: usize,
+    expand_mods: Option<bool>,
+    line_num_width: Option<usize>,
+    side_by_side: bool,
+    gutter_side: GutterSide,
+) -> String {
     let total_rows: usize = output
         .files
         .iter()
@@ -139,7 +185,7 @@ pub fn render_pipeline_output_with_all_options(
 
     let total = output.files.len();
     for (fi, f) in output.files.iter().enumerate() {
-        out.push_str(&render_file_diff_with_all_options(
+        out.push_str(&render_file_diff_with_gutter_side(
             f,
             Some(Badge {
                 idx: fi,
@@ -151,6 +197,7 @@ pub fn render_pipeline_output_with_all_options(
             expand_mods,
             line_num_width,
             side_by_side,
+            gutter_side,
         ));
     }
 

@@ -46,7 +46,10 @@ use diffuse::{
         wire::{MovSide, OutputFile, OutputRow, PipelineOutput},
     },
     render::{
-        DiffuseTheme, default_theme, encode_sgr, render_pipeline_output, render_raw_pipeline_output,
+        Badge, DiffuseTheme, GutterSide, default_theme, encode_sgr, notes::DEFAULT_CALLOUT_WIDTH,
+        render_file_diff_with_all_options, render_pipeline_output,
+        render_pipeline_output_projected, render_pipeline_output_with_all_options,
+        render_pipeline_output_with_options, render_raw_pipeline_output,
     },
     syntax::{
         profile::LangProfile,
@@ -1412,6 +1415,10 @@ fn assert_pager_render_flavor_matches(actual_encoded: &str, name: &str, flavor: 
     }
 }
 
+/// Side-by-side pager golden width: 80-col left pane + 1-col divider + 80-col
+/// right pane.
+const SIDE_BY_SIDE_PAGER_WIDTH: usize = DEFAULT_CALLOUT_WIDTH * 2 + 1;
+
 fn assert_pager_render_matches(output: &PipelineOutput, name: &str) {
     let dark_theme = default_theme();
     let actual_dark_raw = render_pipeline_output(output, &dark_theme, true);
@@ -1427,6 +1434,55 @@ fn assert_pager_render_matches(output: &PipelineOutput, name: &str) {
     let actual_raw = render_raw_pipeline_output(output, &raw_theme);
     let actual_raw_encoded = encode_sgr(&actual_raw);
     assert_pager_render_flavor_matches(&actual_raw_encoded, name, "raw");
+
+    let actual_sbs = render_pipeline_output_with_all_options(
+        output,
+        &dark_theme,
+        true,
+        SIDE_BY_SIDE_PAGER_WIDTH,
+        None,
+        None,
+        true,
+    );
+    let actual_sbs_encoded = encode_sgr(&actual_sbs);
+    assert_pager_render_flavor_matches(&actual_sbs_encoded, name, "side-by-side");
+
+    let actual_expanded = render_pipeline_output_with_options(
+        output,
+        &dark_theme,
+        true,
+        DEFAULT_CALLOUT_WIDTH,
+        Some(true),
+        None,
+    );
+    let actual_expanded_encoded = encode_sgr(&actual_expanded);
+    assert_pager_render_flavor_matches(&actual_expanded_encoded, name, "expanded");
+
+    let left_output = output.project_left(diffuse::core::DEFAULT_CONTEXT_LINES);
+    let actual_left = render_pipeline_output_projected(
+        &left_output,
+        &dark_theme,
+        true,
+        DEFAULT_CALLOUT_WIDTH,
+        None,
+        None,
+        GutterSide::Left,
+    );
+    let actual_left_encoded = encode_sgr(&actual_left);
+    assert_pager_render_flavor_matches(&actual_left_encoded, name, "left");
+
+    let right_output = output.project_right(diffuse::core::DEFAULT_CONTEXT_LINES);
+    let actual_right = render_pipeline_output_projected(
+        &right_output,
+        &dark_theme,
+        true,
+        DEFAULT_CALLOUT_WIDTH,
+        None,
+        None,
+        GutterSide::Right,
+    );
+    let actual_right_encoded = encode_sgr(&actual_right);
+    assert_pager_render_flavor_matches(&actual_right_encoded, name, "right");
 }
 
 const TUI_DIMENSIONS: &[(&str, u16, u16)] =
@@ -1832,10 +1888,10 @@ fn run_bin_markdown_leg(name: &str) {
     }
 }
 
-fn run_bin_raw_leg(name: &str) {
+fn run_bin_pager_leg(name: &str, output: &PipelineOutput) {
     if env::var("GEN_GOLDEN").is_ok()
         || env::var("UPDATE_RENDER").is_ok()
-        || env::var("UPDATE_RAW").is_ok()
+        || env::var("UPDATE_PAGER").is_ok()
     {
         return;
     }
@@ -1844,10 +1900,9 @@ fn run_bin_raw_leg(name: &str) {
     let new_dir = fixture_new_dir(name);
     let diff_text = Arc::clone(&fixture.diff);
     let mut cmd = hermetic_bin_cmd();
-    // The raw fixture encodes the dark palette; pin it so an ambient
-    // COLORFGBG cannot change the bytes under comparison.
-    cmd.arg("parse")
-        .arg("--raw")
+    // Do NOT pass `parse` here: `parse` defaults to JSON rather than pager.
+    cmd.arg("--pager")
+        .arg("--unified")
         .arg("--color=always")
         .arg("--theme")
         .arg("dark");
@@ -1871,7 +1926,7 @@ fn run_bin_raw_leg(name: &str) {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn the diffuse binary in --raw mode");
+        .expect("spawn the diffuse binary in --pager --unified mode");
 
     let mut stdin = child.stdin.take().expect("stdin");
     let writer_thread = thread::spawn(move || {
@@ -1884,23 +1939,36 @@ fn run_bin_raw_leg(name: &str) {
     let _ = writer_thread.join();
     assert!(
         out.status.success(),
-        "[{name}] the bin exited non-zero in raw mode: {}",
+        "[{name}] the bin exited non-zero in pager mode: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let bin_raw = String::from_utf8_lossy(&out.stdout);
-    let actual_encoded = encode_sgr(&bin_raw);
-    let raw_path = expected_pager_render_path(name, "raw");
-    let expected_encoded = load_expected_file(&raw_path, &format!("{name} raw pager render"));
+    let bin_stdout = String::from_utf8_lossy(&out.stdout);
+    let actual_encoded = encode_sgr(&bin_stdout);
 
-    if actual_encoded != *expected_encoded.as_ref() {
+    let dark_theme = default_theme();
+    let mut expected_raw = String::new();
+    for (idx, file) in output.files.iter().enumerate() {
+        expected_raw.push_str(&render_file_diff_with_all_options(
+            file,
+            Some(Badge { idx, total: None }),
+            &dark_theme,
+            true,
+            DEFAULT_CALLOUT_WIDTH,
+            None,
+            None,
+            false,
+        ));
+    }
+    let expected_encoded = encode_sgr(&expected_raw);
+
+    if actual_encoded != expected_encoded {
         print_render_diff(
-            &format!("{name}.pager.render.raw (bin)"),
+            &format!("{name}.pager.render.unified (bin)"),
             &actual_encoded,
-            expected_encoded.as_ref(),
+            &expected_encoded,
         );
         panic!(
-            "[{name}] bin raw output deviates from expected static golden ({}). See render diff above.",
-            raw_path.display()
+            "[{name}] bin unified pager output deviates from in-process OneShotMode::Pager render. See render diff above."
         );
     }
 }
@@ -2080,7 +2148,7 @@ fn run_lib_leg(name: &str, num_files: usize) -> (Arc<Fixture>, Arc<PipelineOutpu
     (fixture, output)
 }
 
-fn run_bin_leg(name: &str, num_files: usize) {
+fn run_bin_leg(name: &str, num_files: usize) -> Option<PipelineOutput> {
     if env::var("GEN_GOLDEN").is_ok() || env::var("UPDATE_WIRE").is_ok() {
         // Regenerate the wire golden from the binary's actual output so that
         // the golden always reflects what the compiled binary emits, not the
@@ -2134,7 +2202,7 @@ fn run_bin_leg(name: &str, num_files: usize) {
         let wire_jsonl_path = expected_wire_jsonl_path(name);
         write_file_plain(&wire_jsonl_path, &out.stdout)
             .unwrap_or_else(|e| panic!("failed to write {}: {e}", wire_jsonl_path.display()));
-        return;
+        return None;
     }
     let fixture = load_fixture(name);
     let old_dir = fixture_old_dir(name);
@@ -2275,6 +2343,7 @@ fn run_bin_leg(name: &str, num_files: usize) {
         &bin_fixture.old_content,
         &bin_fixture.new_content,
     );
+    Some(decoded)
 }
 
 /// Slice a single path's portion out of a multi-file diff: from its
@@ -2412,10 +2481,12 @@ fn run_binary_test_impl(is_inited: bool, name: &str, num_files: usize) -> bool {
         eprintln!("tests/golden submodule is not initialized; skipping {name} bin_leg");
         return false;
     }
-    run_bin_leg(name, num_files);
+    let decoded = run_bin_leg(name, num_files);
     run_bin_structure_leg(name);
     run_bin_markdown_leg(name);
-    run_bin_raw_leg(name);
+    if let Some(ref output) = decoded {
+        run_bin_pager_leg(name, output);
+    }
     true
 }
 
@@ -2490,7 +2561,7 @@ macro_rules! corpus_tests {
                     );
                     return;
                 }
-                run_bin_leg($name, $num_files);
+                let _ = run_bin_leg($name, $num_files);
             }
         }
     };
