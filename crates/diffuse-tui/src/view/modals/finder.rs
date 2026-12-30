@@ -8,7 +8,7 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Paragraph},
 };
 
-use super::{geometry::standard_modal_area, path::format_path_matches_spans};
+use super::{geometry::finder_modal_area, path::format_path_matches_spans};
 use crate::{
     core::wire::{OutputHunk, PipelineOutput},
     finder::FileFinderState,
@@ -28,7 +28,7 @@ pub fn render_finder_modal_widget(
     theme: &DiffuseTheme,
     area: Rect,
 ) {
-    let modal_area = standard_modal_area(area);
+    let modal_area = finder_modal_area(area);
     f.render_widget(Clear, modal_area);
 
     let p = &theme.palette.ui;

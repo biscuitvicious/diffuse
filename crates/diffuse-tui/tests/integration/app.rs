@@ -7245,3 +7245,38 @@ fn test_file_finder_uppercase_f_alias_golden() {
         "help modal must display '@ · F' alias:\n{help}"
     );
 }
+
+#[test]
+fn test_file_finder_modal_larger_geometry_on_semi_small_display_golden() {
+    use diffuse_tui::command::TuiCommand;
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    );
+    state.execute(TuiCommand::OpenFileFinder);
+
+    // 80×24: 72×22 centered at (4, 1) -> outer corners (4,1), (75,1), (4,22), (75,22)
+    let buf_80 = state.render_to_buffer(80, 24);
+    assert_eq!(buf_80[(4, 1)].symbol(), "╭", "80x24 top-left corner");
+    assert_eq!(buf_80[(75, 1)].symbol(), "╮", "80x24 top-right corner");
+    assert_eq!(buf_80[(4, 22)].symbol(), "╰", "80x24 bottom-left corner");
+    assert_eq!(buf_80[(75, 22)].symbol(), "╯", "80x24 bottom-right corner");
+
+    // 100×30: 75×22 centered at (12, 4) -> outer corners (12,4), (86,4), (12,25), (86,25)
+    let buf_100 = state.render_to_buffer(100, 30);
+    assert_eq!(buf_100[(12, 4)].symbol(), "╭", "100x30 top-left corner");
+    assert_eq!(buf_100[(86, 4)].symbol(), "╮", "100x30 top-right corner");
+    assert_eq!(buf_100[(12, 25)].symbol(), "╰", "100x30 bottom-left corner");
+    assert_eq!(
+        buf_100[(86, 25)].symbol(),
+        "╯",
+        "100x30 bottom-right corner"
+    );
+}

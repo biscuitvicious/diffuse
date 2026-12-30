@@ -656,8 +656,8 @@ fn test_finder_modal_proportional_height_scaling() {
         text.push('\n');
     }
     assert!(text.contains("file_0.rs"));
-    assert!(text.contains("file_6.rs"));
-    assert!(!text.contains("file_7.rs"));
+    assert!(text.contains("file_8.rs"));
+    assert!(!text.contains("file_9.rs"));
 
     // Constrained terminal (height 14): exactly 3 visible files (file_0.rs
     // through file_2.rs)
