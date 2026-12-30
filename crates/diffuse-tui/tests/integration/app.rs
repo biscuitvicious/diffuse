@@ -6693,3 +6693,188 @@ fn test_empty_diff_suppresses_view_mode_badges_on_wide_terminal() {
         assert_suppressed(label, &row1(&mut state));
     }
 }
+
+#[test]
+fn test_click_move_gutter_symbol_jumps_to_opposing_line_golden() {
+    use diffuse_tui::{
+        command::TuiCommand,
+        core::{parse::RowKind, wire::MovSide},
+    };
+
+    let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
+        return;
+    };
+
+    let find_approx = |buf: &ratatui::buffer::Buffer, y: u16, x_start: u16| -> Option<u16> {
+        (x_start..buf.area.width).find(|&x| buf[(x, y)].symbol() == "≈")
+    };
+    let screen_y_of = |s: &mut AppState, flat_idx: usize, w: u16, h: u16| -> (u16, u16) {
+        s.jump_to_row_centered(flat_idx);
+        let buf = s.render_to_buffer(w, h);
+        let (starts, counts, _, _) = s.visual_geometry(s.last_content_width);
+        let y_lo = s.last_viewport_start + starts[flat_idx].saturating_sub(s.scroll);
+        let y_hi = (s.last_viewport_start
+            + (starts[flat_idx] + counts[flat_idx]).saturating_sub(s.scroll))
+        .min(s.last_viewport_start + s.viewport_height);
+        let y = (y_lo..y_hi)
+            .find(|&row| find_approx(&buf, row as u16, s.last_diff_x as u16).is_some())
+            .unwrap_or(y_lo);
+        (s.last_diff_x as u16, y as u16)
+    };
+
+    let mut state = AppState::new(
+        out.clone(),
+        "diffuse".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    );
+    state.is_streaming = false;
+
+    let src_idx = (0..state.flat.len())
+        .find(|&i| {
+            state.flat[i].is_diff_row()
+                && state
+                    .row_of(&state.flat[i])
+                    .is_some_and(|r| r.kind == RowKind::Mov && r.mov_side == Some(MovSide::Src))
+                && state.opposing_move_row_idx(i).is_some()
+        })
+        .expect("scrollbar-grab-drag must contain a MovSrc row with an opposing MovTgt");
+    let tgt_idx = state
+        .opposing_move_row_idx(src_idx)
+        .expect("opposing MovTgt");
+
+    // 1. Unified mode (120x30) and with file browser visible (160x30).
+    for (w, h, force_fb, label) in [(120u16, 30u16, false, "unified"), (160, 30, true, "fb")] {
+        if state.is_side_by_side() {
+            state.toggle_side_by_side();
+        }
+        state.show_file_browser = Some(force_fb);
+
+        let (diff_x, src_y) = screen_y_of(&mut state, src_idx, w, h);
+        let buf = state.render_to_buffer(w, h);
+        let approx_x = find_approx(&buf, src_y, diff_x)
+            .unwrap_or_else(|| panic!("[{label}] must find `≈` on MovSrc row y={src_y}"));
+
+        // Move cursor away first, then click `≈` -> jumps to tgt_idx.
+        state.row_idx = 0;
+        state.execute(TuiCommand::MouseClick {
+            row: src_y as usize,
+            col: approx_x as usize,
+            shift: false,
+            ctrl: false,
+        });
+        assert_eq!(
+            state.row_idx, tgt_idx,
+            "[{label}] clicking `≈` on MovSrc must jump to MovTgt"
+        );
+
+        // Clicking the `+` half (`x + 1`) on MovTgt jumps back to src_idx.
+        let (diff_x_t, tgt_y) = screen_y_of(&mut state, tgt_idx, w, h);
+        let buf_t = state.render_to_buffer(w, h);
+        let approx_x_t = find_approx(&buf_t, tgt_y, diff_x_t)
+            .unwrap_or_else(|| panic!("[{label}] must find `≈` on MovTgt row y={tgt_y}"));
+        state.row_idx = 0;
+        state.execute(TuiCommand::MouseClick {
+            row: tgt_y as usize,
+            col: (approx_x_t + 1) as usize,
+            shift: false,
+            ctrl: false,
+        });
+        assert_eq!(
+            state.row_idx, src_idx,
+            "[{label}] clicking `+` half of `≈+` on MovTgt must jump back to MovSrc"
+        );
+
+        // Adjacent columns (line number `x - 1` and code `x + 2`) must select
+        // `src_idx` instead of jumping.
+        for (col_off, desc) in [(-1isize, "line number"), (2isize, "code")] {
+            let (dx, sy) = screen_y_of(&mut state, src_idx, w, h);
+            let b = state.render_to_buffer(w, h);
+            let ax = find_approx(&b, sy, dx).unwrap();
+            let click_x = (ax as isize + col_off) as usize;
+            state.row_idx = 0;
+            state.execute(TuiCommand::MouseClick {
+                row: sy as usize,
+                col: click_x,
+                shift: false,
+                ctrl: false,
+            });
+            assert_eq!(
+                state.row_idx, src_idx,
+                "[{label}] clicking {desc} adjacent to `≈` must select row, not jump"
+            );
+        }
+
+        // Shift-click on `≈` must NOT jump.
+        let (dx, sy) = screen_y_of(&mut state, src_idx, w, h);
+        let b = state.render_to_buffer(w, h);
+        let ax = find_approx(&b, sy, dx).unwrap();
+        state.row_idx = 0;
+        state.execute(TuiCommand::MouseClick {
+            row: sy as usize,
+            col: ax as usize,
+            shift: true,
+            ctrl: false,
+        });
+        assert_ne!(
+            state.row_idx, tgt_idx,
+            "[{label}] shift-click on `≈` must not jump"
+        );
+    }
+
+    // 2. Side-by-side mode (200x30).
+    let (w, h) = (200u16, 30u16);
+    state.show_file_browser = Some(false);
+    if !state.is_side_by_side() {
+        state.toggle_side_by_side();
+    }
+
+    let (dx, src_y) = screen_y_of(&mut state, src_idx, w, h);
+    let buf = state.render_to_buffer(w, h);
+    let approx_x = find_approx(&buf, src_y, dx).expect("[split] must find `≈` on MovSrc left pane");
+    state.row_idx = 0;
+    state.execute(TuiCommand::MouseClick {
+        row: src_y as usize,
+        col: approx_x as usize,
+        shift: false,
+        ctrl: false,
+    });
+    assert_eq!(
+        state.row_idx, tgt_idx,
+        "[split] clicking `≈` on MovSrc left pane must jump to MovTgt"
+    );
+
+    // Clicking the blank opposing (right) pane gutter column on MovSrc must NOT jump.
+    let (dx, src_y) = screen_y_of(&mut state, src_idx, w, h);
+    let (left_w, _) = diffuse_render::split_pane_widths(state.last_content_width);
+    let right_pref_w = 1 + diffuse_render::gutter_width(state.new_line_num.width);
+    let blank_gutter_col = dx as usize + left_w + 1 + right_pref_w - 2;
+    state.row_idx = 0;
+    state.execute(TuiCommand::MouseClick {
+        row: src_y as usize,
+        col: blank_gutter_col,
+        shift: false,
+        ctrl: false,
+    });
+    assert_eq!(
+        state.row_idx, src_idx,
+        "[split] clicking blank right-pane gutter on MovSrc must select row, not jump"
+    );
+
+    // Clicking `≈` on MovTgt right pane jumps back to MovSrc.
+    let (dx_t, tgt_y) = screen_y_of(&mut state, tgt_idx, w, h);
+    let buf_t = state.render_to_buffer(w, h);
+    let approx_x_t =
+        find_approx(&buf_t, tgt_y, dx_t).expect("[split] must find `≈` on MovTgt right pane");
+    state.row_idx = 0;
+    state.execute(TuiCommand::MouseClick {
+        row: tgt_y as usize,
+        col: approx_x_t as usize,
+        shift: false,
+        ctrl: false,
+    });
+    assert_eq!(
+        state.row_idx, src_idx,
+        "[split] clicking `≈` on MovTgt right pane must jump back to MovSrc"
+    );
+}

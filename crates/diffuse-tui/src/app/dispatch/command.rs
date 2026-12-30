@@ -717,6 +717,22 @@ impl AppState {
                                     }
                                 }
 
+                                // Clicking the moved-line `≈-` / `≈+` gutter
+                                // badge on segment 0 jumps to the opposing
+                                // moved line and swallows the click.
+                                if !shift
+                                    && !ctrl
+                                    && target_vis == s + div_lines
+                                    && let Some(mov_col) = self.mov_glyph_col(i, cw)
+                                    && (local_col == mov_col || local_col == mov_col + 1)
+                                    && let Some(target_idx) = self.opposing_move_row_idx(i)
+                                {
+                                    self.clear_selection();
+                                    self.jump_to_row_centered(target_idx);
+                                    self.sel_pivot = Some(self.row_idx);
+                                    break;
+                                }
+
                                 // Clicking the collapse/expand triangle on a
                                 // file header toggles the file — the click is
                                 // swallowed and does not select the row.

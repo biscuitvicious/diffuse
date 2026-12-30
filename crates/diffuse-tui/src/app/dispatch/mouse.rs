@@ -259,6 +259,45 @@ impl AppState {
         self.scroll_to_visual(target_vis);
     }
 
+    /// Return the content-relative column of the `≈` glyph in the moved-line
+    /// gutter badge (`≈-` / `≈+`) for `flat[flat_idx]`, or `None` when the row
+    /// is not a moved diff row, raw diff mode is active, or the badge does not
+    /// fit in the pane.
+    #[must_use]
+    pub(crate) fn mov_glyph_col(&self, flat_idx: usize, cw: usize) -> Option<usize> {
+        if self.raw_diff {
+            return None;
+        }
+        let item = self.flat.get(flat_idx)?;
+        if !item.is_diff_row() {
+            return None;
+        }
+        let row = self.row_of(item)?;
+        if row.kind != diffuse_core::parse::RowKind::Mov {
+            return None;
+        }
+        let mov_side = row.mov_side?;
+        if self.is_side_by_side() {
+            let (left_w, right_w) = diffuse_render::split_pane_widths(cw);
+            match mov_side {
+                diffuse_core::wire::MovSide::Src => {
+                    let left_pref_w = crate::app::geometry::vis::EXPAND_GUTTER_WIDTH
+                        + diffuse_render::gutter_width(self.old_line_num.width);
+                    (left_pref_w >= 2 && left_pref_w <= left_w).then_some(left_pref_w - 2)
+                }
+                diffuse_core::wire::MovSide::Tgt => {
+                    let right_pref_w = crate::app::geometry::vis::EXPAND_GUTTER_WIDTH
+                        + diffuse_render::gutter_width(self.new_line_num.width);
+                    (right_w > 0 && right_pref_w >= 2 && right_pref_w <= right_w)
+                        .then_some(left_w + 1 + right_pref_w - 2)
+                }
+            }
+        } else {
+            let (pref_w, _) = self.effective_unified_metrics(cw);
+            (pref_w >= 2).then_some(pref_w - 2)
+        }
+    }
+
     pub(crate) fn on_mouse_drag_end(&mut self) {
         tracing::debug!(
             is_dragging_scrollbar = self.is_dragging_scrollbar,

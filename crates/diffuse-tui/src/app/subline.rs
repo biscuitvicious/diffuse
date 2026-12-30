@@ -229,7 +229,7 @@ impl AppState {
 
     /// Compute the unified-mode prefix gutter width and text column width
     /// matching `viewport.rs` exactly.
-    fn effective_unified_metrics(&self, content_width: usize) -> (usize, usize) {
+    pub(crate) fn effective_unified_metrics(&self, content_width: usize) -> (usize, usize) {
         let eff_proj = self.effective_projection_mode();
         let is_old_active = self.is_old_line_gutter_active(content_width);
         let old_line_w = if eff_proj == ProjectionMode::Right || !is_old_active {

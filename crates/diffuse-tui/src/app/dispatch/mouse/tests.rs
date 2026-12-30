@@ -1240,3 +1240,182 @@ fn test_hover_sticky_headers_raw_mode_and_bottom_gap_divider() {
         "hovering raw diff row must use hover.row.ctx.bg"
     );
 }
+
+#[test]
+fn test_click_move_gutter_edge_branches() {
+    use crate::core::{
+        merge::RunKind,
+        parse::{FileStatus, RowKind},
+        wire::{MovSide, OutputFile, OutputHunk, OutputRow, OutputRun},
+    };
+    use diffuse_syntax::color::TokenColor;
+
+    let long_text = format!("let moved_payload = \"{}\";", "x".repeat(120));
+    let make_mov = |side: MovSide, ol: Option<u32>, nl: Option<u32>| OutputRow {
+        kind: RowKind::Mov,
+        mov_side: Some(side),
+        old_line: ol,
+        new_line: nl,
+        runs: vec![OutputRun {
+            kind: if side == MovSide::Src {
+                RunKind::MovedSrc
+            } else {
+                RunKind::MovedTgt
+            },
+            color: TokenColor::Default,
+            sgr: None,
+            text: long_text.clone().into(),
+        }],
+        wholesale: false,
+        group: None,
+    };
+    let output = PipelineOutput {
+        files: vec![OutputFile {
+            path: PathBuf::from("src/moved.rs"),
+            status: FileStatus::Modified,
+            old_line_count: 50,
+            new_line_count: 50,
+            hunks: vec![
+                OutputHunk {
+                    old_start: 10,
+                    old_count: 1,
+                    new_start: 10,
+                    new_count: 0,
+                    rows: vec![make_mov(MovSide::Src, Some(10), None)],
+                },
+                OutputHunk {
+                    old_start: 40,
+                    old_count: 0,
+                    new_start: 40,
+                    new_count: 1,
+                    rows: vec![make_mov(MovSide::Tgt, None, Some(40))],
+                },
+            ],
+            ..OutputFile::default()
+        }],
+        branch: "main".into(),
+        untracked_skipped: Vec::new(),
+    };
+    let mut state = AppState::new(
+        output,
+        "repo".into(),
+        temp_notes_path(),
+        DiffuseTheme::dark(),
+    );
+    state.is_streaming = false;
+    if state.is_side_by_side() {
+        state.toggle_side_by_side();
+    }
+    let _ = state.render_to_buffer(80, 20);
+
+    let src_idx = (0..state.flat.len())
+        .find(|&i| {
+            state.flat[i].is_diff_row()
+                && state
+                    .row_of(&state.flat[i])
+                    .is_some_and(|r| r.mov_side == Some(MovSide::Src))
+        })
+        .expect("src mov row");
+    let tgt_idx = state.opposing_move_row_idx(src_idx).expect("tgt mov row");
+
+    let (starts, counts, seg_counts, _) = state.visual_geometry(state.last_content_width);
+    assert!(
+        seg_counts[src_idx] >= 2,
+        "long moved row must wrap to at least 2 segments"
+    );
+    let buf = state.render_to_buffer(80, 20);
+    let y_lo = state.last_viewport_start + starts[src_idx];
+    let y_hi = y_lo + counts[src_idx];
+    let (src_seg0_y, approx_x) = (y_lo..y_hi)
+        .find_map(|y| {
+            (0..buf.area.width)
+                .find(|&x| buf[(x, y as u16)].symbol() == "≈")
+                .map(|x| (y, x as usize))
+        })
+        .expect("must find ≈ on seg 0");
+    let src_seg1_y = src_seg0_y + 1;
+
+    // 1. Clicking mov_col on wrapped segment 1 must NOT jump.
+    state.row_idx = 0;
+    state.execute(TuiCommand::MouseClick {
+        row: src_seg1_y,
+        col: approx_x,
+        shift: false,
+        ctrl: false,
+    });
+    assert_eq!(
+        state.row_idx, src_idx,
+        "clicking mov gutter column on segment 1 must select row, not jump"
+    );
+
+    // 2. Ctrl-click on ≈ must NOT jump.
+    state.row_idx = 0;
+    state.execute(TuiCommand::MouseClick {
+        row: src_seg0_y,
+        col: approx_x,
+        shift: false,
+        ctrl: true,
+    });
+    assert_ne!(state.row_idx, tgt_idx, "ctrl-click on `≈` must not jump");
+
+    // 3. Projection mode (Left): MovTgt is absent so clicking `≈` falls through.
+    state.execute(TuiCommand::ToggleProjectionLeft);
+    let _ = state.render_to_buffer(80, 20);
+    let p_src = (0..state.flat.len())
+        .find(|&i| {
+            state.flat[i].is_diff_row()
+                && state
+                    .row_of(&state.flat[i])
+                    .is_some_and(|r| r.mov_side == Some(MovSide::Src))
+        })
+        .expect("projected src mov row");
+    assert_eq!(state.opposing_move_row_idx(p_src), None);
+    let (p_starts, p_counts, _, _) = state.visual_geometry(state.last_content_width);
+    let p_lo = state.last_viewport_start + p_starts[p_src];
+    let p_hi = p_lo + p_counts[p_src];
+    let p_buf = state.render_to_buffer(80, 20);
+    let (p_y, p_approx_x) = (p_lo..p_hi)
+        .find_map(|y| {
+            (0..p_buf.area.width)
+                .find(|&x| p_buf[(x, y as u16)].symbol() == "≈")
+                .map(|x| (y, x as usize))
+        })
+        .expect("must find ≈ in left projection");
+    state.row_idx = 0;
+    state.execute(TuiCommand::MouseClick {
+        row: p_y,
+        col: p_approx_x,
+        shift: false,
+        ctrl: false,
+    });
+    assert_eq!(
+        state.row_idx, p_src,
+        "clicking `≈` with no opposing row in projection mode must select row"
+    );
+
+    // 4. Raw diff mode: mov gutter click does not jump.
+    state.execute(TuiCommand::ToggleProjectionLeft);
+    state.execute(TuiCommand::ToggleRawDiff);
+    let _ = state.render_to_buffer(80, 20);
+    let r_src = (0..state.flat.len())
+        .find(|&i| {
+            state.flat[i].is_diff_row()
+                && state
+                    .row_of(&state.flat[i])
+                    .is_some_and(|r| r.mov_side == Some(MovSide::Src))
+        })
+        .expect("raw src mov row");
+    let (r_starts, r_counts, _, _) = state.visual_geometry(state.last_content_width);
+    let r_y = state.last_viewport_start + r_starts[r_src] + r_counts[r_src] - 1;
+    state.row_idx = 0;
+    state.execute(TuiCommand::MouseClick {
+        row: r_y,
+        col: approx_x,
+        shift: false,
+        ctrl: false,
+    });
+    assert_eq!(
+        state.row_idx, r_src,
+        "clicking old mov col in raw diff mode must select row, not jump"
+    );
+}
