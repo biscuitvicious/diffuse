@@ -6635,3 +6635,61 @@ fn test_search_finds_and_loads_unloaded_collapsed_files_golden() {
         "async deferred jump must paint active search highlight once file finishes loading"
     );
 }
+
+#[test]
+fn test_empty_diff_suppresses_view_mode_badges_on_wide_terminal() {
+    use diffuse_tui::command::TuiCommand;
+
+    let empty = PipelineOutput {
+        files: Vec::new(),
+        branch: "main".into(),
+        untracked_skipped: Vec::new(),
+    };
+    let mut state = AppState::new(
+        empty,
+        "repo".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    );
+
+    let row1 = |s: &mut AppState| -> String {
+        let buf = s.render_to_buffer(200, 24);
+        (0..buf.area.width)
+            .map(|x| buf[(x, 1)].symbol())
+            .collect::<String>()
+    };
+    let assert_suppressed = |label: &str, row: &str| {
+        assert!(
+            row.contains("No diff to display."),
+            "{label}: expected 'No diff to display.' on row 1, got: {row:?}"
+        );
+        for badge in [
+            "side by side",
+            "unified",
+            "raw diff",
+            "project left",
+            "project right",
+            "expanded diff",
+        ] {
+            assert!(
+                !row.contains(badge),
+                "{label}: expected '{badge}' to be suppressed on empty diff, got: {row:?}"
+            );
+        }
+    };
+
+    // Initial wide-terminal state before toggling.
+    assert_suppressed("initial", &row1(&mut state));
+
+    // Toggle through all view modes and expanded diff.
+    for (label, cmd) in [
+        ("toggle side by side", TuiCommand::ToggleSideBySide),
+        ("toggle expand all mods", TuiCommand::ToggleExpandAllMods),
+        ("toggle project left", TuiCommand::ToggleProjectionLeft),
+        ("toggle project right", TuiCommand::ToggleProjectionRight),
+        ("toggle raw diff", TuiCommand::ToggleRawDiff),
+    ] {
+        state.execute(cmd);
+        assert_suppressed(label, &row1(&mut state));
+    }
+}

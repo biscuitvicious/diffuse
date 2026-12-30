@@ -95,19 +95,19 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     if ctx.hunk_edit {
         trailing.push((Cow::Borrowed("hunk edit"), p.count_mods, true));
     }
-    if ctx.total_files > 0 || ctx.view_mode != crate::types::ViewMode::Unified {
+    if ctx.total_files > 0 {
         trailing.push((
             Cow::Borrowed(ctx.view_mode.badge()),
             p.status_bar_accent,
             true,
         ));
-    }
-    if !matches!(
-        ctx.view_mode,
-        crate::types::ViewMode::RawDiff | crate::types::ViewMode::SideBySide
-    ) && ctx.expanded_diff
-    {
-        trailing.push((Cow::Borrowed("expanded diff"), p.status_bar_accent, true));
+        if !matches!(
+            ctx.view_mode,
+            crate::types::ViewMode::RawDiff | crate::types::ViewMode::SideBySide
+        ) && ctx.expanded_diff
+        {
+            trailing.push((Cow::Borrowed("expanded diff"), p.status_bar_accent, true));
+        }
     }
     if ctx.col_offset > 0 {
         trailing.push((
@@ -586,8 +586,36 @@ mod empty_state_tests {
         c.status_message = Some(("↻ reloaded diff", true));
         assert_eq!(
             plain(&status_layout(&c)),
-            "No diff to display. · raw diff · ↻ reloaded diff"
+            "No diff to display. · ↻ reloaded diff"
         );
+    }
+
+    #[test]
+    fn test_layout_empty_state_suppresses_all_diff_mode_badges() {
+        let modes = [
+            crate::types::ViewMode::Unified,
+            crate::types::ViewMode::SideBySide,
+            crate::types::ViewMode::RawDiff,
+            crate::types::ViewMode::ProjectLeft,
+            crate::types::ViewMode::ProjectRight,
+        ];
+        for mode in modes {
+            let mut c = empty_ctx(120);
+            c.view_mode = mode;
+            c.expanded_diff = true;
+            assert_eq!(
+                plain(&status_layout(&c)),
+                "No diff to display.",
+                "mode {mode:?} and expanded_diff must be suppressed when empty"
+            );
+
+            c.is_streaming = true;
+            assert_eq!(
+                plain(&status_layout(&c)),
+                "● streaming...",
+                "mode {mode:?} and expanded_diff must be suppressed while streaming zero files"
+            );
+        }
     }
 
     #[test]
