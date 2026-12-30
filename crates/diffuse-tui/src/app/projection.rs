@@ -33,6 +33,13 @@ impl AppState {
         ViewMode::from_flags(self.raw_diff, self.side_by_side, self.projection_mode)
     }
 
+    /// Whether modification row expansion is permitted in the active view mode.
+    #[inline]
+    #[must_use]
+    pub fn allows_mod_expansion(&self) -> bool {
+        self.view_mode().allows_mod_expansion()
+    }
+
     /// Effective projection mode currently active on screen (`Unified` whenever
     /// raw diff or side-by-side layout overrides projection).
     #[inline]

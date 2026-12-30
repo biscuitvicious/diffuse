@@ -767,7 +767,7 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
         (KeyModifiers::NONE, KeyCode::Right) => Some(TuiCommand::ScrollRight(4)),
         (KeyModifiers::NONE, KeyCode::Char('$')) => Some(TuiCommand::ScrollRight(16)),
         (KeyModifiers::NONE, KeyCode::Char('w')) => Some(TuiCommand::ToggleWordDiff),
-        (KeyModifiers::NONE, KeyCode::Char('e')) if !state.is_side_by_side() => {
+        (KeyModifiers::NONE, KeyCode::Char('e')) if state.allows_mod_expansion() => {
             Some(TuiCommand::ToggleExpandAllMods)
         }
         (KeyModifiers::NONE, KeyCode::Char('a'))

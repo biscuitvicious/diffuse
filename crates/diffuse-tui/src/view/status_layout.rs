@@ -97,17 +97,10 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     }
     if ctx.total_files > 0 {
         trailing.push((
-            Cow::Borrowed(ctx.view_mode.badge()),
+            Cow::Borrowed(ctx.view_mode.badge_with_expanded(ctx.expanded_diff)),
             p.status_bar_accent,
             true,
         ));
-        if !matches!(
-            ctx.view_mode,
-            crate::types::ViewMode::RawDiff | crate::types::ViewMode::SideBySide
-        ) && ctx.expanded_diff
-        {
-            trailing.push((Cow::Borrowed("expanded"), p.status_bar_accent, true));
-        }
     }
     if ctx.col_offset > 0 {
         trailing.push((
@@ -472,7 +465,7 @@ mod tests {
 
         c.expanded_diff = true;
         let layout = status_layout(&c);
-        assert_eq!(plain(&layout), "unified diff · expanded");
+        assert_eq!(plain(&layout), "expanded unified diff");
 
         // When in raw mode, expanded badge is suppressed in favor of raw
         // diff
@@ -487,11 +480,11 @@ mod tests {
         assert_eq!(plain(&layout), "side by side diff");
         assert!(!plain(&layout).contains("expanded"));
 
-        // Projection badges
+        // Projection badges suppress expanded
         c.view_mode = crate::types::ViewMode::ProjectLeft;
-        assert_eq!(plain(&status_layout(&c)), "left projection · expanded");
+        assert_eq!(plain(&status_layout(&c)), "left projection");
         c.view_mode = crate::types::ViewMode::ProjectRight;
-        assert_eq!(plain(&status_layout(&c)), "right projection · expanded");
+        assert_eq!(plain(&status_layout(&c)), "right projection");
 
         c.expanded_diff = false;
         c.view_mode = crate::types::ViewMode::ProjectLeft;

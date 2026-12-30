@@ -68,6 +68,28 @@ impl ViewMode {
             Self::ProjectRight => "right projection",
         }
     }
+
+    /// Whether modification rows can be expanded into separate `~-` / `~+`
+    /// rows in this view mode. Only [`ViewMode::Unified`] merges both sides
+    /// onto one row; raw diff, side-by-side, and single-sided projections
+    /// either have no mod rows or already separate/isolate the sides.
+    #[inline]
+    #[must_use]
+    pub const fn allows_mod_expansion(self) -> bool {
+        matches!(self, Self::Unified)
+    }
+
+    /// Canonical status-bar badge label incorporating global expanded-mod
+    /// state when applicable.
+    #[inline]
+    #[must_use]
+    pub const fn badge_with_expanded(self, expanded_diff: bool) -> &'static str {
+        if matches!(self, Self::Unified) && expanded_diff {
+            "expanded unified diff"
+        } else {
+            self.badge()
+        }
+    }
 }
 
 /// Context expansion indicator icon displayed in the TUI expand gutter column.

@@ -143,7 +143,8 @@ pub fn render_pipeline_output_with_all_options(
 }
 
 /// Render complete projected pipeline output (`--left` or `--right`), showing
-/// only the requested side's line coordinates in the gutter.
+/// only the requested side's line coordinates in the gutter. `expand_mods` is
+/// ignored for single-sided projections.
 pub fn render_pipeline_output_projected(
     output: &PipelineOutput,
     theme: &DiffuseTheme,
@@ -352,7 +353,8 @@ pub fn render_file_diff_with_all_options(
 }
 
 /// Render a projected single-pane file diff (`--left` or `--right`), showing
-/// only the requested side's line coordinates in the gutter.
+/// only the requested side's line coordinates in the gutter. `expand_mods` is
+/// ignored for single-sided projections.
 #[allow(clippy::too_many_arguments)]
 pub fn render_file_diff_projected(
     file: &OutputFile,
@@ -460,7 +462,7 @@ fn render_file_diff_with_gutter_side(
             return;
         }
 
-        let expand = expand_mods == Some(true);
+        let expand = expand_mods == Some(true) && gutter_side == GutterSide::Auto;
         for item in crate::core::plan_hunk_rows(rows, |_, r| expand && r.kind == RowKind::Mod) {
             let r = &rows[item.row_idx];
             render_row_line(

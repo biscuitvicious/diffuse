@@ -47,7 +47,7 @@ impl AppState {
     }
 
     pub fn toggle_current_mod_row(&mut self) {
-        if self.raw_diff || self.side_by_side {
+        if !self.allows_mod_expansion() {
             return;
         }
         let Some(item) = self.flat.get(self.row_idx).copied() else {
@@ -99,10 +99,10 @@ impl AppState {
     }
 
     /// Populate `self.expanded_mods` with keys for every modification row in
-    /// the active output.
+    /// the base output.
     pub fn populate_all_expanded_mods(&mut self) {
         let mut expanded = std::collections::HashSet::new();
-        for (fi, f) in self.active_output().files.iter().enumerate() {
+        for (fi, f) in self.base_output.files.iter().enumerate() {
             for h in &f.hunks {
                 for r in &h.rows {
                     if r.kind == RowKind::Mod {
@@ -157,7 +157,7 @@ impl AppState {
     }
 
     pub fn toggle_expand_all_mods(&mut self) {
-        if self.raw_diff || self.side_by_side {
+        if !self.allows_mod_expansion() {
             return;
         }
         let total_mods = self.total_mod_rows();

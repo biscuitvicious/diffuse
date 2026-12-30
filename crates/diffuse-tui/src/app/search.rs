@@ -1355,7 +1355,7 @@ impl AppState {
             let empty_collapsed = HashSet::new();
             owned_flat = if self.raw_diff {
                 Self::build_raw_flat(self.active_output(), &empty_collapsed).0
-            } else if self.side_by_side {
+            } else if !self.allows_mod_expansion() {
                 let empty_mods = HashSet::new();
                 Self::build_flat(self.active_output(), &empty_collapsed, &empty_mods)
             } else {
@@ -1379,7 +1379,7 @@ impl AppState {
         let empty_collapsed = HashSet::new();
         let all = if self.raw_diff {
             Self::build_raw_flat(self.active_output(), &empty_collapsed).0
-        } else if self.side_by_side {
+        } else if !self.allows_mod_expansion() {
             let empty_mods = HashSet::new();
             Self::build_flat(self.active_output(), &empty_collapsed, &empty_mods)
         } else {

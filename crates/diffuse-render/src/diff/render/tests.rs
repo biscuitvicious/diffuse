@@ -1385,3 +1385,56 @@ diff --git a/d.rs b/d.rs
         assert_eq!(render_raw_pipeline_output(&out, &theme), seq_raw);
     });
 }
+
+#[test]
+fn test_projected_render_suppresses_expand_mods() {
+    let diff = "\
+diff --git a/foo.rs b/foo.rs
+--- a/foo.rs
++++ b/foo.rs
+@@ -1,3 +1,3 @@
+ fn main() {
+-    let x = old_value;
++    let x = new_value;
+ }
+";
+    let out =
+        crate::core::pipeline::run_pipeline_full(diff, None, None, PipelineOptions::default());
+    let theme = DiffuseTheme::dark();
+
+    for (label, proj, side) in [
+        (
+            "left",
+            out.project_left(crate::core::DEFAULT_CONTEXT_LINES),
+            GutterSide::Left,
+        ),
+        (
+            "right",
+            out.project_right(crate::core::DEFAULT_CONTEXT_LINES),
+            GutterSide::Right,
+        ),
+    ] {
+        let pipe_none = render_pipeline_output_projected(&proj, &theme, true, 80, None, None, side);
+        let pipe_false =
+            render_pipeline_output_projected(&proj, &theme, true, 80, Some(false), None, side);
+        let pipe_true =
+            render_pipeline_output_projected(&proj, &theme, true, 80, Some(true), None, side);
+        assert_eq!(pipe_true, pipe_none, "{label} pipeline None vs Some(true)");
+        assert_eq!(
+            pipe_true, pipe_false,
+            "{label} pipeline Some(false) vs Some(true)"
+        );
+
+        let file = &proj.files[0];
+        let file_none = render_file_diff_projected(file, None, &theme, true, 80, None, None, side);
+        let file_true =
+            render_file_diff_projected(file, None, &theme, true, 80, Some(true), None, side);
+        assert_eq!(file_true, file_none, "{label} file None vs Some(true)");
+
+        let plain = strip_ansi(&file_true);
+        assert!(
+            !plain.contains("~-") && !plain.contains("~+"),
+            "{label} projected output must not emit expanded mod glyphs:\n{plain}"
+        );
+    }
+}

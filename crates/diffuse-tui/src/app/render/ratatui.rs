@@ -74,7 +74,7 @@ impl AppState {
         let file_ref = self.active_output().files.get(cur_fi);
         let total_hunks = file_ref.map_or(0, |fl| fl.hunks.len().max(1));
         let hunk_counts = file_ref.and_then(|fl| fl.hunks.get(cur_hunk).map(|h| h.counts()));
-        let expanded_diff = !self.is_side_by_side() && self.expand_mods == Some(true);
+        let expanded_diff = self.allows_mod_expansion() && self.expand_mods == Some(true);
         let status_line = status_bar_line(StatusBarContext {
             cur_fi,
             total_files: self.active_output().files.len(),
@@ -145,7 +145,6 @@ impl AppState {
         let total_counts = pre_geo.total_counts;
 
         let file = self.active_output().files.get(cur_fi);
-        let _expanded_diff = !self.is_side_by_side() && self.expand_mods == Some(true);
 
         // Scrollbar pre-pass: the horizontal split needs to know up front
         // whether the bar column exists. Heights come from the vertical

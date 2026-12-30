@@ -7021,3 +7021,153 @@ fn test_mod_row_gutter_tilde_glyphs_in_expanded_and_split_modes_golden() {
     assert_eq!(buf_s[(srd, sry)].fg, mod_icon_fg, "split right `~` fg");
     assert_eq!(buf_s[(srd + 1, sry)].fg, add_icon_fg, "split right `+` fg");
 }
+
+#[test]
+fn test_expanded_unified_badge_and_projection_suppression_golden() {
+    use diffuse_tui::{
+        command::TuiCommand,
+        core::{DEFAULT_CONTEXT_LINES, parse::RowKind},
+        event::KeyCode,
+        palette::{COMMAND_CATALOG, CommandPaletteState},
+        render::{GutterSide, render_pipeline_output_projected, strip_ansi},
+        types::ViewMode,
+    };
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+
+    let status_row = |s: &mut AppState| -> String {
+        let buf = s.render_to_buffer(140, 30);
+        (0..buf.area.width)
+            .map(|x| buf[(x, 1)].symbol())
+            .collect::<String>()
+    };
+    let palette_labels = |s: &AppState| -> Vec<&'static str> {
+        let palette = CommandPaletteState::new(s);
+        palette
+            .sections()
+            .into_iter()
+            .flat_map(|(_, items)| items.iter().map(|it| COMMAND_CATALOG[it.entry_idx].label))
+            .collect()
+    };
+
+    let mut state = AppState::new(
+        out.clone(),
+        "repo".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    )
+    .with_side_by_side(false);
+
+    // 1. Default unified mode: "unified diff", not expanded.
+    let row = status_row(&mut state);
+    assert!(
+        row.contains("unified diff"),
+        "expected unified diff: {row:?}"
+    );
+    assert!(!row.contains("expanded"), "must not show expanded: {row:?}");
+
+    // 2. Toggle expand all mods: single combined badge "expanded unified diff".
+    state.execute(TuiCommand::ToggleExpandAllMods);
+    assert!(state.flat.iter().any(|r| r.is_expanded_mod()));
+    let row = status_row(&mut state);
+    assert!(
+        row.contains("expanded unified diff"),
+        "expected 'expanded unified diff', got: {row:?}"
+    );
+    assert!(
+        !row.contains("unified diff · expanded"),
+        "must not emit split badges, got: {row:?}"
+    );
+
+    // 3. Left projection suppresses expansion while preserving expand_mods state.
+    state.execute(TuiCommand::ToggleProjectionLeft);
+    assert_eq!(state.view_mode(), ViewMode::ProjectLeft);
+    assert_eq!(state.expand_mods, Some(true));
+    assert!(!state.expanded_mods.is_empty());
+    assert!(
+        !state.flat.iter().any(|r| r.is_expanded_mod()),
+        "left projection must not emit expanded mod rows"
+    );
+    let row = status_row(&mut state);
+    assert!(
+        row.contains("left projection"),
+        "expected 'left projection', got: {row:?}"
+    );
+    assert!(
+        !row.contains("expanded"),
+        "left projection must not show 'expanded', got: {row:?}"
+    );
+
+    // Key 'e', ToggleExpandAllMods, and per-row Enter toggle on a Mod row are
+    // suppressed in projection mode, and both palette entries are hidden.
+    let mod_flat_idx = state
+        .flat
+        .iter()
+        .position(|fr| fr.is_diff_row() && state.row_of(fr).is_some_and(|r| r.kind == RowKind::Mod))
+        .expect("expanded-diff-badge left projection must contain a Mod row");
+    state.row_idx = mod_flat_idx;
+    let labels_left = palette_labels(&state);
+    assert!(!labels_left.contains(&"Toggle expand all mods"));
+    assert!(!labels_left.contains(&"Toggle mod line expand"));
+
+    state.send_key(KeyCode::Char('e'));
+    state.execute(TuiCommand::ToggleExpandAllMods);
+    state.execute(TuiCommand::ToggleCollapseFile(None));
+    assert_eq!(state.expand_mods, Some(true));
+    assert!(!state.flat.iter().any(|r| r.is_expanded_mod()));
+
+    // 4. Right projection also suppresses expansion and hides "expanded".
+    state.execute(TuiCommand::ToggleProjectionRight);
+    assert_eq!(state.view_mode(), ViewMode::ProjectRight);
+    assert!(!state.flat.iter().any(|r| r.is_expanded_mod()));
+    let row = status_row(&mut state);
+    assert!(
+        row.contains("right projection"),
+        "expected 'right projection', got: {row:?}"
+    );
+    assert!(
+        !row.contains("expanded"),
+        "right projection must not show 'expanded', got: {row:?}"
+    );
+
+    // 5. Returning to unified restores expanded mod rows and combined badge.
+    state.execute(TuiCommand::ToggleProjectionRight);
+    assert_eq!(state.view_mode(), ViewMode::Unified);
+    assert!(state.flat.iter().any(|r| r.is_expanded_mod()));
+    let row = status_row(&mut state);
+    assert!(
+        row.contains("expanded unified diff"),
+        "expected 'expanded unified diff' after exiting projection, got: {row:?}"
+    );
+
+    // 6. Pager projected renders ignore expand_mods = Some(true).
+    let theme = diffuse_tui::render::DiffuseTheme::dark();
+    for (label, projected, side) in [
+        (
+            "left",
+            out.project_left(DEFAULT_CONTEXT_LINES),
+            GutterSide::Left,
+        ),
+        (
+            "right",
+            out.project_right(DEFAULT_CONTEXT_LINES),
+            GutterSide::Right,
+        ),
+    ] {
+        let with_none =
+            render_pipeline_output_projected(&projected, &theme, true, 120, None, None, side);
+        let with_true =
+            render_pipeline_output_projected(&projected, &theme, true, 120, Some(true), None, side);
+        assert_eq!(
+            with_true, with_none,
+            "projected {label} pager render must ignore expand_mods = Some(true)"
+        );
+        let plain = strip_ansi(&with_true);
+        assert!(
+            !plain.contains("~-") && !plain.contains("~+"),
+            "projected {label} pager render must not emit expanded mod glyphs"
+        );
+    }
+}

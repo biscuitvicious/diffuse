@@ -14,13 +14,13 @@ use super::AppState;
 
 impl AppState {
     /// Build flat rows and hunk starts according to the active representation:
-    /// raw diff, split (side-by-side) with expanded mods suppressed, or visual
-    /// unified with active expanded mods.
+    /// raw diff, split (side-by-side) or projection views with expanded mods
+    /// suppressed, or visual unified with active expanded mods.
     pub(crate) fn build_current_flat(&self) -> (Vec<FlatRow>, Vec<HunkStart>) {
         let output = self.active_output();
         if self.raw_diff {
             Self::build_raw_flat(output, &self.collapsed_files)
-        } else if self.side_by_side {
+        } else if !self.allows_mod_expansion() {
             let empty = HashSet::new();
             Self::build_visual_flat(output, &self.collapsed_files, &empty)
         } else {

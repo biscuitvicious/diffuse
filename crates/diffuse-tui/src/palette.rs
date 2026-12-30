@@ -197,7 +197,7 @@ pub const COMMAND_CATALOG: &[CommandEntry] = &[
         shortcut: "Enter",
         scope: CommandScope::Row,
         build_command: |_| TuiCommand::ToggleCollapseFile(None),
-        is_available: |s| !s.is_side_by_side() && s.is_cursor_on_mod_row(),
+        is_available: |s| s.allows_mod_expansion() && s.is_cursor_on_mod_row(),
         help: None,
     },
     CommandEntry {
@@ -285,7 +285,7 @@ pub const COMMAND_CATALOG: &[CommandEntry] = &[
         shortcut: "e",
         scope: CommandScope::Global,
         build_command: |_| TuiCommand::ToggleExpandAllMods,
-        is_available: |s| !s.is_side_by_side(),
+        is_available: AppState::allows_mod_expansion,
         help: None,
     },
     CommandEntry {

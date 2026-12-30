@@ -957,8 +957,13 @@ new file mode 100644
     state.execute(TuiCommand::ToggleExpandAllMods);
     assert_eq!(state.expand_mods, Some(true));
     assert!(
-        status_row(&mut state).contains("expanded"),
-        "status bar must display 'expanded' when toggled on with zero mods: {}",
+        status_row(&mut state).contains("expanded unified diff"),
+        "status bar must display 'expanded unified diff' when toggled on with zero mods: {}",
+        status_row(&mut state)
+    );
+    assert!(
+        !status_row(&mut state).contains("unified diff · expanded"),
+        "status bar must not display legacy split badges: {}",
         status_row(&mut state)
     );
 
@@ -1267,4 +1272,97 @@ fn test_raw_diff_suppresses_side_by_side_and_restores() {
     assert!(!state.raw_diff);
     assert!(state.side_by_side);
     assert!(state.is_side_by_side());
+}
+
+#[test]
+fn test_projection_suppresses_mod_expansion_query_populate_and_collapsed_search() {
+    let diff = "\
+diff --git a/added.rs b/added.rs
+new file mode 100644
+--- /dev/null
++++ b/added.rs
+@@ -0,0 +1 @@
++let added_only = 1;
+diff --git a/mod.rs b/mod.rs
+--- a/mod.rs
++++ b/mod.rs
+@@ -1,3 +1,3 @@
+ fn main() {
+-    let needle = old_value;
++    let needle = new_value;
+ }
+";
+    let mut state = AppState::new(
+        run_pipeline_full(diff, None, None, PipelineOptions::default()),
+        "test_repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    )
+    .with_side_by_side(false);
+
+    let mod_row = state.base_output.files[1].hunks[0]
+        .rows
+        .iter()
+        .find(|r| r.kind == crate::core::parse::RowKind::Mod)
+        .expect("mod.rs must contain a Mod row")
+        .clone();
+
+    state.expand_all_mods();
+    assert!(state.is_mod_expanded(1, &mod_row));
+
+    // Side-by-side and raw diff suppress is_mod_expanded.
+    state.side_by_side = true;
+    assert!(!state.is_mod_expanded(1, &mod_row));
+    state.side_by_side = false;
+    state.raw_diff = true;
+    assert!(!state.is_mod_expanded(1, &mod_row));
+    state.raw_diff = false;
+
+    // ProjectLeft drops added.rs so mod.rs shifts to index 0 in active_output.
+    state.set_projection_mode(crate::types::ProjectionMode::Left);
+    assert_eq!(state.active_output().files.len(), 1);
+    assert!(!state.is_mod_expanded(1, &mod_row));
+
+    // populate_all_expanded_mods while in ProjectLeft must index base_output
+    // (fi = 1), not active_output (fi = 0).
+    state.expanded_mods.clear();
+    state.populate_all_expanded_mods();
+    assert_eq!(state.expanded_mods.len(), 1);
+    assert!(
+        state
+            .expanded_mods
+            .contains(&crate::types::ModRowKey::new(1, &mod_row)),
+        "expected ModRowKey keyed to base_output fi=1, got {:?}",
+        state.expanded_mods
+    );
+
+    // Collapsed-file search in ProjectLeft must use unexpanded flat rows.
+    state.collapsed_files.insert(0);
+    state.start_search(crate::app::SearchDirection::Forward);
+    state.handle_search_prompt_paste("needle");
+    state.confirm_search_prompt();
+    assert_eq!(
+        state.search.as_ref().unwrap().matches.len(),
+        1,
+        "expected 1 unexpanded match: {:?}",
+        state.search.as_ref().unwrap().matches
+    );
+    state.on_file_loaded_for_search(0);
+    assert_eq!(
+        state.search.as_ref().unwrap().matches.len(),
+        1,
+        "expected 1 unexpanded file match: {:?}",
+        state.search.as_ref().unwrap().matches
+    );
+    state.cancel_search();
+    state.collapsed_files.clear();
+
+    // ProjectRight also suppresses is_mod_expanded.
+    state.set_projection_mode(crate::types::ProjectionMode::Right);
+    assert!(!state.is_mod_expanded(1, &mod_row));
+
+    // Returning to Unified restores expansion of file 1's Mod row.
+    state.set_projection_mode(crate::types::ProjectionMode::Unified);
+    assert!(state.is_mod_expanded(1, &mod_row));
+    assert!(state.flat.iter().any(|r| r.is_expanded_mod()));
 }
