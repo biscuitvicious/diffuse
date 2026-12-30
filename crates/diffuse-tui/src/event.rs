@@ -814,9 +814,10 @@ fn resolve_normal_key_command(state: &AppState, key: KeyEvent) -> Option<TuiComm
                 crate::app::SearchDirection::Backward,
             ))
         }
-        (KeyModifiers::NONE, KeyCode::Char('@')) | (KeyModifiers::SHIFT, KeyCode::Char('@')) => {
-            Some(TuiCommand::OpenFileFinder)
-        }
+        (KeyModifiers::NONE, KeyCode::Char('@'))
+        | (KeyModifiers::SHIFT, KeyCode::Char('@'))
+        | (KeyModifiers::NONE, KeyCode::Char('F'))
+        | (KeyModifiers::SHIFT, KeyCode::Char('F')) => Some(TuiCommand::OpenFileFinder),
         (KeyModifiers::NONE, KeyCode::Char(':'))
         | (KeyModifiers::SHIFT, KeyCode::Char(':'))
         | (KeyModifiers::CONTROL, KeyCode::Char('p')) => Some(TuiCommand::OpenCommandPalette),

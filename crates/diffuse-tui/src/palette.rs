@@ -130,11 +130,11 @@ pub const COMMAND_CATALOG: &[CommandEntry] = &[
     },
     CommandEntry {
         label: "Find file in diff",
-        shortcut: "@",
+        shortcut: "@ · F",
         scope: CommandScope::Global,
         build_command: |_| TuiCommand::OpenFileFinder,
         is_available: has_files,
-        help: Some(("@", "find file in diff")),
+        help: Some(("@ · F", "find file in diff")),
     },
     CommandEntry {
         label: "Search forward",

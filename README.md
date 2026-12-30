@@ -207,7 +207,7 @@ File (`n`/`p`) and hunk (`j`/`k`) jumps wrap as well.
 | `a`, `A`, `+`, `E` | Expand all hidden context |
 | `c`, `z` | Reset current hunk to default context |
 | `C`, `Z` | Reset all hunks to default context |
-| `@` | Fuzzy file finder |
+| `@`, `F` | Fuzzy file finder |
 | `/` / `?` | Search forward / backward (live highlights at ≥ 3 chars; `Enter` confirms into `n`/`p` find overlay) |
 | `v` / `V` | Toggle or clear line range selection |
 | `Shift-↑` / `Shift-↓` | Start / extend line selection |

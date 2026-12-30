@@ -7171,3 +7171,77 @@ fn test_expanded_unified_badge_and_projection_suppression_golden() {
         );
     }
 }
+
+#[test]
+fn test_file_finder_uppercase_f_alias_golden() {
+    use diffuse_tui::{
+        event::{KeyCode, KeyModifiers},
+        palette::COMMAND_CATALOG,
+    };
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    );
+
+    let buffer_text = |s: &mut AppState| -> String {
+        let buf = s.render_to_buffer(120, 36);
+        (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    // 1. Shift+F opens the fuzzy file finder modal.
+    state.send_key_with_modifiers(KeyCode::Char('F'), KeyModifiers::SHIFT);
+    assert!(
+        state.file_finder.is_some(),
+        "Shift+F must open the fuzzy file finder"
+    );
+    let _ = buffer_text(&mut state);
+    state.send_key(KeyCode::Esc);
+    assert!(state.file_finder.is_none());
+
+    // 2. Plain 'F' (KeyModifiers::NONE) also opens the fuzzy file finder.
+    state.send_key(KeyCode::Char('F'));
+    assert!(
+        state.file_finder.is_some(),
+        "plain 'F' must open the fuzzy file finder"
+    );
+    state.send_key(KeyCode::Esc);
+    assert!(state.file_finder.is_none());
+
+    // 3. '@' continues to open the fuzzy file finder.
+    state.send_key(KeyCode::Char('@'));
+    assert!(
+        state.file_finder.is_some(),
+        "'@' must continue to open the fuzzy file finder"
+    );
+    state.send_key(KeyCode::Esc);
+    assert!(state.file_finder.is_none());
+
+    // 4. Command catalog metadata and rendered help modal advertise "@ · F".
+    let entry = COMMAND_CATALOG
+        .iter()
+        .find(|e| e.label == "Find file in diff")
+        .expect("Find file in diff catalog entry must exist");
+    assert_eq!(entry.shortcut, "@ · F");
+    assert_eq!(entry.help, Some(("@ · F", "find file in diff")));
+
+    state.send_key(KeyCode::Char('h'));
+    let help = buffer_text(&mut state);
+    assert!(
+        help.contains("@ · F"),
+        "help modal must display '@ · F' alias:\n{help}"
+    );
+}
