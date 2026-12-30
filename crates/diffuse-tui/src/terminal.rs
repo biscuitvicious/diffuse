@@ -122,6 +122,22 @@ impl<T: TerminaTerminal> TerminaTerminal for CountingTerminaTerminal<T> {
     }
 }
 
+/// Returns `true` when the staged buffer and cursor match the previously
+/// flushed terminal state, allowing `TerminalGuard::draw` to skip emitting
+/// synchronized-update markers and flushing zero bytes.
+fn should_skip_empty_frame(
+    resized: bool,
+    prev_buf: Option<&Buffer>,
+    next_buf: &Buffer,
+    rendered_cursor: Option<Position>,
+    want_cursor: Option<Position>,
+) -> bool {
+    !resized
+        && prev_buf
+            .is_some_and(|prev| prev.area == next_buf.area && prev.content == next_buf.content)
+        && rendered_cursor == want_cursor
+}
+
 fn begin_sync_update<W: Write>(out: &mut W) -> io::Result<()> {
     write!(
         out,
@@ -193,6 +209,7 @@ struct CaptureBackend {
     size: Size,
     cursor_pos: Option<Position>,
     cursor_visible: bool,
+    cursor_slot: Rc<StdCell<Option<Position>>>,
 }
 
 impl CaptureBackend {
@@ -201,12 +218,19 @@ impl CaptureBackend {
             size,
             cursor_pos: None,
             cursor_visible: false,
+            cursor_slot: Rc::new(StdCell::new(None)),
         }
+    }
+
+    fn sync_cursor_slot(&self) {
+        self.cursor_slot
+            .set(self.cursor_visible.then_some(self.cursor_pos).flatten());
     }
 
     fn reset_cursor_capture(&mut self) {
         self.cursor_pos = None;
         self.cursor_visible = false;
+        self.sync_cursor_slot();
     }
 }
 
@@ -222,11 +246,13 @@ impl Backend for CaptureBackend {
 
     fn hide_cursor(&mut self) -> io::Result<()> {
         self.cursor_visible = false;
+        self.sync_cursor_slot();
         Ok(())
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
         self.cursor_visible = true;
+        self.sync_cursor_slot();
         Ok(())
     }
 
@@ -236,6 +262,7 @@ impl Backend for CaptureBackend {
 
     fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
         self.cursor_pos = Some(position.into());
+        self.sync_cursor_slot();
         Ok(())
     }
 
@@ -279,7 +306,8 @@ pub struct TerminalGuard {
     screen_buf: Option<Buffer>,
     screen_fp: Option<RowFingerprints>,
     scroll_region_enabled: bool,
-    cursor_visible: bool,
+    rendered_cursor: Option<Position>,
+    stage_cursor: Rc<StdCell<Option<Position>>>,
     reader: EventReader,
     terminal: Rc<RefCell<PlatformTerminal>>,
     frame_bytes: Arc<AtomicUsize>,
@@ -420,14 +448,17 @@ impl TerminalGuard {
         ));
         clear_backend_for_repaint(&mut backend)?;
         let size = backend.size().unwrap_or(Size::new(80, 24));
-        let stage = Terminal::new(CaptureBackend::new(size))?;
+        let capture = CaptureBackend::new(size);
+        let stage_cursor = Rc::clone(&capture.cursor_slot);
+        let stage = Terminal::new(capture)?;
         Ok(Self {
             backend,
             stage,
             screen_buf: None,
             screen_fp: None,
             scroll_region_enabled: scroll_region_enabled_from_env(),
-            cursor_visible: false,
+            rendered_cursor: None,
+            stage_cursor,
             reader,
             terminal: shared,
             frame_bytes,
@@ -463,7 +494,7 @@ impl TerminalGuard {
             clear_backend_for_repaint(&mut self.backend)?;
             self.screen_buf = None;
             self.screen_fp = None;
-            self.cursor_visible = false;
+            self.rendered_cursor = None;
             self.active = true;
         }
         Ok(())
@@ -513,8 +544,19 @@ impl TerminalGuard {
         self.stage.backend_mut().reset_cursor_capture();
         let completed = self.stage.draw(f)?;
         let next_buf = completed.buffer;
+        let want_cursor = self.stage_cursor.get();
 
         self.frame_bytes.store(0, Ordering::Relaxed);
+        if should_skip_empty_frame(
+            resized,
+            self.screen_buf.as_ref(),
+            next_buf,
+            self.rendered_cursor,
+            want_cursor,
+        ) {
+            return Ok(());
+        }
+
         let _ = begin_sync_update(&mut self.backend);
         if resized {
             self.backend.clear_region(ClearType::All)?;
@@ -548,15 +590,17 @@ impl TerminalGuard {
             }
         };
 
-        let want_cursor_pos = self.stage.backend().cursor_pos;
-        let want_cursor_visible = self.stage.backend().cursor_visible;
-        if want_cursor_visible && let Some(pos) = want_cursor_pos {
-            self.backend.set_cursor_position(pos)?;
-            self.backend.show_cursor()?;
-            self.cursor_visible = true;
-        } else if self.cursor_visible {
-            self.backend.hide_cursor()?;
-            self.cursor_visible = false;
+        match want_cursor {
+            Some(pos) => {
+                self.backend.set_cursor_position(pos)?;
+                self.backend.show_cursor()?;
+                self.rendered_cursor = Some(pos);
+            }
+            None if self.rendered_cursor.is_some() => {
+                self.backend.hide_cursor()?;
+                self.rendered_cursor = None;
+            }
+            None => {}
         }
 
         let t_draw = Instant::now();
@@ -837,5 +881,78 @@ mod tests {
         let mut buf = Vec::new();
         write_osc52_to(&mut buf, "copied").unwrap();
         assert_eq!(buf, b"\x1b]52;c;Y29waWVk\x07");
+    }
+
+    #[test]
+    fn test_should_skip_empty_frame_branches() {
+        use ratatui::layout::Position;
+
+        let mut buf_a = Buffer::empty(Rect::new(0, 0, 10, 4));
+        buf_a[(0, 0)].set_symbol("a");
+        let buf_same = buf_a.clone();
+        let mut buf_diff = buf_a.clone();
+        buf_diff[(1, 0)].set_symbol("b");
+        let buf_other_area = Buffer::empty(Rect::new(0, 0, 12, 4));
+
+        let p1 = Position::new(1, 2);
+        let p2 = Position::new(3, 2);
+
+        assert!(!should_skip_empty_frame(false, None, &buf_a, None, None));
+        assert!(!should_skip_empty_frame(
+            true,
+            Some(&buf_a),
+            &buf_same,
+            None,
+            None
+        ));
+        assert!(!should_skip_empty_frame(
+            false,
+            Some(&buf_other_area),
+            &buf_same,
+            None,
+            None
+        ));
+        assert!(!should_skip_empty_frame(
+            false,
+            Some(&buf_a),
+            &buf_diff,
+            None,
+            None
+        ));
+        assert!(should_skip_empty_frame(
+            false,
+            Some(&buf_a),
+            &buf_same,
+            None,
+            None
+        ));
+        assert!(should_skip_empty_frame(
+            false,
+            Some(&buf_a),
+            &buf_same,
+            Some(p1),
+            Some(p1)
+        ));
+        assert!(!should_skip_empty_frame(
+            false,
+            Some(&buf_a),
+            &buf_same,
+            None,
+            Some(p1)
+        ));
+        assert!(!should_skip_empty_frame(
+            false,
+            Some(&buf_a),
+            &buf_same,
+            Some(p1),
+            None
+        ));
+        assert!(!should_skip_empty_frame(
+            false,
+            Some(&buf_a),
+            &buf_same,
+            Some(p1),
+            Some(p2)
+        ));
     }
 }

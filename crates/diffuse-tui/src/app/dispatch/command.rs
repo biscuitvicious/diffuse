@@ -226,6 +226,9 @@ impl AppState {
             TuiCommand::ToggleHelp => {
                 self.show_help = !self.show_help;
                 self.help_scroll = 0;
+                if self.show_help {
+                    self.clear_hover();
+                }
             }
             TuiCommand::ToggleTheme => {
                 // Resolve the opposite-mode pair from the theme's asset
@@ -316,6 +319,7 @@ impl AppState {
                 }
             }
             TuiCommand::OpenCommandPalette => {
+                self.clear_hover();
                 self.command_palette = Some(crate::palette::CommandPaletteState::new(self));
             }
             TuiCommand::CloseCommandPalette => {

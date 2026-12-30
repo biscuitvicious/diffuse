@@ -4,6 +4,7 @@ use super::AppState;
 
 impl AppState {
     pub fn open_file_finder(&mut self) {
+        self.clear_hover();
         let mut finder = crate::finder::FileFinderState::new(
             &self.active_output().files,
             self.row_idx,

@@ -298,6 +298,49 @@ impl AppState {
         }
     }
 
+    /// Returns `true` when any drag or selection-tracking gesture is active
+    /// and requires a matching `MouseEventKind::Up` to finish.
+    #[inline]
+    pub(crate) fn has_active_mouse_drag(&self) -> bool {
+        self.is_dragging_scrollbar
+            || self.is_dragging_file_browser_scrollbar
+            || self.is_subline_dragging()
+            || self.anchor.is_some()
+    }
+
+    /// Returns `true` if `(row, col)` falls inside the topmost open modal's
+    /// outer bounds (using the last rendered rect when available, or deriving
+    /// it from terminal dimensions before the first render).
+    pub(crate) fn modal_area_contains(&self, row: usize, col: usize) -> bool {
+        if let Some(ref palette) = self.command_palette
+            && palette.hit_map.modal_w > 0
+        {
+            return palette.hit_map.contains(row, col);
+        }
+        let rect = self.last_modal_area.unwrap_or_else(|| {
+            let area = ratatui::layout::Rect::new(
+                0,
+                0,
+                self.terminal_width.min(u16::MAX as usize) as u16,
+                self.screen_height.min(u16::MAX as usize) as u16,
+            );
+            if self.show_help {
+                crate::view::help_modal_area(area)
+            } else if self.is_search_prompt_active() {
+                ratatui::layout::Rect::new(0, 1, area.width, 1)
+            } else if self.file_finder.is_some() {
+                crate::view::finder_modal_area(area)
+            } else {
+                crate::view::standard_modal_area(area)
+            }
+        });
+        let x0 = rect.x as usize;
+        let x1 = rect.x.saturating_add(rect.width) as usize;
+        let y0 = rect.y as usize;
+        let y1 = rect.y.saturating_add(rect.height) as usize;
+        col >= x0 && col < x1 && row >= y0 && row < y1
+    }
+
     pub(crate) fn on_mouse_drag_end(&mut self) {
         tracing::debug!(
             is_dragging_scrollbar = self.is_dragging_scrollbar,

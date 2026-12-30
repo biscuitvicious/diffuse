@@ -230,7 +230,10 @@ impl AppState {
             self.current_hunk_ctx_extent()
         };
 
-        let hover = self.hover.filter(|h| h.flat_idx < self.flat.len());
+        let hover = (!self.is_in_modal())
+            .then_some(self.hover)
+            .flatten()
+            .filter(|h| h.flat_idx < self.flat.len());
         let hover_fi = hover.map(|h| self.flat[h.flat_idx].file_idx);
         let hover_on_file_header = hover.is_some_and(|h| self.flat[h.flat_idx].is_file_header());
         let hover_hunk = if hover_on_file_header {

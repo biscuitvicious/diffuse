@@ -7280,3 +7280,223 @@ fn test_file_finder_modal_larger_geometry_on_semi_small_display_golden() {
         "100x30 bottom-right corner"
     );
 }
+
+#[test]
+fn test_modal_blocks_hover_and_closes_on_outside_click_golden() {
+    use diffuse_tui::{
+        app::SearchDirection,
+        command::TuiCommand,
+        event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind, handle_event},
+        view::{finder_modal_area, help_modal_area},
+    };
+    use ratatui::layout::Rect;
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+
+    let mouse_ev = |kind: MouseEventKind, col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    )
+    .with_side_by_side(false);
+
+    let area = Rect::new(0, 0, 100, 30);
+    let _ = state.render_to_buffer(area.width, area.height);
+    let vp_top = state.last_viewport_start as u16;
+    let diff_col = (state.last_diff_x + 10) as u16;
+    let diff_row = vp_top + 2;
+
+    // 1. Hovering a diff row normally sets hover and paints hover background.
+    handle_event(
+        &mut state,
+        mouse_ev(MouseEventKind::Moved, diff_col, diff_row),
+    );
+    assert!(
+        state.hover.is_some(),
+        "hover should activate in normal mode"
+    );
+    let hover_buf = state.render_to_buffer(area.width, area.height);
+    let normal_row_bg = hover_buf[(diff_col, diff_row)].bg;
+    let base_bg = diffuse_tui::view::to_color(state.theme.palette.ui.bg_base);
+    assert_ne!(
+        normal_row_bg, base_bg,
+        "hovered row should have a non-base background"
+    );
+
+    // 2. Stray mouse-up with no active drag leaves state unchanged.
+    handle_event(
+        &mut state,
+        mouse_ev(MouseEventKind::Up(MouseButton::Left), diff_col, diff_row),
+    );
+    handle_event(
+        &mut state,
+        mouse_ev(MouseEventKind::Up(MouseButton::Right), diff_col, diff_row),
+    );
+    assert!(state.confirmed_sel.is_none());
+
+    let saved_row = state.row_idx;
+    let saved_scroll = state.scroll;
+    let saved_sel = state.confirmed_sel;
+
+    struct ModalSpec {
+        name: &'static str,
+        open_cmd: TuiCommand,
+        close_btn: MouseButton,
+        modal_rect: Rect,
+        inside: (u16, u16),
+        outside: (u16, u16),
+    }
+
+    let modal_specs = vec![
+        ModalSpec {
+            name: "file_finder",
+            open_cmd: TuiCommand::OpenFileFinder,
+            close_btn: MouseButton::Left,
+            modal_rect: finder_modal_area(area),
+            inside: (50, 10),
+            outside: (2, 20),
+        },
+        ModalSpec {
+            name: "help",
+            open_cmd: TuiCommand::ToggleHelp,
+            close_btn: MouseButton::Right,
+            modal_rect: help_modal_area(area),
+            inside: (50, 15),
+            outside: (2, 20),
+        },
+        ModalSpec {
+            name: "command_palette",
+            open_cmd: TuiCommand::OpenCommandPalette,
+            close_btn: MouseButton::Middle,
+            modal_rect: diffuse_tui::view::standard_modal_area(area),
+            inside: (50, 6),
+            outside: (2, 20),
+        },
+        ModalSpec {
+            name: "note_draft",
+            open_cmd: TuiCommand::StartNoteDraft,
+            close_btn: MouseButton::Left,
+            modal_rect: Rect::new(2, 11, 88, 7),
+            inside: (10, 14),
+            outside: (95, 25),
+        },
+        ModalSpec {
+            name: "search_prompt",
+            open_cmd: TuiCommand::StartSearch(SearchDirection::Forward),
+            close_btn: MouseButton::Left,
+            modal_rect: Rect::new(0, 1, area.width, 1),
+            inside: (5, 1),
+            outside: (50, 20),
+        },
+    ];
+
+    for ModalSpec {
+        name,
+        open_cmd,
+        close_btn,
+        modal_rect,
+        inside,
+        outside,
+    } in modal_specs
+    {
+        // Seed hover right before opening.
+        handle_event(
+            &mut state,
+            mouse_ev(MouseEventKind::Moved, diff_col, diff_row),
+        );
+        assert!(state.hover.is_some(), "{name}: hover seeded before open");
+
+        state.execute(open_cmd);
+        assert!(state.is_in_modal(), "{name}: modal must be open");
+        assert!(
+            state.hover.is_none(),
+            "{name}: opening modal must clear hover"
+        );
+        let _ = state.render_to_buffer(area.width, area.height);
+
+        // Hover over diff grid outside modal is blocked.
+        handle_event(
+            &mut state,
+            mouse_ev(MouseEventKind::Moved, outside.0, outside.1),
+        );
+        assert!(state.hover.is_none(), "{name}: hover must stay cleared");
+
+        // Scroll (for non-help modals) and drag over diff grid do not leak.
+        handle_event(
+            &mut state,
+            mouse_ev(
+                MouseEventKind::Drag(MouseButton::Left),
+                outside.0,
+                outside.1,
+            ),
+        );
+        if name != "help" {
+            handle_event(
+                &mut state,
+                mouse_ev(MouseEventKind::ScrollDown, outside.0, outside.1),
+            );
+            handle_event(
+                &mut state,
+                mouse_ev(MouseEventKind::ScrollUp, outside.0, outside.1),
+            );
+        }
+        assert_eq!(state.row_idx, saved_row, "{name}: row_idx must not change");
+        assert_eq!(state.scroll, saved_scroll, "{name}: scroll must not change");
+        assert_eq!(
+            state.confirmed_sel, saved_sel,
+            "{name}: selection must not change"
+        );
+
+        // Clicking inside modal keeps it open and does not affect diff grid.
+        assert!(
+            modal_rect.contains(ratatui::layout::Position::new(inside.0, inside.1)),
+            "{name}: test inside point must lie within modal rect"
+        );
+        if name != "command_palette" {
+            handle_event(
+                &mut state,
+                mouse_ev(MouseEventKind::Down(MouseButton::Left), inside.0, inside.1),
+            );
+            assert!(
+                state.is_in_modal(),
+                "{name}: click inside modal must keep it open"
+            );
+            assert_eq!(state.row_idx, saved_row, "{name}: row_idx unchanged");
+        }
+
+        // Clicking outside with the assigned button closes the modal without
+        // passing the click through to the diff grid below.
+        assert!(
+            !modal_rect.contains(ratatui::layout::Position::new(outside.0, outside.1)),
+            "{name}: test outside point must lie outside modal rect"
+        );
+        handle_event(
+            &mut state,
+            mouse_ev(MouseEventKind::Down(close_btn), outside.0, outside.1),
+        );
+        assert!(
+            !state.is_in_modal(),
+            "{name}: outside click with {close_btn:?} must close modal"
+        );
+        assert_eq!(
+            state.row_idx, saved_row,
+            "{name}: outside click must not move cursor underneath"
+        );
+        assert_eq!(
+            state.confirmed_sel, saved_sel,
+            "{name}: outside click must not select underneath"
+        );
+    }
+}

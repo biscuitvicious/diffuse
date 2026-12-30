@@ -11,7 +11,7 @@ use super::geometry::centered_rect;
 use crate::render::DiffuseTheme;
 
 /// Render the Note Draft modal overlay with multi-line support and exact range
-/// coordinates.
+/// coordinates. Returns the rendered outer modal rectangle for hit-testing.
 pub fn render_note_modal_widget(
     f: &mut Frame,
     loc: &str,
@@ -19,7 +19,7 @@ pub fn render_note_modal_widget(
     editor: Option<&mut crate::editor::Editor>,
     theme: &DiffuseTheme,
     area: Rect,
-) {
+) -> Rect {
     let p = &theme.palette.ui;
     let margin_w = if area.width <= 60 { 2 } else { 4 };
     let modal_w = area.width.saturating_sub(margin_w).min(88);
@@ -80,6 +80,7 @@ pub fn render_note_modal_widget(
     f.render_widget(block, modal_area);
 
     ed.render(f, inner);
+    modal_area
 }
 
 #[cfg(test)]

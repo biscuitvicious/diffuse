@@ -17,6 +17,7 @@ impl AppState {
     /// with that note's text for in-place editing; otherwise starts an empty
     /// draft.
     pub fn start_note_draft(&mut self) {
+        self.clear_hover();
         let note_info = self
             .visual_target_at(self.row_idx, self.vis_line)
             .and_then(|target| match target {

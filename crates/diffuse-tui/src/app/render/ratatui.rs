@@ -109,6 +109,7 @@ impl AppState {
     /// components.
     pub fn render_ratatui_frame(&mut self, f: &mut Frame) {
         let area = f.area();
+        self.last_modal_area = None;
         let width = area.width as usize;
         let cur_fi = self.current_file_idx();
 
@@ -257,6 +258,9 @@ impl AppState {
                 common_prefix,
                 msg_ref,
             );
+            if self.is_search_prompt_active() {
+                self.last_modal_area = Some(status_area);
+            }
 
             let rib_line = bottom_ribbon_line_for(
                 main_width,
@@ -284,9 +288,11 @@ impl AppState {
                 self.help_scroll = scroll;
                 self.help_max_scroll = max_scroll;
                 self.help_inner_h = inner_h;
+                self.last_modal_area = Some(crate::view::help_modal_area(area));
             }
             if let Some(ref finder) = self.file_finder {
                 render_finder_modal_widget(f, self.active_output(), finder, &self.theme, area);
+                self.last_modal_area = Some(crate::view::finder_modal_area(area));
             }
             return;
         }
@@ -340,7 +346,9 @@ impl AppState {
                 diff_vh,
                 fb_layout.content_w,
                 cur_fi,
-                self.file_browser_hover,
+                (!self.is_in_modal())
+                    .then_some(self.file_browser_hover)
+                    .flatten(),
                 &self.theme,
             );
             let fb_content_area = Rect {
@@ -462,6 +470,10 @@ impl AppState {
         self.last_file_browser_has_scrollbar = fb_layout.visible && fb_layout.has_scrollbar;
         self.screen_height = track_h;
 
+        if self.is_search_prompt_active() {
+            self.last_modal_area = Some(status_area);
+        }
+
         // 6. Help Modal Overlay
         if self.show_help {
             let (scroll, max_scroll, inner_h) =
@@ -469,11 +481,13 @@ impl AppState {
             self.help_scroll = scroll;
             self.help_max_scroll = max_scroll;
             self.help_inner_h = inner_h;
+            self.last_modal_area = Some(crate::view::help_modal_area(area));
         }
 
         // 7. File Finder Modal Overlay
         if let Some(ref finder) = self.file_finder {
             render_finder_modal_widget(f, self.active_output(), finder, &self.theme, area);
+            self.last_modal_area = Some(crate::view::finder_modal_area(area));
         }
 
         // 7b. Command Palette Modal Overlay
@@ -482,6 +496,12 @@ impl AppState {
                 render_command_palette_modal_widget(f, palette, &self.theme, area);
             palette.scroll_offset = scroll_offset;
             palette.hit_map = hit_map;
+            self.last_modal_area = Some(Rect::new(
+                palette.hit_map.modal_x,
+                palette.hit_map.modal_y,
+                palette.hit_map.modal_w,
+                palette.hit_map.modal_h,
+            ));
         }
 
         // 8. Note Draft Modal Overlay
@@ -507,7 +527,7 @@ impl AppState {
                 area
             };
             let draft = self.note_draft.as_deref().unwrap_or("");
-            render_note_modal_widget(
+            let modal_area = render_note_modal_widget(
                 f,
                 &loc,
                 draft,
@@ -515,6 +535,7 @@ impl AppState {
                 &self.theme,
                 note_area,
             );
+            self.last_modal_area = Some(modal_area);
         }
     }
 }

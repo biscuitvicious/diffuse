@@ -158,6 +158,7 @@ impl AppState {
             auto_scroll_on_load: None,
             geo_cache: Default::default(),
             intrinsic_widths: None,
+            last_modal_area: None,
         };
         state.sync_all_notes();
         state.recalculate_line_num_width();

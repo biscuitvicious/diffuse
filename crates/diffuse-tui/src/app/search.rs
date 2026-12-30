@@ -631,6 +631,7 @@ impl AppState {
     /// If the find overlay is already active, pre-fills the prompt with the
     /// current query so the user can edit or redirect it immediately.
     pub fn start_search(&mut self, direction: SearchDirection) {
+        self.clear_hover();
         let origin = SearchOrigin {
             row_idx: self.row_idx,
             vis_line: self.vis_line,

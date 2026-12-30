@@ -294,7 +294,8 @@ fn test_help_modal_scrolling_keys_space_and_wheel() {
     );
     assert_eq!(s.help_scroll, 0);
 
-    // Mouse wheel scrolls help and clicks are swallowed.
+    // Mouse wheel scrolls help; inside clicks are swallowed and outside clicks
+    // close the modal.
     handle_event(
         &mut s,
         Event::Mouse(MouseEvent {
@@ -319,12 +320,22 @@ fn test_help_modal_scrolling_keys_space_and_wheel() {
         &mut s,
         Event::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
+            column: 40,
+            row: 12,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert!(s.show_help);
+    handle_event(
+        &mut s,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
             column: 0,
             row: 0,
             modifiers: KeyModifiers::NONE,
         }),
     );
-    assert!(s.show_help);
+    assert!(!s.show_help);
 }
 
 #[test]
@@ -2168,4 +2179,102 @@ fn test_ctrl_z_undoes_and_palette_reflects_availability() {
         diffuse_core::notes::notes_for_file(&s.notes, "repo", "", "a.rs").count(),
         0
     );
+}
+
+#[test]
+fn test_noop_mouse_up_and_unbound_mouse_skip_repaint() {
+    let mut s = state_with_rows();
+    s.terminal_width = 100;
+    s.screen_height = 30;
+
+    let mouse = |kind: MouseEventKind, col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+
+    // Stray MouseUp events with no active drag return false and clear
+    // pending_subline_anchor.
+    s.pending_subline_anchor = Some(crate::app::subline::PendingSublineAnchor {
+        file_idx: 0,
+        flat_idx: 1,
+        vis_col: 0,
+        grapheme_range: (0, 1),
+        side: crate::types::SelectionSide::New,
+        split_pane: None,
+    });
+    assert!(!dispatch_event_batch(
+        &mut s,
+        vec![
+            mouse(MouseEventKind::Up(MouseButton::Left), 10, 5),
+            mouse(MouseEventKind::Up(MouseButton::Right), 10, 5),
+            mouse(MouseEventKind::Up(MouseButton::Middle), 10, 5),
+        ]
+    ));
+    assert!(s.pending_subline_anchor.is_none());
+
+    // MouseUp while dragging scrollbar returns true and clears the drag flag.
+    s.is_dragging_scrollbar = true;
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(MouseEventKind::Up(MouseButton::Left), 10, 5)]
+    ));
+    assert!(!s.is_dragging_scrollbar);
+
+    // Unbound middle-button events in normal mode return false.
+    assert!(!dispatch_event_batch(
+        &mut s,
+        vec![
+            mouse(MouseEventKind::Down(MouseButton::Middle), 10, 5),
+            mouse(MouseEventKind::Drag(MouseButton::Middle), 10, 5),
+        ]
+    ));
+
+    // Pre-render fallback in modal_area_contains (last_modal_area == None).
+    s.show_help = true;
+    s.last_modal_area = None;
+    s.help_max_scroll = 2;
+    s.help_scroll = 0;
+    // ScrollUp at top is a no-op (false); ScrollDown moves scroll (true);
+    // ScrollDown at bottom is a no-op (false).
+    assert!(!dispatch_event_batch(
+        &mut s,
+        vec![mouse(MouseEventKind::ScrollUp, 50, 15)]
+    ));
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(MouseEventKind::ScrollDown, 50, 15)]
+    ));
+    assert!(s.help_scroll > 0);
+    s.help_scroll = s.help_max_scroll;
+    assert!(!dispatch_event_batch(
+        &mut s,
+        vec![mouse(MouseEventKind::ScrollDown, 50, 15)]
+    ));
+
+    // Inside click keeps help open; outside click closes help even before first render.
+    assert!(!dispatch_event_batch(
+        &mut s,
+        vec![mouse(MouseEventKind::Down(MouseButton::Left), 50, 15)]
+    ));
+    assert!(s.show_help);
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(MouseEventKind::Down(MouseButton::Left), 2, 2)]
+    ));
+    assert!(!s.show_help);
+
+    // Direct hover mutation while modal is open is cleared on on_mouse_move
+    // and suppressed during render.
+    s.hover = Some(crate::types::HoverTarget {
+        flat_idx: 1,
+        vis_line: 0,
+    });
+    s.show_help = true;
+    let _ = s.render_to_buffer(100, 30);
+    assert!(s.on_mouse_move(5, 10));
+    assert!(s.hover.is_none());
 }

@@ -35,7 +35,7 @@ pub mod search;
 mod selection;
 mod settle;
 mod status;
-mod subline;
+pub(crate) mod subline;
 mod sync;
 mod undo;
 
@@ -239,9 +239,13 @@ pub struct AppState {
     /// Cached visual geometry (see geometry.rs); cleared by bump_content /
     /// bump_notes on any content or notes mutation.
     pub(crate) geo_cache: [Option<Arc<geometry::CachedGeometry>>; 2],
-    /// Width-independent per-row and hunk-divider visual widths, preserved
+    /// Cached width-independent per-row and hunk-divider visual widths, preserved
     /// across terminal resizes and note mutations; cleared by `bump_content`.
     pub(crate) intrinsic_widths: Option<geometry::IntrinsicWidths>,
+    /// Outer rectangle of the topmost modal rendered on the most recent frame
+    /// (used for outside-click dismissal without passing clicks through to the
+    /// diff grid).
+    pub(crate) last_modal_area: Option<ratatui::layout::Rect>,
 }
 
 impl AppState {

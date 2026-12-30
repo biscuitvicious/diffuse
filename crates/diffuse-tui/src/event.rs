@@ -245,6 +245,17 @@ pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) -> 
     let mut handled_any = false;
 
     for ev in events {
+        if state.is_in_modal()
+            && let Event::Mouse(mouse) = ev
+        {
+            if let Some(p) = pending.take() {
+                state.execute_repeated(p.cmd, p.repeat);
+            }
+            if handle_modal_mouse_event(state, mouse) {
+                handled_any = true;
+            }
+            continue;
+        }
         if let Event::Mouse(MouseEvent {
             kind: MouseEventKind::Moved,
             column,
@@ -254,21 +265,33 @@ pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) -> 
         {
             let col = (column as i16).max(0) as usize;
             let row = (row as i16).max(0) as usize;
-            if let Some(ref mut palette) = state.command_palette {
-                if let Some(idx) = palette.hit_map.item_at(row, col)
-                    && palette.selected_idx != idx
-                {
-                    palette.selected_idx = idx;
-                    handled_any = true;
-                }
-            } else if !state.is_in_modal() {
-                if let Some(p) = pending.take() {
-                    state.execute_repeated(p.cmd, p.repeat);
-                }
-                if state.on_mouse_move(row, col) {
-                    handled_any = true;
-                }
+            if let Some(p) = pending.take() {
+                state.execute_repeated(p.cmd, p.repeat);
             }
+            if state.on_mouse_move(row, col) {
+                handled_any = true;
+            }
+            continue;
+        }
+        if let Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Up(_),
+            ..
+        }) = ev
+        {
+            if let Some(p) = pending.take() {
+                state.execute_repeated(p.cmd, p.repeat);
+            }
+            if state.has_active_mouse_drag() {
+                state.execute(TuiCommand::EndMouseDrag);
+                handled_any = true;
+            } else {
+                state.pending_subline_anchor = None;
+            }
+            continue;
+        }
+        if let Event::Mouse(mouse) = ev
+            && resolve_mouse_command(state, mouse).is_none()
+        {
             continue;
         }
         handled_any = true;
@@ -897,52 +920,127 @@ fn resolve_mouse_command(state: &AppState, mouse: MouseEvent) -> Option<TuiComma
     }
 }
 
-fn handle_mouse_event(state: &mut AppState, mouse: MouseEvent) {
+/// Handle mouse events while any modal is open, blocking pass-through to the
+/// diff grid beneath and closing the active modal on any click outside its
+/// bounds. Returns `true` when visible state changed.
+fn handle_modal_mouse_event(state: &mut AppState, mouse: MouseEvent) -> bool {
     let col = (mouse.column as i16).max(0) as usize;
     let row = (mouse.row as i16).max(0) as usize;
 
     if state.show_help {
-        match mouse.kind {
+        return match mouse.kind {
             MouseEventKind::ScrollDown => {
+                let prev = state.help_scroll;
                 state.help_scroll = state
                     .help_scroll
                     .saturating_add(state.mouse_wheel_lines())
                     .min(state.help_max_scroll);
+                state.help_scroll != prev
             }
             MouseEventKind::ScrollUp => {
+                let prev = state.help_scroll;
                 state.help_scroll = state.help_scroll.saturating_sub(state.mouse_wheel_lines());
+                state.help_scroll != prev
             }
-            _ => {}
-        }
-        return;
+            MouseEventKind::Down(_) if !state.modal_area_contains(row, col) => {
+                state.show_help = false;
+                state.help_scroll = 0;
+                state.last_modal_area = None;
+                true
+            }
+            _ => false,
+        };
+    }
+
+    if state.is_search_prompt_active() {
+        return if matches!(mouse.kind, MouseEventKind::Down(_))
+            && !state.modal_area_contains(row, col)
+        {
+            state.cancel_search();
+            state.last_modal_area = None;
+            true
+        } else {
+            false
+        };
+    }
+
+    if state.file_finder.is_some() {
+        return if matches!(mouse.kind, MouseEventKind::Down(_))
+            && !state.modal_area_contains(row, col)
+        {
+            state.execute(TuiCommand::CloseFileFinder);
+            state.last_modal_area = None;
+            true
+        } else {
+            false
+        };
     }
 
     if let Some(ref mut palette) = state.command_palette {
-        match mouse.kind {
+        return match mouse.kind {
             MouseEventKind::Moved => {
                 if let Some(idx) = palette.hit_map.item_at(row, col)
                     && palette.selected_idx != idx
                 {
                     palette.selected_idx = idx;
+                    true
+                } else {
+                    false
                 }
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 if let Some(idx) = palette.hit_map.item_at(row, col) {
                     palette.selected_idx = idx;
                     state.execute(TuiCommand::ConfirmCommandPalette);
-                } else if !palette.hit_map.contains(row, col) {
+                    state.last_modal_area = None;
+                    true
+                } else if !state.modal_area_contains(row, col) {
                     state.execute(TuiCommand::CloseCommandPalette);
+                    state.last_modal_area = None;
+                    true
+                } else {
+                    false
                 }
             }
-            _ => {}
-        }
+            MouseEventKind::Down(_) if !state.modal_area_contains(row, col) => {
+                state.execute(TuiCommand::CloseCommandPalette);
+                state.last_modal_area = None;
+                true
+            }
+            _ => false,
+        };
+    }
+
+    if state.note_editor.is_some() || state.note_draft.is_some() {
+        return if matches!(mouse.kind, MouseEventKind::Down(_))
+            && !state.modal_area_contains(row, col)
+        {
+            state.execute(TuiCommand::CancelNoteDraft);
+            state.last_modal_area = None;
+            true
+        } else {
+            false
+        };
+    }
+
+    false
+}
+
+fn handle_mouse_event(state: &mut AppState, mouse: MouseEvent) {
+    let col = (mouse.column as i16).max(0) as usize;
+    let row = (mouse.row as i16).max(0) as usize;
+
+    if state.is_in_modal() {
+        let _ = handle_modal_mouse_event(state, mouse);
         return;
     }
 
     if mouse.kind == MouseEventKind::Moved {
-        if !state.is_in_modal() {
-            state.on_mouse_move(row, col);
-        }
+        state.on_mouse_move(row, col);
+        return;
+    }
+    if matches!(mouse.kind, MouseEventKind::Up(_)) && !state.has_active_mouse_drag() {
+        state.pending_subline_anchor = None;
         return;
     }
     if let Some(cmd) = resolve_mouse_command(state, mouse) {
