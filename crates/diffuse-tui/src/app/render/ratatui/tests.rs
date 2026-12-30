@@ -848,7 +848,7 @@ fn test_secondary_status_bar_keeps_background_when_empty() {
     );
     assert_eq!(
         crate::render::strip_ansi(hidden_lines[1]).trim(),
-        "unified",
+        "unified diff",
         "idle secondary shows active mode badge"
     );
     state.num_buffer = "42".to_string();
@@ -935,16 +935,16 @@ diff --git a/src/b.rs b/src/b.rs
 
     let buf_unified = state.render_to_buffer(200, 30);
     assert!(
-        row1(&buf_unified).contains("unified"),
-        "expected 'unified' badge on row 1, got: {:?}",
+        row1(&buf_unified).contains("unified diff"),
+        "expected 'unified diff' badge on row 1, got: {:?}",
         row1(&buf_unified)
     );
 
     state.toggle_side_by_side();
     let buf_split = state.render_to_buffer(200, 30);
     assert!(
-        row1(&buf_split).contains("side by side"),
-        "expected 'side by side' badge on row 1, got: {:?}",
+        row1(&buf_split).contains("side by side diff"),
+        "expected 'side by side diff' badge on row 1, got: {:?}",
         row1(&buf_split)
     );
 }

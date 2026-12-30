@@ -625,7 +625,7 @@ fn test_initial_screen_rendered_visual_frame() {
     assert!(!screen_lines[0].contains("filesystem.rs"));
 
     // Row 1: secondary status bar carries the active mode badge.
-    assert_eq!(screen_lines[1].trim(), "unified");
+    assert_eq!(screen_lines[1].trim(), "unified diff");
     assert!(!screen_lines[1].contains("hunk"));
 
     // Row 2: File Header Banner in Diff Viewport
@@ -5263,7 +5263,7 @@ fn test_secondary_status_bar_hides_common_prefix_when_file_browser_visible() {
     );
     assert_eq!(
         status_wide.trim(),
-        "unified",
+        "unified diff",
         "2nd status bar must show active mode badge without shared prefix when file browser is active: {status_wide:?}"
     );
     let header_wide: String = (state.last_diff_x as u16..149u16)
@@ -5328,7 +5328,7 @@ fn test_secondary_status_bar_hides_common_prefix_when_file_browser_visible() {
         .map(|x| buf_narrow_forced[(x, 1)].symbol())
         .collect();
     assert!(
-        !status_narrow_forced.contains(prefix) && status_narrow_forced.trim() == "unified",
+        !status_narrow_forced.contains(prefix) && status_narrow_forced.trim() == "unified diff",
         "2nd status bar must omit shared prefix and show mode badge when file browser is forced visible: {status_narrow_forced:?}"
     );
 }
@@ -6664,12 +6664,12 @@ fn test_empty_diff_suppresses_view_mode_badges_on_wide_terminal() {
             "{label}: expected 'No diff to display.' on row 1, got: {row:?}"
         );
         for badge in [
-            "side by side",
-            "unified",
+            "side by side diff",
+            "unified diff",
             "raw diff",
-            "project left",
-            "project right",
-            "expanded diff",
+            "left projection",
+            "right projection",
+            "expanded",
         ] {
             assert!(
                 !row.contains(badge),

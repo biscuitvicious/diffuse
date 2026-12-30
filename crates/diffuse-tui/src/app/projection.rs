@@ -348,13 +348,13 @@ diff --git a/a.rs b/a.rs
             crate::render::DiffuseTheme::dark(),
         );
         assert_eq!(state.view_mode(), crate::types::ViewMode::Unified);
-        assert_eq!(state.view_mode().badge(), "unified");
+        assert_eq!(state.view_mode().badge(), "unified diff");
 
         // Ctrl+r -> | -> Ctrl+r must immediately land in ProjectRight (never
         // stuck in side-by-side).
         state.toggle_projection_right();
         assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectRight);
-        assert_eq!(state.view_mode().badge(), "project right");
+        assert_eq!(state.view_mode().badge(), "right projection");
         assert_eq!(state.old_line_num.width, 0, "old gutter hidden in right");
         assert!(state.new_line_num.width > 0, "new gutter visible in right");
         assert_eq!(
@@ -365,7 +365,7 @@ diff --git a/a.rs b/a.rs
 
         state.toggle_side_by_side();
         assert_eq!(state.view_mode(), crate::types::ViewMode::SideBySide);
-        assert_eq!(state.view_mode().badge(), "side by side");
+        assert_eq!(state.view_mode().badge(), "side by side diff");
         assert_eq!(
             state.projection_mode,
             crate::types::ProjectionMode::Unified,
@@ -377,7 +377,7 @@ diff --git a/a.rs b/a.rs
 
         state.toggle_projection_left();
         assert_eq!(state.view_mode(), crate::types::ViewMode::ProjectLeft);
-        assert_eq!(state.view_mode().badge(), "project left");
+        assert_eq!(state.view_mode().badge(), "left projection");
         assert!(state.old_line_num.width > 0, "old gutter visible in left");
         assert_eq!(state.new_line_num.width, 0, "new gutter hidden in left");
         assert_eq!(

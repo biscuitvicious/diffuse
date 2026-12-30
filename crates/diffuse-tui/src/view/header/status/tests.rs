@@ -91,7 +91,7 @@ fn test_render_status_bar_styling() {
     let line = status_bar_line(ctx);
     assert_eq!(
         line.to_string().trim(),
-        "crates/diffuse-core/src/ · unified",
+        "crates/diffuse-core/src/ · unified diff",
         "TUI status line must carry the directory prefix and mode badge"
     );
     let text = line.to_string();
@@ -134,8 +134,8 @@ fn test_render_status_bar_styling() {
     let rendered_root = status_bar_line(root_ctx).to_string();
     assert_eq!(
         rendered_root.trim(),
-        "unified",
-        "status bar must show unified badge when no transient segments, got: {rendered_root}"
+        "unified diff",
+        "status bar must show unified diff badge when no transient segments, got: {rendered_root}"
     );
     assert!(
         !rendered_root.contains("prefix:"),
@@ -446,8 +446,8 @@ fn test_status_bar_shows_file_and_hunk_stats() {
     let line = status_bar_line(ctx);
     assert_eq!(
         line.to_string().trim(),
-        "unified",
-        "TUI status line must show unified badge when no transient segments"
+        "unified diff",
+        "TUI status line must show unified diff badge when no transient segments"
     );
 }
 

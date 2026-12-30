@@ -49,7 +49,7 @@ fn push_segment(
 
 /// Build the ordered segment list from most persistent to most ephemeral:
 /// common prefix -> persistent empty-state notice (zero files) -> search
-/// overlay -> hunk edit -> active `ViewMode` badge -> expanded diff -> col ->
+/// overlay -> hunk edit -> active `ViewMode` badge -> expanded -> col ->
 /// go -> error/status message -> streaming / expanding hunk gaps.
 fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
     let p = &ctx.theme.palette.ui;
@@ -106,7 +106,7 @@ fn segments_for(ctx: &StatusBarContext<'_>) -> Vec<StatusSegment> {
             crate::types::ViewMode::RawDiff | crate::types::ViewMode::SideBySide
         ) && ctx.expanded_diff
         {
-            trailing.push((Cow::Borrowed("expanded diff"), p.status_bar_accent, true));
+            trailing.push((Cow::Borrowed("expanded"), p.status_bar_accent, true));
         }
     }
     if ctx.col_offset > 0 {
@@ -310,7 +310,7 @@ mod tests {
         let layout = status_layout(&c);
         assert_eq!(
             plain(&layout),
-            "unified",
+            "unified diff",
             "status bar must omit hunk data and show active mode"
         );
     }
@@ -322,7 +322,7 @@ mod tests {
         c.is_streaming = true;
         let layout = status_layout(&c);
         assert!(!layout.wraps);
-        assert_eq!(plain(&layout), "unified · ● streaming...");
+        assert_eq!(plain(&layout), "unified diff · ● streaming...");
     }
 
     #[test]
@@ -355,7 +355,7 @@ mod tests {
         c.num_buffer = "42";
         let layout = status_layout(&c);
         assert!(!layout.wraps);
-        assert_eq!(plain(&layout), "unified · go 42 · staged hunk");
+        assert_eq!(plain(&layout), "unified diff · go 42 · staged hunk");
     }
 
     #[test]
@@ -364,7 +364,7 @@ mod tests {
         c.status_message = Some(("no staged changes", false));
         let layout = status_layout(&c);
         assert!(!layout.segments.is_empty());
-        assert_eq!(plain(&layout), "unified · no staged changes");
+        assert_eq!(plain(&layout), "unified diff · no staged changes");
     }
 
     #[test]
@@ -402,7 +402,7 @@ mod tests {
         c.common_prefix = Some(std::path::Path::new("crates/diffuse-core/src/"));
         let layout = status_layout(&c);
         assert!(!layout.wraps);
-        assert_eq!(plain(&layout), "crates/diffuse-core/src/ · unified");
+        assert_eq!(plain(&layout), "crates/diffuse-core/src/ · unified diff");
     }
 
     #[test]
@@ -468,31 +468,36 @@ mod tests {
         let (mut c, _file) = ctx(120, "short.rs");
         c.expanded_diff = false;
         let layout = status_layout(&c);
-        assert!(!plain(&layout).contains("expanded diff"));
+        assert!(!plain(&layout).contains("expanded"));
 
         c.expanded_diff = true;
         let layout = status_layout(&c);
-        assert_eq!(plain(&layout), "unified · expanded diff");
+        assert_eq!(plain(&layout), "unified diff · expanded");
 
-        // When in raw mode, expanded diff badge is suppressed in favor of raw
+        // When in raw mode, expanded badge is suppressed in favor of raw
         // diff
         c.view_mode = crate::types::ViewMode::RawDiff;
         let layout = status_layout(&c);
         assert_eq!(plain(&layout), "raw diff");
 
-        // When in split mode, expanded diff badge is suppressed and side by
-        // side badge is shown
+        // When in split mode, expanded badge is suppressed and side by side
+        // diff badge is shown
         c.view_mode = crate::types::ViewMode::SideBySide;
         let layout = status_layout(&c);
-        assert_eq!(plain(&layout), "side by side");
+        assert_eq!(plain(&layout), "side by side diff");
         assert!(!plain(&layout).contains("expanded"));
 
         // Projection badges
+        c.view_mode = crate::types::ViewMode::ProjectLeft;
+        assert_eq!(plain(&status_layout(&c)), "left projection · expanded");
+        c.view_mode = crate::types::ViewMode::ProjectRight;
+        assert_eq!(plain(&status_layout(&c)), "right projection · expanded");
+
         c.expanded_diff = false;
         c.view_mode = crate::types::ViewMode::ProjectLeft;
-        assert_eq!(plain(&status_layout(&c)), "project left");
+        assert_eq!(plain(&status_layout(&c)), "left projection");
         c.view_mode = crate::types::ViewMode::ProjectRight;
-        assert_eq!(plain(&status_layout(&c)), "project right");
+        assert_eq!(plain(&status_layout(&c)), "right projection");
     }
 
     #[test]
@@ -500,7 +505,7 @@ mod tests {
         let (mut c, _f) = ctx(100, "");
         c.view_mode = crate::types::ViewMode::SideBySide;
         let layout = status_layout(&c);
-        assert_eq!(plain(&layout), "side by side");
+        assert_eq!(plain(&layout), "side by side diff");
     }
 }
 
@@ -623,7 +628,7 @@ mod empty_state_tests {
         let mut c = empty_ctx(80);
         c.total_files = 3;
         let layout = status_layout(&c);
-        assert_eq!(plain(&layout), "unified");
+        assert_eq!(plain(&layout), "unified diff");
     }
 
     #[test]
@@ -651,7 +656,7 @@ mod empty_state_tests {
         c.is_expanding_gaps = true;
         c.streaming_dot = " ";
         let layout = status_layout(&c);
-        assert_eq!(plain(&layout), "unified ·   expanding hunk gaps...");
+        assert_eq!(plain(&layout), "unified diff ·   expanding hunk gaps...");
         let seg = layout
             .segments
             .iter()
@@ -671,14 +676,14 @@ mod empty_state_tests {
         let text_new = plain(&status_layout(&c));
         assert_eq!(
             text_new,
-            "unified · selecting (new) · Tab flip · Esc cancel"
+            "unified diff · selecting (new) · Tab flip · Esc cancel"
         );
 
         c.subline_drag_side = Some(crate::types::SelectionSide::Old);
         let text_old = plain(&status_layout(&c));
         assert_eq!(
             text_old,
-            "unified · selecting (old) · Tab flip · Esc cancel"
+            "unified diff · selecting (old) · Tab flip · Esc cancel"
         );
     }
 }

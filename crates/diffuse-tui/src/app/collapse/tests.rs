@@ -950,22 +950,22 @@ new file mode 100644
         (0..100).map(|x| buf[(x, 1)].symbol()).collect()
     };
 
-    assert!(!status_row(&mut state).contains("expanded diff"));
+    assert!(!status_row(&mut state).contains("expanded"));
 
     // Pressing 'e' with zero mods must still enable global expand_mods and
     // light up the status bar badge.
     state.execute(TuiCommand::ToggleExpandAllMods);
     assert_eq!(state.expand_mods, Some(true));
     assert!(
-        status_row(&mut state).contains("expanded diff"),
-        "status bar must display 'expanded diff' when toggled on with zero mods: {}",
+        status_row(&mut state).contains("expanded"),
+        "status bar must display 'expanded' when toggled on with zero mods: {}",
         status_row(&mut state)
     );
 
     // Pressing 'e' again toggles it back off and clears the badge.
     state.execute(TuiCommand::ToggleExpandAllMods);
     assert_eq!(state.expand_mods, Some(false));
-    assert!(!status_row(&mut state).contains("expanded diff"));
+    assert!(!status_row(&mut state).contains("expanded"));
 }
 
 #[test]

@@ -62,10 +62,10 @@ impl ViewMode {
     pub const fn badge(self) -> &'static str {
         match self {
             Self::RawDiff => "raw diff",
-            Self::SideBySide => "side by side",
-            Self::Unified => "unified",
-            Self::ProjectLeft => "project left",
-            Self::ProjectRight => "project right",
+            Self::SideBySide => "side by side diff",
+            Self::Unified => "unified diff",
+            Self::ProjectLeft => "left projection",
+            Self::ProjectRight => "right projection",
         }
     }
 }

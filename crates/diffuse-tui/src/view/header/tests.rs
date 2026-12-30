@@ -348,8 +348,8 @@ fn test_header_bar_nonzero_notes_shown() {
     let line = status_bar_line(ctx);
     assert_eq!(
         line.to_string().trim(),
-        "unified",
-        "TUI status line must show the unified badge"
+        "unified diff",
+        "TUI status line must show the unified diff badge"
     );
     // Global counts surface notes in the top header too.
     let global = FileCounts {
@@ -519,8 +519,8 @@ fn test_header_bar_global_mod_counts_ratatui() {
     let local_mov_text = status_bar_line(status_ctx).to_string();
     assert_eq!(
         local_mov_text.trim(),
-        "unified",
-        "status line must show unified badge when no transient segments, got: {local_mov_text}"
+        "unified diff",
+        "status line must show unified diff badge when no transient segments, got: {local_mov_text}"
     );
 }
 
@@ -622,7 +622,7 @@ fn test_header_bar_global_mod_counts_with_common_prefix_and_none_file() {
     .to_string();
     assert_eq!(
         pfx_status.trim(),
-        "crates/diffuse-tui/src/ · unified",
+        "crates/diffuse-tui/src/ · unified diff",
         "secondary must carry the directory prefix and mode badge, got: {pfx_status}"
     );
 }
