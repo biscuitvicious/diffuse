@@ -565,8 +565,8 @@ fn test_run_session_with_expand_mods_expands_mod_rows() {
 
     let last_frame = session.frames.last().unwrap();
     eprintln!("LAST FRAME:\n{last_frame}");
-    assert!(last_frame.contains("2 -    let a = 1;"));
-    assert!(last_frame.contains("2 +    let a = 10;"));
+    assert!(last_frame.contains("2~-    let a = 1;"));
+    assert!(last_frame.contains("2~+    let a = 10;"));
 }
 
 #[test]

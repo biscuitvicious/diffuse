@@ -770,7 +770,9 @@ fn test_styled_prefix_spans_with_group_glyph() {
     );
     assert_eq!(mid_add[0].text, "│");
     assert_eq!(mid_add[0].fg, Some(mod_gutter.icon.color));
-    assert_eq!(mid_add[2].text, "+");
+    assert_eq!(mid_add[2].text, "~");
+    assert_eq!(mid_add[2].fg, Some(mod_gutter.icon.color));
+    assert_eq!(mid_add[3].text, "+");
 
     // Bottom Add
     let bottom_add = styled_prefix_spans(
@@ -788,7 +790,9 @@ fn test_styled_prefix_spans_with_group_glyph() {
     );
     assert_eq!(bottom_add[0].text, "└");
     assert_eq!(bottom_add[0].fg, Some(mod_gutter.icon.color));
-    assert_eq!(bottom_add[2].text, "+");
+    assert_eq!(bottom_add[2].text, "~");
+    assert_eq!(bottom_add[2].fg, Some(mod_gutter.icon.color));
+    assert_eq!(bottom_add[3].text, "+");
 }
 
 #[test]
@@ -1114,7 +1118,7 @@ fn test_dual_gutter_width_and_prefix_formatting() {
         3,
         4,
     );
-    assert_eq!(p_mod_del, "┌  8      -");
+    assert_eq!(p_mod_del, "┌  8     ~-");
     assert_eq!(crate::width::display_width(&p_mod_del), 11);
 
     let p_mod_add = prefix_of_with_mod_side_and_widths(
@@ -1129,7 +1133,7 @@ fn test_dual_gutter_width_and_prefix_formatting() {
         3,
         4,
     );
-    assert_eq!(p_mod_add, "└      10 +");
+    assert_eq!(p_mod_add, "└      10~+");
     assert_eq!(crate::width::display_width(&p_mod_add), 11);
 
     let p_mod_del_unboxed = prefix_of_with_mod_side_and_widths(
@@ -1144,7 +1148,7 @@ fn test_dual_gutter_width_and_prefix_formatting() {
         3,
         4,
     );
-    assert_eq!(p_mod_del_unboxed, "   8      -");
+    assert_eq!(p_mod_del_unboxed, "   8     ~-");
     let p_mod_add_unboxed = prefix_of_with_mod_side_and_widths(
         RowKind::Mod,
         None,
@@ -1157,7 +1161,7 @@ fn test_dual_gutter_width_and_prefix_formatting() {
         3,
         4,
     );
-    assert_eq!(p_mod_add_unboxed, "       10 +");
+    assert_eq!(p_mod_add_unboxed, "       10~+");
 
     // 3. styled_prefix_spans_with_widths width validation
     let span_len = |spans: &[StyledSpan]| {
@@ -1286,8 +1290,9 @@ fn test_dual_gutter_width_and_prefix_formatting() {
     );
     assert_eq!(s_mod_del[0].text, "┌");
     assert_eq!(s_mod_del[1].text, "  8");
-    assert_eq!(s_mod_del[2].text, "      "); // 1 space + 4 blank_new + 1 mov col
-    assert_eq!(s_mod_del[3].text, "-");
+    assert_eq!(s_mod_del[2].text, "     "); // 1 space + 4 blank_new
+    assert_eq!(s_mod_del[3].text, "~");
+    assert_eq!(s_mod_del[4].text, "-");
 
     // 4. continuation_prefix_spans_with_group_glyph_and_widths
     let cont_normal =
@@ -1371,13 +1376,13 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
 
     // 2c. split_left_glyph and split_right_glyph
     assert_eq!(split_left_glyph(RowKind::Ctx, None), "  ");
-    assert_eq!(split_left_glyph(RowKind::Mod, None), " -");
+    assert_eq!(split_left_glyph(RowKind::Mod, None), "~-");
     assert_eq!(split_left_glyph(RowKind::Del, None), " -");
     assert_eq!(split_left_glyph(RowKind::Mov, Some(MovSide::Src)), "≈-");
     assert_eq!(split_left_glyph(RowKind::Mov, Some(MovSide::Tgt)), "  ");
 
     assert_eq!(split_right_glyph(RowKind::Ctx, None), "  ");
-    assert_eq!(split_right_glyph(RowKind::Mod, None), " +");
+    assert_eq!(split_right_glyph(RowKind::Mod, None), "~+");
     assert_eq!(split_right_glyph(RowKind::Add, None), " +");
     assert_eq!(split_right_glyph(RowKind::Mov, Some(MovSide::Tgt)), "≈+");
     assert_eq!(split_right_glyph(RowKind::Mov, Some(MovSide::Src)), "  ");
@@ -1389,7 +1394,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     );
     assert_eq!(
         split_left_prefix_of(RowKind::Mod, None, None, Some(42), 3),
-        "  42 -"
+        "  42~-"
     );
     assert_eq!(
         split_left_prefix_of(RowKind::Del, None, None, Some(42), 3),
@@ -1420,7 +1425,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     );
     assert_eq!(
         split_right_prefix_of(RowKind::Mod, None, None, Some(105), 4),
-        "  105 +"
+        "  105~+"
     );
     assert_eq!(
         split_right_prefix_of(RowKind::Add, None, None, Some(105), 4),
@@ -1446,7 +1451,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     // Peer group plain prefixes (including inactive pane frame)
     assert_eq!(
         split_left_prefix_of(RowKind::Mod, None, Some(peer_group()), Some(42), 3),
-        "┌ 42 -"
+        "┌ 42~-"
     );
     assert_eq!(
         split_left_prefix_of(RowKind::Del, None, Some(peer_group()), Some(42), 3),
@@ -1468,7 +1473,7 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     );
     assert_eq!(
         split_right_prefix_of(RowKind::Mod, None, Some(peer_group()), Some(105), 4),
-        "┌ 105 +"
+        "┌ 105~+"
     );
     assert_eq!(
         split_right_prefix_of(RowKind::Add, None, Some(peer_group()), Some(105), 4),
@@ -1508,10 +1513,11 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     let s_l_mod =
         styled_split_left_prefix_spans(RowKind::Mod, None, None, Some(42), false, None, &theme, 3);
     assert_eq!(span_len(&s_l_mod), 6);
-    assert_eq!(span_text(&s_l_mod), "  42 -");
+    assert_eq!(span_text(&s_l_mod), "  42~-");
     assert_eq!(s_l_mod[0].fg, Some(del_gutter.num.color));
     assert_eq!(s_l_mod[0].italic, del_gutter.num.italic);
-    assert_eq!(s_l_mod[1].text, " ");
+    assert_eq!(s_l_mod[1].text, "~");
+    assert_eq!(s_l_mod[1].fg, Some(mod_gutter.icon.color));
     assert!(!s_l_mod[1].italic);
     assert_eq!(s_l_mod[2].text, "-");
     assert_eq!(s_l_mod[2].fg, Some(del_gutter.icon.color));
@@ -1545,11 +1551,13 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
         4,
     );
     assert_eq!(span_len(&s_r_mod), 7);
-    assert_eq!(span_text(&s_r_mod), "  105 +");
+    assert_eq!(span_text(&s_r_mod), "  105~+");
     assert_eq!(s_r_mod[0].fg, Some(add_gutter.num.color));
     assert_eq!(s_r_mod[0].italic, add_gutter.num.italic);
-    assert_eq!(s_r_mod[1].text, "+");
-    assert_eq!(s_r_mod[1].fg, Some(add_gutter.icon.color));
+    assert_eq!(s_r_mod[1].text, "~");
+    assert_eq!(s_r_mod[1].fg, Some(mod_gutter.icon.color));
+    assert_eq!(s_r_mod[2].text, "+");
+    assert_eq!(s_r_mod[2].fg, Some(add_gutter.icon.color));
     let s_r_add = styled_split_right_prefix_spans(
         RowKind::Add,
         None,
@@ -1582,7 +1590,8 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     assert_eq!(s_l_peer[0].fg, Some(mod_gutter.icon.color));
     assert_eq!(s_l_peer[1].fg, Some(del_gutter.num.color));
     assert_eq!(s_l_peer[1].italic, del_gutter.num.italic);
-    assert_eq!(s_l_peer[2].text, " ");
+    assert_eq!(s_l_peer[2].text, "~");
+    assert_eq!(s_l_peer[2].fg, Some(mod_gutter.icon.color));
     assert_eq!(s_l_peer[3].text, "-");
     assert_eq!(s_l_peer[3].fg, Some(del_gutter.icon.color));
 
@@ -1630,8 +1639,10 @@ fn test_side_by_side_gutter_formatting_and_partitioning() {
     assert_eq!(s_r_peer_mod[0].fg, Some(mod_gutter.icon.color));
     assert_eq!(s_r_peer_mod[1].fg, Some(add_gutter.num.color));
     assert_eq!(s_r_peer_mod[1].italic, add_gutter.num.italic);
-    assert_eq!(s_r_peer_mod[2].text, "+");
-    assert_eq!(s_r_peer_mod[2].fg, Some(add_gutter.icon.color));
+    assert_eq!(s_r_peer_mod[2].text, "~");
+    assert_eq!(s_r_peer_mod[2].fg, Some(mod_gutter.icon.color));
+    assert_eq!(s_r_peer_mod[3].text, "+");
+    assert_eq!(s_r_peer_mod[3].fg, Some(add_gutter.icon.color));
 
     let s_r_peer_add = styled_split_right_prefix_spans(
         RowKind::Add,
@@ -1691,4 +1702,202 @@ fn test_single_row_peer_group_fallback_renders_opening_middle_and_closing_corner
         end.contains('└'),
         "closing slot 2 of 3 must draw bottom corner without explicit GroupGlyph: {end:?}"
     );
+}
+
+#[test]
+fn test_expanded_mod_gutter_glyphs_plain_and_styled_all_widths() {
+    let theme = DiffuseTheme::dark();
+    let del_gutter = &theme.palette[Cursor::Rest][DiffKind::Del].gutter;
+    let add_gutter = &theme.palette[Cursor::Rest][DiffKind::Add].gutter;
+    let mod_gutter = &theme.palette[Cursor::Rest][DiffKind::Mod].gutter;
+
+    // Plain single-width (old_line_width == 0)
+    assert_eq!(
+        prefix_of_with_mod_side_and_widths(
+            RowKind::Mod,
+            None,
+            Some(ModSide::Del),
+            None,
+            None,
+            Some(20),
+            Some(10),
+            &[],
+            0,
+            3,
+        ),
+        "  10~-"
+    );
+    assert_eq!(
+        prefix_of_with_mod_side_and_widths(
+            RowKind::Mod,
+            None,
+            Some(ModSide::Add),
+            None,
+            None,
+            Some(20),
+            Some(10),
+            &[],
+            0,
+            3,
+        ),
+        "  20~+"
+    );
+
+    // Plain dual-width (old_line_width > 0)
+    assert_eq!(
+        prefix_of_with_mod_side_and_widths(
+            RowKind::Mod,
+            None,
+            Some(ModSide::Del),
+            None,
+            None,
+            Some(20),
+            Some(10),
+            &[],
+            3,
+            3,
+        ),
+        "  10    ~-"
+    );
+    assert_eq!(
+        prefix_of_with_mod_side_and_widths(
+            RowKind::Mod,
+            None,
+            Some(ModSide::Add),
+            None,
+            None,
+            Some(20),
+            Some(10),
+            &[],
+            3,
+            3,
+        ),
+        "      20~+"
+    );
+    // Collapsed Mod keeps ` ~`; pure Del/Add keep ` -`/` +`.
+    assert_eq!(
+        prefix_of_with_mod_side_and_widths(
+            RowKind::Mod,
+            None,
+            None,
+            None,
+            None,
+            Some(20),
+            Some(10),
+            &[],
+            0,
+            3,
+        ),
+        "  20 ~"
+    );
+    assert_eq!(
+        prefix_of_with_mod_side_and_widths(
+            RowKind::Del,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(10),
+            &[],
+            0,
+            3,
+        ),
+        "  10 -"
+    );
+    assert_eq!(
+        prefix_of_with_mod_side_and_widths(
+            RowKind::Add,
+            None,
+            None,
+            None,
+            None,
+            Some(20),
+            None,
+            &[],
+            0,
+            3,
+        ),
+        "  20 +"
+    );
+
+    // Zero line-number width (unified & split, grouped & ungrouped)
+    let u0_del = styled_prefix_spans_with_widths(
+        RowKind::Mod,
+        None,
+        Some(ModSide::Del),
+        None,
+        None,
+        Some(20),
+        Some(10),
+        &[],
+        false,
+        None,
+        &theme,
+        0,
+        0,
+    );
+    assert_eq!(span_text(&u0_del), " ~-");
+    assert_eq!(u0_del[1].fg, Some(mod_gutter.icon.color));
+    assert_eq!(u0_del[2].fg, Some(del_gutter.icon.color));
+
+    let u0_add = styled_prefix_spans_with_widths(
+        RowKind::Mod,
+        None,
+        Some(ModSide::Add),
+        Some(GroupGlyph::Bottom),
+        None,
+        Some(20),
+        Some(10),
+        &[],
+        false,
+        None,
+        &theme,
+        0,
+        0,
+    );
+    assert_eq!(span_text(&u0_add), "└~+");
+    assert_eq!(u0_add[1].fg, Some(mod_gutter.icon.color));
+    assert_eq!(u0_add[2].fg, Some(add_gutter.icon.color));
+
+    let s0_del =
+        styled_split_left_prefix_spans(RowKind::Mod, None, None, Some(10), false, None, &theme, 0);
+    assert_eq!(span_text(&s0_del), " ~-");
+    let s0_add =
+        styled_split_right_prefix_spans(RowKind::Mod, None, None, Some(20), false, None, &theme, 0);
+    assert_eq!(span_text(&s0_add), " ~+");
+
+    // Dual-width styled (grouped & ungrouped)
+    let d_del = styled_prefix_spans_with_widths(
+        RowKind::Mod,
+        None,
+        Some(ModSide::Del),
+        Some(GroupGlyph::Top),
+        None,
+        Some(20),
+        Some(10),
+        &[],
+        false,
+        None,
+        &theme,
+        3,
+        3,
+    );
+    assert_eq!(span_text(&d_del), "┌ 10    ~-");
+    let d_add = styled_prefix_spans_with_widths(
+        RowKind::Mod,
+        None,
+        Some(ModSide::Add),
+        None,
+        None,
+        Some(20),
+        Some(10),
+        &[],
+        false,
+        None,
+        &theme,
+        3,
+        3,
+    );
+    assert_eq!(span_text(&d_add), "      20~+");
 }

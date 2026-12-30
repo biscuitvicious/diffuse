@@ -745,12 +745,12 @@ index 1111111..2222222 100644
         .filter(|t| t.contains("let a") || t.contains("let b") || t.contains("let c"))
         .collect();
     assert_eq!(mod_lines.len(), 6);
-    assert!(mod_lines[0].contains(" -") && mod_lines[0].contains("let a = 1"));
-    assert!(mod_lines[1].contains(" -") && mod_lines[1].contains("let b = 2"));
-    assert!(mod_lines[2].contains(" -") && mod_lines[2].contains("let c = 3"));
-    assert!(mod_lines[3].contains(" +") && mod_lines[3].contains("let a = 10"));
-    assert!(mod_lines[4].contains(" +") && mod_lines[4].contains("let b = 20"));
-    assert!(mod_lines[5].contains(" +") && mod_lines[5].contains("let c = 30"));
+    assert!(mod_lines[0].contains("~-") && mod_lines[0].contains("let a = 1"));
+    assert!(mod_lines[1].contains("~-") && mod_lines[1].contains("let b = 2"));
+    assert!(mod_lines[2].contains("~-") && mod_lines[2].contains("let c = 3"));
+    assert!(mod_lines[3].contains("~+") && mod_lines[3].contains("let a = 10"));
+    assert!(mod_lines[4].contains("~+") && mod_lines[4].contains("let b = 20"));
+    assert!(mod_lines[5].contains("~+") && mod_lines[5].contains("let c = 30"));
 
     // Toggle collapse on row index 2 (b)
     state.row_idx = state

@@ -1452,12 +1452,12 @@ fn test_side_by_side_peer_group_gutter_icons() {
         screen.push('\n');
     }
     // Peer group heavy box frame spans all slots on both active and blank
-    // panes to the left of line numbers: top mod row draws ┌ ... - on the left
-    // and ┌ ... + on the right; continuation adds draw │ ... + / └ ... + on the
-    // right and matching │ / └ on the blank left.
+    // panes to the left of line numbers: top mod row draws ┌ ...~- on the left
+    // and ┌ ...~+ on the right; continuation adds draw │ ... + / └ ... + on
+    // the right and matching │ / └ on the blank left.
     assert!(
-        screen.contains("┌6 -use std::fmt::{self, Write};") && screen.contains("┌ 6 +use std::{"),
-        "top grouped mod row must draw ┌6 - on left and ┌ 6 + on right:\n{screen}"
+        screen.contains("┌6~-use std::fmt::{self, Write};") && screen.contains("┌ 6~+use std::{"),
+        "top grouped mod row must draw ┌6~- on left and ┌ 6~+ on right:\n{screen}"
     );
     assert!(
         screen.contains(" │   ") && screen.contains("│ 7 +    borrow::Cow,"),
@@ -1505,12 +1505,12 @@ fn test_tui_expanded_mod_inside_peer_group_merges_box_with_tee() {
     }
 
     assert!(
-        screen.contains("┌ 6 -use std::fmt::{self, Write};"),
-        "expanded Del side at top of peer group must draw ┌ on left and - on right:\n{screen}"
+        screen.contains("┌ 6~-use std::fmt::{self, Write};"),
+        "expanded Del side at top of peer group must draw ┌ on left and ~- on right:\n{screen}"
     );
     assert!(
-        screen.contains("│ 6 +use std::{"),
-        "expanded Add side inside peer group must draw │ on left and + on right:\n{screen}"
+        screen.contains("│ 6~+use std::{"),
+        "expanded Add side inside peer group must draw │ on left and ~+ on right:\n{screen}"
     );
     assert!(
         screen.contains("│ 7 +    borrow::Cow,"),
@@ -1521,8 +1521,8 @@ fn test_tui_expanded_mod_inside_peer_group_merges_box_with_tee() {
         "bottom grouped Add row must draw └ on left and + on right:\n{screen}"
     );
 
-    // Narrow viewport wrapping: ┌ ... - continues with │, short expanded Add
-    // stays │ ... +, and pure Add rows stay │ ... + / └ ... +
+    // Narrow viewport wrapping: ┌ ...~- continues with │, short expanded Add
+    // stays │ ...~+, and pure Add rows stay │ ... + / └ ... +
     let narrow_buf = state.render_to_buffer(28, 24);
     let mut narrow = String::new();
     for y in 0..24 {
@@ -1532,9 +1532,9 @@ fn test_tui_expanded_mod_inside_peer_group_merges_box_with_tee() {
         narrow.push('\n');
     }
     assert!(
-        narrow.contains("┌ 6 -use std::fmt::{self, W")
+        narrow.contains("┌ 6~-use std::fmt::{self, W")
             && narrow.contains(" │    rite};")
-            && narrow.contains("│ 6 +use std::{")
+            && narrow.contains("│ 6~+use std::{")
             && narrow.contains("│ 7 +    borrow::Cow,")
             && narrow.contains("└ 9 +};"),
         "narrow wrapped expanded mod inside peer group must maintain heavy ┌/│/└ frame:\n{narrow}"
@@ -1593,17 +1593,17 @@ fn test_tui_expanded_mods_merge_dels_up_and_adds_down_in_scrollbar_geometry() {
         lines[idx_231].starts_with(" ┌ 231")
             && lines[idx_231].contains(" -")
             && lines[idx_231 + 1].starts_with(" │ 232")
-            && lines[idx_231 + 1].contains(" -")
+            && lines[idx_231 + 1].contains("~-")
             && lines[idx_231 + 2].starts_with(" │ 233")
             && lines[idx_231 + 2].contains(" -")
             && lines[idx_231 + 3].starts_with(" │ 234")
-            && lines[idx_231 + 3].contains(" -")
+            && lines[idx_231 + 3].contains("~-")
             && lines[idx_231 + 4].starts_with(" │ 235")
             && lines[idx_231 + 4].contains(" -")
             && lines[idx_231 + 5].starts_with(" │")
-            && lines[idx_231 + 5].contains("243 +")
+            && lines[idx_231 + 5].contains("243~+")
             && lines[idx_231 + 6].starts_with(" └")
-            && lines[idx_231 + 6].contains("244 +"),
+            && lines[idx_231 + 6].contains("244~+"),
         "expected reflowed dels (231..235) followed by adds (243..244) with heavy group frame on left:\n{screen}"
     );
 }
@@ -1629,20 +1629,20 @@ fn test_side_by_side_grouped_deletion_gutter_icon() {
         screen.push('\n');
     }
     // Peer group mod rows draw heavy box frame on the left of line numbers and
-    // - on left / + on right (line 53/67 starts with ┌53 -/┌67 +, wrapped
-    // bottom line 54/68 draws │54 -/│68 + on seg 0 and closes with └ on its
+    // ~- on left / ~+ on right (line 53/67 starts with ┌53~-/┌67~+, wrapped
+    // bottom line 54/68 draws │54~-/│68~+ on seg 0 and closes with └ on its
     // final wrapped segment on both panes).
     assert!(
-        screen.contains("┌53 -")
-            && screen.contains("┌67 +")
-            && screen.contains("│54 -")
-            && screen.contains("│68 +")
+        screen.contains("┌53~-")
+            && screen.contains("┌67~+")
+            && screen.contains("│54~-")
+            && screen.contains("│68~+")
             && screen.contains("└    "),
-        "screen must contain peer group heavy box-framed split mod icons '┌53 -'/'┌67 +', '│54 -'/'│68 +', and wrapped closing '└    ':\n{screen}"
+        "screen must contain peer group heavy box-framed split mod icons '┌53~-'/'┌67~+', '│54~-'/'│68~+', and wrapped closing '└    ':\n{screen}"
     );
     assert!(
         !screen.contains("┌~") && !screen.contains("│~") && !screen.contains("└~"),
-        "split mode must not draw '~' icons on grouped mod rows:\n{screen}"
+        "split mode must not draw '~' in the box-frame column on grouped mod rows:\n{screen}"
     );
     // The reflowed words render on both sides (struck "five" left,
     // filled "in_progress, resolved" right; "seven" itself straddles the
@@ -2187,8 +2187,8 @@ fn test_side_by_side_suppresses_expanded_mods_and_returns_on_unified() {
         screen_unified.push_str(&line);
         screen_unified.push('\n');
     }
-    assert!(screen_unified.contains(" -    let a = 1;"));
-    assert!(screen_unified.contains(" +    let a = 10;"));
+    assert!(screen_unified.contains("~-    let a = 1;"));
+    assert!(screen_unified.contains("~+    let a = 10;"));
 
     // 6. Switching to side-by-side again turns off expanded mods again!
     state.execute(TuiCommand::ToggleSideBySide);
@@ -2509,8 +2509,8 @@ fn test_tui_expanded_mod_row_continuation_box_glyphs() {
     // does not collide with the box-bar check).
     let gutter = |s: &str| -> String { s.chars().take(10).collect() };
     assert!(
-        gutter(mod_lines[0]).contains(" -"),
-        "del line 0 must have ' -'"
+        gutter(mod_lines[0]).contains("~-"),
+        "del line 0 must have '~-'"
     );
     assert!(
         !gutter(mod_lines[0]).contains('┌'),
@@ -2525,8 +2525,8 @@ fn test_tui_expanded_mod_row_continuation_box_glyphs() {
         "del cont 2 must not have │"
     );
     assert!(
-        gutter(mod_lines[3]).contains(" +"),
-        "add line 0 must have ' +'"
+        gutter(mod_lines[3]).contains("~+"),
+        "add line 0 must have '~+'"
     );
     assert!(
         !gutter(mod_lines[3]).contains('└'),
@@ -2702,17 +2702,20 @@ fn test_split_mod_rows_use_del_add_gutter_number_styling() {
             let left_str: String = (0..div_col).map(|x| buf[(x, y)].symbol()).collect();
             let right_str: String = ((div_col + 1)..w).map(|x| buf[(x, y)].symbol()).collect();
             let line_str = format!("{left_str}│{right_str}");
-            let left_pat = format!("{old_str} -");
-            let right_pat = format!("{new_str} +");
+            let left_pat = format!("{old_str}~-");
+            let right_pat = format!("{new_str}~+");
             if let (Some(lb), Some(rb)) = (left_str.find(&left_pat), right_str.find(&right_pat)) {
                 let left_num_col = left_str[..lb].chars().count() as u16;
                 let left_frame_col = 1u16;
-                let left_icon_col = left_num_col + old_str.len() as u16 + 1;
+                let left_tilde_col = left_num_col + old_str.len() as u16;
+                let left_icon_col = left_tilde_col + 1;
                 let right_num_col = div_col + 1 + right_str[..rb].chars().count() as u16;
                 let right_frame_col = div_col + 1;
-                let right_icon_col = right_num_col + new_str.len() as u16 + 1;
+                let right_tilde_col = right_num_col + new_str.len() as u16;
+                let right_icon_col = right_tilde_col + 1;
 
-                // Left pane Mod line number & '-' icon use Del gutter styling
+                // Left pane Mod line number & '-' icon use Del gutter styling,
+                // '~' uses Mod icon styling.
                 let l_cell = &buf[(left_num_col, y)];
                 assert_eq!(
                     l_cell.fg,
@@ -2732,12 +2735,18 @@ fn test_split_mod_rows_use_del_add_gutter_number_styling() {
                     );
                 }
                 assert_eq!(
+                    buf[(left_tilde_col, y)].fg,
+                    to_ratatui(mod_icon.color),
+                    "{label} split Mod left '~' icon must use mod.icon color: {line_str}"
+                );
+                assert_eq!(
                     buf[(left_icon_col, y)].fg,
                     to_ratatui(del_gutter.icon.color),
                     "{label} split Mod left '-' icon must use del.icon color: {line_str}"
                 );
 
-                // Right pane Mod line number & '+' icon use Add gutter styling
+                // Right pane Mod line number & '+' icon use Add gutter styling,
+                // '~' uses Mod icon styling.
                 let r_cell = &buf[(right_num_col, y)];
                 assert_eq!(
                     r_cell.fg,
@@ -2756,6 +2765,11 @@ fn test_split_mod_rows_use_del_add_gutter_number_styling() {
                         "{label} split Mod right group frame must keep mod.icon color: {line_str}"
                     );
                 }
+                assert_eq!(
+                    buf[(right_tilde_col, y)].fg,
+                    to_ratatui(mod_icon.color),
+                    "{label} split Mod right '~' icon must use mod.icon color: {line_str}"
+                );
                 assert_eq!(
                     buf[(right_icon_col, y)].fg,
                     to_ratatui(add_gutter.icon.color),
@@ -6877,4 +6891,133 @@ fn test_click_move_gutter_symbol_jumps_to_opposing_line_golden() {
         state.row_idx, src_idx,
         "[split] clicking `≈` on MovTgt right pane must jump back to MovSrc"
     );
+}
+
+#[test]
+fn test_mod_row_gutter_tilde_glyphs_in_expanded_and_split_modes_golden() {
+    use diffuse_render::theme::{Cursor, DiffKind, DiffuseTheme};
+    use diffuse_tui::{command::TuiCommand, core::parse::RowKind};
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+    let theme = DiffuseTheme::dark();
+    let mod_icon_fg =
+        diffuse_tui::view::to_color(theme.palette[Cursor::Rest][DiffKind::Mod].gutter.icon.color);
+    let del_icon_fg =
+        diffuse_tui::view::to_color(theme.palette[Cursor::Rest][DiffKind::Del].gutter.icon.color);
+    let add_icon_fg =
+        diffuse_tui::view::to_color(theme.palette[Cursor::Rest][DiffKind::Add].gutter.icon.color);
+
+    let mut state = AppState::new(out, "diffuse".into(), temp_notes_path(), theme);
+    state.is_streaming = false;
+    state.show_file_browser = Some(false);
+    if state.is_side_by_side() {
+        state.toggle_side_by_side();
+    }
+
+    let mod_idx = (0..state.flat.len())
+        .find(|&i| {
+            state.flat[i].is_diff_row()
+                && state
+                    .row_of(&state.flat[i])
+                    .is_some_and(|r| r.kind == RowKind::Mod)
+        })
+        .expect("expanded-diff-badge must contain a Mod row");
+    let pure_del_idx = (0..state.flat.len())
+        .find(|&i| {
+            state.flat[i].is_diff_row()
+                && state
+                    .row_of(&state.flat[i])
+                    .is_some_and(|r| r.kind == RowKind::Del)
+        })
+        .expect("expanded-diff-badge must contain a pure Del row");
+
+    let row_y = |s: &mut AppState, idx: usize, w: u16, h: u16| -> (ratatui::buffer::Buffer, u16) {
+        s.jump_to_row_centered(idx);
+        let buf = s.render_to_buffer(w, h);
+        let (starts, counts, _, _) = s.visual_geometry(s.last_content_width);
+        let y_lo = s.last_viewport_start + starts[idx].saturating_sub(s.scroll);
+        let y_hi = (s.last_viewport_start + (starts[idx] + counts[idx]).saturating_sub(s.scroll))
+            .min(s.last_viewport_start + s.viewport_height);
+        (buf, (y_lo..y_hi).find(|_| true).unwrap() as u16)
+    };
+    let find_pair = |buf: &ratatui::buffer::Buffer, y_lo: u16, y_hi: u16, a: &str, b: &str| {
+        for y in y_lo..y_hi {
+            for x in 0..buf.area.width.saturating_sub(1) {
+                if buf[(x, y)].symbol() == a && buf[(x + 1, y)].symbol() == b {
+                    return Some((x, y));
+                }
+            }
+        }
+        None
+    };
+
+    // 1. Collapsed unified: Mod keeps ` ~`.
+    let (buf_c, _) = row_y(&mut state, mod_idx, 120, 30);
+    let (starts_c, counts_c, _, _) = state.visual_geometry(state.last_content_width);
+    let yc_lo = (state.last_viewport_start + starts_c[mod_idx].saturating_sub(state.scroll)) as u16;
+    let yc_hi = (state.last_viewport_start
+        + (starts_c[mod_idx] + counts_c[mod_idx]).saturating_sub(state.scroll))
+    .min(state.last_viewport_start + state.viewport_height) as u16;
+    assert!(
+        find_pair(&buf_c, yc_lo, yc_hi, " ", "~").is_some(),
+        "collapsed Mod row must keep ' ~'"
+    );
+
+    // 2. Expanded unified: Mod renders `~-` and `~+` with orange `~`.
+    state.execute(TuiCommand::ToggleExpandAllMods);
+    let (buf_e, _) = row_y(&mut state, mod_idx, 120, 30);
+    let (starts_e, counts_e, _, _) = state.visual_geometry(state.last_content_width);
+    let ye_lo = (state.last_viewport_start + starts_e[mod_idx].saturating_sub(state.scroll)) as u16;
+    let ye_hi = (state.last_viewport_start
+        + (starts_e[mod_idx] + counts_e[mod_idx]).saturating_sub(state.scroll))
+    .min(state.last_viewport_start + state.viewport_height) as u16;
+    let (xd, yd) =
+        find_pair(&buf_e, ye_lo, ye_hi, "~", "-").expect("expanded Mod del must render `~-`");
+    assert_eq!(buf_e[(xd, yd)].fg, mod_icon_fg, "expanded `~` fg");
+    assert_eq!(buf_e[(xd + 1, yd)].fg, del_icon_fg, "expanded `-` fg");
+    let (xa, ya) = (0..state.flat.len())
+        .filter(|&i| i > mod_idx && i < mod_idx + 10)
+        .find_map(|i| {
+            let (b, _) = row_y(&mut state, i, 120, 30);
+            let (ss, cs, _, _) = state.visual_geometry(state.last_content_width);
+            let lo = (state.last_viewport_start + ss[i].saturating_sub(state.scroll)) as u16;
+            let hi = (state.last_viewport_start + (ss[i] + cs[i]).saturating_sub(state.scroll))
+                .min(state.last_viewport_start + state.viewport_height) as u16;
+            find_pair(&b, lo, hi, "~", "+").map(|(x, y)| (b[(x, y)].fg, b[(x + 1, y)].fg))
+        })
+        .expect("expanded Mod add must render `~+`");
+    assert_eq!(xa, mod_icon_fg, "expanded add `~` fg");
+    assert_eq!(ya, add_icon_fg, "expanded add `+` fg");
+
+    // Pure Del still renders ` -` (no `~`).
+    let (buf_d, _) = row_y(&mut state, pure_del_idx, 120, 30);
+    let (starts_d, counts_d, _, _) = state.visual_geometry(state.last_content_width);
+    let yd_lo =
+        (state.last_viewport_start + starts_d[pure_del_idx].saturating_sub(state.scroll)) as u16;
+    let yd_hi = (state.last_viewport_start
+        + (starts_d[pure_del_idx] + counts_d[pure_del_idx]).saturating_sub(state.scroll))
+    .min(state.last_viewport_start + state.viewport_height) as u16;
+    assert!(
+        find_pair(&buf_d, yd_lo, yd_hi, "~", "-").is_none(),
+        "pure Del must not render `~-`"
+    );
+
+    // 3. Side-by-side: Mod renders `~-` on left and `~+` on right.
+    state.toggle_side_by_side();
+    let (buf_s, _) = row_y(&mut state, mod_idx, 200, 30);
+    let (starts_s, counts_s, _, _) = state.visual_geometry(state.last_content_width);
+    let ys_lo = (state.last_viewport_start + starts_s[mod_idx].saturating_sub(state.scroll)) as u16;
+    let ys_hi = (state.last_viewport_start
+        + (starts_s[mod_idx] + counts_s[mod_idx]).saturating_sub(state.scroll))
+    .min(state.last_viewport_start + state.viewport_height) as u16;
+    let (sld, sly) =
+        find_pair(&buf_s, ys_lo, ys_hi, "~", "-").expect("split Mod left must render `~-`");
+    assert_eq!(buf_s[(sld, sly)].fg, mod_icon_fg, "split left `~` fg");
+    assert_eq!(buf_s[(sld + 1, sly)].fg, del_icon_fg, "split left `-` fg");
+    let (srd, sry) =
+        find_pair(&buf_s, ys_lo, ys_hi, "~", "+").expect("split Mod right must render `~+`");
+    assert_eq!(buf_s[(srd, sry)].fg, mod_icon_fg, "split right `~` fg");
+    assert_eq!(buf_s[(srd + 1, sry)].fg, add_icon_fg, "split right `+` fg");
 }

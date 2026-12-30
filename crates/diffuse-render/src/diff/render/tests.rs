@@ -771,11 +771,11 @@ fn test_render_file_diff_expanded_mod_continuation_lines_extend_box_glyph() {
         "expected 4 segments for expanded wrapped mod row: {diff_lines:#?}"
     );
 
-    // Ungrouped expanded mods carry no box borders: plain '-' / '+' prefixes
+    // Ungrouped expanded mods carry no box borders: '~-' / '~+' prefixes
     // and blank continuation gutters.
     let plain_del0 = strip_ansi(diff_lines[0]);
     let prefix_del0: String = plain_del0.chars().take(8).collect();
-    assert_eq!(prefix_del0, "     1 -");
+    assert_eq!(prefix_del0, "     1~-");
 
     let plain_del1 = strip_ansi(diff_lines[1]);
     let prefix_del1: String = plain_del1.chars().take(8).collect();
@@ -783,7 +783,7 @@ fn test_render_file_diff_expanded_mod_continuation_lines_extend_box_glyph() {
 
     let plain_add0 = strip_ansi(diff_lines[2]);
     let prefix_add0: String = plain_add0.chars().take(8).collect();
-    assert_eq!(prefix_add0, "     1 +");
+    assert_eq!(prefix_add0, "     1~+");
 
     let plain_add1 = strip_ansi(diff_lines[3]);
     let prefix_add1: String = plain_add1.chars().take(8).collect();
@@ -837,10 +837,10 @@ fn test_render_file_diff_expanded_mod_multi_segment_continuation_box_glyphs() {
     // Ungrouped expanded mods carry no box borders on either styled or plain
     // legs
     let pfx = |s: &str| -> String { strip_ansi(s).chars().take(8).collect() };
-    assert_eq!(pfx(diff_lines[0]), "     1 -");
+    assert_eq!(pfx(diff_lines[0]), "     1~-");
     assert_eq!(pfx(diff_lines[1]), "        ");
     assert_eq!(pfx(diff_lines[2]), "        ");
-    assert_eq!(pfx(diff_lines[3]), "     1 +");
+    assert_eq!(pfx(diff_lines[3]), "     1~+");
     assert_eq!(pfx(diff_lines[4]), "        ");
     assert_eq!(pfx(diff_lines[5]), "        ");
 
@@ -852,10 +852,10 @@ fn test_render_file_diff_expanded_mod_multi_segment_continuation_box_glyphs() {
         .filter(|l| !l.contains("a.txt") && !l.contains("──── 1/1"))
         .collect();
     let plain_pfx = |s: &str| -> String { strip_ansi(s).chars().take(8).collect() };
-    assert_eq!(plain_pfx(plain_lines[0]), "     1 -");
+    assert_eq!(plain_pfx(plain_lines[0]), "     1~-");
     assert_eq!(plain_pfx(plain_lines[1]), "        ");
     assert_eq!(plain_pfx(plain_lines[2]), "        ");
-    assert_eq!(plain_pfx(plain_lines[3]), "     1 +");
+    assert_eq!(plain_pfx(plain_lines[3]), "     1~+");
     assert_eq!(plain_pfx(plain_lines[4]), "        ");
     assert_eq!(plain_pfx(plain_lines[5]), "        ");
 }
@@ -921,12 +921,12 @@ fn test_render_file_diff_adjacent_expanded_mods_merged_into_unified_cluster() {
     let p3: String = strip_ansi(diff_lines[3]).chars().take(8).collect();
     let p4: String = strip_ansi(diff_lines[4]).chars().take(8).collect();
     let p5: String = strip_ansi(diff_lines[5]).chars().take(8).collect();
-    assert_eq!(p0, "     1 -");
-    assert_eq!(p1, "     2 -");
-    assert_eq!(p2, "     3 -");
-    assert_eq!(p3, "     1 +");
-    assert_eq!(p4, "     2 +");
-    assert_eq!(p5, "     3 +");
+    assert_eq!(p0, "     1~-");
+    assert_eq!(p1, "     2~-");
+    assert_eq!(p2, "     3~-");
+    assert_eq!(p3, "     1~+");
+    assert_eq!(p4, "     2~+");
+    assert_eq!(p5, "     3~+");
 
     // Verify reflowed text correspondence
     assert!(diff_lines[0].contains("val_one") && diff_lines[0].contains("1"));
@@ -1149,7 +1149,7 @@ fn test_peer_group_box_frame_unified_wrapped_expanded_and_split() {
         w_lines.last().unwrap()
     );
 
-    // 3. Unified expanded mod inside group: ┌... - / │... + / │... + / └... +
+    // 3. Unified expanded mod inside group: ┌...~- / │...~+ / │... + / └... +
     let expanded =
         render_file_diff_with_all_options(&file, None, &theme, true, 120, Some(true), None, false);
     let e_lines: Vec<String> = strip_ansi(&expanded)
@@ -1158,12 +1158,12 @@ fn test_peer_group_box_frame_unified_wrapped_expanded_and_split() {
         .map(str::to_string)
         .collect();
     assert!(
-        e_lines[0].starts_with("┌   10 -"),
+        e_lines[0].starts_with("┌   10~-"),
         "exp del: {:?}",
         e_lines[0]
     );
     assert!(
-        e_lines[1].starts_with("│   20 +"),
+        e_lines[1].starts_with("│   20~+"),
         "exp add: {:?}",
         e_lines[1]
     );
@@ -1187,12 +1187,12 @@ fn test_peer_group_box_frame_unified_wrapped_expanded_and_split() {
         .map(str::to_string)
         .collect();
     assert!(
-        s_lines[0].starts_with("┌   10 -"),
+        s_lines[0].starts_with("┌   10~-"),
         "sbs0 left: {:?}",
         s_lines[0]
     );
     assert!(
-        s_lines[0].contains("│┌   20 +"),
+        s_lines[0].contains("│┌   20~+"),
         "sbs0 right: {:?}",
         s_lines[0]
     );

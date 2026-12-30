@@ -157,6 +157,21 @@ fn mov_glyph_spans(
     }
 }
 
+/// Build the 2-column expanded/split modification indicator (`~-` / `~+`):
+/// `~` in the `Mod` gutter icon color (orange), followed by `-` (`Del` icon)
+/// or `+` (`Add` icon).
+fn mod_side_glyph_spans(is_add: bool, theme: &DiffuseTheme, bg: Option<Color>) -> [StyledSpan; 2] {
+    let rest = &theme.palette[Cursor::Rest];
+    [
+        rest[DiffKind::Mod].gutter.icon.span("~", bg),
+        if is_add {
+            rest[DiffKind::Add].gutter.icon.span("+", bg)
+        } else {
+            rest[DiffKind::Del].gutter.icon.span("-", bg)
+        },
+    ]
+}
+
 /// Minimum character width required for each pane individually to enable
 /// side-by-side mode by default.
 pub const MIN_SIDE_BY_SIDE_PANE_CHARS: usize = 80;
@@ -286,22 +301,24 @@ pub const fn is_right_active(kind: RowKind, mov_side: Option<MovSide>) -> bool {
 }
 
 /// Returns the 2-character right-side gutter indicator for the left
-/// (pre-image) pane of a split row (`" -"`, `"≈-"`, or `"  "`).
+/// (pre-image) pane of a split row (`"~-"`, `" -"`, `"≈-"`, or `"  "`).
 #[inline]
 pub const fn split_left_glyph(kind: RowKind, mov_side: Option<MovSide>) -> &'static str {
     match kind {
-        RowKind::Mod | RowKind::Del => " -",
+        RowKind::Mod => "~-",
+        RowKind::Del => " -",
         RowKind::Mov if matches!(mov_side, Some(MovSide::Src)) => "≈-",
         _ => "  ",
     }
 }
 
 /// Returns the 2-character right-side gutter indicator for the right
-/// (post-image) pane of a split row (`" +"`, `"≈+"`, or `"  "`).
+/// (post-image) pane of a split row (`"~+"`, `" +"`, `"≈+"`, or `"  "`).
 #[inline]
 pub const fn split_right_glyph(kind: RowKind, mov_side: Option<MovSide>) -> &'static str {
     match kind {
-        RowKind::Mod | RowKind::Add => " +",
+        RowKind::Mod => "~+",
+        RowKind::Add => " +",
         RowKind::Mov if matches!(mov_side, Some(MovSide::Tgt)) => "≈+",
         _ => "  ",
     }
@@ -575,23 +592,33 @@ pub fn prefix_of_with_mod_side_and_widths(
                 mov_glyph(mov_side)
             );
         }
-        return match effective_kind {
-            RowKind::Add => format!(
-                "{frame}{} +",
-                format_line_num(new_line, new_line_width, &mut buf)
-            ),
-            RowKind::Del => format!(
-                "{frame}{} -",
+        return match mod_side {
+            Some(ModSide::Del) => format!(
+                "{frame}{}~-",
                 format_line_num(old_line, new_line_width, &mut buf)
             ),
-            RowKind::Mod => format!(
-                "{frame}{} ~",
+            Some(ModSide::Add) => format!(
+                "{frame}{}~+",
                 format_line_num(new_line, new_line_width, &mut buf)
             ),
-            _ => format!(
-                "{frame}{}  ",
-                format_line_num(new_line.or(old_line), new_line_width, &mut buf)
-            ),
+            None => match effective_kind {
+                RowKind::Add => format!(
+                    "{frame}{} +",
+                    format_line_num(new_line, new_line_width, &mut buf)
+                ),
+                RowKind::Del => format!(
+                    "{frame}{} -",
+                    format_line_num(old_line, new_line_width, &mut buf)
+                ),
+                RowKind::Mod => format!(
+                    "{frame}{} ~",
+                    format_line_num(new_line, new_line_width, &mut buf)
+                ),
+                _ => format!(
+                    "{frame}{}  ",
+                    format_line_num(new_line.or(old_line), new_line_width, &mut buf)
+                ),
+            },
         };
     }
 
@@ -618,11 +645,15 @@ pub fn prefix_of_with_mod_side_and_widths(
             format!("{frame}{blank_old} {new_pad}{}", mov_glyph(mov_side))
         };
     }
-    match effective_kind {
-        RowKind::Add => format!("{frame}{blank_old} {new_pad} +"),
-        RowKind::Del => format!("{frame}{old_pad} {blank_new} -"),
-        RowKind::Mod => format!("{frame}{old_pad} {new_pad} ~"),
-        _ => format!("{frame}{old_pad} {new_pad}  "),
+    match mod_side {
+        Some(ModSide::Del) => format!("{frame}{old_pad} {blank_new}~-"),
+        Some(ModSide::Add) => format!("{frame}{blank_old} {new_pad}~+"),
+        None => match effective_kind {
+            RowKind::Add => format!("{frame}{blank_old} {new_pad} +"),
+            RowKind::Del => format!("{frame}{old_pad} {blank_new} -"),
+            RowKind::Mod => format!("{frame}{old_pad} {new_pad} ~"),
+            _ => format!("{frame}{old_pad} {new_pad}  "),
+        },
     }
 }
 
@@ -819,6 +850,30 @@ pub fn styled_prefix_spans_with_widths_for_focus(
             spans.extend(mov_glyph_spans(mov_side, theme, bg));
             return spans;
         }
+        if let Some(side) = mod_side {
+            let is_add = side == ModSide::Add;
+            let mut spans = if new_line_width == 0 {
+                if let Some(frame) = frame {
+                    vec![r#mod.icon.span(frame, bg)]
+                } else {
+                    vec![StyledSpan::styled(" ", None, bg)]
+                }
+            } else {
+                let (line, num_style) = if is_add {
+                    (new_line, add.num)
+                } else {
+                    (old_line, del.num)
+                };
+                let pad = format_line_num(line, new_line_width, &mut buf);
+                if let Some(frame) = frame {
+                    vec![r#mod.icon.span(frame, bg), num_style.span(pad, bg)]
+                } else {
+                    vec![num_style.span(format!(" {pad}"), bg)]
+                }
+            };
+            spans.extend(mod_side_glyph_spans(is_add, theme, bg));
+            return spans;
+        }
         return match effective_kind {
             RowKind::Del => {
                 if new_line_width == 0 {
@@ -972,6 +1027,37 @@ pub fn styled_prefix_spans_with_widths_for_focus(
             ]
         };
         spans.extend(mov_glyph_spans(mov_side, theme, bg));
+        return spans;
+    }
+
+    if let Some(side) = mod_side {
+        let is_add = side == ModSide::Add;
+        let mut spans = if !is_add {
+            if let Some(frame) = frame {
+                vec![
+                    r#mod.icon.span(frame, bg),
+                    del.num.span(old_pad, bg),
+                    StyledSpan::styled(pad_after_old_mov, Some(del.num.color), bg),
+                ]
+            } else {
+                vec![
+                    del.num.span(format!(" {old_pad}"), bg),
+                    StyledSpan::styled(pad_after_old_mov, Some(del.num.color), bg),
+                ]
+            }
+        } else if let Some(frame) = frame {
+            vec![
+                r#mod.icon.span(frame, bg),
+                StyledSpan::styled(pad_before_new_grouped, Some(add.num.color), bg),
+                add.num.span(new_pad, bg),
+            ]
+        } else {
+            vec![
+                StyledSpan::styled(pad_before_new_ungrouped, Some(add.num.color), bg),
+                add.num.span(new_pad, bg),
+            ]
+        };
+        spans.extend(mod_side_glyph_spans(is_add, theme, bg));
         return spans;
     }
 
@@ -1209,7 +1295,22 @@ pub fn styled_split_left_prefix_spans_with_group_glyph_for_focus(
         };
     }
     match kind {
-        RowKind::Mod | RowKind::Del => {
+        RowKind::Mod => {
+            let mut spans = if old_line_width == 0 {
+                if let Some(frame) = multiline_frame {
+                    vec![r#mod.icon.span(frame, bg)]
+                } else {
+                    vec![StyledSpan::styled(" ", Some(del.num.color), bg)]
+                }
+            } else if let Some(frame) = multiline_frame {
+                vec![r#mod.icon.span(frame, bg), del.num.span(pad, bg)]
+            } else {
+                vec![del.num.span(format!(" {pad}"), bg)]
+            };
+            spans.extend(mod_side_glyph_spans(false, theme, bg));
+            spans
+        }
+        RowKind::Del => {
             if old_line_width == 0 {
                 if let Some(frame) = multiline_frame {
                     vec![
@@ -1360,7 +1461,22 @@ pub fn styled_split_right_prefix_spans_with_group_glyph_for_focus(
         };
     }
     match kind {
-        RowKind::Mod | RowKind::Add => {
+        RowKind::Mod => {
+            let mut spans = if new_line_width == 0 {
+                if let Some(frame) = multiline_frame {
+                    vec![r#mod.icon.span(frame, bg)]
+                } else {
+                    vec![StyledSpan::styled(" ", None, bg)]
+                }
+            } else if let Some(frame) = multiline_frame {
+                vec![r#mod.icon.span(frame, bg), add.num.span(pad, bg)]
+            } else {
+                vec![add.num.span(format!(" {pad}"), bg)]
+            };
+            spans.extend(mod_side_glyph_spans(true, theme, bg));
+            spans
+        }
+        RowKind::Add => {
             if new_line_width == 0 {
                 if let Some(frame) = multiline_frame {
                     vec![

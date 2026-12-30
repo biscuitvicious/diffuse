@@ -152,7 +152,7 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
         span_run(RunKind::Ctx, TokenColor::Default, None, " = 1;"),
     ];
 
-    // 1. Del half: ┌ (mod orange) on left, old_line, space, - (del icon color)
+    // 1. Del half: ┌ (mod orange) on left, old_line, ~ (mod orange), - (del icon color)
     let del_prefix = styled_prefix_spans(
         RowKind::Mod,
         None,
@@ -170,11 +170,12 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
     assert_eq!(del_prefix[0].text, "┌");
     assert_eq!(del_prefix[1].fg, Some(del_gutter.num.color));
     assert!(del_prefix[1].text.contains("10"));
-    assert_eq!(del_prefix[2].text, " ");
+    assert_eq!(del_prefix[2].fg, Some(mod_gutter.icon.color));
+    assert_eq!(del_prefix[2].text, "~");
     assert_eq!(del_prefix[3].fg, Some(del_gutter.icon.color));
     assert_eq!(del_prefix[3].text, "-");
 
-    // 2. Add half: └ (mod orange) on left, new_line + space, + (add icon color)
+    // 2. Add half: └ (mod orange) on left, new_line, ~ (mod orange), + (add icon color)
     let add_prefix = styled_prefix_spans(
         RowKind::Mod,
         None,
@@ -192,8 +193,10 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
     assert_eq!(add_prefix[0].text, "└");
     assert_eq!(add_prefix[1].fg, Some(add_gutter.num.color));
     assert!(add_prefix[1].text.contains("20"));
-    assert_eq!(add_prefix[2].fg, Some(add_gutter.icon.color));
-    assert_eq!(add_prefix[2].text, "+");
+    assert_eq!(add_prefix[2].fg, Some(mod_gutter.icon.color));
+    assert_eq!(add_prefix[2].text, "~");
+    assert_eq!(add_prefix[3].fg, Some(add_gutter.icon.color));
+    assert_eq!(add_prefix[3].text, "+");
 
     // 2b. Unframed expanded mod (group_glyph = None, used by reflowed ungrouped
     // rows)
@@ -210,7 +213,7 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
         None,
         &theme,
     );
-    assert_eq!(span_text(&unboxed_del), "    10 -");
+    assert_eq!(span_text(&unboxed_del), "    10~-");
     let unboxed_add = styled_prefix_spans(
         RowKind::Mod,
         None,
@@ -224,7 +227,7 @@ fn test_expanded_mod_prefix_spans_and_row_segment_spans() {
         None,
         &theme,
     );
-    assert_eq!(span_text(&unboxed_add), "    20 +");
+    assert_eq!(span_text(&unboxed_add), "    20~+");
 
     // 3. Del row segment: filters out "new", styles "old" with del_bg &
     //    strikethrough, and renders unchanged Ctx runs ("let ", " = 1;") in
