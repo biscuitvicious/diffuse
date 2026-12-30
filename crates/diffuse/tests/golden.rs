@@ -47,7 +47,7 @@ use diffuse::{
     },
     render::{
         Badge, DiffuseTheme, GutterSide, default_theme, encode_sgr, notes::DEFAULT_CALLOUT_WIDTH,
-        render_file_diff_with_all_options, render_pipeline_output,
+        raw_matches_encoded_sgr, render_file_diff_with_all_options, render_pipeline_output,
         render_pipeline_output_projected, render_pipeline_output_with_all_options,
         render_pipeline_output_with_options, render_raw_pipeline_output,
     },
@@ -109,9 +109,6 @@ fn write_file_plain(path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 static FIXTURE_CACHE: LazyLock<Mutex<HashMap<String, Arc<Fixture>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-static EXPECTED_FILE_CACHE: LazyLock<Mutex<HashMap<PathBuf, Arc<String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Provenance only: the file set is derived from `fixture/diff.patch`
@@ -312,29 +309,34 @@ fn expected_structure_path(name: &str) -> PathBuf {
     golden_dir().join(name).join("expect").join("structure.txt")
 }
 
-fn load_expected_file(path: &Path, desc: &str) -> Arc<String> {
-    {
-        let cache = EXPECTED_FILE_CACHE.lock().unwrap();
-        if let Some(r) = cache.get(path) {
-            return Arc::clone(r);
+fn read_expected_bytes(path: &Path, desc: &str) -> Vec<u8> {
+    fs::read(path).unwrap_or_else(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            panic!(
+                "Failed to read expected {desc} from {} (file not found). Use GEN_GOLDEN=1, UPDATE_STRUCTURE=1, UPDATE_RENDER=1, UPDATE_PAGER=1, or UPDATE_TUI=1 to create/update.",
+                path.display()
+            );
         }
-    }
-    if !path.exists() {
-        panic!(
-            "Failed to read expected {desc} from {} (file not found). Use GEN_GOLDEN=1, UPDATE_STRUCTURE=1, UPDATE_RENDER=1, UPDATE_PAGER=1, or UPDATE_TUI=1 to create/update.",
-            path.display()
-        );
-    }
-    let expected = fs::read_to_string(path).unwrap_or_else(|e| {
         panic!(
             "Failed to read expected {desc} from {}: {e}",
             path.display()
-        )
-    });
-    let arc = Arc::new(expected);
-    let mut cache = EXPECTED_FILE_CACHE.lock().unwrap();
-    cache.insert(path.to_path_buf(), Arc::clone(&arc));
-    arc
+        );
+    })
+}
+
+fn read_expected_text(path: &Path, desc: &str) -> String {
+    fs::read_to_string(path).unwrap_or_else(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            panic!(
+                "Failed to read expected {desc} from {} (file not found). Use GEN_GOLDEN=1, UPDATE_STRUCTURE=1, UPDATE_RENDER=1, UPDATE_PAGER=1, or UPDATE_TUI=1 to create/update.",
+                path.display()
+            );
+        }
+        panic!(
+            "Failed to read expected {desc} from {}: {e}",
+            path.display()
+        );
+    })
 }
 
 /// The walk: every invariant over the whole corpus. A failure increments
@@ -462,7 +464,12 @@ fn assert_diff_invariants(
         out.files.len(),
         "[{corpus}] patch files with changes must match output files"
     );
-    for (fi, (freq, of)) in files.iter().zip(out.files.iter()).enumerate() {
+    use rayon::prelude::*;
+    files
+        .par_iter()
+        .zip(out.files.par_iter())
+        .enumerate()
+        .for_each(|(fi, (freq, of))| {
         let (path, old_path, req_old, req_new) =
             (&freq.display, &freq.old_path, &freq.req_old, &freq.req_new);
         let old_lines: Option<Vec<&str>> = old_snap
@@ -714,9 +721,10 @@ fn assert_diff_invariants(
                 );
             }
         }
-    }
+    });
 }
 fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
+    use rayon::prelude::*;
     let mut failures = 0usize;
     macro_rules! check {
         ($cond:expr, $($arg:tt)*) => {
@@ -737,7 +745,19 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
         corpus,
         out.validate_invariants().err()
     );
-    for f in &out.files {
+    failures += out
+        .files
+        .par_iter()
+        .map(|f| {
+            let mut failures = 0usize;
+            macro_rules! check {
+                ($cond:expr, $($arg:tt)*) => {
+                    if !($cond) {
+                        failures += 1;
+                        eprintln!("FAIL [{}]: {}", corpus, format_args!($($arg)*));
+                    }
+                };
+            }
         check!(!f.path.is_empty(), "a file has an empty path");
         // The header counts must equal a re-walk of the rows
         // Each visual row contributes once. A moved pair is one relocation —
@@ -1122,7 +1142,9 @@ fn walk_and_assert(out: &PipelineOutput, corpus: &str, num_files: usize) {
                 }
             }
         }
-    }
+        failures
+        })
+        .sum::<usize>();
     assert_eq!(
         failures, 0,
         "{failures} golden-walk failure(s) — see the FAIL lines above"
@@ -1396,7 +1418,7 @@ fn print_render_diff(name: &str, actual: &str, expected: &str) {
     eprintln!("----- END RENDER DIFF -----\n");
 }
 
-fn assert_pager_render_flavor_matches(actual_encoded: &str, name: &str, flavor: &'static str) {
+fn assert_pager_render_flavor_matches(actual_raw: &str, name: &str, flavor: &'static str) {
     let render_path = expected_pager_render_path(name, flavor);
 
     if env::var("GEN_GOLDEN").is_ok()
@@ -1404,18 +1426,21 @@ fn assert_pager_render_flavor_matches(actual_encoded: &str, name: &str, flavor: 
         || env::var("UPDATE_PAGER").is_ok()
         || (flavor == "raw" && env::var("UPDATE_RAW").is_ok())
     {
-        write_file_plain(&render_path, actual_encoded.as_bytes())
+        let encoded = encode_sgr(actual_raw);
+        write_file_plain(&render_path, encoded.as_bytes())
             .unwrap_or_else(|e| panic!("failed to write {}: {e}", render_path.display()));
         return;
     }
 
-    let expected_encoded =
-        load_expected_file(&render_path, &format!("{name} {flavor} pager render"));
-    if actual_encoded != *expected_encoded.as_ref() {
+    let expected_bytes =
+        read_expected_bytes(&render_path, &format!("{name} {flavor} pager render"));
+    if !raw_matches_encoded_sgr(actual_raw.as_bytes(), &expected_bytes) {
+        let actual_encoded = encode_sgr(actual_raw);
+        let expected_encoded = String::from_utf8_lossy(&expected_bytes);
         print_render_diff(
             &format!("{name}.pager.render.{flavor}"),
-            actual_encoded,
-            expected_encoded.as_ref(),
+            &actual_encoded,
+            &expected_encoded,
         );
         panic!(
             "[{name}] {flavor} pager render output deviates from expected static golden ({}). See render diff above. Use GEN_GOLDEN=1, UPDATE_RENDER=1, or UPDATE_PAGER=1 to update.",
@@ -1489,8 +1514,7 @@ fn assert_pager_render_matches(output: &PipelineOutput, name: &str) {
             ),
             _ => unreachable!(),
         };
-        let encoded = encode_sgr(&raw);
-        assert_pager_render_flavor_matches(&encoded, name, flavor);
+        assert_pager_render_flavor_matches(&raw, name, flavor);
     });
 }
 
@@ -1498,7 +1522,7 @@ const TUI_DIMENSIONS: &[(&str, u16, u16)] =
     &[("48x24", 48, 24), ("120x36", 120, 36), ("200x60", 200, 60)];
 
 fn assert_tui_render_flavor_matches(
-    actual_encoded: &str,
+    actual_raw: &str,
     name: &str,
     screen: &str,
     dim: &str,
@@ -1510,20 +1534,23 @@ fn assert_tui_render_flavor_matches(
         || env::var("UPDATE_RENDER").is_ok()
         || env::var("UPDATE_TUI").is_ok()
     {
-        write_file_plain(&render_path, actual_encoded.as_bytes())
+        let encoded = encode_sgr(actual_raw);
+        write_file_plain(&render_path, encoded.as_bytes())
             .unwrap_or_else(|e| panic!("failed to write {}: {e}", render_path.display()));
         return;
     }
 
-    let expected_encoded = load_expected_file(
+    let expected_bytes = read_expected_bytes(
         &render_path,
         &format!("{name} tui.{screen}.{dim}.render.{flavor}"),
     );
-    if actual_encoded != *expected_encoded.as_ref() {
+    if !raw_matches_encoded_sgr(actual_raw.as_bytes(), &expected_bytes) {
+        let actual_encoded = encode_sgr(actual_raw);
+        let expected_encoded = String::from_utf8_lossy(&expected_bytes);
         print_render_diff(
             &format!("{name}.tui.{screen}.{dim}.render.{flavor}"),
-            actual_encoded,
-            expected_encoded.as_ref(),
+            &actual_encoded,
+            &expected_encoded,
         );
         panic!(
             "[{name}] tui.{screen}.{dim}.render.{flavor} output deviates from expected static golden ({}). See render diff above. Use GEN_GOLDEN=1, UPDATE_RENDER=1, or UPDATE_TUI=1 to update.",
@@ -1565,8 +1592,7 @@ fn assert_tui_render_matches(name: &str, fixture: &Fixture, output: &PipelineOut
         init_state.is_streaming = true;
         for (dim_name, width, height) in TUI_DIMENSIONS {
             let init_raw = init_state.render_frame(*width as usize, *height as usize);
-            let init_encoded = encode_sgr(&init_raw);
-            assert_tui_render_flavor_matches(&init_encoded, name, "init", dim_name, flavor);
+            assert_tui_render_flavor_matches(&init_raw, name, "init", dim_name, flavor);
         }
 
         // Reuse a single AppState per theme (2 output clones total instead of 6).
@@ -1575,8 +1601,7 @@ fn assert_tui_render_matches(name: &str, fixture: &Fixture, output: &PipelineOut
         // 2. top: post-streaming, cursor at top across all dimensions
         for (dim_name, width, height) in TUI_DIMENSIONS {
             let top_raw = view_state.render_frame(*width as usize, *height as usize);
-            let top_encoded = encode_sgr(&top_raw);
-            assert_tui_render_flavor_matches(&top_encoded, name, "top", dim_name, flavor);
+            assert_tui_render_flavor_matches(&top_raw, name, "top", dim_name, flavor);
         }
 
         // 3. bot: press G -> bottom screen across all dimensions. Iterate in
@@ -1591,8 +1616,7 @@ fn assert_tui_render_matches(name: &str, fixture: &Fixture, output: &PipelineOut
             }
             view_state.send_char('G');
             let bot_raw = view_state.render_frame(w, h);
-            let bot_encoded = encode_sgr(&bot_raw);
-            assert_tui_render_flavor_matches(&bot_encoded, name, "bot", dim_name, flavor);
+            assert_tui_render_flavor_matches(&bot_raw, name, "bot", dim_name, flavor);
         }
     };
 
@@ -1738,9 +1762,9 @@ fn assert_structure_matches(output: &PipelineOutput, name: &str) {
             .unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
         return;
     }
-    let expected = load_expected_file(&path, &format!("{name} structure"));
-    if actual != *expected.as_ref() {
-        print_structure_diff(name, &actual, expected.as_ref());
+    let expected = read_expected_text(&path, &format!("{name} structure"));
+    if actual != expected {
+        print_structure_diff(name, &actual, &expected);
         panic!(
             "[{name}] structure output deviates from expected static golden ({}). See structure diff above. Use GEN_GOLDEN=1 or UPDATE_STRUCTURE=1 to update (with UPDATE_WIRE=1 if wire JSONL also changed).",
             path.display()
@@ -1830,9 +1854,9 @@ fn run_bin_structure_leg(name: &str) {
     );
     let bin_structure = String::from_utf8_lossy(&out.stdout).into_owned();
     let path = expected_structure_path(name);
-    let expected = load_expected_file(&path, &format!("{name} structure"));
-    if bin_structure != *expected.as_ref() {
-        print_structure_diff(name, &bin_structure, expected.as_ref());
+    let expected = read_expected_text(&path, &format!("{name} structure"));
+    if bin_structure != expected {
+        print_structure_diff(name, &bin_structure, &expected);
         panic!(
             "[{name}] bin structure output deviates from expected static golden ({}). See structure diff above.",
             path.display()
@@ -2296,72 +2320,54 @@ fn run_bin_leg(name: &str) {
     }
 }
 
-/// Slice a single path's portion out of a multi-file diff: from its
-/// `diff --git a/<p> b/<p>` header through the next `diff --git` or the end.
-fn file_diff_slice(diff: &str, path: &str) -> String {
-    let mut si = None;
-    let b_suffix = format!(" b/{path}");
-    let a_prefix = format!("diff --git a/{path} ");
-    for line in diff.split('\n') {
-        if line.starts_with("diff --git ")
-            && (line.ends_with(&b_suffix) || line.starts_with(&a_prefix))
-        {
-            let offset = (line.as_ptr() as usize).saturating_sub(diff.as_ptr() as usize);
-            si = Some(offset);
-            break;
-        }
-    }
-    let si = match si {
-        Some(i) => i,
-        None => return String::new(),
-    };
-    let marker_len = 11; // "diff --git "
-    let ni = diff[si + marker_len..]
-        .find("\ndiff --git ")
-        .map(|j| si + marker_len + j + 1)
-        .unwrap_or(diff.len());
-    diff[si..ni].to_string()
-}
-
 fn run_oracle_for_corpus(name: &str, fixture: &Fixture, wire: &PipelineOutput) {
-    for (path, new) in &fixture.new_content {
-        let Some(old) = fixture.old_content.get(path) else {
-            continue;
-        };
-        let path_str = diffuse::core::parse::path_display(path);
-        let slice = file_diff_slice(&fixture.diff, &path_str);
-        assert!(!slice.is_empty(), "{name}: no diff slice for {path_str}");
-        let old_vec: Vec<String> = old.split('\n').map(String::from).collect();
-        // The validity predicate is apply(resurface(tape), old) == new: a
-        // whitespace-insensitive tape suppresses whitespace-only changes
-        // (its context rows carry one side's text), so the tape applies
-        // cleanly only after the resurface pass — a no-op for
-        // default-generated tapes.
-        let mut resurfaced = diffuse::core::parse::parse_diff(&slice)
-            .expect("fixture diff slice must carry exact hunk counts");
-        let old_refs: Vec<&str> = old_vec.iter().map(String::as_str).collect();
-        let new_refs: Vec<&str> = new.split('\n').collect();
-        for f in resurfaced.iter_mut() {
-            diffuse::core::resurface::resurface_hunks(&mut f.hunks, &old_refs, &new_refs);
-        }
-        let hunks: Vec<diffuse::core::parse::Hunk> = resurfaced
-            .iter()
-            .flat_map(|f| f.hunks.iter().cloned())
-            .collect();
-        let applied = apply_hunk_rows(&hunks, &old_vec);
-        let expected: Vec<String> = new.split('\n').map(String::from).collect();
-        assert_eq!(
-            applied,
-            expected,
-            "[{name}:{}] apply(resurface(file_diff), old) != new — the fixture's diff is not a valid transformation",
-            path.display()
-        );
+    use rayon::prelude::*;
+
+    let parsed_diff = diffuse::core::parse::parse_diff(&fixture.diff)
+        .expect("fixture diff must carry exact hunk counts");
+    let mut hunks_by_path: HashMap<PathBuf, Vec<diffuse::core::parse::Hunk>> = HashMap::new();
+    for f in parsed_diff {
+        hunks_by_path.entry(f.path).or_default().extend(f.hunks);
     }
 
-    assert_eq!(
-        wire.clone().reverse().reverse(),
-        *wire,
-        "[{name}] wire.reverse().reverse() == wire"
+    let pairs: Vec<(&PathBuf, &Arc<String>, &Arc<String>)> = fixture
+        .new_content
+        .iter()
+        .filter_map(|(path, new)| fixture.old_content.get(path).map(|old| (path, old, new)))
+        .collect();
+
+    rayon::join(
+        || {
+            pairs.par_iter().for_each(|(path, old, new)| {
+                let Some(mut hunks) = hunks_by_path.get(*path).cloned() else {
+                    panic!("{name}: no parsed diff hunks for {}", path.display());
+                };
+                let old_vec: Vec<String> = old.split('\n').map(String::from).collect();
+                // The validity predicate is apply(resurface(tape), old) == new:
+                // a whitespace-insensitive tape suppresses whitespace-only
+                // changes (its context rows carry one side's text), so the tape
+                // applies cleanly only after the resurface pass — a no-op for
+                // default-generated tapes.
+                let old_refs: Vec<&str> = old_vec.iter().map(String::as_str).collect();
+                let new_refs: Vec<&str> = new.split('\n').collect();
+                diffuse::core::resurface::resurface_hunks(&mut hunks, &old_refs, &new_refs);
+                let applied = apply_hunk_rows(&hunks, &old_vec);
+                let expected: Vec<String> = new.split('\n').map(String::from).collect();
+                assert_eq!(
+                    applied,
+                    expected,
+                    "[{name}:{}] apply(resurface(file_diff), old) != new — the fixture's diff is not a valid transformation",
+                    path.display()
+                );
+            });
+        },
+        || {
+            assert_eq!(
+                wire.clone().reverse().reverse(),
+                *wire,
+                "[{name}] wire.reverse().reverse() == wire"
+            );
+        },
     );
 
     if name.starts_with("opt-") {
@@ -3442,14 +3448,15 @@ fn bin_spawn_ignores_hostile_ambient_env() {
         String::from_utf8_lossy(&out.stderr)
     );
     let bin_raw = String::from_utf8_lossy(&out.stdout);
-    let actual_encoded = encode_sgr(&bin_raw);
     let raw_path = expected_pager_render_path(name, "raw");
-    let expected_encoded = load_expected_file(&raw_path, &format!("{name} raw pager render"));
-    if actual_encoded != *expected_encoded.as_ref() {
+    let expected_bytes = read_expected_bytes(&raw_path, &format!("{name} raw pager render"));
+    if !raw_matches_encoded_sgr(bin_raw.as_bytes(), &expected_bytes) {
+        let actual_encoded = encode_sgr(&bin_raw);
+        let expected_encoded = String::from_utf8_lossy(&expected_bytes);
         print_render_diff(
             &format!("{name}.pager.render.raw (hermetic env)"),
             &actual_encoded,
-            expected_encoded.as_ref(),
+            &expected_encoded,
         );
         panic!(
             "[{name}] bin raw output changed under hostile ambient env ({}); the harness spawn is not hermetic. See render diff above.",

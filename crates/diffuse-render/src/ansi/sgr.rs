@@ -88,14 +88,14 @@ pub fn encode_sgr(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
-            if i > last_copied {
-                out.push_str(&s[last_copied..i]);
-            }
             let mut j = i + 2;
             while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b';') {
                 j += 1;
             }
             if j < bytes.len() && bytes[j] == b'm' {
+                if i > last_copied {
+                    out.push_str(&s[last_copied..i]);
+                }
                 out.push('{');
                 out.push_str(&s[i + 2..j]);
                 out.push('}');
@@ -110,6 +110,56 @@ pub fn encode_sgr(s: &str) -> String {
         out.push_str(&s[last_copied..]);
     }
     out
+}
+
+/// Compare raw terminal ANSI bytes against golden `{...}`-encoded SGR markup
+/// without allocating an intermediate encoded string.
+///
+/// Semantics match [`encode_sgr`] byte-for-byte: only `\x1b[<digits|;>*m`
+/// sequences map to `{<digits|;>*}`; malformed ESC sequences and all other
+/// bytes compare literally.
+#[must_use]
+pub fn raw_matches_encoded_sgr(raw: &[u8], expected_encoded: &[u8]) -> bool {
+    let mut i = 0;
+    let mut k = 0;
+    while i < raw.len() {
+        if raw[i] == 0x1b {
+            if i + 1 < raw.len() && raw[i + 1] == b'[' {
+                let mut j = i + 2;
+                while j < raw.len() && (raw[j].is_ascii_digit() || raw[j] == b';') {
+                    j += 1;
+                }
+                if j < raw.len() && raw[j] == b'm' {
+                    let params = &raw[i + 2..j];
+                    let needed = params.len() + 2;
+                    if k + needed > expected_encoded.len()
+                        || expected_encoded[k] != b'{'
+                        || &expected_encoded[k + 1..k + 1 + params.len()] != params
+                        || expected_encoded[k + 1 + params.len()] != b'}'
+                    {
+                        return false;
+                    }
+                    i = j + 1;
+                    k += needed;
+                    continue;
+                }
+            }
+            if k >= expected_encoded.len() || expected_encoded[k] != 0x1b {
+                return false;
+            }
+            i += 1;
+            k += 1;
+            continue;
+        }
+        let next_esc = raw[i..].iter().position(|&b| b == 0x1b);
+        let len = next_esc.unwrap_or(raw.len() - i);
+        if k + len > expected_encoded.len() || raw[i..i + len] != expected_encoded[k..k + len] {
+            return false;
+        }
+        i += len;
+        k += len;
+    }
+    k == expected_encoded.len()
 }
 
 /// Convert readable golden markup `{...}` back to ANSI escape sequences
@@ -188,5 +238,44 @@ mod tests {
 
         let decoded = decode_sgr(&encoded);
         assert_eq!(decoded, input);
+    }
+
+    #[test]
+    fn test_raw_matches_encoded_sgr_cases() {
+        let cases = [
+            "",
+            "plain ascii",
+            "literal {braces} and utf8: — ▲ │",
+            "\x1b[0m",
+            "\x1b[38;5;120m\x1b[1mhello\x1b[0m",
+            "\x1b[m",
+            "\x1b",
+            "\x1b[",
+            "\x1b[1x",
+            "\x1b[12",
+            "pre\x1b[38;2;1;2;3mMID\x1b[0mpost\x1b[9xend",
+        ];
+        for raw in cases {
+            let encoded = encode_sgr(raw);
+            assert!(
+                raw_matches_encoded_sgr(raw.as_bytes(), encoded.as_bytes()),
+                "expected match for {raw:?} vs {encoded:?}"
+            );
+            let mut extra = encoded.clone();
+            extra.push('!');
+            assert!(!raw_matches_encoded_sgr(raw.as_bytes(), extra.as_bytes()));
+            if !encoded.is_empty() {
+                let shorter = &encoded.as_bytes()[..encoded.len() - 1];
+                assert!(!raw_matches_encoded_sgr(raw.as_bytes(), shorter));
+                let mut mutated = encoded.into_bytes();
+                mutated[0] ^= 0x01;
+                assert!(!raw_matches_encoded_sgr(raw.as_bytes(), &mutated));
+            }
+        }
+        assert!(!raw_matches_encoded_sgr(b"\x1b[1m", b"{2}"));
+        assert!(!raw_matches_encoded_sgr(b"\x1b[1m", b"[1]"));
+        assert!(!raw_matches_encoded_sgr(b"\x1b[1m", b"{1]"));
+        assert!(!raw_matches_encoded_sgr(b"\x1b", b"x"));
+        assert!(!raw_matches_encoded_sgr(b"\x1b[1x", b"{1x}"));
     }
 }

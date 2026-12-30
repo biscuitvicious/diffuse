@@ -165,6 +165,14 @@ pub fn render_pipeline_output_projected(
     )
 }
 
+/// Minimum file count before rendering pager pipeline output in parallel on
+/// [`crate::ui_pool`].
+const PARALLEL_PAGER_FILE_THRESHOLD: usize = 4;
+
+/// Minimum row count across multiple files before rendering pager pipeline
+/// output in parallel on [`crate::ui_pool`].
+const PARALLEL_PAGER_ROW_THRESHOLD: usize = 256;
+
 #[allow(clippy::too_many_arguments)]
 fn render_pipeline_output_with_gutter_side(
     output: &PipelineOutput,
@@ -181,11 +189,9 @@ fn render_pipeline_output_with_gutter_side(
         .iter()
         .map(|f| f.hunks.iter().map(|h| h.rows.len()).sum::<usize>())
         .sum();
-    let mut out = String::with_capacity(total_rows * 128 + output.files.len() * 256 + 16);
-
     let total = output.files.len();
-    for (fi, f) in output.files.iter().enumerate() {
-        out.push_str(&render_file_diff_with_gutter_side(
+    let render_one = |fi: usize, f: &OutputFile| {
+        render_file_diff_with_gutter_side(
             f,
             Some(Badge {
                 idx: fi,
@@ -198,8 +204,37 @@ fn render_pipeline_output_with_gutter_side(
             line_num_width,
             side_by_side,
             gutter_side,
-        ));
-    }
+        )
+    };
+
+    // Avoid nested cross-pool oversubscription when already executing on a
+    // Rayon worker (mirroring `diffuse-git/src/diff/repo.rs`).
+    let mut out = if rayon::current_thread_index().is_none()
+        && (total >= PARALLEL_PAGER_FILE_THRESHOLD
+            || (total > 1 && total_rows >= PARALLEL_PAGER_ROW_THRESHOLD))
+    {
+        use rayon::prelude::*;
+        let chunks: Vec<String> = crate::ui_pool().install(|| {
+            output
+                .files
+                .par_iter()
+                .enumerate()
+                .map(|(fi, f)| render_one(fi, f))
+                .collect()
+        });
+        let total_bytes: usize = chunks.iter().map(String::len).sum();
+        let mut buf = String::with_capacity(total_bytes + 4);
+        for chunk in chunks {
+            buf.push_str(&chunk);
+        }
+        buf
+    } else {
+        let mut buf = String::with_capacity(total_rows * 128 + total * 256 + 16);
+        for (fi, f) in output.files.iter().enumerate() {
+            buf.push_str(&render_one(fi, f));
+        }
+        buf
+    };
 
     // Rows end with their row tint background active (the TUI relies on it
     // for width fill); the CLI stream must not leave the terminal tinted
@@ -483,10 +518,9 @@ pub fn render_raw_pipeline_output_with_width(
     theme: &DiffuseTheme,
     width: usize,
 ) -> String {
-    let mut out = String::new();
     let total = output.files.len();
-    for (fi, f) in output.files.iter().enumerate() {
-        out.push_str(&render_raw_file_diff_with_width(
+    let render_one = |fi: usize, f: &OutputFile| {
+        render_raw_file_diff_with_width(
             f,
             Some(Badge {
                 idx: fi,
@@ -494,8 +528,32 @@ pub fn render_raw_pipeline_output_with_width(
             }),
             theme,
             width,
-        ));
-    }
+        )
+    };
+    let mut out =
+        if rayon::current_thread_index().is_none() && total >= PARALLEL_PAGER_FILE_THRESHOLD {
+            use rayon::prelude::*;
+            let chunks: Vec<String> = crate::ui_pool().install(|| {
+                output
+                    .files
+                    .par_iter()
+                    .enumerate()
+                    .map(|(fi, f)| render_one(fi, f))
+                    .collect()
+            });
+            let total_bytes: usize = chunks.iter().map(String::len).sum();
+            let mut buf = String::with_capacity(total_bytes + 4);
+            for chunk in chunks {
+                buf.push_str(&chunk);
+            }
+            buf
+        } else {
+            let mut buf = String::new();
+            for (fi, f) in output.files.iter().enumerate() {
+                buf.push_str(&render_one(fi, f));
+            }
+            buf
+        };
     out.push_str("\x1b[0m");
     out
 }

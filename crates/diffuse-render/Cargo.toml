@@ -11,6 +11,7 @@ doctest = false
 [dependencies]
 diffuse-core = { workspace = true }
 diffuse-syntax = { workspace = true }
+rayon = { workspace = true }
 regex = { workspace = true }
 smallvec = { workspace = true }
 unicode-segmentation = { workspace = true }

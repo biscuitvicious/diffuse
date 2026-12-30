@@ -1279,3 +1279,109 @@ new file mode 100644
         render_pipeline_output_projected(&empty, &theme, true, 80, None, None, GutterSide::Left);
     assert_eq!(empty_rendered, "\x1b[0m");
 }
+
+#[test]
+fn test_parallel_multi_file_pager_rendering_matches_sequential() {
+    let diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,2 +1,2 @@
+-let a = 1;
++let a = 2;
+ keep
+diff --git a/b.rs b/b.rs
+--- a/b.rs
++++ b/b.rs
+@@ -1,2 +1,2 @@
+-let b = 1;
++let b = 2;
+ keep
+diff --git a/c.rs b/c.rs
+--- a/c.rs
++++ b/c.rs
+@@ -1,2 +1,2 @@
+-let c = 1;
++let c = 2;
+ keep
+diff --git a/d.rs b/d.rs
+--- a/d.rs
++++ b/d.rs
+@@ -1,2 +1,2 @@
+-let d = 1;
++let d = 2;
+ keep
+";
+    let out =
+        crate::core::pipeline::run_pipeline_full(diff, None, None, PipelineOptions::default());
+    assert!(out.files.len() >= 4);
+    let theme = DiffuseTheme::dark();
+    let total = out.files.len();
+
+    let mut seq_unified = String::new();
+    let mut seq_sbs = String::new();
+    let mut seq_raw = String::new();
+    for (fi, f) in out.files.iter().enumerate() {
+        let badge = Some(Badge {
+            idx: fi,
+            total: Some(total),
+        });
+        seq_unified.push_str(&render_file_diff_with_all_options(
+            f, badge, &theme, true, 80, None, None, false,
+        ));
+        seq_sbs.push_str(&render_file_diff_with_all_options(
+            f, badge, &theme, true, 161, None, None, true,
+        ));
+        seq_raw.push_str(&render_raw_file_diff_with_width(f, badge, &theme, 80));
+    }
+    seq_unified.push_str("\x1b[0m");
+    seq_sbs.push_str("\x1b[0m");
+    seq_raw.push_str("\x1b[0m");
+
+    assert_eq!(
+        render_pipeline_output_with_all_options(&out, &theme, true, 80, None, None, false),
+        seq_unified
+    );
+    assert_eq!(
+        render_pipeline_output_with_all_options(&out, &theme, true, 161, None, None, true),
+        seq_sbs
+    );
+    assert_eq!(render_raw_pipeline_output(&out, &theme), seq_raw);
+    assert_eq!(
+        render_pipeline_output_projected(&out, &theme, true, 80, None, None, GutterSide::Left),
+        {
+            let mut seq_left = String::new();
+            for (fi, f) in out.files.iter().enumerate() {
+                seq_left.push_str(&render_file_diff_projected(
+                    f,
+                    Some(Badge {
+                        idx: fi,
+                        total: Some(total),
+                    }),
+                    &theme,
+                    true,
+                    80,
+                    None,
+                    None,
+                    GutterSide::Left,
+                ));
+            }
+            seq_left.push_str("\x1b[0m");
+            seq_left
+        }
+    );
+
+    // Invoking from inside a Rayon worker takes the sequential guard branch
+    // and must produce identical output without nested cross-pool dispatch.
+    crate::ui_pool().install(|| {
+        assert_eq!(
+            render_pipeline_output_with_all_options(&out, &theme, true, 80, None, None, false),
+            seq_unified
+        );
+        assert_eq!(
+            render_pipeline_output_with_all_options(&out, &theme, true, 161, None, None, true),
+            seq_sbs
+        );
+        assert_eq!(render_raw_pipeline_output(&out, &theme), seq_raw);
+    });
+}

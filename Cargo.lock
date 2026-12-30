@@ -661,6 +661,7 @@ dependencies = [
  "diffuse-core",
  "diffuse-syntax",
  "libc",
+ "rayon",
  "regex",
  "serde",
  "smallvec 2.0.0",
