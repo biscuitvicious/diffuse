@@ -97,20 +97,18 @@ pub fn route_mode(
 /// Returns true if an interactive terminal session can be driven via stdin or
 /// the controlling terminal (`/dev/tty`).
 pub fn is_terminal_interactive(stdin_tty: bool) -> bool {
-    if stdin_tty {
-        return true;
-    }
     #[cfg(unix)]
     {
-        fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open("/dev/tty")
-            .is_ok()
+        stdin_tty
+            || fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open("/dev/tty")
+                .is_ok()
     }
     #[cfg(not(unix))]
     {
-        false
+        stdin_tty
     }
 }
 
