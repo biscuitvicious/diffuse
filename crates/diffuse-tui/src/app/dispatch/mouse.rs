@@ -312,6 +312,11 @@ impl AppState {
     /// outer bounds (using the last rendered rect when available, or deriving
     /// it from terminal dimensions before the first render).
     pub(crate) fn modal_area_contains(&self, row: usize, col: usize) -> bool {
+        if let Some(ref finder) = self.file_finder
+            && finder.hit_map.modal_w > 0
+        {
+            return finder.hit_map.contains(row, col);
+        }
         if let Some(ref palette) = self.command_palette
             && palette.hit_map.modal_w > 0
         {

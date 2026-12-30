@@ -290,9 +290,18 @@ impl AppState {
                 self.help_inner_h = inner_h;
                 self.last_modal_area = Some(crate::view::help_modal_area(area));
             }
-            if let Some(ref finder) = self.file_finder {
-                render_finder_modal_widget(f, self.active_output(), finder, &self.theme, area);
-                self.last_modal_area = Some(crate::view::finder_modal_area(area));
+            if let Some(mut finder) = self.file_finder.take() {
+                let (scroll_offset, hit_map) =
+                    render_finder_modal_widget(f, self.active_output(), &finder, &self.theme, area);
+                finder.scroll_offset = scroll_offset;
+                finder.hit_map = hit_map;
+                self.last_modal_area = Some(Rect::new(
+                    finder.hit_map.modal_x,
+                    finder.hit_map.modal_y,
+                    finder.hit_map.modal_w,
+                    finder.hit_map.modal_h,
+                ));
+                self.file_finder = Some(finder);
             }
             return;
         }
@@ -485,9 +494,18 @@ impl AppState {
         }
 
         // 7. File Finder Modal Overlay
-        if let Some(ref finder) = self.file_finder {
-            render_finder_modal_widget(f, self.active_output(), finder, &self.theme, area);
-            self.last_modal_area = Some(crate::view::finder_modal_area(area));
+        if let Some(mut finder) = self.file_finder.take() {
+            let (scroll_offset, hit_map) =
+                render_finder_modal_widget(f, self.active_output(), &finder, &self.theme, area);
+            finder.scroll_offset = scroll_offset;
+            finder.hit_map = hit_map;
+            self.last_modal_area = Some(Rect::new(
+                finder.hit_map.modal_x,
+                finder.hit_map.modal_y,
+                finder.hit_map.modal_w,
+                finder.hit_map.modal_h,
+            ));
+            self.file_finder = Some(finder);
         }
 
         // 7b. Command Palette Modal Overlay

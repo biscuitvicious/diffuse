@@ -11,7 +11,7 @@ use ratatui::{
 use super::{geometry::finder_modal_area, path::format_path_matches_spans};
 use crate::{
     core::wire::{OutputHunk, PipelineOutput},
-    finder::FileFinderState,
+    finder::{FileFinderState, FinderHitMap},
     render::{
         Badge, DEFAULT_PAGER_LINE_NUM_WIDTH, DiffuseTheme, gutter_width, row_segment_spans,
         styled_prefix_spans, width::display_width,
@@ -21,13 +21,16 @@ use crate::{
 
 /// Render the File Finder directly as a Ratatui widget popup dialog with top
 /// finder and bottom preview.
+///
+/// Returns the updated `(scroll_offset, hit_map)` so mouse hover and click
+/// hit-testing match the exact rendered rows without scrolling on hover.
 pub fn render_finder_modal_widget(
     f: &mut Frame,
     output: &PipelineOutput,
     finder: &FileFinderState,
     theme: &DiffuseTheme,
     area: Rect,
-) {
+) -> (usize, FinderHitMap) {
     let modal_area = finder_modal_area(area);
     f.render_widget(Clear, modal_area);
 
@@ -107,21 +110,30 @@ pub fn render_finder_modal_widget(
 
     let max_visible = (finder_area.height.saturating_sub(4) as usize).max(1);
     let total = finder.matches.len();
+    let mut scroll_offset = finder.scroll_offset;
+    let mut visible_items = Vec::new();
     if total == 0 {
+        scroll_offset = 0;
         finder_lines.push(Line::from(Span::styled(
             "  No matching files in diff",
             Style::default().fg(crate::view::to_color(p.modal_dim)),
         )));
     } else {
-        let start = if total <= max_visible || finder.selected_idx < max_visible {
-            0
-        } else {
-            finder.selected_idx + 1 - max_visible
-        };
+        // Preserve existing scroll_offset when the selected row is already
+        // visible (prevents jumping when hovering any visible row).
+        let max_scroll = total.saturating_sub(max_visible);
+        let mut start = scroll_offset.min(max_scroll);
+        if finder.selected_idx < start {
+            start = finder.selected_idx;
+        } else if finder.selected_idx >= start + max_visible {
+            start = finder.selected_idx + 1 - max_visible;
+        }
+        scroll_offset = start;
         let end = (start + max_visible).min(total);
 
         for (i, m) in finder.matches[start..end].iter().enumerate() {
             let actual_idx = start + i;
+            visible_items.push(actual_idx);
             let is_sel = actual_idx == finder.selected_idx;
             let file = &output.files[m.file_idx];
             let prefix = if is_sel { "▶ " } else { "  " };
@@ -273,6 +285,18 @@ pub fn render_finder_modal_widget(
 
     let preview_p = Paragraph::new(preview_lines).block(preview_block);
     f.render_widget(preview_p, preview_area);
+
+    let hit_map = FinderHitMap {
+        modal_x: modal_area.x,
+        modal_y: modal_area.y,
+        modal_w: modal_area.width,
+        modal_h: modal_area.height,
+        // Top border (1) + query line (1) + separator line (1).
+        list_y: finder_area.y.saturating_add(3),
+        max_visible,
+        visible_items,
+    };
+    (scroll_offset, hit_map)
 }
 
 #[cfg(test)]

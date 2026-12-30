@@ -10,13 +10,55 @@ pub struct FileMatch {
     pub match_indices: Vec<usize>,
 }
 
+/// Recorded screen geometry for the last rendered file finder frame, used to
+/// hit-test mouse hover and click events against the exact visible file rows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FinderHitMap {
+    pub modal_x: u16,
+    pub modal_y: u16,
+    pub modal_w: u16,
+    pub modal_h: u16,
+    pub list_y: u16,
+    pub max_visible: usize,
+    /// Match indices into [`FileFinderState::matches`] for each visible row
+    /// starting at `list_y`.
+    pub visible_items: Vec<usize>,
+}
+
+impl FinderHitMap {
+    /// Return the match index at terminal cell `(row, col)`, if any.
+    #[must_use]
+    pub fn item_at(&self, row: usize, col: usize) -> Option<usize> {
+        let inner_x0 = self.modal_x.saturating_add(1) as usize;
+        let inner_x1 = self.modal_x.saturating_add(self.modal_w).saturating_sub(1) as usize;
+        if col < inner_x0 || col >= inner_x1 {
+            return None;
+        }
+        let rel_row = row.checked_sub(self.list_y as usize)?;
+        self.visible_items.get(rel_row).copied()
+    }
+
+    /// Whether terminal cell `(row, col)` lies inside the finder modal border
+    /// (covering both the file list and the preview pane).
+    #[must_use]
+    pub fn contains(&self, row: usize, col: usize) -> bool {
+        let x0 = self.modal_x as usize;
+        let x1 = self.modal_x.saturating_add(self.modal_w) as usize;
+        let y0 = self.modal_y as usize;
+        let y1 = self.modal_y.saturating_add(self.modal_h) as usize;
+        col >= x0 && col < x1 && row >= y0 && row < y1
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FileFinderState {
     pub query: String,
     pub selected_idx: usize,
+    pub scroll_offset: usize,
     pub initial_row_idx: usize,
     pub initial_scroll: usize,
     pub matches: Vec<FileMatch>,
+    pub hit_map: FinderHitMap,
 }
 
 impl FileFinderState {
@@ -24,9 +66,11 @@ impl FileFinderState {
         let mut finder = Self {
             query: String::new(),
             selected_idx: 0,
+            scroll_offset: 0,
             initial_row_idx,
             initial_scroll,
             matches: Vec::new(),
+            hit_map: FinderHitMap::default(),
         };
         finder.update_matches(files);
         finder
@@ -64,6 +108,7 @@ impl FileFinderState {
         self.matches = results;
         if self.selected_idx >= self.matches.len() {
             self.selected_idx = 0;
+            self.scroll_offset = 0;
         }
     }
 
@@ -85,6 +130,33 @@ impl FileFinderState {
                 self.selected_idx -= 1;
             }
         }
+    }
+
+    /// Scroll the file list by one row when `(row, col)` lies anywhere inside
+    /// the finder modal. Returns `true` when `scroll_offset` changed.
+    pub fn scroll_list(&mut self, down: bool, row: usize, col: usize) -> bool {
+        if !self.hit_map.contains(row, col) || self.matches.is_empty() {
+            return false;
+        }
+        let max_visible = self.hit_map.max_visible.max(1);
+        let max_scroll = self.matches.len().saturating_sub(max_visible);
+        let next_scroll = if down {
+            self.scroll_offset.saturating_add(1).min(max_scroll)
+        } else {
+            self.scroll_offset.saturating_sub(1)
+        };
+        if next_scroll == self.scroll_offset {
+            return false;
+        }
+        self.scroll_offset = next_scroll;
+        let last_visible = (next_scroll + max_visible - 1).min(self.matches.len() - 1);
+        if self.hit_map.item_at(row, col).is_some() {
+            let rel_row = row.saturating_sub(self.hit_map.list_y as usize);
+            self.selected_idx = (next_scroll + rel_row).min(last_visible);
+        } else {
+            self.selected_idx = self.selected_idx.clamp(next_scroll, last_visible);
+        }
+        true
     }
 }
 

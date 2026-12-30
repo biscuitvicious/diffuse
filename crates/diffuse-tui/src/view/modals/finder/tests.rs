@@ -809,3 +809,258 @@ fn test_finder_modal_counts_format_omits_zero_and_matches_canonical_order() {
     assert!(found_full_row, "must find selected row with counts");
     assert!(found_adds_row, "must find unselected row with counts");
 }
+
+#[test]
+fn test_finder_mouse_hover_preserves_scroll_offset_and_click_jumps() {
+    use crate::{
+        app::{AppState, temp_notes_path},
+        command::TuiCommand,
+        event::{
+            Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind, dispatch_event_batch,
+        },
+    };
+
+    let mut diff = String::new();
+    for i in 0..10 {
+        diff.push_str(&format!(
+            "diff --git a/file_{i}.rs b/file_{i}.rs\nnew file mode 100644\n--- /dev/null\n+++ b/file_{i}.rs\n@@ -0,0 +1 @@\n+let v = {i};\n"
+        ));
+    }
+    let out = diffuse_core::pipeline::run_pipeline_full(
+        &diff,
+        None,
+        None,
+        diffuse_core::pipeline::PipelineOptions::default(),
+    );
+    let mut state = AppState::new(out, "repo".into(), temp_notes_path(), DiffuseTheme::dark());
+    state.execute(TuiCommand::OpenFileFinder);
+    let _ = state.render_to_buffer(100, 30);
+
+    // Move selection past max_visible so scroll_offset > 0.
+    let visible_count = state
+        .file_finder
+        .as_ref()
+        .unwrap()
+        .hit_map
+        .visible_items
+        .len();
+    for _ in 0..=visible_count + 2 {
+        state.file_finder.as_mut().unwrap().move_down();
+    }
+    let _ = state.render_to_buffer(100, 30);
+    let (hm, saved_scroll) = {
+        let f = state.file_finder.as_ref().unwrap();
+        assert!(f.scroll_offset > 0, "expected scroll_offset > 0");
+        (f.hit_map.clone(), f.scroll_offset)
+    };
+
+    let mouse = |kind: MouseEventKind, col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+
+    // Hovering top visible row changes selection without shifting scroll_offset.
+    let top_item = hm.visible_items[0];
+    assert!(dispatch_event_batch(
+        &mut state,
+        vec![mouse(MouseEventKind::Moved, hm.modal_x + 2, hm.list_y)]
+    ));
+    assert_eq!(state.file_finder.as_ref().unwrap().selected_idx, top_item);
+    let _ = state.render_to_buffer(100, 30);
+    assert_eq!(
+        state.file_finder.as_ref().unwrap().scroll_offset,
+        saved_scroll,
+        "hovering top visible row must preserve scroll_offset"
+    );
+
+    // Hovering the same row again skips repaint.
+    assert!(!dispatch_event_batch(
+        &mut state,
+        vec![mouse(MouseEventKind::Moved, hm.modal_x + 5, hm.list_y)]
+    ));
+
+    // Borders and outside rows resolve to None and skip repaint.
+    assert_eq!(hm.item_at(hm.list_y as usize, hm.modal_x as usize), None);
+    assert_eq!(
+        hm.item_at(hm.list_y as usize, (hm.modal_x + hm.modal_w - 1) as usize),
+        None
+    );
+    assert!(!dispatch_event_batch(
+        &mut state,
+        vec![
+            mouse(MouseEventKind::Moved, hm.modal_x, hm.list_y),
+            mouse(
+                MouseEventKind::Moved,
+                hm.modal_x + hm.modal_w - 1,
+                hm.list_y
+            ),
+            mouse(MouseEventKind::Moved, 0, 0),
+        ]
+    ));
+
+    // Right/middle-click on a file row inside modal is ignored.
+    assert!(!dispatch_event_batch(
+        &mut state,
+        vec![
+            mouse(
+                MouseEventKind::Down(MouseButton::Right),
+                hm.modal_x + 2,
+                hm.list_y
+            ),
+            mouse(
+                MouseEventKind::Down(MouseButton::Middle),
+                hm.modal_x + 2,
+                hm.list_y
+            ),
+        ]
+    ));
+    assert!(state.file_finder.is_some());
+
+    // Left-click jumps to the clicked visible row and returns true.
+    let target_match = hm.visible_items[1];
+    let target_fi = state.file_finder.as_ref().unwrap().matches[target_match].file_idx;
+    assert!(dispatch_event_batch(
+        &mut state,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            hm.modal_x + 2,
+            hm.list_y + 1
+        )]
+    ));
+    assert!(state.file_finder.is_none());
+    assert_eq!(state.current_file_idx(), target_fi);
+}
+
+#[test]
+fn test_finder_mouse_wheel_scroll_branches() {
+    use crate::{
+        app::{AppState, temp_notes_path},
+        command::TuiCommand,
+        event::{Event, KeyModifiers, MouseEvent, MouseEventKind, dispatch_event_batch},
+    };
+
+    let mut diff = String::new();
+    for i in 0..10 {
+        diff.push_str(&format!(
+            "diff --git a/file_{i}.rs b/file_{i}.rs\nnew file mode 100644\n--- /dev/null\n+++ b/file_{i}.rs\n@@ -0,0 +1 @@\n+let v = {i};\n"
+        ));
+    }
+    let out = diffuse_core::pipeline::run_pipeline_full(
+        &diff,
+        None,
+        None,
+        diffuse_core::pipeline::PipelineOptions::default(),
+    );
+    let mut state = AppState::new(out, "repo".into(), temp_notes_path(), DiffuseTheme::dark());
+    state.execute(TuiCommand::OpenFileFinder);
+    let _ = state.render_to_buffer(100, 30);
+
+    let hm = state.file_finder.as_ref().unwrap().hit_map.clone();
+    let max_visible = hm.max_visible;
+    let max_scroll = 10 - max_visible;
+    let mouse = |kind: MouseEventKind, col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+
+    // ScrollUp at top (scroll_offset == 0) is a no-op.
+    assert!(!dispatch_event_batch(
+        &mut state,
+        vec![mouse(MouseEventKind::ScrollUp, hm.modal_x + 2, hm.list_y)]
+    ));
+
+    // ScrollDown on the query line inside finder_area scrolls down and clamps
+    // selected_idx into the visible range.
+    assert!(dispatch_event_batch(
+        &mut state,
+        vec![mouse(
+            MouseEventKind::ScrollDown,
+            hm.modal_x + 2,
+            hm.modal_y + 1
+        )]
+    ));
+    {
+        let f = state.file_finder.as_ref().unwrap();
+        assert_eq!(f.scroll_offset, 1);
+        assert!(f.selected_idx >= 1);
+    }
+
+    // Advance to max_scroll; one more ScrollDown at bottom returns false.
+    for _ in 1..max_scroll {
+        assert!(dispatch_event_batch(
+            &mut state,
+            vec![mouse(MouseEventKind::ScrollDown, hm.modal_x + 2, hm.list_y)]
+        ));
+    }
+    assert_eq!(
+        state.file_finder.as_ref().unwrap().scroll_offset,
+        max_scroll
+    );
+    assert!(!dispatch_event_batch(
+        &mut state,
+        vec![mouse(MouseEventKind::ScrollDown, hm.modal_x + 2, hm.list_y)]
+    ));
+
+    // Scroll over the preview pane scrolls the file list as well.
+    let preview_row = hm.modal_y + hm.modal_h - 3;
+    assert!(dispatch_event_batch(
+        &mut state,
+        vec![mouse(MouseEventKind::ScrollUp, hm.modal_x + 2, preview_row)]
+    ));
+    assert_eq!(
+        state.file_finder.as_ref().unwrap().scroll_offset,
+        max_scroll - 1
+    );
+    assert!(dispatch_event_batch(
+        &mut state,
+        vec![mouse(
+            MouseEventKind::ScrollDown,
+            hm.modal_x + 2,
+            preview_row
+        )]
+    ));
+    assert_eq!(
+        state.file_finder.as_ref().unwrap().scroll_offset,
+        max_scroll
+    );
+
+    // Scroll outside modal returns false.
+    assert!(!dispatch_event_batch(
+        &mut state,
+        vec![mouse(MouseEventKind::ScrollDown, 0, 0)]
+    ));
+
+    // When filtered matches fit within max_visible, scrolling returns false.
+    let files = state.active_output().files.clone();
+    {
+        let f = state.file_finder.as_mut().unwrap();
+        f.query = "file_1".into();
+        f.update_matches(&files);
+    }
+    assert!(!dispatch_event_batch(
+        &mut state,
+        vec![
+            mouse(MouseEventKind::ScrollDown, hm.modal_x + 2, hm.list_y),
+            mouse(MouseEventKind::ScrollUp, hm.modal_x + 2, hm.list_y),
+        ]
+    ));
+
+    // Empty match list also returns false.
+    {
+        let f = state.file_finder.as_mut().unwrap();
+        f.query = "zzzz_no_match".into();
+        f.update_matches(&files);
+    }
+    assert!(!dispatch_event_batch(
+        &mut state,
+        vec![mouse(MouseEventKind::ScrollDown, hm.modal_x + 2, hm.list_y)]
+    ));
+}

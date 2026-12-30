@@ -964,15 +964,40 @@ fn handle_modal_mouse_event(state: &mut AppState, mouse: MouseEvent) -> bool {
         };
     }
 
-    if state.file_finder.is_some() {
-        return if matches!(mouse.kind, MouseEventKind::Down(_))
-            && !state.modal_area_contains(row, col)
-        {
-            state.execute(TuiCommand::CloseFileFinder);
-            state.last_modal_area = None;
-            true
-        } else {
-            false
+    if let Some(ref mut finder) = state.file_finder {
+        return match mouse.kind {
+            MouseEventKind::ScrollDown => finder.scroll_list(true, row, col),
+            MouseEventKind::ScrollUp => finder.scroll_list(false, row, col),
+            MouseEventKind::Moved => {
+                if let Some(idx) = finder.hit_map.item_at(row, col)
+                    && finder.selected_idx != idx
+                {
+                    finder.selected_idx = idx;
+                    true
+                } else {
+                    false
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(idx) = finder.hit_map.item_at(row, col) {
+                    finder.selected_idx = idx;
+                    state.execute(TuiCommand::ConfirmFileFinder);
+                    state.last_modal_area = None;
+                    true
+                } else if !state.modal_area_contains(row, col) {
+                    state.execute(TuiCommand::CloseFileFinder);
+                    state.last_modal_area = None;
+                    true
+                } else {
+                    false
+                }
+            }
+            MouseEventKind::Down(_) if !state.modal_area_contains(row, col) => {
+                state.execute(TuiCommand::CloseFileFinder);
+                state.last_modal_area = None;
+                true
+            }
+            _ => false,
         };
     }
 

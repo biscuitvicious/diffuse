@@ -7365,7 +7365,7 @@ fn test_modal_blocks_hover_and_closes_on_outside_click_golden() {
             open_cmd: TuiCommand::OpenFileFinder,
             close_btn: MouseButton::Left,
             modal_rect: finder_modal_area(area),
-            inside: (50, 10),
+            inside: (50, 18),
             outside: (2, 20),
         },
         ModalSpec {
@@ -7499,4 +7499,226 @@ fn test_modal_blocks_hover_and_closes_on_outside_click_golden() {
             "{name}: outside click must not select underneath"
         );
     }
+}
+
+#[test]
+fn test_file_finder_mouse_hover_and_click_jumps_to_file_golden() {
+    use diffuse_tui::{
+        command::TuiCommand,
+        event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind, handle_event},
+    };
+
+    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+        return;
+    };
+
+    let mouse_ev = |kind: MouseEventKind, col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    )
+    .with_side_by_side(false);
+    assert_eq!(state.current_file_idx(), 0);
+
+    state.execute(TuiCommand::OpenFileFinder);
+    let _ = state.render_to_buffer(100, 30);
+
+    let (hm, target_file_idx, target_name) = {
+        let finder = state.file_finder.as_ref().expect("finder opened");
+        assert!(
+            finder.hit_map.visible_items.len() >= 2,
+            "expanded-diff-badge must list at least 2 files"
+        );
+        assert_eq!(finder.selected_idx, 0);
+        let second_match_idx = finder.hit_map.visible_items[1];
+        let target_fi = finder.matches[second_match_idx].file_idx;
+        let name = state.active_output().files[target_fi]
+            .path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        (finder.hit_map.clone(), target_fi, name)
+    };
+
+    let row0_y = hm.list_y;
+    let row1_y = hm.list_y + 1;
+    let hover_col = hm.modal_x + 4;
+
+    // 1. Hovering the 2nd visible row selects and highlights it and updates preview.
+    handle_event(
+        &mut state,
+        mouse_ev(MouseEventKind::Moved, hover_col, row1_y),
+    );
+    assert_eq!(
+        state.file_finder.as_ref().unwrap().selected_idx,
+        hm.visible_items[1],
+        "hovering row 1 must move finder selection"
+    );
+    let buf = state.render_to_buffer(100, 30);
+    let sel_bg = diffuse_tui::view::to_color(state.theme.palette.ui.modal_selected_bg);
+    assert_eq!(
+        buf[(hover_col, row1_y)].bg,
+        sel_bg,
+        "hovered file row must render with modal_selected_bg"
+    );
+    assert_eq!(
+        buf[(hm.modal_x + 1, row1_y)].symbol(),
+        "▶",
+        "hovered file row must display selection marker"
+    );
+    assert_ne!(
+        buf[(hover_col, row0_y)].bg,
+        sel_bg,
+        "previously selected row must lose modal_selected_bg"
+    );
+    let preview_text: String = (hm.list_y + hm.visible_items.len() as u16..hm.modal_y + hm.modal_h)
+        .flat_map(|y| (hm.modal_x..hm.modal_x + hm.modal_w).map(move |x| (x, y)))
+        .map(|(x, y)| buf[(x, y)].symbol())
+        .collect();
+    assert!(
+        !preview_text.is_empty(),
+        "preview area must render for hovered file {target_name}"
+    );
+
+    // 2. Left-clicking the 2nd visible row closes finder and jumps to that file.
+    handle_event(
+        &mut state,
+        mouse_ev(MouseEventKind::Down(MouseButton::Left), hover_col, row1_y),
+    );
+    assert!(
+        state.file_finder.is_none(),
+        "clicking a file row must close the finder"
+    );
+    assert_eq!(
+        state.current_file_idx(),
+        target_file_idx,
+        "clicking a file row must jump to {target_name}"
+    );
+
+    // 3. Clicking non-item regions inside modal (query line, preview pane) keeps it open.
+    state.execute(TuiCommand::OpenFileFinder);
+    let _ = state.render_to_buffer(100, 30);
+    let hm2 = state.file_finder.as_ref().unwrap().hit_map.clone();
+    handle_event(
+        &mut state,
+        mouse_ev(
+            MouseEventKind::Down(MouseButton::Left),
+            hm2.modal_x + 4,
+            hm2.list_y - 2,
+        ),
+    );
+    assert!(
+        state.file_finder.is_some(),
+        "clicking query line must keep finder open"
+    );
+    handle_event(
+        &mut state,
+        mouse_ev(
+            MouseEventKind::Down(MouseButton::Left),
+            hm2.modal_x + 4,
+            hm2.modal_y + hm2.modal_h - 3,
+        ),
+    );
+    assert!(
+        state.file_finder.is_some(),
+        "clicking preview pane must keep finder open"
+    );
+}
+
+#[test]
+fn test_file_finder_mouse_wheel_scrolls_file_list_golden() {
+    use diffuse_tui::{
+        command::TuiCommand,
+        event::{Event, KeyModifiers, MouseEvent, MouseEventKind, handle_event},
+    };
+
+    let Some(out) = load_golden_corpus("ansi-optimizer") else {
+        return;
+    };
+
+    let mouse_ev = |kind: MouseEventKind, col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    )
+    .with_side_by_side(false);
+
+    state.execute(TuiCommand::OpenFileFinder);
+    let _ = state.render_to_buffer(100, 30);
+    let saved_bg_scroll = state.scroll;
+    let hm = {
+        let f = state.file_finder.as_ref().expect("finder opened");
+        assert!(
+            f.matches.len() > f.hit_map.visible_items.len(),
+            "ansi-optimizer must overflow finder file list at 100x30"
+        );
+        assert_eq!(f.scroll_offset, 0);
+        assert_eq!(f.hit_map.visible_items[0], 0);
+        f.hit_map.clone()
+    };
+
+    let col = hm.modal_x + 4;
+    let row1 = hm.list_y + 1;
+
+    // 1. Scroll down over row 1 advances scroll_offset and selects the newly
+    //    exposed item directly under the pointer.
+    handle_event(&mut state, mouse_ev(MouseEventKind::ScrollDown, col, row1));
+    assert_eq!(state.file_finder.as_ref().unwrap().scroll_offset, 1);
+    assert_eq!(state.file_finder.as_ref().unwrap().selected_idx, 2);
+    let _ = state.render_to_buffer(100, 30);
+    assert_eq!(state.file_finder.as_ref().unwrap().scroll_offset, 1);
+    assert_eq!(
+        state.file_finder.as_ref().unwrap().hit_map.visible_items[0],
+        1
+    );
+
+    // 2. Scroll up over row 1 moves scroll_offset back to 0 and selects item 1.
+    handle_event(&mut state, mouse_ev(MouseEventKind::ScrollUp, col, row1));
+    assert_eq!(state.file_finder.as_ref().unwrap().scroll_offset, 0);
+    assert_eq!(state.file_finder.as_ref().unwrap().selected_idx, 1);
+    let _ = state.render_to_buffer(100, 30);
+    assert_eq!(
+        state.file_finder.as_ref().unwrap().hit_map.visible_items[0],
+        0
+    );
+
+    // 3. Scrolling over the bottom preview pane also scrolls the file list
+    //    without leaking to the diff grid beneath.
+    handle_event(
+        &mut state,
+        mouse_ev(MouseEventKind::ScrollDown, col, hm.modal_y + hm.modal_h - 3),
+    );
+    assert_eq!(state.file_finder.as_ref().unwrap().scroll_offset, 1);
+    assert_eq!(state.scroll, saved_bg_scroll);
+
+    // 4. Scrolling outside the modal leaves both finder and diff grid unchanged.
+    handle_event(&mut state, mouse_ev(MouseEventKind::ScrollUp, 2, 20));
+    assert_eq!(state.file_finder.as_ref().unwrap().scroll_offset, 1);
+    assert_eq!(state.scroll, saved_bg_scroll);
+
+    // 4. Scrolling outside the modal leaves both finder and diff grid unchanged.
+    handle_event(&mut state, mouse_ev(MouseEventKind::ScrollUp, 2, 20));
+    assert_eq!(state.file_finder.as_ref().unwrap().scroll_offset, 1);
+    assert_eq!(state.scroll, saved_bg_scroll);
 }
