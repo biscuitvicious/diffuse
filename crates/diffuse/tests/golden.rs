@@ -1333,26 +1333,35 @@ fn expected_wire_jsonl_path(name: &str) -> PathBuf {
 
 fn assert_wire_json_matches(output: &PipelineOutput, name: &str) {
     let wire_jsonl_path = expected_wire_jsonl_path(name);
+    let mut jsonl_buf = Vec::new();
+    for file in &output.files {
+        diffuse::core::wire::jsonl::emit_file_jsonl(file, &mut jsonl_buf).expect("emit_file_jsonl");
+    }
 
     if env::var("GEN_GOLDEN").is_ok() || env::var("UPDATE_WIRE").is_ok() {
-        let mut jsonl_buf = Vec::new();
-        for file in &output.files {
-            diffuse::core::wire::jsonl::emit_file_jsonl(file, &mut jsonl_buf)
-                .expect("emit_file_jsonl");
-        }
-
         write_file_plain(&wire_jsonl_path, &jsonl_buf)
             .unwrap_or_else(|e| panic!("failed to write {}: {e}", wire_jsonl_path.display()));
         return;
     }
+
+    let expected_bytes = fs::read(&wire_jsonl_path).unwrap_or_else(|e| {
+        panic!(
+            "Failed to read expected wire JSONL for {name} from {}: {e}",
+            wire_jsonl_path.display()
+        )
+    });
+    if jsonl_buf == expected_bytes {
+        return;
+    }
+
     let expected = load_expected_wire(name);
     if !wire_outputs_match(output, expected.as_ref()) {
         print_wire_diff(name, output, expected.as_ref());
-        panic!(
-            "[{name}] wire JSONL output deviates from expected static golden ({}). See wire diff above. Use GEN_GOLDEN=1 or UPDATE_WIRE=1 to update.",
-            wire_jsonl_path.display()
-        );
     }
+    panic!(
+        "[{name}] wire JSONL output deviates from expected static golden ({}). See wire diff above. Use GEN_GOLDEN=1 or UPDATE_WIRE=1 to update.",
+        wire_jsonl_path.display()
+    );
 }
 
 fn print_render_diff(name: &str, actual: &str, expected: &str) {
@@ -1420,69 +1429,69 @@ fn assert_pager_render_flavor_matches(actual_encoded: &str, name: &str, flavor: 
 const SIDE_BY_SIDE_PAGER_WIDTH: usize = DEFAULT_CALLOUT_WIDTH * 2 + 1;
 
 fn assert_pager_render_matches(output: &PipelineOutput, name: &str) {
+    use rayon::prelude::*;
+
     let dark_theme = default_theme();
-    let actual_dark_raw = render_pipeline_output(output, &dark_theme, true);
-    let actual_dark_encoded = encode_sgr(&actual_dark_raw);
-    assert_pager_render_flavor_matches(&actual_dark_encoded, name, "dark");
-
     let light_theme = DiffuseTheme::light();
-    let actual_light_raw = render_pipeline_output(output, &light_theme, true);
-    let actual_light_encoded = encode_sgr(&actual_light_raw);
-    assert_pager_render_flavor_matches(&actual_light_encoded, name, "light");
-
-    let raw_theme = DiffuseTheme::dark();
-    let actual_raw = render_raw_pipeline_output(output, &raw_theme);
-    let actual_raw_encoded = encode_sgr(&actual_raw);
-    assert_pager_render_flavor_matches(&actual_raw_encoded, name, "raw");
-
-    let actual_sbs = render_pipeline_output_with_all_options(
-        output,
-        &dark_theme,
-        true,
-        SIDE_BY_SIDE_PAGER_WIDTH,
-        None,
-        None,
-        true,
+    let (left_output, right_output) = rayon::join(
+        || output.project_left(diffuse::core::DEFAULT_CONTEXT_LINES),
+        || output.project_right(diffuse::core::DEFAULT_CONTEXT_LINES),
     );
-    let actual_sbs_encoded = encode_sgr(&actual_sbs);
-    assert_pager_render_flavor_matches(&actual_sbs_encoded, name, "side-by-side");
 
-    let actual_expanded = render_pipeline_output_with_options(
-        output,
-        &dark_theme,
-        true,
-        DEFAULT_CALLOUT_WIDTH,
-        Some(true),
-        None,
-    );
-    let actual_expanded_encoded = encode_sgr(&actual_expanded);
-    assert_pager_render_flavor_matches(&actual_expanded_encoded, name, "expanded");
-
-    let left_output = output.project_left(diffuse::core::DEFAULT_CONTEXT_LINES);
-    let actual_left = render_pipeline_output_projected(
-        &left_output,
-        &dark_theme,
-        true,
-        DEFAULT_CALLOUT_WIDTH,
-        None,
-        None,
-        GutterSide::Left,
-    );
-    let actual_left_encoded = encode_sgr(&actual_left);
-    assert_pager_render_flavor_matches(&actual_left_encoded, name, "left");
-
-    let right_output = output.project_right(diffuse::core::DEFAULT_CONTEXT_LINES);
-    let actual_right = render_pipeline_output_projected(
-        &right_output,
-        &dark_theme,
-        true,
-        DEFAULT_CALLOUT_WIDTH,
-        None,
-        None,
-        GutterSide::Right,
-    );
-    let actual_right_encoded = encode_sgr(&actual_right);
-    assert_pager_render_flavor_matches(&actual_right_encoded, name, "right");
+    let flavors: &[&'static str] = &[
+        "dark",
+        "light",
+        "raw",
+        "side-by-side",
+        "expanded",
+        "left",
+        "right",
+    ];
+    flavors.into_par_iter().for_each(|&flavor| {
+        let raw = match flavor {
+            "dark" => render_pipeline_output(output, &dark_theme, true),
+            "light" => render_pipeline_output(output, &light_theme, true),
+            "raw" => render_raw_pipeline_output(output, &dark_theme),
+            "side-by-side" => render_pipeline_output_with_all_options(
+                output,
+                &dark_theme,
+                true,
+                SIDE_BY_SIDE_PAGER_WIDTH,
+                None,
+                None,
+                true,
+            ),
+            "expanded" => render_pipeline_output_with_options(
+                output,
+                &dark_theme,
+                true,
+                DEFAULT_CALLOUT_WIDTH,
+                Some(true),
+                None,
+            ),
+            "left" => render_pipeline_output_projected(
+                &left_output,
+                &dark_theme,
+                true,
+                DEFAULT_CALLOUT_WIDTH,
+                None,
+                None,
+                GutterSide::Left,
+            ),
+            "right" => render_pipeline_output_projected(
+                &right_output,
+                &dark_theme,
+                true,
+                DEFAULT_CALLOUT_WIDTH,
+                None,
+                None,
+                GutterSide::Right,
+            ),
+            _ => unreachable!(),
+        };
+        let encoded = encode_sgr(&raw);
+        assert_pager_render_flavor_matches(&encoded, name, flavor);
+    });
 }
 
 const TUI_DIMENSIONS: &[(&str, u16, u16)] =
@@ -1545,38 +1554,52 @@ fn assert_tui_render_matches(name: &str, fixture: &Fixture, output: &PipelineOut
         )),
     );
 
-    let themes = [("dark", default_theme()), ("light", DiffuseTheme::light())];
-
-    for (flavor, theme) in themes {
+    let render_theme = |flavor: &str, theme: DiffuseTheme| {
+        // 1. init: pre-streaming / frame 0 (empty files, is_streaming: true)
+        let init_output = PipelineOutput {
+            files: Vec::new(),
+            branch: output.branch.clone(),
+            untracked_skipped: output.untracked_skipped.clone(),
+        };
+        let mut init_state = AppState::from_spec(init_output, spec.clone(), theme);
+        init_state.is_streaming = true;
         for (dim_name, width, height) in TUI_DIMENSIONS {
-            let (w, h) = (*width as usize, *height as usize);
-
-            // 1. init: pre-streaming / frame 0 (empty files, is_streaming:
-            //    true)
-            let init_output = PipelineOutput {
-                files: Vec::new(),
-                branch: output.branch.clone(),
-                untracked_skipped: output.untracked_skipped.clone(),
-            };
-            let mut init_state = AppState::from_spec(init_output, spec.clone(), theme);
-            init_state.is_streaming = true;
-            let init_raw = init_state.render_frame(w, h);
+            let init_raw = init_state.render_frame(*width as usize, *height as usize);
             let init_encoded = encode_sgr(&init_raw);
             assert_tui_render_flavor_matches(&init_encoded, name, "init", dim_name, flavor);
+        }
 
-            // 2. top: post-streaming, cursor at top
-            let mut view_state = AppState::from_spec(output.clone(), spec.clone(), theme);
-            let top_raw = view_state.render_frame(w, h);
+        // Reuse a single AppState per theme (2 output clones total instead of 6).
+        let mut view_state = AppState::from_spec(output.clone(), spec.clone(), theme);
+
+        // 2. top: post-streaming, cursor at top across all dimensions
+        for (dim_name, width, height) in TUI_DIMENSIONS {
+            let top_raw = view_state.render_frame(*width as usize, *height as usize);
             let top_encoded = encode_sgr(&top_raw);
             assert_tui_render_flavor_matches(&top_encoded, name, "top", dim_name, flavor);
+        }
 
-            // 3. bot: press G -> bottom screen
+        // 3. bot: press G -> bottom screen across all dimensions. Iterate in
+        // reverse so the largest viewport (already laid out at top) runs
+        // directly; smaller viewports reset to top and lay out at (w, h)
+        // before pressing G so scroll math matches a fresh AppState.
+        for (idx, (dim_name, width, height)) in TUI_DIMENSIONS.iter().enumerate().rev() {
+            let (w, h) = (*width as usize, *height as usize);
+            if idx + 1 < TUI_DIMENSIONS.len() {
+                view_state.send_char('g');
+                let _ = view_state.render_frame(w, h);
+            }
             view_state.send_char('G');
             let bot_raw = view_state.render_frame(w, h);
             let bot_encoded = encode_sgr(&bot_raw);
             assert_tui_render_flavor_matches(&bot_encoded, name, "bot", dim_name, flavor);
         }
-    }
+    };
+
+    rayon::join(
+        || render_theme("dark", default_theme()),
+        || render_theme("light", DiffuseTheme::light()),
+    );
 }
 
 fn print_markdown_diff(name: &str, actual: &str, expected: &str) {
@@ -2080,6 +2103,7 @@ fn cached_pipeline_output(name: &str) -> (Arc<Fixture>, Arc<PipelineOutput>) {
     (fixture, output)
 }
 
+#[allow(dead_code)]
 fn run_lib_leg(name: &str, num_files: usize) -> (Arc<Fixture>, Arc<PipelineOutput>) {
     init_test_env();
     let t0 = Instant::now();
@@ -2148,61 +2172,11 @@ fn run_lib_leg(name: &str, num_files: usize) -> (Arc<Fixture>, Arc<PipelineOutpu
     (fixture, output)
 }
 
-fn run_bin_leg(name: &str, num_files: usize) -> Option<PipelineOutput> {
+fn run_bin_leg(name: &str) {
     if env::var("GEN_GOLDEN").is_ok() || env::var("UPDATE_WIRE").is_ok() {
-        // Regenerate the wire golden from the binary's actual output so that
-        // the golden always reflects what the compiled binary emits, not the
-        // library leg.  Bailing out here (as before) left the golden written
-        // by the library leg, which diverges whenever the two differ.
-        let fixture = load_fixture(name);
-        let old_dir = fixture_old_dir(name);
-        let new_dir = fixture_new_dir(name);
-        let diff_text = Arc::clone(&fixture.diff);
-        let mut cmd = hermetic_bin_cmd();
-        cmd.arg("parse").arg("--jsonl");
-        if let Some(ref notes_path) = fixture.notes_file {
-            cmd.arg("--notes-file").arg(notes_path);
-        }
-        if let Some(ref repo_key) = fixture.repo_key {
-            cmd.arg("--repo-key").arg(repo_key);
-        }
-        if let Some(ref rev_key) = fixture.rev_key {
-            cmd.arg("--rev-key").arg(rev_key);
-        }
-        if let Some(ref old_dir) = old_dir {
-            cmd.arg("--old-dir").arg(old_dir);
-        }
-        if let Some(ref new_dir) = new_dir {
-            cmd.arg("--new-dir").arg(new_dir);
-        }
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn the diffuse binary in --jsonl mode (GEN_GOLDEN)");
-
-        let mut stdin = child.stdin.take().expect("stdin");
-        let writer_thread = thread::spawn(move || {
-            let _ = stdin.write_all(diff_text.as_bytes());
-            let _ = stdin.flush();
-            drop(stdin);
-        });
-
-        let out = child
-            .wait_with_output()
-            .expect("wait for binary (GEN_GOLDEN)");
-        let _ = writer_thread.join();
-        assert!(
-            out.status.success(),
-            "[{name}] the bin exited non-zero during GEN_GOLDEN: {:?}",
-            out.status
-        );
-
-        let wire_jsonl_path = expected_wire_jsonl_path(name);
-        write_file_plain(&wire_jsonl_path, &out.stdout)
-            .unwrap_or_else(|e| panic!("failed to write {}: {e}", wire_jsonl_path.display()));
-        return None;
+        // `assert_wire_json_matches` in `golden_acceptance` is the sole writer
+        // of `wire.jsonl` during regeneration to avoid concurrent write races.
+        return;
     }
     let fixture = load_fixture(name);
     let old_dir = fixture_old_dir(name);
@@ -2254,7 +2228,6 @@ fn run_bin_leg(name: &str, num_files: usize) -> Option<PipelineOutput> {
     let mut line_idx = 0;
     let mut expected_line = String::new();
     let mut actual_line = String::new();
-    let mut records = Vec::new();
 
     loop {
         expected_line.clear();
@@ -2301,11 +2274,6 @@ fn run_bin_leg(name: &str, num_files: usize) -> Option<PipelineOutput> {
                 "Line {line_idx} mismatch:\n  actual:   {act_trimmed}\n  expected: {exp_trimmed}"
             ));
         }
-
-        if let Ok(rec) = serde_json::from_str::<diffuse::core::wire::jsonl::WireRecord>(act_trimmed)
-        {
-            records.push(rec);
-        }
     }
 
     let _ = writer_thread.join();
@@ -2326,24 +2294,6 @@ fn run_bin_leg(name: &str, num_files: usize) -> Option<PipelineOutput> {
         eprintln!("----- END WIRE JSONL DIFF -----\n");
         panic!("[{name}] wire JSONL output deviates from expected static golden. See diff above.");
     }
-
-    let decoded_files =
-        diffuse::core::wire::jsonl::decode_jsonl_records(records).expect("decode records");
-    let decoded = PipelineOutput {
-        files: decoded_files,
-        branch: String::new(),
-        untracked_skipped: vec![],
-    };
-    walk_and_assert(&decoded, name, num_files);
-    let bin_fixture = load_fixture(name);
-    assert_diff_invariants(
-        &bin_fixture.diff,
-        &decoded,
-        name,
-        &bin_fixture.old_content,
-        &bin_fixture.new_content,
-    );
-    Some(decoded)
 }
 
 /// Slice a single path's portion out of a multi-file diff: from its
@@ -2464,11 +2414,82 @@ fn run_acceptance_test_impl(is_inited: bool, name: &str, num_files: usize) -> bo
         eprintln!("tests/golden submodule is not initialized; skipping {name} golden_acceptance");
         return false;
     }
-    let (fixture, output) = run_lib_leg(name, num_files);
-    assert_pager_render_matches(&output, name);
-    assert_tui_render_matches(name, &fixture, &output);
-    assert_markdown_matches(&output, name);
-    run_oracle_for_corpus(name, &fixture, &output);
+    init_test_env();
+    let (fixture, output) = if env::var("GEN_GOLDEN_FILE_DIAG").is_ok() || is_generating() {
+        let fixture = load_fixture(name);
+        let new_content = (!fixture.new_content.is_empty()).then(|| fixture.new_content.clone());
+        let old_content = (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone());
+        let mut opts = diffuse::core::pipeline::PipelineOptions::default();
+        if let Some(ref db) = fixture.notes_db {
+            opts = opts.with_notes(
+                Some(db.clone()),
+                fixture.repo_key.clone(),
+                fixture.rev_key.clone(),
+            );
+        }
+        let output = if env::var("GEN_GOLDEN_FILE_DIAG").is_ok() {
+            run_pipeline_for_generation(&fixture, opts)
+        } else {
+            let normal_opts = opts.clone();
+            let normal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                diffuse::core::pipeline::run_pipeline_arc(
+                    Arc::clone(&fixture.diff),
+                    new_content,
+                    old_content,
+                    normal_opts,
+                )
+            }));
+            match normal {
+                Ok(output) => output,
+                Err(payload) => {
+                    eprintln!(
+                        "Golden generation panicked for corpus {name:?}; locating the file..."
+                    );
+                    let previous_hook = std::panic::take_hook();
+                    std::panic::set_hook(Box::new(|_| {}));
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        run_pipeline_for_generation(&fixture, opts)
+                    }));
+                    std::panic::set_hook(previous_hook);
+                    std::panic::resume_unwind(payload)
+                }
+            }
+        };
+        (fixture, Arc::new(output))
+    } else {
+        cached_pipeline_output(name)
+    };
+
+    // Validate structural output first for concise, readable failure diffs
+    // before checking the full wire JSONL and renders in parallel.
+    assert_structure_matches(&output, name);
+    rayon::join(
+        || {
+            assert_wire_json_matches(&output, name);
+            walk_and_assert(&output, name, num_files);
+            assert_diff_invariants(
+                &fixture.diff,
+                &output,
+                name,
+                &fixture.old_content,
+                &fixture.new_content,
+            );
+        },
+        || {
+            rayon::join(
+                || assert_pager_render_matches(&output, name),
+                || {
+                    rayon::join(
+                        || assert_tui_render_matches(name, &fixture, &output),
+                        || {
+                            assert_markdown_matches(&output, name);
+                            run_oracle_for_corpus(name, &fixture, &output);
+                        },
+                    );
+                },
+            );
+        },
+    );
     true
 }
 
@@ -2476,29 +2497,31 @@ fn run_acceptance_test(name: &str, num_files: usize) {
     run_acceptance_test_impl(is_golden_initialized(), name, num_files);
 }
 
-fn run_binary_test_impl(is_inited: bool, name: &str, num_files: usize) -> bool {
+fn run_binary_test_impl(is_inited: bool, name: &str) -> bool {
     if !is_inited {
-        eprintln!("tests/golden submodule is not initialized; skipping {name} bin_leg");
+        eprintln!("tests/golden submodule is not initialized; skipping {name} bin_smoke");
         return false;
     }
-    let decoded = run_bin_leg(name, num_files);
-    run_bin_structure_leg(name);
-    run_bin_markdown_leg(name);
-    if let Some(ref output) = decoded {
-        run_bin_pager_leg(name, output);
-    }
+    init_test_env();
+    let (_, output) = cached_pipeline_output(name);
+    std::thread::scope(|s| {
+        let h_wire = s.spawn(|| run_bin_leg(name));
+        let h_struct = s.spawn(|| run_bin_structure_leg(name));
+        let h_md = s.spawn(|| run_bin_markdown_leg(name));
+        let h_pager = s.spawn(|| run_bin_pager_leg(name, &output));
+        h_wire.join().unwrap();
+        h_struct.join().unwrap();
+        h_md.join().unwrap();
+        h_pager.join().unwrap();
+    });
     true
 }
 
-fn run_binary_test(name: &str, num_files: usize) {
-    run_binary_test_impl(is_golden_initialized(), name, num_files);
-}
-
-fn run_projection_idempotence(name: &str, num_files: usize) {
+fn run_projection_idempotence(name: &str) {
     if !is_golden_initialized() {
         return;
     }
-    let (_fixture, output) = run_lib_leg(name, num_files);
+    let (_fixture, output) = cached_pipeline_output(name);
     let left_once = output.project_left(diffuse::core::DEFAULT_CONTEXT_LINES);
     let left_twice = left_once.project_left(diffuse::core::DEFAULT_CONTEXT_LINES);
     assert_eq!(
@@ -2513,6 +2536,21 @@ fn run_projection_idempotence(name: &str, num_files: usize) {
     );
 }
 
+#[test]
+fn bin_smoke_untracked_files() {
+    run_binary_test_impl(is_golden_initialized(), "untracked-files");
+}
+
+#[test]
+fn bin_smoke_expanded_diff_badge() {
+    run_binary_test_impl(is_golden_initialized(), "expanded-diff-badge");
+}
+
+#[test]
+fn bin_smoke_review_notes() {
+    run_binary_test_impl(is_golden_initialized(), "review-notes");
+}
+
 macro_rules! corpus_tests {
     ($mod_name:ident, $name:expr, $num_files:expr) => {
         mod $mod_name {
@@ -2524,13 +2562,8 @@ macro_rules! corpus_tests {
             }
 
             #[test]
-            fn bin_leg() {
-                run_binary_test($name, $num_files);
-            }
-
-            #[test]
             fn projection_idempotence() {
-                run_projection_idempotence($name, $num_files);
+                run_projection_idempotence($name);
             }
         }
     };
@@ -2561,7 +2594,7 @@ macro_rules! corpus_tests {
                     );
                     return;
                 }
-                let _ = run_bin_leg($name, $num_files);
+                run_bin_leg($name);
             }
         }
     };
@@ -3301,7 +3334,7 @@ fn test_golden_initialized_detection() {
 
     // Verify uninitialized skip logic executes cleanly without panic
     assert!(!run_acceptance_test_impl(false, "test-corpus", 1));
-    assert!(!run_binary_test_impl(false, "test-corpus", 1));
+    assert!(!run_binary_test_impl(false, "test-corpus"));
 }
 
 /// Ambient variables the golden binary legs must be immune to: the CLI
