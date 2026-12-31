@@ -266,10 +266,14 @@ fn test_builtin_rules_and_custom_rule_overrides() {
         ("config.cjs", "web"),
         ("mod.mts", "web"),
         ("mod.cts", "web"),
-        ("src/foo.cc", "c_family"),
-        ("src/foo.cxx", "c_family"),
-        ("include/foo.hh", "c_family"),
-        ("include/foo.hxx", "c_family"),
+        ("src/foo.c", "c"),
+        ("include/foo.h", "c"),
+        ("src/foo.cc", "cpp"),
+        ("src/foo.cpp", "cpp"),
+        ("src/foo.cxx", "cpp"),
+        ("include/foo.hh", "cpp"),
+        ("include/foo.hpp", "cpp"),
+        ("include/foo.hxx", "cpp"),
     ] {
         assert_eq!(
             lang_profile_for_path(path).map(|p| p.name),
@@ -277,6 +281,8 @@ fn test_builtin_rules_and_custom_rule_overrides() {
             "path={path}"
         );
     }
+
+    assert_eq!(lang_profile("c++").map(|p| p.name), Some("cpp"));
 
     // Standard extensions and unknown paths still fall back cleanly.
     assert_eq!(

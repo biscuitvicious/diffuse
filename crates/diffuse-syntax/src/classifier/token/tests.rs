@@ -607,3 +607,78 @@ fn test_c_preprocessor_directives_as_keywords() {
         );
     }
 }
+
+#[test]
+fn test_cpp_vs_c_keyword_classification() {
+    let cpp = lang_profile("cpp").unwrap();
+    let cpp_kw_line = "namespace class public private explicit using template typename constexpr noexcept auto decltype override final virtual new delete try catch throw static_cast";
+    let cpp_kw_toks = colors_of(cpp_kw_line, Some(cpp));
+    for kw in cpp_kw_line.split_whitespace() {
+        assert!(
+            cpp_kw_toks
+                .iter()
+                .any(|&(col, t)| col == TokenColor::Keyword && t == kw),
+            "C++ keyword `{kw}` must classify as Keyword: {cpp_kw_toks:?}"
+        );
+    }
+
+    let cpp_lit_toks = colors_of("nullptr true false", Some(cpp));
+    for lit in ["nullptr", "true", "false"] {
+        assert!(
+            cpp_lit_toks
+                .iter()
+                .any(|&(col, t)| col == TokenColor::Literal && t == lit),
+            "C++ literal `{lit}` must classify as Literal: {cpp_lit_toks:?}"
+        );
+    }
+
+    let cpp_type_toks = colors_of("size_t double bool", Some(cpp));
+    for ty in ["size_t", "double", "bool"] {
+        assert!(
+            cpp_type_toks
+                .iter()
+                .any(|&(col, t)| col == TokenColor::Type && t == ty),
+            "C++ type `{ty}` must classify as Type: {cpp_type_toks:?}"
+        );
+    }
+
+    for (line, directive) in [("#include <vector>", "include"), ("#pragma once", "pragma")] {
+        let toks = colors_of(line, Some(cpp));
+        assert!(
+            toks.iter()
+                .any(|&(col, t)| col == TokenColor::Keyword && t == "#")
+                && toks
+                    .iter()
+                    .any(|&(col, t)| col == TokenColor::Keyword && t == directive),
+            "C++ directive `{line}` must classify as Keyword: {toks:?}"
+        );
+    }
+
+    // C++-only words remain plain identifiers under the C profile.
+    let c = lang_profile("c").unwrap();
+    let c_non_kw = colors_of("namespace class constexpr noexcept template using", Some(c));
+    for ident in [
+        "namespace",
+        "class",
+        "constexpr",
+        "noexcept",
+        "template",
+        "using",
+    ] {
+        assert!(
+            c_non_kw
+                .iter()
+                .any(|&(col, t)| col == TokenColor::Default && t == ident),
+            "C++-only word `{ident}` must remain Default in C: {c_non_kw:?}"
+        );
+    }
+
+    let c_kw = colors_of("struct typedef static const return sizeof", Some(c));
+    for kw in ["struct", "typedef", "static", "const", "return", "sizeof"] {
+        assert!(
+            c_kw.iter()
+                .any(|&(col, t)| col == TokenColor::Keyword && t == kw),
+            "C keyword `{kw}` must classify as Keyword: {c_kw:?}"
+        );
+    }
+}

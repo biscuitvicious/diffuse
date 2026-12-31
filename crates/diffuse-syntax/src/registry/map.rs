@@ -404,12 +404,13 @@ pub const REGISTERED_EXTENSIONS: &[&str] = &[
 ];
 
 /// Returns all distinct language profiles registered in the syntax system.
-pub fn all_registered_profiles() -> [&'static LangProfile; 10] {
+pub fn all_registered_profiles() -> [&'static LangProfile; 11] {
     static RS: LazyLock<LangProfile> = LazyLock::new(rust::profile);
     static WEB: LazyLock<LangProfile> = LazyLock::new(web::profile);
     static PY: LazyLock<LangProfile> = LazyLock::new(python::profile);
     static SH: LazyLock<LangProfile> = LazyLock::new(shell::profile);
-    static C_FAM: LazyLock<LangProfile> = LazyLock::new(c_family::profile);
+    static C: LazyLock<LangProfile> = LazyLock::new(c_family::c_profile);
+    static CPP: LazyLock<LangProfile> = LazyLock::new(c_family::cpp_profile);
     static GO: LazyLock<LangProfile> = LazyLock::new(go::profile);
     static MD: LazyLock<LangProfile> = LazyLock::new(markdown::profile);
     static TOML: LazyLock<LangProfile> = LazyLock::new(config::toml_profile);
@@ -417,12 +418,12 @@ pub fn all_registered_profiles() -> [&'static LangProfile; 10] {
     static JSON: LazyLock<LangProfile> = LazyLock::new(config::json_profile);
 
     [
-        &*RS, &*WEB, &*PY, &*SH, &*C_FAM, &*GO, &*MD, &*TOML, &*YAML, &*JSON,
+        &*RS, &*WEB, &*PY, &*SH, &*C, &*CPP, &*GO, &*MD, &*TOML, &*YAML, &*JSON,
     ]
 }
 
 pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
-    let [rs, web, py, sh, c_fam, go, md, toml, yaml, json] = all_registered_profiles();
+    let [rs, web, py, sh, c, cpp, go, md, toml, yaml, json] = all_registered_profiles();
 
     // Fence ids are LANGUAGE names (` ```rust `); the profiles are keyed by
     // the file EXTENSIONS (`rs`). Map the common aliases — and the rust
@@ -433,7 +434,8 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
         "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(web),
         "py" | "pyi" | "bzl" => Some(py),
         "sh" | "bash" | "zsh" => Some(sh),
-        "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" | "java" => Some(c_fam),
+        "c" | "h" | "java" => Some(c),
+        "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => Some(cpp),
         "go" => Some(go),
         "md" | "markdown" => Some(md),
         "toml" => Some(toml),
