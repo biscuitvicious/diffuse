@@ -421,11 +421,11 @@ fn test_cli_pager_flag() {
     // The pager streams, so the banner carries the position alone: the total
     // is not known until the stream ends.
     assert!(
-        plain.contains("▼ 1 a.txt "),
+        plain.contains("▼ 1 M a.txt "),
         "pager banner must carry the file position: {plain:.400}"
     );
     assert!(
-        plain.contains("▼ 2 b.txt "),
+        plain.contains("▼ 2 ? b.txt "),
         "pager banner must carry the last file position: {plain:.400}"
     );
     assert!(
@@ -2799,7 +2799,7 @@ diff --git a/sub/c.rs b/sub/c.rs
     assert_eq!(pager_out.status.code(), Some(0));
     let pager_stdout = String::from_utf8_lossy(&pager_out.stdout);
     assert!(
-        pager_stdout.contains("▼ 1 sub/c.rs "),
+        pager_stdout.contains("▼ 1 M sub/c.rs "),
         "first emitted file must have badge 1, got:\n{pager_stdout}"
     );
 }

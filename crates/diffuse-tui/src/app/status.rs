@@ -191,11 +191,11 @@ mod tests {
         let streaming = state.render_frame(120, 20);
         let plain_streaming = crate::render::strip_ansi(&streaming);
         assert!(
-            plain_streaming.contains("▼ 1 a.rs "),
+            plain_streaming.contains("▼ 1 M a.rs "),
             "streaming banner keeps the position:\n{plain_streaming}"
         );
         assert!(
-            !plain_streaming.contains("▼ 1/2 a.rs"),
+            !plain_streaming.contains("▼ 1/2 M a.rs"),
             "streaming banner must omit the still-growing total:\n{plain_streaming}"
         );
 
@@ -203,7 +203,7 @@ mod tests {
         let loaded = state.render_frame(120, 20);
         let plain_loaded = crate::render::strip_ansi(&loaded);
         assert!(
-            plain_loaded.contains("▼ 1/2 a.rs"),
+            plain_loaded.contains("▼ 1/2 M a.rs"),
             "the total appears once the diff is loaded:\n{plain_loaded}"
         );
     }

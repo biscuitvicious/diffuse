@@ -62,6 +62,34 @@ pub struct FileHeaderBanner {
     pub spans: Vec<HeaderSpan>,
 }
 
+/// Single-character status indicator for a file header or file tree row.
+#[must_use]
+pub const fn file_status_marker(status: FileStatus) -> &'static str {
+    match status {
+        FileStatus::Added => "A",
+        FileStatus::Deleted => "D",
+        FileStatus::Modified => "M",
+        FileStatus::Renamed => "R",
+        FileStatus::Untracked => "?",
+        FileStatus::ModeChanged => "m",
+        FileStatus::Unmodified => " ",
+    }
+}
+
+/// Foreground color for a file status marker, shared by file headers and the
+/// file browser pane.
+#[must_use]
+pub const fn file_status_color(status: FileStatus, ui: &UiPalette) -> Color {
+    match status {
+        FileStatus::Added | FileStatus::Untracked => ui.count_adds,
+        FileStatus::Deleted => ui.count_dels,
+        FileStatus::Modified => ui.count_mods,
+        FileStatus::Renamed => ui.count_movs,
+        FileStatus::ModeChanged => ui.warning,
+        FileStatus::Unmodified => ui.status_bar_dim,
+    }
+}
+
 /// Status suffix rules shared by every mode: routine states stay unadorned.
 fn status_tag(file: &OutputFile) -> String {
     let status = file.display_status();
@@ -99,6 +127,20 @@ fn walk(
     }
     text.push_str(&indicator);
     spans.push(base(&indicator));
+
+    let marker = file_status_marker(file.status);
+    if marker != " " {
+        text.push_str(marker);
+        text.push(' ');
+        spans.push(HeaderSpan {
+            text: marker.to_string(),
+            role: match ui {
+                Some(ui) => HeaderRole::Count(file_status_color(file.status, ui)),
+                None => HeaderRole::Base,
+            },
+        });
+        spans.push(base(" "));
+    }
 
     let path = file.display_path_with_prefix(spec.common_prefix);
     spans.push(HeaderSpan {

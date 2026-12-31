@@ -183,8 +183,8 @@ index 1111111..2222222 100644
     let frame = state.render_frame(100, 30);
     let plain_frame = crate::render::strip_ansi(&frame);
     assert!(
-        plain_frame.contains("▶ 2/2 untracked.rs +1 (untracked, +21B)"),
-        "frame shows collapsed caret"
+        plain_frame.contains("▶ 2/2 ? untracked.rs +1 (untracked, +21B)"),
+        "frame shows collapsed caret and untracked status marker"
     );
     assert!(
         !plain_frame.contains("[collapsed]"),
@@ -206,8 +206,8 @@ index 1111111..2222222 100644
     let frame_expanded = state.render_frame(100, 30);
     let plain_expanded = crate::render::strip_ansi(&frame_expanded);
     assert!(
-        plain_expanded.contains("▼ 2/2 untracked.rs +1 (untracked, +21B)"),
-        "frame shows expanded indicator"
+        plain_expanded.contains("▼ 2/2 ? untracked.rs +1 (untracked, +21B)"),
+        "frame shows expanded caret and untracked status marker"
     );
 }
 
@@ -313,8 +313,8 @@ Binary files a/old.png and b/new.png differ
     let frame = state.render_frame(100, 30);
     let plain_frame = crate::render::strip_ansi(&frame);
     assert!(
-        plain_frame.contains("━━━━ 1/2 logo.png"),
-        "frame shows flat header rule without expand caret"
+        plain_frame.contains("━━━━ 1/2 M logo.png"),
+        "frame shows flat header rule with status marker and without expand caret"
     );
     assert!(
         !frame.contains('▶') && !frame.contains('▼'),

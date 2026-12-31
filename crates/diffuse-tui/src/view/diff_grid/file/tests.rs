@@ -117,8 +117,8 @@ fn test_binary_file_header_has_no_expand_caret() {
         "binary file must not show collapsed caret ▶"
     );
     assert!(
-        rendered.contains("━━━━ 1/1 test.png −2 +5 ~1"),
-        "binary file header must start with flat rule and badge without caret: {rendered:?}"
+        rendered.contains("━━━━ 1/1 M test.png −2 +5 ~1"),
+        "binary file header must start with flat rule, badge, and status marker without caret: {rendered:?}"
     );
     assert!(
         rendered.contains(" (binary)"),
@@ -234,7 +234,7 @@ fn test_file_header_wrapping_preserves_common_prefix_and_underline() {
     let common_prefix = Some(Path::new("crates/"));
 
     // Total plain text:
-    // "━━━━ ▶ diffuse-core/src/{algo/mod.rs => algo.rs} (100B) -0 +0 ~0 "
+    // "━━━━ ▶ R diffuse-core/src/{algo/mod.rs => algo.rs} (100B) -0 +0 ~0 "
     let full_text = file_header_text_with_prefix(
         &file,
         Badge {
@@ -463,8 +463,8 @@ fn test_file_header_modified_status_omitted_and_other_statuses_displayed() {
         "file header banner must omit '(modified)', got: {banner}"
     );
     assert!(
-        banner.contains("━━━━ ▼ 1/1 src/main.rs −2 +5 ~1"),
-        "file header banner should directly show badge, path, and counts without '(modified)', got: {banner}"
+        banner.contains("━━━━ ▼ 1/1 M src/main.rs −2 +5 ~1"),
+        "file header banner should directly show badge, status marker, path, and counts without '(modified)', got: {banner}"
     );
 
     f.status = diffuse_core::FileStatus::Added;
@@ -629,7 +629,7 @@ fn test_file_header_zero_counts_omitted() {
         "zero counts must be omitted: {banner:?}"
     );
     assert!(
-        banner.contains("━━━━ ▼ 1/1 src/main.rs "),
+        banner.contains("━━━━ ▼ 1/1 M src/main.rs "),
         "no double space when counts omitted: {banner:?}"
     );
 }
@@ -656,8 +656,8 @@ fn test_file_header_rename_prefix_underline_offsets_past_badge() {
     );
     let plain = line.to_string();
     assert!(
-        plain.starts_with("━━━━ ▼ 12/34 crates/core/"),
-        "badge must precede renamed path: {plain:?}"
+        plain.starts_with("━━━━ ▼ 12/34 M crates/core/"),
+        "badge and status marker must precede renamed path: {plain:?}"
     );
     let theme = DiffuseTheme::dark();
     let path_fg = crate::view::to_color(

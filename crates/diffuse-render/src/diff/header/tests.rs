@@ -370,12 +370,12 @@ fn test_file_header_reordered_layout() {
         common_prefix: None,
     };
     let text = file_header_text(&file, &spec);
-    assert_eq!(text, "━━━━ ▼ 1/7 app.rs −1 +2 (9kB) ");
+    assert_eq!(text, "━━━━ ▼ 1/7 M app.rs −1 +2 (9kB) ");
 
     // Binary file: no caret
     file.is_binary = true;
     let text_bin = file_header_text(&file, &spec);
-    assert_eq!(text_bin, "━━━━ 1/7 app.rs −1 +2 (binary, 9kB) ");
+    assert_eq!(text_bin, "━━━━ 1/7 M app.rs −1 +2 (binary, 9kB) ");
 }
 
 #[test]
@@ -395,7 +395,7 @@ fn test_file_header_banner_size_delta_plain_coloring() {
         common_prefix: None,
     };
     let banner = file_header_banner(&file, &spec, &theme, Cursor::Rest);
-    assert_eq!(banner.text, "━━━━ ▼ 1/1 src/main.rs −2 +5 (24kB +3.2kB) ");
+    assert_eq!(banner.text, "━━━━ ▼ 1/1 M src/main.rs −2 +5 (24kB +3.2kB) ");
 
     // Verify status tag uses plain HeaderRole::Path
     let status_span = banner
@@ -411,7 +411,7 @@ fn test_file_header_banner_size_delta_plain_coloring() {
     let banner_neg = file_header_banner(&file, &spec, &theme, Cursor::Rest);
     assert_eq!(
         banner_neg.text,
-        "━━━━ ▼ 1/1 src/main.rs −2 +5 (21kB −3.2kB) "
+        "━━━━ ▼ 1/1 M src/main.rs −2 +5 (21kB −3.2kB) "
     );
     let neg_span = banner_neg
         .spans
@@ -427,7 +427,7 @@ fn test_file_header_banner_size_delta_plain_coloring() {
     let banner_add = file_header_banner(&file, &spec, &theme, Cursor::Rest);
     assert_eq!(
         banner_add.text,
-        "━━━━ ▼ 1/1 src/main.rs −2 +5 (added, +24kB) "
+        "━━━━ ▼ 1/1 A src/main.rs −2 +5 (added, +24kB) "
     );
     let add_span = banner_add
         .spans
@@ -443,7 +443,7 @@ fn test_file_header_banner_size_delta_plain_coloring() {
     let banner_del = file_header_banner(&file, &spec, &theme, Cursor::Rest);
     assert_eq!(
         banner_del.text,
-        "━━━━ ▼ 1/1 src/main.rs −2 +5 (deleted, −21kB) "
+        "━━━━ ▼ 1/1 D src/main.rs −2 +5 (deleted, −21kB) "
     );
     let del_span = banner_del
         .spans
@@ -477,4 +477,54 @@ fn test_collapsed_file_header_omits_collapsed_badge() {
     let banner = file_header_banner(&file, &spec, &theme, Cursor::Rest);
     assert_eq!(banner.text, text);
     assert!(banner.spans.iter().all(|s| !s.text.contains("[collapsed]")));
+}
+
+#[test]
+fn test_file_header_status_markers_and_colors() {
+    let theme = DiffuseTheme::dark();
+    let ui = &theme.palette.ui;
+    let cases = [
+        (diffuse_core::FileStatus::Added, "A", ui.count_adds),
+        (diffuse_core::FileStatus::Deleted, "D", ui.count_dels),
+        (diffuse_core::FileStatus::Modified, "M", ui.count_mods),
+        (diffuse_core::FileStatus::Renamed, "R", ui.count_movs),
+        (diffuse_core::FileStatus::Untracked, "?", ui.count_adds),
+        (diffuse_core::FileStatus::ModeChanged, "m", ui.warning),
+        (diffuse_core::FileStatus::Unmodified, " ", ui.status_bar_dim),
+    ];
+    let spec = FileHeaderSpec {
+        badge: Some(Badge {
+            idx: 0,
+            total: Some(1),
+        }),
+        is_collapsed: false,
+        common_prefix: None,
+    };
+    for (status, expected_marker, expected_color) in cases {
+        assert_eq!(file_status_marker(status), expected_marker);
+        assert_eq!(file_status_color(status, ui), expected_color);
+        let mut file = banner_test_file();
+        file.status = status;
+        let banner = file_header_banner(&file, &spec, &theme, Cursor::Rest);
+        if status == diffuse_core::FileStatus::Unmodified {
+            assert!(
+                banner.text.starts_with("━━━━ ▼ 1/1 src/main.rs"),
+                "unmodified file header must stay unadorned without double space: {:?}",
+                banner.text
+            );
+        } else {
+            let expected_prefix = format!("━━━━ ▼ 1/1 {expected_marker} src/main.rs");
+            assert!(
+                banner.text.starts_with(&expected_prefix),
+                "expected prefix {expected_prefix:?}, got {:?}",
+                banner.text
+            );
+            let marker_span = banner
+                .spans
+                .iter()
+                .find(|s| s.text == expected_marker)
+                .expect("status marker span");
+            assert_eq!(marker_span.role, HeaderRole::Count(expected_color));
+        }
+    }
 }

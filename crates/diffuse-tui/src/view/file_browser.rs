@@ -35,16 +35,7 @@ fn truncate_with_ellipsis(text: &str, max_cols: usize) -> String {
 
 /// Resolve the status marker foreground color for a file row.
 fn file_status_color(status: FileStatus, theme: &DiffuseTheme) -> ratatui::style::Color {
-    let ui = &theme.palette.ui;
-    let c = match status {
-        FileStatus::Added | FileStatus::Untracked => ui.count_adds,
-        FileStatus::Deleted => ui.count_dels,
-        FileStatus::Modified => ui.count_mods,
-        FileStatus::Renamed => ui.count_movs,
-        FileStatus::ModeChanged => ui.warning,
-        FileStatus::Unmodified => ui.status_bar_dim,
-    };
-    to_color(c)
+    to_color(crate::render::file_status_color(status, &theme.palette.ui))
 }
 
 /// Render visible rows of the file browser tree for a viewport of height

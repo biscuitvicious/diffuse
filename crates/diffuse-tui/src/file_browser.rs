@@ -7,10 +7,7 @@ use std::{
     path::{Component, Path},
 };
 
-use crate::{
-    core::{parse::FileStatus, wire::OutputFile},
-    render::width::display_width,
-};
+use crate::{core::wire::OutputFile, render::width::display_width};
 
 /// Minimum content width of the file browser pane (excluding scrollbar and
 /// vertical divider).
@@ -205,19 +202,7 @@ pub fn resolve_tree_file_row(rows: &[FileTreeRow], tree_idx: usize) -> Option<us
     }
 }
 
-/// Single-character status indicator for a file row in the tree.
-#[must_use]
-pub const fn file_status_marker(status: FileStatus) -> &'static str {
-    match status {
-        FileStatus::Added => "A",
-        FileStatus::Deleted => "D",
-        FileStatus::Modified => "M",
-        FileStatus::Renamed => "R",
-        FileStatus::Untracked => "?",
-        FileStatus::ModeChanged => "m",
-        FileStatus::Unmodified => " ",
-    }
-}
+pub use crate::render::file_status_marker;
 
 /// Compact plain-text change counts (`−dels +adds ~mods`) for sizing and
 /// right-aligned display on file rows.
@@ -343,7 +328,7 @@ pub fn compute_file_browser_layout(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::counts::FileCounts;
+    use crate::core::{counts::FileCounts, parse::FileStatus};
 
     fn dummy_file(path: &str) -> OutputFile {
         OutputFile {

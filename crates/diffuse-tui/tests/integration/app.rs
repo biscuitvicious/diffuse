@@ -613,7 +613,7 @@ fn test_initial_screen_rendered_visual_frame() {
     assert!(!screen_lines[1].contains("hunk"));
 
     // Row 2: File Header Banner in Diff Viewport
-    assert!(screen_lines[2].contains("▼ 1/1 filesystem.rs"));
+    assert!(screen_lines[2].contains("▼ 1/1 M filesystem.rs"));
     assert!(screen_lines[2].contains("+1 ~1"));
 
     // Row 3: Hunk divider with context
@@ -703,7 +703,7 @@ diff --git a/crates/diffuse-core/src/moves/tests.rs b/crates/diffuse-core/src/mo
     assert!(screen_lines[1].contains("crates/diffuse-core/src/moves/"));
 
     // Row 2: File header banner
-    assert!(screen_lines[2].contains("▼ 1/2 mod.rs"));
+    assert!(screen_lines[2].contains("▼ 1/2 M mod.rs"));
 
     // Bottom Navigation Ribbon
     assert!(!screen_lines[height - 1].contains("[↑/↓]move"));
@@ -8120,4 +8120,58 @@ fn test_file_pane_unloaded_collapsed_file_grace_period_golden() {
         state.collapsed_files.contains(&target_fi),
         "cancelled pending jump must leave the file collapsed"
     );
+}
+
+#[test]
+fn test_file_header_shows_colored_status_marker_before_filename_golden() {
+    use ratatui::style::Modifier;
+
+    let Some(out) = load_golden_corpus("untracked-files") else {
+        return;
+    };
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    )
+    .with_side_by_side(false);
+    state.show_file_browser = Some(false);
+
+    let buf = state.render_to_buffer(120, 36);
+    let mod_fg = diffuse_tui::view::to_color(state.theme.palette.ui.count_mods);
+    let add_fg = diffuse_tui::view::to_color(state.theme.palette.ui.count_adds);
+
+    let find_header_row = |needle: &str| {
+        (0..buf.area().height).find_map(|y| {
+            let line: String = (0..buf.area().width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect();
+            line.contains(needle).then_some((y, line))
+        })
+    };
+
+    // File 1/2: Modified file displays bold `M ` in count_mods right before filename.
+    let (y1, line1) = find_header_row("1/2 ").expect("must render 1/2 file header");
+    let expected1 = "1/2 M ";
+    assert!(
+        line1.contains(expected1),
+        "modified file header must show `M ` before filename: {line1:?}"
+    );
+    let m_col = line1[..line1.find(expected1).unwrap() + 4].chars().count() as u16;
+    assert_eq!(buf[(m_col, y1)].symbol(), "M");
+    assert_eq!(buf[(m_col, y1)].fg, mod_fg);
+    assert!(buf[(m_col, y1)].modifier.contains(Modifier::BOLD));
+
+    // File 2/2: Untracked file displays bold `? ` in count_adds right before filename.
+    let (y2, line2) = find_header_row("2/2 ").expect("must render 2/2 file header");
+    let expected2 = "2/2 ? ";
+    assert!(
+        line2.contains(expected2),
+        "untracked file header must show `? ` before filename: {line2:?}"
+    );
+    let q_col = line2[..line2.find(expected2).unwrap() + 4].chars().count() as u16;
+    assert_eq!(buf[(q_col, y2)].symbol(), "?");
+    assert_eq!(buf[(q_col, y2)].fg, add_fg);
+    assert!(buf[(q_col, y2)].modifier.contains(Modifier::BOLD));
 }
