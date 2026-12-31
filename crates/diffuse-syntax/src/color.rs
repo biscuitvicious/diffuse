@@ -22,6 +22,8 @@ pub enum TokenColor {
     Operator,
     /// Punctuation & structural delimiters (`pnc`)
     Punctuation,
+    /// Attribute / decorator / compiler directive (`att`)
+    Attribute,
     /// Keyword (`kw`)
     Keyword,
     /// Function / method (`fn`)
@@ -97,6 +99,7 @@ impl TokenColor {
             Self::Default => None,
             Self::Operator => Some("op"),
             Self::Punctuation => Some("pnc"),
+            Self::Attribute => Some("att"),
             Self::Keyword => Some("kw"),
             Self::Function => Some("fn"),
             Self::Type => Some("ty"),
@@ -126,6 +129,7 @@ impl TokenColor {
         match s {
             "op" => Self::Operator,
             "pnc" => Self::Punctuation,
+            "att" => Self::Attribute,
             "kw" => Self::Keyword,
             "fn" => Self::Function,
             "ty" => Self::Type,
@@ -207,6 +211,7 @@ mod tests {
         assert_eq!(TokenColor::Function.wire_code(), Some("fn"));
         assert_eq!(TokenColor::Operator.wire_code(), Some("op"));
         assert_eq!(TokenColor::Punctuation.wire_code(), Some("pnc"));
+        assert_eq!(TokenColor::Attribute.wire_code(), Some("att"));
         assert_eq!(TokenColor::Type.wire_code(), Some("ty"));
 
         assert_eq!(TokenColor::from_wire_code("qbd"), TokenColor::QuoteBorder);
@@ -218,6 +223,7 @@ mod tests {
         assert_eq!(TokenColor::from_wire_code("fn"), TokenColor::Function);
         assert_eq!(TokenColor::from_wire_code("op"), TokenColor::Operator);
         assert_eq!(TokenColor::from_wire_code("pnc"), TokenColor::Punctuation);
+        assert_eq!(TokenColor::from_wire_code("att"), TokenColor::Attribute);
         assert_eq!(TokenColor::from_wire_code("ty"), TokenColor::Type);
         assert!(TokenColor::Punctuation.allows_trailing_whitespace());
         assert!(TokenColor::Punctuation.allows_leading_whitespace());

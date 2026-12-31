@@ -263,7 +263,7 @@ pub fn c_profile() -> LangProfile {
         tail_delimiters: BlockDelimStyle::Braces.default_tail_delimiters(),
         trailing_delimiters: BlockDelimStyle::Braces.default_trailing_delimiters(),
         property_syntax: crate::profile::PropertySyntax::None,
-        attribute_prefixes: &["[[", "__attribute__"],
+        attribute_prefixes: &["[[", "__attribute__", "@"],
         continuation_prefixes: &["&&", "||", ".", "->"],
         trailing_continuation_ops: &[
             "=", "->", "&&", "||", "+", "-", "*", "/", "%", "&", "|", "^", ".", "?", "<<", ">>",

@@ -84,6 +84,44 @@ fn is_operator_symbol(text: &str, start: usize, end: usize) -> bool {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AttrState {
+    /// Rust outer (`#[...]`) or inner (`#![...]`) attribute.
+    Rust {
+        started: bool,
+        bracket_depth: usize,
+        paren_depth: usize,
+        in_head: bool,
+    },
+    /// C++ / C23 `[[...]]` attribute specifier sequence.
+    DoubleBracket {
+        opening: bool,
+        paren_depth: usize,
+        closing_brackets: usize,
+    },
+    /// GNU `__attribute__((...))` attribute specifier.
+    Gnu { paren_depth: usize },
+    /// Python / TypeScript / Java `@decorator` dotted identifier head.
+    At { expect_ident: bool },
+}
+
+#[inline]
+fn is_ident_token(tok: &str) -> bool {
+    tok.chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+}
+
+#[inline]
+fn skip_hws(text: &str) -> &str {
+    text.trim_start_matches([' ', '\t'])
+}
+
+#[inline]
+fn is_leading_hws(text: &str, start: usize) -> bool {
+    text[..start].bytes().all(|b| b == b' ' || b == b'\t')
+}
+
 fn next_pp_directive(text: &str, after_hash: usize, profile: &LangProfile) -> bool {
     let bytes = text.as_bytes();
     let mut i = after_hash;
@@ -95,6 +133,153 @@ fn next_pp_directive(text: &str, after_hash: usize, profile: &LangProfile) -> bo
         i += 1;
     }
     i > word_start && profile.is_preprocessor_directive(&text[word_start..i])
+}
+
+/// Advance an active attribute state machine for `tok`, returning `Some(color)`
+/// when the token is consumed as part of the attribute syntax or `None` to fall
+/// through to normal token classification.
+fn classify_attr_token(
+    state: &mut Option<AttrState>,
+    tok: &str,
+    is_ws: bool,
+) -> Option<TokenColor> {
+    let cur = state.as_mut()?;
+    match cur {
+        AttrState::Rust {
+            started,
+            bracket_depth,
+            paren_depth,
+            in_head,
+        } => {
+            if is_ws {
+                return Some(TokenColor::Default);
+            }
+            if !*started {
+                if tok == "!" {
+                    return Some(TokenColor::Punctuation);
+                }
+                if tok == "[" {
+                    *started = true;
+                    *bracket_depth = 1;
+                    return Some(TokenColor::Punctuation);
+                }
+                *state = None;
+                return None;
+            }
+            match tok {
+                "[" => {
+                    *bracket_depth += 1;
+                    Some(TokenColor::Punctuation)
+                }
+                "]" => {
+                    *bracket_depth -= 1;
+                    if *bracket_depth == 0 {
+                        *state = None;
+                    }
+                    Some(TokenColor::Punctuation)
+                }
+                "(" => {
+                    *paren_depth += 1;
+                    *in_head = false;
+                    Some(TokenColor::Punctuation)
+                }
+                ")" => {
+                    *paren_depth = paren_depth.saturating_sub(1);
+                    Some(TokenColor::Punctuation)
+                }
+                "=" => {
+                    *in_head = false;
+                    Some(TokenColor::Operator)
+                }
+                _ if *bracket_depth == 1
+                    && *paren_depth == 0
+                    && *in_head
+                    && is_ident_token(tok) =>
+                {
+                    Some(TokenColor::Attribute)
+                }
+                _ => None,
+            }
+        }
+        AttrState::DoubleBracket {
+            opening,
+            paren_depth,
+            closing_brackets,
+        } => {
+            if is_ws {
+                return Some(TokenColor::Default);
+            }
+            if *opening {
+                if tok == "[" {
+                    *opening = false;
+                    return Some(TokenColor::Punctuation);
+                }
+                *state = None;
+                return None;
+            }
+            match tok {
+                "(" => {
+                    *paren_depth += 1;
+                    *closing_brackets = 0;
+                    Some(TokenColor::Punctuation)
+                }
+                ")" => {
+                    *paren_depth = paren_depth.saturating_sub(1);
+                    *closing_brackets = 0;
+                    Some(TokenColor::Punctuation)
+                }
+                "]" if *paren_depth == 0 => {
+                    *closing_brackets += 1;
+                    if *closing_brackets >= 2 {
+                        *state = None;
+                    }
+                    Some(TokenColor::Punctuation)
+                }
+                _ if *paren_depth == 0 && is_ident_token(tok) => {
+                    *closing_brackets = 0;
+                    Some(TokenColor::Attribute)
+                }
+                _ => {
+                    if *paren_depth == 0 {
+                        *closing_brackets = 0;
+                    }
+                    None
+                }
+            }
+        }
+        AttrState::Gnu { paren_depth } => {
+            if is_ws {
+                return Some(TokenColor::Default);
+            }
+            match tok {
+                "(" => {
+                    *paren_depth += 1;
+                    Some(TokenColor::Punctuation)
+                }
+                ")" => {
+                    *paren_depth = paren_depth.saturating_sub(1);
+                    if *paren_depth == 0 {
+                        *state = None;
+                    }
+                    Some(TokenColor::Punctuation)
+                }
+                _ if *paren_depth == 2 && is_ident_token(tok) => Some(TokenColor::Attribute),
+                _ => None,
+            }
+        }
+        AttrState::At { expect_ident } => {
+            if *expect_ident && is_ident_token(tok) {
+                *expect_ident = false;
+                Some(TokenColor::Attribute)
+            } else if !*expect_ident && tok == "." {
+                *expect_ident = true;
+                Some(TokenColor::Punctuation)
+            } else {
+                *state = None;
+                None
+            }
+        }
+    }
 }
 
 fn for_each_classified_token_dyn<'a>(
@@ -119,8 +304,15 @@ fn for_each_classified_token_dyn<'a>(
         });
         return;
     }
+    let has_go_attr = profile.attribute_prefixes.contains(&"//go:");
+    let has_rust_attr = profile.attribute_prefixes.contains(&"#[");
+    let has_double_bracket_attr = profile.attribute_prefixes.contains(&"[[");
+    let has_gnu_attr = profile.attribute_prefixes.contains(&"__attribute__");
+    let has_at_attr = profile.attribute_prefixes.contains(&"@");
+
     let mut last = 0usize;
     let mut expect_pp_directive = false;
+    let mut attr_state: Option<AttrState> = None;
     for_each_syntax_token_span(text, profile, |start, end| {
         if start > last {
             f(ClassifiedToken {
@@ -136,20 +328,80 @@ fn for_each_classified_token_dyn<'a>(
             || tok.starts_with("/*");
         if is_comment {
             expect_pp_directive = false;
+            if has_go_attr && tok.starts_with("//go:") {
+                let split = tok
+                    .bytes()
+                    .position(|b| b.is_ascii_whitespace())
+                    .unwrap_or(tok.len());
+                f(ClassifiedToken {
+                    color: TokenColor::Attribute,
+                    sgr: None,
+                    text: &tok[..split],
+                });
+                if split < tok.len() {
+                    f(ClassifiedToken {
+                        color: TokenColor::Comment,
+                        sgr: None,
+                        text: &tok[split..],
+                    });
+                }
+                last = end;
+                return;
+            }
             let is_header = header_hint.resolve();
             for_each_comment_with_backticks(tok, profile, is_header, f);
             last = end;
             return;
         }
 
-        let color = if tok == "#"
+        let is_ws = tok.chars().all(char::is_whitespace);
+        let color = if let Some(c) = classify_attr_token(&mut attr_state, tok, is_ws) {
+            c
+        } else if tok == "#"
             && !profile.preprocessor_directives.is_empty()
-            && text[..start].bytes().all(|b| b == b' ' || b == b'\t')
+            && is_leading_hws(text, start)
             && next_pp_directive(text, end, profile)
         {
             expect_pp_directive = true;
             TokenColor::Keyword
-        } else if tok.chars().all(char::is_whitespace) {
+        } else if has_rust_attr
+            && tok == "#"
+            && (text[end..].starts_with('[') || text[end..].starts_with("!["))
+        {
+            attr_state = Some(AttrState::Rust {
+                started: false,
+                bracket_depth: 0,
+                paren_depth: 0,
+                in_head: true,
+            });
+            TokenColor::Punctuation
+        } else if has_double_bracket_attr
+            && tok == "["
+            && let Some(after) = text[end..].strip_prefix('[')
+            && skip_hws(after)
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        {
+            attr_state = Some(AttrState::DoubleBracket {
+                opening: true,
+                paren_depth: 0,
+                closing_brackets: 0,
+            });
+            TokenColor::Punctuation
+        } else if has_gnu_attr && tok == "__attribute__" {
+            if skip_hws(&text[end..]).starts_with("((") {
+                attr_state = Some(AttrState::Gnu { paren_depth: 0 });
+            }
+            TokenColor::Attribute
+        } else if has_at_attr
+            && tok == "@"
+            && is_leading_hws(text, start)
+            && next.is_some_and(|c| c.is_alphabetic() || c == '_')
+        {
+            attr_state = Some(AttrState::At { expect_ident: true });
+            TokenColor::Attribute
+        } else if is_ws {
             TokenColor::Default
         } else if expect_pp_directive {
             expect_pp_directive = false;
@@ -182,11 +434,7 @@ fn for_each_classified_token_dyn<'a>(
             || tok.chars().next().is_some_and(|c| c.is_ascii_digit())
         {
             TokenColor::Number
-        } else if tok
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_alphabetic() || c == '_')
-        {
+        } else if is_ident_token(tok) {
             if profile.is_builtin_type(tok) {
                 TokenColor::Type
             } else if profile.is_keyword(tok) || profile.is_operator_keyword(tok) {

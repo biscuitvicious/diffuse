@@ -146,6 +146,7 @@ The engine emits compact semantic color codes defined in [`crates/diffuse-syntax
 | :---: | :--- | :--- |
 | **`op`** | Syntax | Operators (`=`, `+`, `->`, `&&`, `\|\|`). |
 | **`pnc`** | Syntax | Punctuation and structural delimiters (`;`, `,`, `::`, `()`, `{}`, `[]`). |
+| **`att`** | Syntax | Attributes, annotations, decorators, and compiler directives (`#[test]`, `[[nodiscard]]`, `@Override`, `//go:build`). |
 | **`kw`** | Syntax | Control flow, language keywords, and preprocessor directives (`fn`, `pub`, `match`, `#include`). |
 | **`fn`** | Syntax | Function, method, and macro identifiers. |
 | **`ty`** | Syntax | Type names, structs, traits, and primitive types. |

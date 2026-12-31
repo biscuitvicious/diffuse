@@ -95,6 +95,7 @@ icon = 203
 keyword = 183
 typ = 215
 function = 159
+attribute = 183
 number = 222
 literal = 222
 comment = 224

@@ -682,3 +682,106 @@ fn test_cpp_vs_c_keyword_classification() {
         );
     }
 }
+
+#[test]
+fn test_attribute_highlighting_across_languages() {
+    let cpp = lang_profile("cpp").expect("cpp profile");
+    let c = lang_profile("c").expect("c profile");
+    let rs = lang_profile("rs").expect("rs profile");
+    let py = lang_profile("py").expect("py profile");
+    let ts = lang_profile("ts").expect("ts profile");
+    let java = lang_profile("java").expect("java profile");
+    let go = lang_profile("go").expect("go profile");
+
+    // C++ `[[...]]` attributes (including namespaced, multi, and message arg).
+    assert!(
+        colors_of("[[nodiscard]] int f();", Some(cpp))
+            .contains(&(TokenColor::Attribute, "nodiscard"))
+    );
+    let cpp_ns = colors_of("[[gnu::always_inline]]", Some(cpp));
+    assert!(cpp_ns.contains(&(TokenColor::Attribute, "gnu")));
+    assert!(cpp_ns.contains(&(TokenColor::Attribute, "always_inline")));
+    let cpp_msg = colors_of(r#"[[nodiscard("reason")]]"#, Some(cpp));
+    assert!(cpp_msg.contains(&(TokenColor::Attribute, "nodiscard")));
+    assert!(cpp_msg.contains(&(TokenColor::String, r#""reason""#)));
+    let cpp_multi = colors_of("[[maybe_unused, nodiscard]]", Some(cpp));
+    assert!(cpp_multi.contains(&(TokenColor::Attribute, "maybe_unused")));
+    assert!(cpp_multi.contains(&(TokenColor::Attribute, "nodiscard")));
+    // Negative: C++ lambda inside subscript `a[[](){ return 0; }()]` must NOT highlight as Attribute.
+    assert!(
+        !colors_of("a[[](){ return 0; }()]", Some(cpp))
+            .iter()
+            .any(|&(col, _)| col == TokenColor::Attribute)
+    );
+
+    // GNU `__attribute__((...))` in C/C++.
+    let gnu_unused = colors_of("__attribute__((unused)) int x;", Some(c));
+    assert!(gnu_unused.contains(&(TokenColor::Attribute, "__attribute__")));
+    assert!(gnu_unused.contains(&(TokenColor::Attribute, "unused")));
+    let gnu_fmt = colors_of("__attribute__((format(printf, 1, 2)))", Some(cpp));
+    assert!(gnu_fmt.contains(&(TokenColor::Attribute, "__attribute__")));
+    assert!(gnu_fmt.contains(&(TokenColor::Attribute, "format")));
+    assert!(gnu_fmt.contains(&(TokenColor::Default, "printf")));
+    assert!(gnu_fmt.contains(&(TokenColor::Number, "1")));
+
+    // Rust `#[...]` and `#![...]` attributes.
+    assert!(colors_of("#[test]", Some(rs)).contains(&(TokenColor::Attribute, "test")));
+    assert!(colors_of("#[inline]", Some(rs)).contains(&(TokenColor::Attribute, "inline")));
+    assert!(colors_of("#[must_use]", Some(rs)).contains(&(TokenColor::Attribute, "must_use")));
+    let rs_inner = colors_of("#![allow(dead_code)]", Some(rs));
+    assert!(rs_inner.contains(&(TokenColor::Attribute, "allow")));
+    assert!(rs_inner.contains(&(TokenColor::Default, "dead_code")));
+    let rs_derive = colors_of("#[derive(Debug, Clone)]", Some(rs));
+    assert!(rs_derive.contains(&(TokenColor::Attribute, "derive")));
+    assert!(rs_derive.contains(&(TokenColor::Type, "Debug")));
+    let rs_path = colors_of("#[tokio::main]", Some(rs));
+    assert!(rs_path.contains(&(TokenColor::Attribute, "tokio")));
+    assert!(rs_path.contains(&(TokenColor::Attribute, "main")));
+    let rs_doc = colors_of(r#"#[doc = "hi"]"#, Some(rs));
+    assert!(rs_doc.contains(&(TokenColor::Attribute, "doc")));
+    assert!(rs_doc.contains(&(TokenColor::Operator, "=")));
+    assert!(rs_doc.contains(&(TokenColor::String, r#""hi""#)));
+    // Raw string containing `#[test]` must remain a String.
+    let rs_raw = colors_of(r##"let s = r"#[test]";"##, Some(rs));
+    assert!(!rs_raw.iter().any(|&(col, _)| col == TokenColor::Attribute));
+    assert!(rs_raw.contains(&(TokenColor::String, r##"r"#[test]""##)));
+
+    // Python / TypeScript / Java `@decorator` annotations.
+    let py_prop = colors_of("    @property", Some(py));
+    assert!(py_prop.contains(&(TokenColor::Attribute, "@")));
+    assert!(py_prop.contains(&(TokenColor::Attribute, "property")));
+    let py_dotted = colors_of(r#"@pytest.mark.parametrize("x", [1])"#, Some(py));
+    assert!(py_dotted.contains(&(TokenColor::Attribute, "@")));
+    assert!(py_dotted.contains(&(TokenColor::Attribute, "pytest")));
+    assert!(py_dotted.contains(&(TokenColor::Punctuation, ".")));
+    assert!(py_dotted.contains(&(TokenColor::Attribute, "mark")));
+    assert!(py_dotted.contains(&(TokenColor::Attribute, "parametrize")));
+    assert!(py_dotted.contains(&(TokenColor::String, r#""x""#)));
+    // Negative: Python matrix multiplication `res = a @ b` must NOT highlight as Attribute.
+    assert!(
+        !colors_of("res = a @ b", Some(py))
+            .iter()
+            .any(|&(col, _)| col == TokenColor::Attribute)
+    );
+    let ts_dec = colors_of("@Component({})", Some(ts));
+    assert!(ts_dec.contains(&(TokenColor::Attribute, "@")));
+    assert!(ts_dec.contains(&(TokenColor::Attribute, "Component")));
+    let java_ann = colors_of("    @Override", Some(java));
+    assert!(java_ann.contains(&(TokenColor::Attribute, "@")));
+    assert!(java_ann.contains(&(TokenColor::Attribute, "Override")));
+
+    // Go `//go:<directive>` compiler directives.
+    let go_build = colors_of("//go:build linux && amd64", Some(go));
+    assert!(go_build.contains(&(TokenColor::Attribute, "//go:build")));
+    assert!(go_build.contains(&(TokenColor::Comment, " linux && amd64")));
+    let go_embed = colors_of("//go:embed assets/*", Some(go));
+    assert!(go_embed.contains(&(TokenColor::Attribute, "//go:embed")));
+    assert!(go_embed.contains(&(TokenColor::Comment, " assets/*")));
+    let go_noinline = colors_of("//go:noinline", Some(go));
+    assert_eq!(go_noinline, vec![(TokenColor::Attribute, "//go:noinline")]);
+    // Negative: normal Go comment starting with `// go:` stays Comment.
+    assert_eq!(
+        colors_of("// go: not a directive", Some(go)),
+        vec![(TokenColor::Comment, "// go: not a directive")]
+    );
+}

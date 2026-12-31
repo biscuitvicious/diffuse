@@ -459,6 +459,7 @@ mod tests {
         );
         ratio!(ctx.keyword, "keyword");
         ratio!(ctx.function, "function");
+        ratio!(ctx.attribute, "attribute");
         ratio!(ctx.string, "string");
         ratio!(ctx.code, "code");
         ratio!(ctx.table_border, "table_border");
