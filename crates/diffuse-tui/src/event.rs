@@ -536,6 +536,36 @@ pub(crate) fn handle_key_event(state: &mut AppState, key: KeyEvent) {
                     finder.move_down();
                 }
             }
+            (_, KeyCode::PageUp) | (KeyModifiers::CONTROL, KeyCode::Char('u')) => {
+                if let Some(finder) = &mut state.file_finder {
+                    let step = if finder.hit_map.max_visible > 0 {
+                        finder.hit_map.max_visible
+                    } else {
+                        4
+                    };
+                    finder.page_up(step);
+                }
+            }
+            (_, KeyCode::PageDown) | (KeyModifiers::CONTROL, KeyCode::Char('d')) => {
+                if let Some(finder) = &mut state.file_finder {
+                    let step = if finder.hit_map.max_visible > 0 {
+                        finder.hit_map.max_visible
+                    } else {
+                        4
+                    };
+                    finder.page_down(step);
+                }
+            }
+            (_, KeyCode::Home) => {
+                if let Some(finder) = &mut state.file_finder {
+                    finder.move_home();
+                }
+            }
+            (_, KeyCode::End) => {
+                if let Some(finder) = &mut state.file_finder {
+                    finder.move_end();
+                }
+            }
             (_, KeyCode::Backspace) => {
                 let files = state.active_output().files.clone();
                 if let Some(finder) = &mut state.file_finder {

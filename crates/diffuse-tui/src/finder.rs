@@ -132,6 +132,33 @@ impl FileFinderState {
         }
     }
 
+    pub fn page_down(&mut self, step: usize) {
+        if !self.matches.is_empty() {
+            self.selected_idx = self
+                .selected_idx
+                .saturating_add(step)
+                .min(self.matches.len() - 1);
+        }
+    }
+
+    pub fn page_up(&mut self, step: usize) {
+        if !self.matches.is_empty() {
+            self.selected_idx = self.selected_idx.saturating_sub(step);
+        }
+    }
+
+    pub fn move_home(&mut self) {
+        if !self.matches.is_empty() {
+            self.selected_idx = 0;
+        }
+    }
+
+    pub fn move_end(&mut self) {
+        if !self.matches.is_empty() {
+            self.selected_idx = self.matches.len() - 1;
+        }
+    }
+
     /// Scroll the file list by one row when `(row, col)` lies anywhere inside
     /// the finder modal. Returns `true` when `scroll_offset` changed.
     pub fn scroll_list(&mut self, down: bool, row: usize, col: usize) -> bool {

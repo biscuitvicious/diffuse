@@ -7722,3 +7722,87 @@ fn test_file_finder_mouse_wheel_scrolls_file_list_golden() {
     assert_eq!(state.file_finder.as_ref().unwrap().scroll_offset, 1);
     assert_eq!(state.scroll, saved_bg_scroll);
 }
+
+#[test]
+fn test_file_finder_page_and_home_end_navigation_golden() {
+    use diffuse_tui::{
+        command::TuiCommand,
+        event::{KeyCode, KeyModifiers},
+    };
+
+    let Some(out) = load_golden_corpus("ansi-optimizer") else {
+        return;
+    };
+
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    )
+    .with_side_by_side(false);
+
+    state.execute(TuiCommand::OpenFileFinder);
+    let _ = state.render_to_buffer(100, 30);
+    {
+        let f = state.file_finder.as_ref().expect("finder opened");
+        assert_eq!(f.matches.len(), 10);
+        assert_eq!(f.hit_map.max_visible, 4);
+        assert_eq!(f.selected_idx, 0);
+    }
+
+    // PageDown steps by max_visible (4).
+    state.send_key(KeyCode::PageDown);
+    assert_eq!(state.file_finder.as_ref().unwrap().selected_idx, 4);
+    let buf = state.render_to_buffer(100, 30);
+    let hm = state.file_finder.as_ref().unwrap().hit_map.clone();
+    let row_of_4 = hm
+        .visible_items
+        .iter()
+        .position(|&idx| idx == 4)
+        .expect("item 4 must be visible after PageDown");
+    assert_eq!(
+        buf[(hm.modal_x + 1, hm.list_y + row_of_4 as u16)].symbol(),
+        "▶"
+    );
+
+    // Ctrl+d steps by max_visible (4) and clamps at the last item (9).
+    state.send_key_with_modifiers(KeyCode::Char('d'), KeyModifiers::CONTROL);
+    assert_eq!(state.file_finder.as_ref().unwrap().selected_idx, 8);
+    state.send_key_with_modifiers(KeyCode::Char('d'), KeyModifiers::CONTROL);
+    assert_eq!(state.file_finder.as_ref().unwrap().selected_idx, 9);
+
+    // PageUp / Ctrl+u step back by max_visible (4) and clamp at 0.
+    state.send_key(KeyCode::PageUp);
+    assert_eq!(state.file_finder.as_ref().unwrap().selected_idx, 5);
+    state.send_key_with_modifiers(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    assert_eq!(state.file_finder.as_ref().unwrap().selected_idx, 1);
+    state.send_key_with_modifiers(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    assert_eq!(state.file_finder.as_ref().unwrap().selected_idx, 0);
+
+    // End jumps to the last item (9) and scrolls to the bottom (6).
+    state.send_key(KeyCode::End);
+    assert_eq!(state.file_finder.as_ref().unwrap().selected_idx, 9);
+    let buf_end = state.render_to_buffer(100, 30);
+    let f_end = state.file_finder.as_ref().unwrap();
+    assert_eq!(f_end.scroll_offset, 6);
+    assert_eq!(
+        buf_end[(
+            f_end.hit_map.modal_x + 1,
+            f_end.hit_map.list_y + (f_end.hit_map.max_visible - 1) as u16
+        )]
+            .symbol(),
+        "▶"
+    );
+
+    // Home jumps to the first item (0) and scrolls to the top (0).
+    state.send_key(KeyCode::Home);
+    assert_eq!(state.file_finder.as_ref().unwrap().selected_idx, 0);
+    let buf_home = state.render_to_buffer(100, 30);
+    let f_home = state.file_finder.as_ref().unwrap();
+    assert_eq!(f_home.scroll_offset, 0);
+    assert_eq!(
+        buf_home[(f_home.hit_map.modal_x + 1, f_home.hit_map.list_y)].symbol(),
+        "▶"
+    );
+}

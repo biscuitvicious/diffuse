@@ -2278,3 +2278,69 @@ fn test_noop_mouse_up_and_unbound_mouse_skip_repaint() {
     assert!(s.on_mouse_move(5, 10));
     assert!(s.hover.is_none());
 }
+
+#[test]
+fn test_file_finder_page_home_end_empty_and_prerender_step() {
+    let mut diff = String::new();
+    for i in 0..10 {
+        diff.push_str(&format!(
+            "diff --git a/file_{i}.rs b/file_{i}.rs\nnew file mode 100644\n--- /dev/null\n+++ b/file_{i}.rs\n@@ -0,0 +1 @@\n+let v = {i};\n"
+        ));
+    }
+    let out = diffuse_core::pipeline::run_pipeline_full(
+        &diff,
+        None,
+        None,
+        diffuse_core::pipeline::PipelineOptions::default(),
+    );
+    let mut s = AppState::new(
+        out,
+        "repo".into(),
+        unique_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    s.open_file_finder();
+    assert_eq!(s.file_finder.as_ref().unwrap().hit_map.max_visible, 0);
+
+    // Pre-render fallback uses step 4 for PageDown / Ctrl+d / PageUp / Ctrl+u.
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)),
+    );
+    assert_eq!(s.file_finder.as_ref().unwrap().selected_idx, 4);
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
+    );
+    assert_eq!(s.file_finder.as_ref().unwrap().selected_idx, 8);
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE)),
+    );
+    assert_eq!(s.file_finder.as_ref().unwrap().selected_idx, 4);
+    handle_event(
+        &mut s,
+        Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)),
+    );
+    assert_eq!(s.file_finder.as_ref().unwrap().selected_idx, 0);
+
+    // Empty match list: all jump keys are safe no-ops.
+    let files = s.active_output().files.clone();
+    {
+        let f = s.file_finder.as_mut().unwrap();
+        f.query = "zzzz_no_match".into();
+        f.update_matches(&files);
+        assert!(f.matches.is_empty());
+    }
+    for (code, mods) in [
+        (KeyCode::PageDown, KeyModifiers::NONE),
+        (KeyCode::PageUp, KeyModifiers::NONE),
+        (KeyCode::Char('d'), KeyModifiers::CONTROL),
+        (KeyCode::Char('u'), KeyModifiers::CONTROL),
+        (KeyCode::Home, KeyModifiers::NONE),
+        (KeyCode::End, KeyModifiers::NONE),
+    ] {
+        handle_event(&mut s, Event::Key(KeyEvent::new(code, mods)));
+        assert_eq!(s.file_finder.as_ref().unwrap().selected_idx, 0);
+    }
+}
