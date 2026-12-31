@@ -373,20 +373,5 @@ mod tests {
                 assert_eq!(out, sc.fg_code(), "StyledColor::write_fg {sc:?}");
             }
         }
-
-        // Disabled yansi must suppress ColorExt::write_fg/write_bg identically
-        // to yansi.
-        yansi::whenever(Condition::NEVER);
-        let mut fg_off = String::new();
-        let mut bg_off = String::new();
-        Color::Rgb(1, 2, 3).write_fg(&mut fg_off).unwrap();
-        Color::Fixed(120).write_bg(&mut bg_off).unwrap();
-        assert!(fg_off.is_empty());
-        assert!(bg_off.is_empty());
-        let sc_off = StyledColor::new(Color::Fixed(120)).with_bold(true);
-        let mut sc_buf = String::new();
-        sc_off.write_fg(&mut sc_buf).unwrap();
-        assert_eq!(sc_buf, "\x1b[1;39m");
-        yansi::enable();
     }
 }

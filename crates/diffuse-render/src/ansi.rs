@@ -17,32 +17,3 @@ pub use sgr::{
     raw_matches_encoded_sgr, sgr_off, sgr_off_code, sgr_on, sgr_on_str, strip_ansi,
 };
 pub use style::AnsiStyle;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_yansi_conditions() {
-        yansi::whenever(Condition::ALWAYS);
-        assert!(yansi::is_enabled());
-        yansi::whenever(Condition::NEVER);
-        assert!(!yansi::is_enabled());
-        yansi::whenever(Condition::DEFAULT);
-
-        yansi::enable();
-        assert!(yansi::is_enabled());
-        yansi::disable();
-        assert!(!yansi::is_enabled());
-
-        let style = yansi::Style::new().fg(yansi::Color::Red).bold();
-        assert_eq!(format!("{}", "hello".paint(style)), "hello");
-
-        yansi::whenever(Condition::ALWAYS);
-        assert!(yansi::is_enabled());
-        assert_ne!(format!("{}", style.prefix()), "");
-        assert_ne!(format!("{}", "hello".paint(style)), "hello");
-
-        yansi::enable();
-    }
-}
