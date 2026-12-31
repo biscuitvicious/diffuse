@@ -2649,6 +2649,8 @@ corpus_tests!(calcus_c_4, "calcus/c-4", 6);
 corpus_tests!(calcus_c_5, "calcus/c-5", 14);
 corpus_tests!(calcus_cpp_3, "calcus/cpp-3", 4);
 corpus_tests!(calcus_cpp_4, "calcus/cpp-4", 6);
+corpus_tests!(calcus_go_4, "calcus/go-4", 4);
+corpus_tests!(calcus_go_5, "calcus/go-5", 12);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {

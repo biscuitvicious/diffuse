@@ -53,6 +53,8 @@ discipline for any change in golden output.
 | `calcus/c-5` | ✅ | ✅ | 0% validated | `calcus` C11 stage 5: trigonometry, CLI flags, and multi-file module split (`calcus.c` split into `complex_math`, `lexer`, `parser`, `eval`, `format`, `main`) |
 | `calcus/cpp-3` | ✅ | ✅ | 0% validated | `calcus` C++20 stage 3: `std::variant` AST refactor, right-associative exponentiation, constants (`pi`, `e`, `tau`), and real math builtins |
 | `calcus/cpp-4` | ✅ | ✅ | 0% validated | `calcus` C++20 stage 4: `std::complex<double>` value model, imaginary literals, `conj`/`re`/`im`/`arg`, and complex formatting |
+| `calcus/go-4` | ✅ | ✅ | 0% validated | `calcus` Go stage 4: `complex128` + `math/cmplx`, imaginary literals, `conj`/`re`/`im`/`arg`, `clearNegZero` branch-cut handling, and complex formatting |
+| `calcus/go-5` | ✅ | ✅ | 0% validated | `calcus` Go stage 5: trigonometry, CLI flags, RFC-8259 JSON formatting, and module split (`main.go` split into `cmd/calcus/` and `internal/calc/`) |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`,
