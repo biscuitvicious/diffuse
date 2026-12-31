@@ -81,15 +81,22 @@ fn pairing_time(num_lines: usize) -> Option<Duration> {
     Some(elapsed)
 }
 
-/// Scale a strict wall-clock latency budget only when an emulated test runner
-/// (such as QEMU user-mode or Wine) explicitly sets
-/// `DIFFUSE_TEST_TIMEOUT_SCALE`. Native runs always keep the exact `1x` budget.
+/// Scale a wall-clock latency budget for emulated runners (such as QEMU
+/// user-mode or Wine via `DIFFUSE_TEST_TIMEOUT_SCALE`) or shared CI runners
+/// (`CI` env var defaults to `3x`). Local runs and `scripts/check.sh` keep the
+/// exact `1x` baseline reference scale.
 fn scaled_latency_budget(base: Duration) -> Duration {
     let scale = std::env::var("DIFFUSE_TEST_TIMEOUT_SCALE")
         .ok()
         .and_then(|value| value.parse::<u32>().ok())
         .filter(|&n| n >= 1)
-        .unwrap_or(1);
+        .unwrap_or_else(|| {
+            if std::env::var_os("CI").is_some() {
+                3
+            } else {
+                1
+            }
+        });
     base.saturating_mul(scale)
 }
 

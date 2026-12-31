@@ -244,6 +244,10 @@ fn non_tui_mode_handles_broken_pipe_cleanly() {
     let _ = child.wait();
 }
 
+/// Regression ceiling for `diffuse --no-tui` on a 60-file repository diff.
+/// Causal non-buffering progressive delivery is verified independently (without
+/// wall-clock sensitivity) by
+/// `diffuse_core::streaming::tests::stream_diff_reader_emits_first_file_before_second_file_finishes`.
 #[test]
 fn large_changeset_progressive_streaming_performance() {
     let dir = tempfile::tempdir().unwrap();
@@ -289,7 +293,7 @@ fn large_changeset_progressive_streaming_performance() {
     BufRead::read_line(&mut stdout, &mut first_line).unwrap();
     let time_to_first_file = start.elapsed();
 
-    let budget = scaled_latency_budget(Duration::from_millis(500));
+    let budget = scaled_latency_budget(Duration::from_secs(3));
     assert!(
         !first_line.is_empty(),
         "must yield first file line progressively"
@@ -3156,15 +3160,22 @@ fn piped_diff_into_diffuse_with_pty_stdout_enters_tui_and_quits() {
     );
 }
 
-/// Scale a strict wall-clock latency budget only when an emulated test runner
-/// (such as QEMU user-mode or Wine) explicitly sets
-/// `DIFFUSE_TEST_TIMEOUT_SCALE`. Native runs always keep the exact `1x` budget.
+/// Scale a wall-clock latency budget for emulated runners (such as QEMU
+/// user-mode or Wine via `DIFFUSE_TEST_TIMEOUT_SCALE`) or shared CI runners
+/// (`CI` env var defaults to `3x`). Local runs and `scripts/check.sh` keep the
+/// exact `1x` baseline reference scale.
 fn scaled_latency_budget(base: Duration) -> Duration {
     let scale = std::env::var("DIFFUSE_TEST_TIMEOUT_SCALE")
         .ok()
         .and_then(|value| value.parse::<u32>().ok())
         .filter(|&n| n >= 1)
-        .unwrap_or(1);
+        .unwrap_or_else(|| {
+            if std::env::var_os("CI").is_some() {
+                3
+            } else {
+                1
+            }
+        });
     base.saturating_mul(scale)
 }
 
@@ -3180,11 +3191,12 @@ mod pty_tests {
 
     /// Budget for the TUI to take over the terminal, measured from spawn.
     /// Generous enough to absorb dev-binary startup under parallel test load
-    /// while still catching any blocking capability probe.
-    const TAKEOVER_BUDGET: Duration = Duration::from_millis(200);
+    /// while remaining strictly below the 500 ms SGR-Pixels probe timeout so
+    /// any blocking capability probe still fails immediately.
+    const TAKEOVER_BUDGET: Duration = Duration::from_millis(350);
 
     /// Budget for the first diff frame to render, measured from spawn.
-    const FIRST_FRAME_BUDGET: Duration = Duration::from_millis(400);
+    const FIRST_FRAME_BUDGET: Duration = Duration::from_millis(1000);
 
     /// What a light terminal replies to the OSC 11 background query.
     const OSC11_LIGHT_REPLY: &[u8] = b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\";

@@ -629,3 +629,108 @@ fn test_stream_diff_reader_with_paths_sequential_rename_and_all_filtered() {
         vec!["missing_only.rs"]
     );
 }
+
+struct GatedBufRead {
+    rx: std::sync::mpsc::Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl GatedBufRead {
+    fn new(rx: std::sync::mpsc::Receiver<Vec<u8>>) -> Self {
+        Self {
+            rx,
+            buf: Vec::new(),
+            pos: 0,
+        }
+    }
+}
+
+impl io::Read for GatedBufRead {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let avail = io::BufRead::fill_buf(self)?;
+        let n = avail.len().min(out.len());
+        out[..n].copy_from_slice(&avail[..n]);
+        io::BufRead::consume(self, n);
+        Ok(n)
+    }
+}
+
+impl io::BufRead for GatedBufRead {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        while self.pos >= self.buf.len() {
+            match self.rx.recv() {
+                Ok(next) => {
+                    self.buf = next;
+                    self.pos = 0;
+                }
+                Err(_) => return Ok(&[]),
+            }
+        }
+        Ok(&self.buf[self.pos..])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos = (self.pos + amt).min(self.buf.len());
+    }
+}
+
+#[test]
+fn stream_diff_reader_emits_first_file_before_second_file_finishes() {
+    use std::time::Duration;
+
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let (consumer, outcome_rx) = stream_diff_reader_with_paths(
+        GatedBufRead::new(rx),
+        Vec::new(),
+        PipelineOptions::default(),
+        Some(2),
+        None,
+        None,
+    );
+    let out_rx = consumer.into_receiver();
+
+    // Send all of `a.rs` plus the `b.rs` header line so `a.rs` completes while
+    // `b.rs` remains blocked before its body/EOF.
+    tx.send(
+        concat!(
+            "diff --git a/a.rs b/a.rs\n",
+            "--- a/a.rs\n",
+            "+++ b/a.rs\n",
+            "@@ -1 +1 @@\n",
+            "-old_a\n",
+            "+new_a\n",
+            "diff --git a/b.rs b/b.rs\n",
+        )
+        .as_bytes()
+        .to_vec(),
+    )
+    .unwrap();
+
+    let first = out_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("first file must stream before second file finishes");
+    assert_eq!(first.path, PathBuf::from("a.rs"));
+
+    // Release the rest of `b.rs` and close the input stream.
+    tx.send(
+        concat!(
+            "--- a/b.rs\n",
+            "+++ b/b.rs\n",
+            "@@ -1 +1 @@\n",
+            "-old_b\n",
+            "+new_b\n",
+        )
+        .as_bytes()
+        .to_vec(),
+    )
+    .unwrap();
+    drop(tx);
+
+    let second = out_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("second file must arrive after input completes");
+    assert_eq!(second.path, PathBuf::from("b.rs"));
+    assert!(out_rx.recv().is_err(), "stream must end after second file");
+    assert!(outcome_rx.recv().unwrap().parse_result.is_ok());
+}
