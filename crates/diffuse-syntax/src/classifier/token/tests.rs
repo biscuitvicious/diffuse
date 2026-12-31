@@ -133,7 +133,7 @@ fn syntax_classification() {
     assert!(
         doc_bt
             .iter()
-            .any(|t| t.color == TokenColor::Operator && t.text == ":")
+            .any(|t| t.color == TokenColor::Punctuation && t.text == ":")
     );
     assert!(
         doc_bt
@@ -429,4 +429,181 @@ fn test_rust_lifetimes_and_char_literals() {
             .all(|&(col, _)| col != TokenColor::String && col != TokenColor::CharLiteral),
         "JSON should not parse single quotes as String or CharLiteral"
     );
+}
+
+#[test]
+fn test_operator_vs_punctuation_classification() {
+    let rs = lang_profile("rs").unwrap();
+    let rs_toks = colors_of(
+        "fn f(a: i32) -> bool { a > 0 && b != 1 || c * 2 == 4; }",
+        Some(rs),
+    );
+    for op in ["-", ">", "&", "!", "=", "|", "*"] {
+        assert!(
+            rs_toks
+                .iter()
+                .any(|&(c, t)| c == TokenColor::Operator && t == op),
+            "Rust `{op}` must classify as Operator: {rs_toks:?}"
+        );
+    }
+    for pnc in ["(", ")", ":", "{", "}", ";"] {
+        assert!(
+            rs_toks
+                .iter()
+                .any(|&(c, t)| c == TokenColor::Punctuation && t == pnc),
+            "Rust `{pnc}` must classify as Punctuation: {rs_toks:?}"
+        );
+    }
+
+    // Rust range `..=` tokens are Operator; member `.`, path `:`, and lifetime `'` are Punctuation.
+    let range_toks = colors_of("0..=10", Some(rs));
+    let dot_eq: Vec<(TokenColor, &str)> = range_toks
+        .into_iter()
+        .filter(|&(_, t)| t == "." || t == "=")
+        .collect();
+    assert_eq!(
+        dot_eq,
+        vec![
+            (TokenColor::Operator, "."),
+            (TokenColor::Operator, "."),
+            (TokenColor::Operator, "="),
+        ]
+    );
+
+    let member_toks = colors_of("self.foo.bar()", Some(rs));
+    assert!(
+        member_toks
+            .iter()
+            .filter(|&&(_, t)| t == ".")
+            .all(|&(c, _)| c == TokenColor::Punctuation),
+        "single `.` member access must be Punctuation: {member_toks:?}"
+    );
+
+    let path_toks = colors_of("Foo::new()", Some(rs));
+    assert!(
+        path_toks
+            .iter()
+            .filter(|&&(_, t)| t == ":")
+            .all(|&(c, _)| c == TokenColor::Punctuation),
+        "`::` path separator must be Punctuation: {path_toks:?}"
+    );
+
+    let life_toks = colors_of("&'a str", Some(rs));
+    assert!(
+        life_toks
+            .iter()
+            .any(|&(c, t)| c == TokenColor::Operator && t == "&"),
+        "`&` in `&'a str` must be Operator: {life_toks:?}"
+    );
+    assert!(
+        life_toks
+            .iter()
+            .any(|&(c, t)| c == TokenColor::Punctuation && t == "'"),
+        "`'` in `&'a str` must be Punctuation: {life_toks:?}"
+    );
+
+    // C expressions
+    let c = lang_profile("c").unwrap();
+    let c_toks = colors_of("*out = c_make(a.re * b.re - a.im * b.im);", Some(c));
+    for op in ["*", "=", "-"] {
+        assert!(
+            c_toks
+                .iter()
+                .any(|&(col, t)| col == TokenColor::Operator && t == op),
+            "C `{op}` must classify as Operator: {c_toks:?}"
+        );
+    }
+    for pnc in ["(", ")", ".", ";"] {
+        assert!(
+            c_toks
+                .iter()
+                .any(|&(col, t)| col == TokenColor::Punctuation && t == pnc),
+            "C `{pnc}` must classify as Punctuation: {c_toks:?}"
+        );
+    }
+
+    let c_cond = colors_of("if (denom == 0.0 || !isfinite(denom))", Some(c));
+    for op in ["=", "|", "!"] {
+        assert!(
+            c_cond
+                .iter()
+                .any(|&(col, t)| col == TokenColor::Operator && t == op),
+            "C `{op}` must classify as Operator: {c_cond:?}"
+        );
+    }
+
+    // Go short declaration `:=`
+    let go = lang_profile("go").unwrap();
+    let go_toks = colors_of("ok := true && ptr != nil", Some(go));
+    for op in [":", "=", "&", "!"] {
+        assert!(
+            go_toks
+                .iter()
+                .any(|&(col, t)| col == TokenColor::Operator && t == op),
+            "Go `{op}` must classify as Operator: {go_toks:?}"
+        );
+    }
+}
+
+#[test]
+fn test_c_preprocessor_directives_as_keywords() {
+    let c = lang_profile("c").unwrap();
+    for (line, directive) in [
+        ("#include <math.h>", "include"),
+        ("#define CALCUS_PI 3.14", "define"),
+        ("  #  ifndef CALCUS_H", "ifndef"),
+        ("#endif", "endif"),
+    ] {
+        let toks = colors_of(line, Some(c));
+        assert!(
+            toks.iter()
+                .any(|&(col, t)| col == TokenColor::Keyword && t == "#"),
+            "`#` in `{line}` must be Keyword: {toks:?}"
+        );
+        assert!(
+            toks.iter()
+                .any(|&(col, t)| col == TokenColor::Keyword && t == directive),
+            "`{directive}` in `{line}` must be Keyword: {toks:?}"
+        );
+    }
+
+    // Stringification `#x` inside `#define` is NOT a directive keyword.
+    let macro_toks = colors_of("#define STR(x) #x", Some(c));
+    let hashes: Vec<TokenColor> = macro_toks
+        .iter()
+        .filter(|&&(_, t)| t == "#")
+        .map(|&(col, _)| col)
+        .collect();
+    assert_eq!(hashes, vec![TokenColor::Keyword, TokenColor::Punctuation]);
+
+    // Unknown directive falls back to Punctuation + Default.
+    let unknown = colors_of("#unknown_directive", Some(c));
+    assert_eq!(
+        unknown,
+        vec![
+            (TokenColor::Punctuation, "#"),
+            (TokenColor::Default, "unknown_directive"),
+        ]
+    );
+
+    // Normal C identifiers matching directive names stay Default.
+    let vars = colors_of("int line = 0; int error = 1; int include = 2;", Some(c));
+    for ident in ["line", "error", "include"] {
+        assert!(
+            vars.iter()
+                .any(|&(col, t)| col == TokenColor::Default && t == ident),
+            "C identifier `{ident}` must remain Default: {vars:?}"
+        );
+    }
+
+    // Rust attribute `#` stays Punctuation.
+    let rs = lang_profile("rs").unwrap();
+    let attr = colors_of("#[derive(Debug)]", Some(rs));
+    for pnc in ["#", "[", "(", ")", "]"] {
+        assert!(
+            attr.iter()
+                .any(|&(col, t)| col == TokenColor::Punctuation && t == pnc),
+            "Rust attribute `{pnc}` must be Punctuation: {attr:?}"
+        );
+    }
 }

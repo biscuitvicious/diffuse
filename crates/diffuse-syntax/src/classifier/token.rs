@@ -65,6 +65,38 @@ pub fn for_each_classified_token_with_header<'a>(
     for_each_classified_token_dyn(text, profile, HeaderHint::Known(is_header), &mut f);
 }
 
+#[inline]
+fn is_operator_symbol(text: &str, start: usize, end: usize) -> bool {
+    if end - start != 1 {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    match bytes[start] {
+        b'+' | b'-' | b'*' | b'/' | b'%' | b'=' | b'<' | b'>' | b'&' | b'|' | b'^' | b'!'
+        | b'~' | b'?' => true,
+        // Range / spread / variadic (`..`, `...`, `..=`); single `.` is punctuation.
+        b'.' => {
+            (start > 0 && bytes[start - 1] == b'.') || (end < bytes.len() && bytes[end] == b'.')
+        }
+        // Short declaration / walrus (`:=`); single `:` and `::` are punctuation.
+        b':' => end < bytes.len() && bytes[end] == b'=',
+        _ => false,
+    }
+}
+
+fn next_pp_directive(text: &str, after_hash: usize, profile: &LangProfile) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = after_hash;
+    while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
+        i += 1;
+    }
+    let word_start = i;
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+        i += 1;
+    }
+    i > word_start && profile.is_preprocessor_directive(&text[word_start..i])
+}
+
 fn for_each_classified_token_dyn<'a>(
     text: &'a str,
     profile: Option<&LangProfile>,
@@ -88,6 +120,7 @@ fn for_each_classified_token_dyn<'a>(
         return;
     }
     let mut last = 0usize;
+    let mut expect_pp_directive = false;
     for_each_syntax_token_span(text, profile, |start, end| {
         if start > last {
             f(ClassifiedToken {
@@ -102,13 +135,26 @@ fn for_each_classified_token_dyn<'a>(
             || tok.starts_with("//")
             || tok.starts_with("/*");
         if is_comment {
+            expect_pp_directive = false;
             let is_header = header_hint.resolve();
             for_each_comment_with_backticks(tok, profile, is_header, f);
             last = end;
             return;
         }
 
-        let color = if tok.starts_with('\'') {
+        let color = if tok == "#"
+            && !profile.preprocessor_directives.is_empty()
+            && text[..start].bytes().all(|b| b == b' ' || b == b'\t')
+            && next_pp_directive(text, end, profile)
+        {
+            expect_pp_directive = true;
+            TokenColor::Keyword
+        } else if tok.chars().all(char::is_whitespace) {
+            TokenColor::Default
+        } else if expect_pp_directive {
+            expect_pp_directive = false;
+            TokenColor::Keyword
+        } else if tok.starts_with('\'') {
             match profile.single_quote {
                 SingleQuoteKind::Char(rules) => {
                     if tok.len() >= 2
@@ -117,17 +163,17 @@ fn for_each_classified_token_dyn<'a>(
                     {
                         TokenColor::CharLiteral
                     } else {
-                        TokenColor::Operator
+                        TokenColor::Punctuation
                     }
                 }
                 SingleQuoteKind::String => {
                     if tok.len() >= 2 && tok.ends_with('\'') {
                         TokenColor::String
                     } else {
-                        TokenColor::Operator
+                        TokenColor::Punctuation
                     }
                 }
-                SingleQuoteKind::None => TokenColor::Operator,
+                SingleQuoteKind::None => TokenColor::Punctuation,
             }
         } else if tok.starts_with('"') || tok.starts_with('`') || tok.starts_with("r\"") {
             TokenColor::String
@@ -155,10 +201,10 @@ fn for_each_classified_token_dyn<'a>(
             } else {
                 TokenColor::Default
             }
-        } else if tok.chars().all(char::is_whitespace) {
-            TokenColor::Default
-        } else {
+        } else if is_operator_symbol(text, start, end) {
             TokenColor::Operator
+        } else {
+            TokenColor::Punctuation
         };
         f(ClassifiedToken {
             color,

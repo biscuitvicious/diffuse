@@ -28,6 +28,9 @@ pub struct LangProfile {
     /// Sorted operator keyword slice for `O(log n)` binary-search lookup (e.g.
     /// `as`, `in`, `is`, `typeof`).
     pub operator_keywords: &'static [&'static str],
+    /// Sorted preprocessor directive names following `#` at line start (e.g.
+    /// `define`, `include` in C/C++).
+    pub preprocessor_directives: &'static [&'static str],
     /// Sorted control-flow keyword slice for `O(log n)` binary-search lookup
     /// (e.g. `if`, `else`, `match`, `for`, `while`, `return`).
     pub control_flow_keywords: &'static [&'static str],
@@ -291,6 +294,13 @@ impl LangProfile {
     #[inline]
     pub fn is_operator_keyword(&self, word: &str) -> bool {
         sorted_contains(self.operator_keywords, word)
+    }
+
+    /// Whether the preprocessor directive slice contains `word` (binary search
+    /// on sorted slice).
+    #[inline]
+    pub fn is_preprocessor_directive(&self, word: &str) -> bool {
+        sorted_contains(self.preprocessor_directives, word)
     }
 
     /// Whether `word` represents a non-salient syntax token in this language

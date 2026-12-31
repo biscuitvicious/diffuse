@@ -26,6 +26,7 @@ pub fn profile() -> LangProfile {
         literals: &[],
         builtin_types: &[],
         operator_keywords: &[],
+        preprocessor_directives: &[],
         control_flow_keywords: CONTROL_FLOW,
         declaration_keywords: DECLARATIONS,
         hash_comment: true,

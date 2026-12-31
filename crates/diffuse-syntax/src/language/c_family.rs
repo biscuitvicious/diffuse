@@ -57,6 +57,11 @@ pub const BUILTIN_TYPES: &[&str] = &[
 
 pub const OPERATOR_KEYWORDS: &[&str] = &["sizeof"];
 
+pub const PREPROCESSOR_DIRECTIVES: &[&str] = &[
+    "define", "elif", "else", "endif", "error", "if", "ifdef", "ifndef", "include", "line",
+    "pragma", "undef", "warning",
+];
+
 pub fn profile() -> LangProfile {
     LangProfile {
         name: "c_family",
@@ -64,6 +69,7 @@ pub fn profile() -> LangProfile {
         literals: LITERALS,
         builtin_types: BUILTIN_TYPES,
         operator_keywords: OPERATOR_KEYWORDS,
+        preprocessor_directives: PREPROCESSOR_DIRECTIVES,
         control_flow_keywords: CONTROL_FLOW,
         declaration_keywords: DECLARATIONS,
         line_comment: true,

@@ -392,6 +392,16 @@ fn test_all_profiles_keywords_sorted() {
             prof.name,
             sorted_op_kw
         );
+
+        let mut sorted_pp = prof.preprocessor_directives.to_vec();
+        sorted_pp.sort();
+        assert_eq!(
+            prof.preprocessor_directives,
+            sorted_pp.as_slice(),
+            "preprocessor_directives in profile `{}` not sorted. Expected:\n{:?}",
+            prof.name,
+            sorted_pp
+        );
     }
 }
 

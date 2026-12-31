@@ -224,8 +224,8 @@ mod tests {
         assert!(
             tokens_l
                 .iter()
-                .any(|t| t.color == TokenColor::Operator && t.text == ":"),
-            "colon must be opr"
+                .any(|t| t.color == TokenColor::Punctuation && t.text == ":"),
+            "colon must be pnc"
         );
     }
 

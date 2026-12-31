@@ -20,6 +20,7 @@ pub struct SyntaxPalette {
     pub char_literal: Color,
     pub comment: Color,
     pub operator: Color,
+    pub punctuation: Color,
     pub bold: Color,
     pub italic: Color,
     pub strike: Color,
@@ -49,7 +50,8 @@ impl SyntaxPalette {
             string: Color::Fixed(120),
             char_literal: Color::Fixed(158),
             comment: Color::Fixed(150),
-            operator: Color::Fixed(117),
+            operator: Color::Fixed(212),
+            punctuation: Color::Fixed(209),
             bold: Color::Fixed(214),
             italic: Color::Fixed(229),
             strike: Color::Fixed(250),
@@ -79,7 +81,8 @@ impl SyntaxPalette {
             string: Color::Rgb(20, 115, 40),
             char_literal: Color::Rgb(16, 128, 67),
             comment: Color::Rgb(105, 115, 130),
-            operator: Color::Rgb(65, 75, 90),
+            operator: Color::Rgb(217, 70, 143),
+            punctuation: Color::Rgb(217, 72, 15),
             bold: Color::Rgb(180, 75, 0),
             italic: Color::Rgb(125, 60, 150),
             strike: Color::Rgb(130, 135, 145),
@@ -118,6 +121,7 @@ impl SyntaxPalette {
             TokenColor::CharLiteral => Some(self.char_literal),
             TokenColor::Comment => Some(self.comment),
             TokenColor::Operator => Some(self.operator),
+            TokenColor::Punctuation => Some(self.punctuation),
             TokenColor::Bold => Some(self.bold),
             TokenColor::Italic => Some(self.italic),
             TokenColor::Strike => None,
@@ -180,6 +184,7 @@ mod tests {
         assert_eq!(p.token_color(TokenColor::CharLiteral), Some(p.char_literal));
         assert_eq!(p.token_color(TokenColor::Comment), Some(p.comment));
         assert_eq!(p.token_color(TokenColor::Operator), Some(p.operator));
+        assert_eq!(p.token_color(TokenColor::Punctuation), Some(p.punctuation));
         assert_eq!(p.token_color(TokenColor::Bold), Some(p.bold));
         assert_eq!(p.token_color(TokenColor::Italic), Some(p.italic));
         assert_eq!(p.token_color(TokenColor::Strike), None);

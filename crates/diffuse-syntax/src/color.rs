@@ -20,6 +20,8 @@ pub enum TokenColor {
     // --- Syntax Colors ---
     /// Operator (`op`)
     Operator,
+    /// Punctuation & structural delimiters (`pnc`)
+    Punctuation,
     /// Keyword (`kw`)
     Keyword,
     /// Function / method (`fn`)
@@ -76,13 +78,16 @@ impl TokenColor {
     /// Returns `true` if this token color can absorb trailing whitespace.
     #[inline]
     pub const fn allows_trailing_whitespace(self) -> bool {
-        matches!(self, Self::Keyword | Self::Operator | Self::Type)
+        matches!(
+            self,
+            Self::Keyword | Self::Operator | Self::Punctuation | Self::Type
+        )
     }
 
     /// Returns `true` if this token color can absorb leading whitespace.
     #[inline]
     pub const fn allows_leading_whitespace(self) -> bool {
-        matches!(self, Self::Operator)
+        matches!(self, Self::Operator | Self::Punctuation)
     }
 
     /// The canonical wire code, or `None` if `TokenColor::Default`.
@@ -91,6 +96,7 @@ impl TokenColor {
         match self {
             Self::Default => None,
             Self::Operator => Some("op"),
+            Self::Punctuation => Some("pnc"),
             Self::Keyword => Some("kw"),
             Self::Function => Some("fn"),
             Self::Type => Some("ty"),
@@ -119,6 +125,7 @@ impl TokenColor {
     pub fn from_wire_code(s: &str) -> Self {
         match s {
             "op" => Self::Operator,
+            "pnc" => Self::Punctuation,
             "kw" => Self::Keyword,
             "fn" => Self::Function,
             "ty" => Self::Type,
@@ -199,6 +206,7 @@ mod tests {
         assert_eq!(TokenColor::Keyword.wire_code(), Some("kw"));
         assert_eq!(TokenColor::Function.wire_code(), Some("fn"));
         assert_eq!(TokenColor::Operator.wire_code(), Some("op"));
+        assert_eq!(TokenColor::Punctuation.wire_code(), Some("pnc"));
         assert_eq!(TokenColor::Type.wire_code(), Some("ty"));
 
         assert_eq!(TokenColor::from_wire_code("qbd"), TokenColor::QuoteBorder);
@@ -209,6 +217,9 @@ mod tests {
         assert_eq!(TokenColor::from_wire_code("kw"), TokenColor::Keyword);
         assert_eq!(TokenColor::from_wire_code("fn"), TokenColor::Function);
         assert_eq!(TokenColor::from_wire_code("op"), TokenColor::Operator);
+        assert_eq!(TokenColor::from_wire_code("pnc"), TokenColor::Punctuation);
         assert_eq!(TokenColor::from_wire_code("ty"), TokenColor::Type);
+        assert!(TokenColor::Punctuation.allows_trailing_whitespace());
+        assert!(TokenColor::Punctuation.allows_leading_whitespace());
     }
 }
