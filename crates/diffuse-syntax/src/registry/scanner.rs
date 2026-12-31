@@ -3,8 +3,8 @@
 use crate::profile::{CharLiteralProfile, LangProfile, SingleQuoteKind};
 
 use super::unicode::{
-    scan_block, scan_bt, scan_dstr, scan_hex, scan_ident, scan_num_or_other, scan_raw,
-    scan_single_quote, scan_to_eol, scan_ws,
+    scan_block, scan_bt, scan_dstr, scan_hex, scan_ident, scan_num_or_other, scan_quoted,
+    scan_rust_raw, scan_single_quote, scan_to_eol, scan_ws,
 };
 
 /// The token spans of the syntax regex's `find_iter` — a hand-rolled
@@ -35,8 +35,16 @@ pub fn for_each_syntax_token_span(
                 scan_to_eol_bytes(bytes, i)
             } else if profile.block_comment && b == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
                 scan_block_bytes(bytes, i).unwrap_or(i + 1)
-            } else if b == b'r' {
-                scan_raw_bytes(bytes, i).unwrap_or_else(|| scan_ident_bytes(bytes, i))
+            } else if profile.raw_hash_strings && b == b'r' {
+                scan_rust_raw_bytes(bytes, i, 1).unwrap_or_else(|| scan_ident_bytes(bytes, i))
+            } else if profile.raw_hash_strings
+                && (b == b'b' || b == b'c')
+                && i + 1 < n
+                && bytes[i + 1] == b'r'
+            {
+                scan_rust_raw_bytes(bytes, i, 2).unwrap_or_else(|| scan_ident_bytes(bytes, i))
+            } else if !profile.raw_hash_strings && b == b'r' && i + 1 < n && bytes[i + 1] == b'"' {
+                scan_quoted_bytes(bytes, i + 1, b'"').unwrap_or_else(|| scan_ident_bytes(bytes, i))
             } else if b == b'"' {
                 scan_dstr_bytes(bytes, i)
             } else if b == b'\'' {
@@ -71,8 +79,16 @@ pub fn for_each_syntax_token_span(
                 scan_to_eol(&chars, i)
             } else if profile.block_comment && c == '/' && i + 1 < n && chars[i + 1].1 == '*' {
                 scan_block(&chars, i).unwrap_or(i + 1)
-            } else if c == 'r' {
-                scan_raw(&chars, i).unwrap_or_else(|| scan_ident(&chars, i))
+            } else if profile.raw_hash_strings && c == 'r' {
+                scan_rust_raw(&chars, i, 1).unwrap_or_else(|| scan_ident(&chars, i))
+            } else if profile.raw_hash_strings
+                && (c == 'b' || c == 'c')
+                && i + 1 < n
+                && chars[i + 1].1 == 'r'
+            {
+                scan_rust_raw(&chars, i, 2).unwrap_or_else(|| scan_ident(&chars, i))
+            } else if !profile.raw_hash_strings && c == 'r' && i + 1 < n && chars[i + 1].1 == '"' {
+                scan_quoted(&chars, i + 1, '"').unwrap_or_else(|| scan_ident(&chars, i))
             } else if c == '"' {
                 scan_dstr(&chars, i)
             } else if c == '\'' {
@@ -127,27 +143,32 @@ fn scan_block_bytes(bytes: &[u8], i: usize) -> Option<usize> {
 }
 
 #[inline(always)]
-fn scan_raw_bytes(bytes: &[u8], i: usize) -> Option<usize> {
+fn scan_rust_raw_bytes(bytes: &[u8], i: usize, prefix_len: usize) -> Option<usize> {
     let n = bytes.len();
-    let mut j = i + 1;
+    let mut j = i + prefix_len;
+    let mut hashes = 0usize;
     while j < n && bytes[j] == b'#' {
+        hashes += 1;
         j += 1;
     }
     if j >= n || bytes[j] != b'"' {
         return None;
     }
     j += 1;
-    while j < n && bytes[j] != b'"' {
-        j += if bytes[j] == b'\\' { 2 } else { 1 };
-    }
-    if j >= n {
-        return None;
-    }
-    j += 1;
-    while j < n && bytes[j] == b'#' {
+    while j < n {
+        if bytes[j] == b'"' {
+            let after_quote = j + 1;
+            if after_quote + hashes <= n
+                && bytes[after_quote..after_quote + hashes]
+                    .iter()
+                    .all(|&b| b == b'#')
+            {
+                return Some(after_quote + hashes);
+            }
+        }
         j += 1;
     }
-    Some(j)
+    None
 }
 
 #[inline(always)]

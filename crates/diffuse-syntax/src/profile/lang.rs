@@ -125,6 +125,9 @@ pub struct LangProfile {
     pub section_headers: bool,
     /// Single-quote parsing mode (strings, char literals, or none).
     pub single_quote: SingleQuoteKind,
+    /// Whether the language supports Rust-style hash-delimited raw strings
+    /// (`r#*"..."#*`, `br#*"..."#*`, `cr#*"..."#*`) with literal backslashes.
+    pub raw_hash_strings: bool,
     /// Precomputed single-probe union of `keywords`, `literals`,
     /// `builtin_types`, and `operator_keywords` backing
     /// [`Self::is_non_salient`].

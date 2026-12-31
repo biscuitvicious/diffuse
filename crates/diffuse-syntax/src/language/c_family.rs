@@ -274,6 +274,7 @@ pub fn c_profile() -> LangProfile {
         single_quote: crate::profile::SingleQuoteKind::Char(
             crate::profile::CharLiteralProfile::C_FAMILY,
         ),
+        raw_hash_strings: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()
@@ -331,6 +332,7 @@ pub fn cpp_profile() -> LangProfile {
         single_quote: crate::profile::SingleQuoteKind::Char(
             crate::profile::CharLiteralProfile::C_FAMILY,
         ),
+        raw_hash_strings: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()

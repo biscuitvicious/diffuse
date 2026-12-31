@@ -113,6 +113,15 @@ fn is_ident_token(tok: &str) -> bool {
 }
 
 #[inline]
+fn is_rust_raw_string_token(tok: &str) -> bool {
+    let rest = tok
+        .strip_prefix("br")
+        .or_else(|| tok.strip_prefix("cr"))
+        .or_else(|| tok.strip_prefix('r'));
+    rest.is_some_and(|r| r.trim_start_matches('#').starts_with('"'))
+}
+
+#[inline]
 fn skip_hws(text: &str) -> &str {
     text.trim_start_matches([' ', '\t'])
 }
@@ -427,7 +436,11 @@ fn for_each_classified_token_dyn<'a>(
                 }
                 SingleQuoteKind::None => TokenColor::Punctuation,
             }
-        } else if tok.starts_with('"') || tok.starts_with('`') || tok.starts_with("r\"") {
+        } else if tok.starts_with('"')
+            || tok.starts_with('`')
+            || tok.starts_with("r\"")
+            || (profile.raw_hash_strings && is_rust_raw_string_token(tok))
+        {
             TokenColor::String
         } else if tok.starts_with("0x")
             || tok.starts_with("0X")

@@ -28,31 +28,31 @@ pub(super) fn scan_block(chars: &[(usize, char)], i: usize) -> Option<usize> {
     None
 }
 
-/// `r#*"(?:[^"\\]|\\.)*"#*` — the raw string. Opening `#*` is the run before
-/// the `"`; trailing `#*` is an independent run after the closing `"`
-/// (the regex does NOT tie the counts). None if malformed.
-pub(super) fn scan_raw(chars: &[(usize, char)], i: usize) -> Option<usize> {
+/// `r#*"..."#*` / `br#*"..."#*` / `cr#*"..."#*` — Rust raw string literal.
+/// Opening `#` count must match closing `#` count; backslashes are literal.
+/// Returns `None` if malformed or unterminated.
+pub(super) fn scan_rust_raw(chars: &[(usize, char)], i: usize, prefix_len: usize) -> Option<usize> {
     let n = chars.len();
-    let mut j = i + 1;
+    let mut j = i + prefix_len;
+    let mut hashes = 0usize;
     while j < n && chars[j].1 == '#' {
+        hashes += 1;
         j += 1;
     }
     if j >= n || chars[j].1 != '"' {
         return None;
     }
     j += 1;
-    while j < n && chars[j].1 != '"' {
-        // `\\.` skips one escaped char.
-        j += if chars[j].1 == '\\' { 2 } else { 1 };
-    }
-    if j >= n {
-        return None;
-    }
-    j += 1;
-    while j < n && chars[j].1 == '#' {
+    while j < n {
+        if chars[j].1 == '"' {
+            let after_quote = j + 1;
+            if after_quote + hashes <= n && (0..hashes).all(|k| chars[after_quote + k].1 == '#') {
+                return Some(after_quote + hashes);
+            }
+        }
         j += 1;
     }
-    Some(j)
+    None
 }
 
 /// `"(?:[^"\\n]|\\.)*"` / `'...'` / `` `...` `` — to the closing quote,

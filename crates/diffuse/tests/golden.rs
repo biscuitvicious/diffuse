@@ -3979,3 +3979,53 @@ fn test_mdl_dissolves_fragmented_agents_md_and_prevents_fallback_pair() {
         assert_eq!(m.kind, RowKind::Mod);
     }
 }
+
+#[test]
+fn test_rust_raw_hash_string_classified_whole_in_golden() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    use diffuse::syntax::color::TokenColor;
+
+    let (_, out) = cached_pipeline_output("diffuse/diffcoord-anchoring");
+    let file = out
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("crates/diffuse-core/src/notes/tests.rs"))
+        .expect("crates/diffuse-core/src/notes/tests.rs in diffcoord-anchoring");
+    let row = file
+        .hunks
+        .iter()
+        .flat_map(|h| &h.rows)
+        .find(|r| r.new_line == Some(944))
+        .expect("new line 944 (plain_json raw string) in diffcoord-anchoring");
+
+    let expected_lit = r##"r#"{"id":"n2","file":"lib.rs","location":{"kind":"line","coord":{"newLineNum":5}},"text":"hi","createdAt":500}"#"##;
+    let new_line = row.new_text();
+    let lit_start = new_line
+        .find(expected_lit)
+        .unwrap_or_else(|| panic!("expected raw string literal in {new_line:?}"));
+    let lit_end = lit_start + expected_lit.len();
+
+    let mut pos = 0usize;
+    let mut covered = 0usize;
+    for run in &row.runs {
+        if matches!(run.kind, RunKind::Del | RunKind::MovedSrc) {
+            continue;
+        }
+        let end = pos + run.text.len();
+        if end > lit_start && pos < lit_end {
+            assert_eq!(
+                run.color,
+                TokenColor::String,
+                "run {:?} inside raw hash string must be TokenColor::String (row runs: {:?})",
+                run.text,
+                row.runs
+            );
+            covered += end.min(lit_end) - pos.max(lit_start);
+        }
+        pos = end;
+    }
+    assert_eq!(covered, expected_lit.len());
+}

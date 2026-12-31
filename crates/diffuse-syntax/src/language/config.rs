@@ -44,6 +44,7 @@ pub fn toml_profile() -> LangProfile {
         import_prefixes: &[],
         section_headers: true,
         single_quote: crate::profile::SingleQuoteKind::String,
+        raw_hash_strings: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()
@@ -86,6 +87,7 @@ pub fn yaml_profile() -> LangProfile {
         import_prefixes: &[],
         section_headers: false,
         single_quote: crate::profile::SingleQuoteKind::String,
+        raw_hash_strings: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()
@@ -135,6 +137,7 @@ pub fn json_profile() -> LangProfile {
         import_prefixes: &[],
         section_headers: false,
         single_quote: crate::profile::SingleQuoteKind::None,
+        raw_hash_strings: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()

@@ -741,10 +741,23 @@ fn test_attribute_highlighting_across_languages() {
     assert!(rs_doc.contains(&(TokenColor::Attribute, "doc")));
     assert!(rs_doc.contains(&(TokenColor::Operator, "=")));
     assert!(rs_doc.contains(&(TokenColor::String, r#""hi""#)));
-    // Raw string containing `#[test]` must remain a String.
-    let rs_raw = colors_of(r##"let s = r"#[test]";"##, Some(rs));
-    assert!(!rs_raw.iter().any(|&(col, _)| col == TokenColor::Attribute));
-    assert!(rs_raw.contains(&(TokenColor::String, r##"r"#[test]""##)));
+    // Raw strings containing `#[test]` must remain a single String token.
+    for raw in [r##"let s = r"#[test]";"##, r###"let s = r#"#[test]"#;"###] {
+        let rs_raw = colors_of(raw, Some(rs));
+        assert!(
+            !rs_raw.iter().any(|&(col, _)| col == TokenColor::Attribute),
+            "raw string must not trigger attribute highlighting: {rs_raw:?}"
+        );
+        let expected_lit = raw
+            .strip_prefix("let s = ")
+            .unwrap()
+            .strip_suffix(';')
+            .unwrap();
+        assert!(
+            rs_raw.contains(&(TokenColor::String, expected_lit)),
+            "expected whole raw string literal {expected_lit:?}: {rs_raw:?}"
+        );
+    }
 
     // Python / TypeScript / Java `@decorator` annotations.
     let py_prop = colors_of("    @property", Some(py));
@@ -783,5 +796,143 @@ fn test_attribute_highlighting_across_languages() {
     assert_eq!(
         colors_of("// go: not a directive", Some(go)),
         vec![(TokenColor::Comment, "// go: not a directive")]
+    );
+}
+
+#[test]
+fn test_rust_raw_hash_strings_and_non_rust_raw_strings() {
+    let rs = lang_profile("rs").expect("rs profile");
+    let py = lang_profile("py").expect("py profile");
+
+    // Plain Rust raw strings, including literal trailing backslashes.
+    for lit in [r#"r"hello""#, r#"r"foo\""#, r#"r"foo\\""#] {
+        assert_eq!(
+            colors_of(lit, Some(rs)),
+            vec![(TokenColor::String, lit)],
+            "plain Rust raw string {lit:?}"
+        );
+    }
+
+    // Hash-delimited Rust raw strings (empty, embedded quotes, adjacent quote
+    // before closing `"#`, and nested hash counts).
+    for lit in [
+        r##"r#"hello "world"!"#"##,
+        r###"r##"a "# b"##"###,
+        r##"r#"foo""#"##,
+        r##"r#""#"##,
+    ] {
+        assert_eq!(
+            colors_of(lit, Some(rs)),
+            vec![(TokenColor::String, lit)],
+            "hash-delimited Rust raw string {lit:?}"
+        );
+    }
+
+    // Extra trailing `#` stays separate Punctuation.
+    assert_eq!(
+        colors_of(r####"r##"x"###"####, Some(rs)),
+        vec![
+            (TokenColor::String, r###"r##"x"##"###),
+            (TokenColor::Punctuation, "#"),
+        ]
+    );
+
+    // Rust raw strings combined with attributes.
+    let rs_attr_str = colors_of(r##"let s = r#"#[test]"#;"##, Some(rs));
+    assert!(
+        !rs_attr_str
+            .iter()
+            .any(|&(col, _)| col == TokenColor::Attribute),
+        "raw string containing #[test] must not highlight as Attribute: {rs_attr_str:?}"
+    );
+    assert!(rs_attr_str.contains(&(TokenColor::String, r##"r#"#[test]"#"##)));
+
+    let rs_doc = colors_of(r##"#[doc = r#"hello "world""#]"##, Some(rs));
+    assert!(rs_doc.contains(&(TokenColor::Attribute, "doc")));
+    assert!(rs_doc.contains(&(TokenColor::Operator, "=")));
+    assert!(rs_doc.contains(&(TokenColor::String, r##"r#"hello "world""#"##)));
+
+    // Rust byte and C raw strings.
+    for lit in [
+        r#"br"bytes\""#,
+        r##"br#"bytes "x""#"##,
+        r#"cr"cstr\""#,
+        r##"cr#"cstr "x""#"##,
+    ] {
+        assert_eq!(
+            colors_of(lit, Some(rs)),
+            vec![(TokenColor::String, lit)],
+            "byte/C Rust raw string {lit:?}"
+        );
+    }
+
+    // Unicode fallback path (non-ASCII input line).
+    let uni = colors_of(r##"let s = r#"em — dash "quoted""#;"##, Some(rs));
+    assert!(
+        uni.contains(&(TokenColor::String, r##"r#"em — dash "quoted""#"##)),
+        "unicode raw string: {uni:?}"
+    );
+    let uni_byte = colors_of(r##"let b = br#"ü "x""#;"##, Some(rs));
+    assert!(
+        uni_byte.contains(&(TokenColor::String, r##"br#"ü "x""#"##)),
+        "unicode byte raw string: {uni_byte:?}"
+    );
+
+    // Raw string immediately followed by `(` must stay String, not Function.
+    let call_shape = colors_of(r###"r##"r#*"##("###, Some(rs));
+    assert_eq!(
+        call_shape,
+        vec![
+            (TokenColor::String, r###"r##"r#*"##"###),
+            (TokenColor::Punctuation, "("),
+        ]
+    );
+
+    // Negative cases in Rust.
+    for raw_id in ["r#match", "r#type"] {
+        assert!(
+            !colors_of(raw_id, Some(rs))
+                .iter()
+                .any(|&(col, _)| col == TokenColor::String),
+            "raw identifier {raw_id:?} must not classify as String"
+        );
+    }
+    for ident in ["break", "crate", "br", "cr", "r"] {
+        assert!(
+            !colors_of(ident, Some(rs))
+                .iter()
+                .any(|&(col, _)| col == TokenColor::String),
+            "identifier/keyword {ident:?} must not classify as String"
+        );
+    }
+    let unterm = colors_of(r##"let s = r#"unterminated "inner""##, Some(rs));
+    assert!(
+        unterm
+            .iter()
+            .any(|&(col, t)| col == TokenColor::Default && t == "r")
+            && !unterm
+                .iter()
+                .any(|&(col, t)| col == TokenColor::String && t.starts_with("r#")),
+        "unterminated raw string must not classify as a raw String: {unterm:?}"
+    );
+
+    // Non-Rust (Python) keeps backslash-escaped quotes and `#` comments.
+    assert_eq!(
+        colors_of(r#"r"foo\"bar""#, Some(py)),
+        vec![(TokenColor::String, r#"r"foo\"bar""#)]
+    );
+    assert_eq!(
+        colors_of(r##"r"foo"#comment"##, Some(py)),
+        vec![
+            (TokenColor::String, r#"r"foo""#),
+            (TokenColor::Comment, "#comment"),
+        ]
+    );
+    assert_eq!(
+        colors_of(r##"r#"foo"#"##, Some(py)),
+        vec![
+            (TokenColor::Default, "r"),
+            (TokenColor::Comment, r##"#"foo"#"##),
+        ]
     );
 }
