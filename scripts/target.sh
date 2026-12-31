@@ -706,7 +706,7 @@ run_target_verification() {
                 "${driver[@]}" test --no-run --workspace --all-targets --target "$target" --quiet
                 ;;
             check)
-                cargo check --workspace --no-default-features --target "$target" --quiet
+                cargo check --workspace --tests --no-default-features --target "$target" --quiet
                 ;;
             *)
                 echo "Unknown verification tier: $tier" >&2

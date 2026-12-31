@@ -12,7 +12,7 @@ ORIGINAL_ARGS=("$@")
 fmt_mode=apply
 clippy_mode=apply
 no_test=false
-cross=false
+cross="check"
 no_install=false
 TARGET_EXPLICIT=false
 if [ -n "${TARGET:-}" ] || [ -n "${DIFFUSE_TARGET:-}" ]; then
@@ -35,12 +35,16 @@ while [[ $# -gt 0 ]]; do
             no_test=true
             shift
             ;;
-        --cross | --cross=check)
-            cross="check"
+        --no-cross)
+            cross=false
             shift
             ;;
-        --cross=test)
+        --cross | --cross=test)
             cross="test"
+            shift
+            ;;
+        --cross=check)
+            cross="check"
             shift
             ;;
         --cross=*)
@@ -208,13 +212,12 @@ if [ "$no_install" != true ]; then
 fi
 
 # 7. Cross-target verification across all non-host CI release targets
-#    Default: skipped (enable explicitly with `--cross` / `--cross=check` or `--cross=test`).
-#    With `--cross` / `--cross=check`: fast strict compile check (`cargo check` with `-D warnings`).
-#    With `--cross=test`: auto-detects available cross toolchains and runners on
+#    Default: fast strict compile check (`--cross=check`: `cargo check --tests` with `-D warnings`; opt out with `--no-cross`).
+#    With `--cross` / `--cross=test`: auto-detects available cross toolchains and runners on
 #    the current host and executes the highest achievable tier per target:
 #      test  -> full workspace tests (native, Rosetta 2, binfmt_misc/QEMU, or Wine)
 #      build -> full workspace test binary compilation & linking (--no-run)
-#      check -> strict compile check (RUSTFLAGS="-D warnings" cargo check)
+#      check -> strict compile check (RUSTFLAGS="-D warnings" cargo check --tests)
 if [ "$cross" != false ] && [ "$TARGET_EXPLICIT" != true ]; then
     echo
     if [ "$cross" = "test" ]; then
@@ -244,7 +247,7 @@ if [ "$cross" != false ] && [ "$TARGET_EXPLICIT" != true ]; then
             tier="check"
             builder="none"
             runner="none"
-            detail="cargo check"
+            detail="cargo check --tests"
         fi
         cross_targets+=("$cross_target")
         cross_tiers+=("$tier")
@@ -294,5 +297,5 @@ total_end=$(date +%s%N)
 echo
 echo "-----{ DONE: ALL CHECKS PASSED CLEANLY! ($(time_diff_sec "$total_start" "$total_end")s) }-----"
 if [ "$cross" != "test" ] && [ "$TARGET_EXPLICIT" != true ]; then
-    echo "Tip: run ./scripts/check.sh --cross (= --cross=check) for compile-only cross-target checks, or --cross=test for the full cross-platform test matrix (recommended before pushing to release or after cross-platform sensitive changes)."
+    echo "Tip: run ./scripts/check.sh --cross (= --cross=test) for the full cross-platform test matrix (recommended before pushing to release or after cross-platform sensitive changes)."
 fi

@@ -1444,7 +1444,6 @@ fn test_windows_backslash_drive_prefix_and_lone_surrogate_wire_paths() {
     let notes_path = tmp.path().join("notes.json");
     let mut db = crate::notes::NotesDB::new();
     db.add(
-        "repo",
         "",
         crate::notes::ReviewNote {
             id: "n1".to_string(),
@@ -1454,7 +1453,12 @@ fn test_windows_backslash_drive_prefix_and_lone_surrogate_wire_paths() {
             ..Default::default()
         },
     );
-    crate::notes::save_notes(&notes_path, &db).expect("save notes DB with surrogate file key");
+    db.save(
+        &notes_path,
+        crate::notes::NotesStorageFormat::RepoKey,
+        Some("repo"),
+    )
+    .expect("save notes DB with surrogate file key");
     let raw = std::fs::read_to_string(&notes_path).expect("read saved notes");
     assert!(raw.contains("dir_\u{FFFD}/file.rs"));
 }
