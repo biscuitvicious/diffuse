@@ -268,12 +268,7 @@ impl AppState {
         mut file: OutputFile,
     ) -> (usize, ActiveFileChange) {
         let path = file.path.clone();
-        Self::sync_notes_on_file(
-            &mut file,
-            &self.notes,
-            self.spec.repo_key(),
-            self.spec.rev_key(),
-        );
+        Self::sync_notes_on_file(&mut file, &self.notes, self.spec.rev_key());
         let (base_idx, base_change) = match self
             .base_output
             .files

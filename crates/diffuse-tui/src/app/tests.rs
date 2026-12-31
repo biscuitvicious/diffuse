@@ -237,7 +237,7 @@ fn test_note_commit_persists_and_deletes() {
     state.commit_note_draft().expect("note commit must succeed");
     assert!(state.note_draft.is_none());
 
-    let notes: Vec<_> = notes_for_file(&state.notes, "test_repo", "", &file).collect();
+    let notes: Vec<_> = notes_for_file(&state.notes, "", &file).collect();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].text, "check this **carefully**");
     assert!(
@@ -245,9 +245,13 @@ fn test_note_commit_persists_and_deletes() {
         "note must anchor to a real row coordinate"
     );
 
-    let on_disk = load_notes(&notes_path);
+    let on_disk = load_notes(
+        &notes_path,
+        diffuse_core::notes::NotesStorageFormat::RepoKey,
+        Some("test_repo"),
+    );
     assert_eq!(
-        notes_for_file(&on_disk, "test_repo", "", &file).count(),
+        notes_for_file(&on_disk, "", &file).count(),
         1,
         "commit must persist through the notes DB file"
     );
@@ -262,16 +266,16 @@ fn test_note_commit_persists_and_deletes() {
     state.move_down();
     state.delete_note();
     assert!(
-        notes_for_file(&state.notes, "test_repo", "", &file)
-            .next()
-            .is_none(),
+        notes_for_file(&state.notes, "", &file).next().is_none(),
         "delete must remove the note from the DB"
     );
-    let on_disk2 = load_notes(&notes_path);
+    let on_disk2 = load_notes(
+        &notes_path,
+        diffuse_core::notes::NotesStorageFormat::RepoKey,
+        Some("test_repo"),
+    );
     assert!(
-        notes_for_file(&on_disk2, "test_repo", "", &file)
-            .next()
-            .is_none(),
+        notes_for_file(&on_disk2, "", &file).next().is_none(),
         "delete must persist the removal"
     );
 }

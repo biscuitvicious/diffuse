@@ -13,8 +13,10 @@ pub fn handle_list(
     notes_args: &NotesArgs,
     args: &Args,
     db: &NotesDB,
+    notes_path: &Path,
+    notes_format: NotesStorageFormat,
     repo: Repo,
-    repo_key: &str,
+    repo_key: Option<&str>,
     current_dir: &Path,
 ) -> io::Result<()> {
     let (resolved, in_progress, all, show_source, json, markdown, sub_revision, list_rev) =
@@ -75,15 +77,16 @@ pub fn handle_list(
         }
     } else {
         ReviewSubject::DiffStream {
-            label: repo_key.to_string(),
+            label: repo_key.unwrap_or_default().to_string(),
         }
     };
     let notes_scope = ReviewSpec::resolve_notes_scope(
         &subject,
-        default_notes_path(),
-        Some(repo_key.to_string()),
+        notes_path.to_path_buf(),
+        repo_key.map(ToString::to_string),
         args.rev_key.clone(),
-    );
+    )
+    .with_format(notes_format);
     let rev_keys = notes_scope.matched_rev_keys(db);
     let list_spec = ReviewSpec {
         subject,
@@ -92,16 +95,14 @@ pub fn handle_list(
     };
 
     let mut all_notes: Vec<(&Path, &ReviewNote)> = Vec::new();
-    if let Some(rev_map) = db.get(repo_key) {
-        for rk in &rev_keys {
-            if let Some(file_map) = rev_map.get(*rk) {
-                for (file, notes) in file_map {
-                    if !list_spec.matches_path(file, current_dir) {
-                        continue;
-                    }
-                    for note in notes {
-                        all_notes.push((file.as_path(), note));
-                    }
+    for rk in &rev_keys {
+        if let Some(file_map) = db.get(*rk) {
+            for (file, notes) in file_map {
+                if !list_spec.matches_path(file, current_dir) {
+                    continue;
+                }
+                for note in notes {
+                    all_notes.push((file.as_path(), note));
                 }
             }
         }

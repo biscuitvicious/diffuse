@@ -35,12 +35,11 @@ pub fn stream_git_repo_to_producer(
     producer: crate::streaming::StreamingProducer,
     meta_tx: &std::sync::mpsc::Sender<Result<crate::streaming::GitRepoMeta, String>>,
     notes_db: Option<&crate::notes::NotesDB>,
-    repo_key: Option<&str>,
     rev_key: Option<&str>,
 ) {
     let compare = diffuse_git::GitCompare::from_args(base_args, staged);
     stream_git_compare_to_producer(
-        repo_root, &compare, paths, context, producer, meta_tx, notes_db, repo_key, rev_key,
+        repo_root, &compare, paths, context, producer, meta_tx, notes_db, rev_key,
     );
 }
 
@@ -65,7 +64,6 @@ pub fn stream_git_compare_to_producer(
     producer: crate::streaming::StreamingProducer,
     meta_tx: &std::sync::mpsc::Sender<Result<crate::streaming::GitRepoMeta, String>>,
     notes_db: Option<&crate::notes::NotesDB>,
-    repo_key: Option<&str>,
     rev_key: Option<&str>,
 ) {
     if !is_inside_work_tree(repo_root) {
@@ -159,15 +157,9 @@ pub fn stream_git_compare_to_producer(
 
     // Unmodified files carrying review notes.
     if let Some(db) = notes_db {
-        let default_repo_key = repo_root
-            .canonicalize()
-            .unwrap_or_else(|_| repo_root.to_path_buf());
-        let default_repo_key_str = default_repo_key.to_string_lossy();
-        let effective_repo_key = repo_key.or(Some(default_repo_key_str.as_ref()));
         let default_rev_key = compare.notes_rev_key(&git_repo);
         let effective_rev_key = rev_key.or(default_rev_key.as_deref());
-        let note_files =
-            crate::notes::note_files_for_repo(db, effective_repo_key, effective_rev_key);
+        let note_files = crate::notes::note_files_for_repo(db, effective_rev_key);
         for file_path in note_files {
             if seen_paths.contains(&file_path) {
                 continue;
@@ -188,8 +180,7 @@ pub fn stream_git_compare_to_producer(
 
             if let Some(c) = content {
                 let file_lines = crate::pipeline::split_content_lines(&c);
-                let file_notes =
-                    crate::notes::query_notes_for_file(db, repo_key, rev_key, &file_path);
+                let file_notes = crate::notes::query_notes_for_file(db, rev_key, &file_path);
                 if file_notes.is_empty() {
                     continue;
                 }

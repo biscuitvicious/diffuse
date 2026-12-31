@@ -9,7 +9,7 @@ use std::{
 use super::AppState;
 use crate::{
     core::{
-        DEFAULT_EXPAND_LINES, GitCompare, NotesScope, ReviewSpec, ReviewSubject, notes::load_notes,
+        DEFAULT_EXPAND_LINES, GitCompare, NotesScope, ReviewSpec, ReviewSubject,
         wire::PipelineOutput,
     },
     render::DiffuseTheme,
@@ -58,7 +58,11 @@ impl AppState {
 
         let hunk_meta = Self::build_hunk_meta(&output);
 
-        let loaded_notes = spec.notes_db_path().map(load_notes).unwrap_or_default();
+        let loaded_notes = spec
+            .notes
+            .as_ref()
+            .map(NotesScope::load)
+            .unwrap_or_default();
         let repo_display = spec.display_name();
         let commit_range = spec.commit_range();
         let mut state = Self {
@@ -270,10 +274,28 @@ impl AppState {
     /// Replace the active [`ReviewSpec`], synchronizing cached display name,
     /// commit range, and notes state.
     pub fn with_spec(mut self, spec: ReviewSpec) -> Self {
-        let prev_db = self.spec.notes_db_path().map(PathBuf::from);
-        let next_db = spec.notes_db_path().map(PathBuf::from);
-        if prev_db != next_db {
-            self.notes = next_db.as_deref().map(load_notes).unwrap_or_default();
+        let prev_key = self.spec.notes.as_ref().map(|n| {
+            (
+                n.db_path.as_path(),
+                n.format,
+                (n.format == crate::core::notes::NotesStorageFormat::RepoKey)
+                    .then_some(n.repo_key.as_str()),
+            )
+        });
+        let next_key = spec.notes.as_ref().map(|n| {
+            (
+                n.db_path.as_path(),
+                n.format,
+                (n.format == crate::core::notes::NotesStorageFormat::RepoKey)
+                    .then_some(n.repo_key.as_str()),
+            )
+        });
+        if prev_key != next_key {
+            self.notes = spec
+                .notes
+                .as_ref()
+                .map(NotesScope::load)
+                .unwrap_or_default();
         }
         self.repo = spec.display_name();
         self.commit_range = spec.commit_range();
@@ -313,6 +335,7 @@ impl AppState {
                 .clone()
                 .or_else(|| subject.default_rev_key());
             NotesScope::new(existing.db_path.clone(), repo_key, rev_key)
+                .with_format(existing.format)
         });
         let spec = ReviewSpec {
             subject,

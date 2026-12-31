@@ -92,17 +92,23 @@ hydrate context, token classification, and function boundary pairing."
     pub new_dir: Option<PathBuf>,
 
     // Review Notes
-    /// Path to notes database file (default:
-    /// ~/.local/state/diffuse/notes.json).
+    /// Path to notes database file (default: <git-dir>/diffuse/notes.json, or
+    /// ~/.local/state/diffuse/notes.json outside a git repository).
     #[arg(
         long,
         value_name = "PATH",
         value_hint = clap::ValueHint::FilePath,
         global = true,
         help_heading = "Review Notes",
-        help = "Path to notes database file (default: ~/.local/state/diffuse/notes.json)",
+        help = "Path to notes database file (default: <git-dir>/diffuse/notes.json)",
         long_help = "Path to the JSON review notes database file. \
-Defaults to $XDG_STATE_HOME/diffuse/notes.json (or ~/.local/state/diffuse/notes.json)."
+Inside a git repository, defaults to <git-dir>/diffuse/notes.json (per worktree, \
+unwrapped without an outer repository key). Outside a git repository, falls \
+back to $XDG_STATE_HOME/diffuse/notes.json (or ~/.local/state/diffuse/notes.json) \
+in repository-keyed format. When --notes-file points to an existing non-empty \
+file, its detected layout is preserved; new files default to the unwrapped \
+no-repo-key layout unless --repo-key <KEY> is provided (or --repo-key \"\" to \
+force no-repo-key)."
     )]
     pub notes_file: Option<PathBuf>,
 

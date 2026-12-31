@@ -2,7 +2,6 @@
 
 Outstanding work items.
 
-- [ ] **Project-local notes storage (git metadata)**: Store review notes directly in project git metadata and refs by default, rather than in global database storage.
 - [ ] **Widen golden corpus**: Expand captured fixtures to 50–100+ realistic code diffs across diverse programming languages.
   - *Multi-language diversity*: Rust, C/C++, Go, Zig, TypeScript, JavaScript, Python, JSON, YAML, Markdown, SQL, Shell.
 - [ ] **Remove `termina 0.3.3` workaround once upstream fixes land**:

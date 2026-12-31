@@ -35,9 +35,9 @@ impl AppState {
         let opts = diffuse_core::PipelineOptions::default()
             .with_notes(
                 Some(self.notes.clone()),
-                self.spec.repo_key().map(ToString::to_string),
                 self.spec.rev_key().map(ToString::to_string),
             )
+            .with_repo_key(self.spec.repo_key().map(ToString::to_string))
             .with_expand_lines(self.expand_lines);
         let (repo_root_opt, compare_opt) = match self.spec.git_subject() {
             Some((root, compare)) => (Some(root), Some(compare)),
@@ -137,7 +137,8 @@ impl AppState {
 
             thread::spawn(move || {
                 let opts = diffuse_core::PipelineOptions::default()
-                    .with_notes(Some(notes), repo_key, rev_key)
+                    .with_notes(Some(notes), rev_key)
+                    .with_repo_key(repo_key)
                     .with_expand_lines(expand_lines);
                 if let Some(rendered) = diffuse_core::pipeline::render_file_from_source(
                     &source,

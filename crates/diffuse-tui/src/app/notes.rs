@@ -140,7 +140,7 @@ index 3333333..4444444 100644
         state.commit_note_draft().expect("note commit must succeed");
         assert!(state.note_draft.is_none());
 
-        let notes: Vec<_> = notes_for_file(&state.notes, "test_repo", "", &file).collect();
+        let notes: Vec<_> = notes_for_file(&state.notes, "", &file).collect();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].text, "check this **carefully**");
         assert!(
@@ -148,9 +148,13 @@ index 3333333..4444444 100644
             "note must anchor to a real row coordinate"
         );
 
-        let on_disk = load_notes(&notes_path);
+        let on_disk = load_notes(
+            &notes_path,
+            diffuse_core::notes::NotesStorageFormat::RepoKey,
+            Some("test_repo"),
+        );
         assert_eq!(
-            notes_for_file(&on_disk, "test_repo", "", &file).count(),
+            notes_for_file(&on_disk, "", &file).count(),
             1,
             "commit must persist through the notes DB file"
         );
@@ -165,16 +169,16 @@ index 3333333..4444444 100644
         state.move_down();
         state.delete_note();
         assert!(
-            notes_for_file(&state.notes, "test_repo", "", &file)
-                .next()
-                .is_none(),
+            notes_for_file(&state.notes, "", &file).next().is_none(),
             "delete must remove the note from the DB"
         );
-        let on_disk2 = load_notes(&notes_path);
+        let on_disk2 = load_notes(
+            &notes_path,
+            diffuse_core::notes::NotesStorageFormat::RepoKey,
+            Some("test_repo"),
+        );
         assert!(
-            notes_for_file(&on_disk2, "test_repo", "", &file)
-                .next()
-                .is_none(),
+            notes_for_file(&on_disk2, "", &file).next().is_none(),
             "delete must persist the removal"
         );
     }
@@ -204,25 +208,20 @@ index 3333333..4444444 100644
             "expected undo hint after add note, got {:?}",
             state.status_message
         );
-        assert_eq!(
-            notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").count(),
-            1
-        );
+        assert_eq!(notes_for_file(&state.notes, "", "filesystem.rs").count(), 1);
         state.execute(crate::command::TuiCommand::Undo);
-        assert_eq!(
-            notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").count(),
-            0
+        assert_eq!(notes_for_file(&state.notes, "", "filesystem.rs").count(), 0);
+        let on_disk = diffuse_core::notes::load_notes(
+            &notes_path,
+            diffuse_core::notes::NotesStorageFormat::RepoKey,
+            Some("test_repo"),
         );
-        let on_disk = diffuse_core::notes::load_notes(&notes_path);
-        assert_eq!(
-            notes_for_file(&on_disk, "test_repo", "", "filesystem.rs").count(),
-            0
-        );
+        assert_eq!(notes_for_file(&on_disk, "", "filesystem.rs").count(), 0);
 
         // Re-add note for edit/delete tests.
         state.note_draft = Some("original text".into());
         state.commit_note_draft().expect("add note must succeed");
-        let note_id = notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+        let note_id = notes_for_file(&state.notes, "", "filesystem.rs")
             .next()
             .unwrap()
             .id
@@ -241,7 +240,7 @@ index 3333333..4444444 100644
                 .contains("Ctrl+z to undo")
         );
         assert_eq!(
-            notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+            notes_for_file(&state.notes, "", "filesystem.rs")
                 .next()
                 .unwrap()
                 .text,
@@ -249,7 +248,7 @@ index 3333333..4444444 100644
         );
         state.execute(crate::command::TuiCommand::Undo);
         assert_eq!(
-            notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+            notes_for_file(&state.notes, "", "filesystem.rs")
                 .next()
                 .unwrap()
                 .text,
@@ -265,7 +264,7 @@ index 3333333..4444444 100644
         // Undoing still reverts the edit, not the status cycle.
         state.execute(crate::command::TuiCommand::Undo);
         assert_eq!(
-            notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+            notes_for_file(&state.notes, "", "filesystem.rs")
                 .next()
                 .unwrap()
                 .text,
@@ -286,10 +285,7 @@ index 3333333..4444444 100644
             .expect("note visual line must exist");
         state.vis_line = note_vis;
         state.delete_note();
-        assert_eq!(
-            notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").count(),
-            0
-        );
+        assert_eq!(notes_for_file(&state.notes, "", "filesystem.rs").count(), 0);
         assert!(
             state
                 .status_message
@@ -303,7 +299,7 @@ index 3333333..4444444 100644
         state.row_idx = state.flat.len().saturating_sub(1);
         state.vis_line = 0;
         state.execute(crate::command::TuiCommand::Undo);
-        let restored = notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+        let restored = notes_for_file(&state.notes, "", "filesystem.rs")
             .next()
             .expect("deleted note must be restored");
         assert_eq!(restored.text, "original text");
@@ -318,22 +314,13 @@ index 3333333..4444444 100644
         state.vis_line = 0;
         state.note_draft = Some("second note".into());
         state.commit_note_draft().expect("second note commit");
-        assert_eq!(
-            notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").count(),
-            2
-        );
+        assert_eq!(notes_for_file(&state.notes, "", "filesystem.rs").count(), 2);
         state.row_idx = 1;
         state.toggle_selection();
         state.row_idx = 2;
         state.delete_note();
-        assert_eq!(
-            notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").count(),
-            0
-        );
+        assert_eq!(notes_for_file(&state.notes, "", "filesystem.rs").count(), 0);
         state.execute(crate::command::TuiCommand::Undo);
-        assert_eq!(
-            notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").count(),
-            2
-        );
+        assert_eq!(notes_for_file(&state.notes, "", "filesystem.rs").count(), 2);
     }
 }

@@ -1255,7 +1255,6 @@ where
     F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
 {
     let notes_db = opts.notes_db.clone();
-    let target_repo_key = opts.target_repo_key.clone();
     let target_rev_key = opts.target_rev_key.clone();
     let (producer, consumer) = spawn_streaming_pipeline_mapped(worker_count, opts, map_fn);
     let (meta_tx, meta_rx) = channel::<Result<GitRepoMeta, String>>();
@@ -1270,7 +1269,6 @@ where
             producer,
             &meta_tx,
             notes_db.as_ref(),
-            target_repo_key.as_deref(),
             target_rev_key.as_deref(),
         );
     });
@@ -1319,7 +1317,6 @@ where
     F: Fn(usize, OutputFile) -> T + Send + Sync + 'static,
 {
     let notes_db = opts.notes_db.clone();
-    let target_repo_key = opts.target_repo_key.clone();
     let target_rev_key = opts.target_rev_key.clone();
     let (producer, consumer) = spawn_streaming_pipeline_mapped(worker_count, opts, map_fn);
     let (meta_tx, meta_rx) = channel::<Result<GitRepoMeta, String>>();
@@ -1333,7 +1330,6 @@ where
             producer,
             &meta_tx,
             notes_db.as_ref(),
-            target_repo_key.as_deref(),
             target_rev_key.as_deref(),
         );
     });

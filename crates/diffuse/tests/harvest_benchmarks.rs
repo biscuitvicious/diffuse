@@ -435,8 +435,14 @@ fn test_harvest_cli_tool_harvests_associated_notes() {
         diffuse::core::ReviewSpec::resolve_notes_scope(&subject, notes_path.clone(), None, None);
     let repo_k = scope.repo_key.as_str();
     let rev_k = scope.rev_key.as_deref().unwrap();
-    diffuse::core::notes::add_note(&mut db, repo_k, rev_k, note);
-    diffuse::core::notes::save_notes(&notes_path, &db).unwrap();
+    diffuse::core::notes::add_note(&mut db, rev_k, note);
+    diffuse::core::notes::save_notes(
+        &notes_path,
+        &db,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some(repo_k),
+    )
+    .unwrap();
 
     // 1. Harvest commit with --notes-file
     let corpus_dir = dir.path().join("notes_corpus");
@@ -463,13 +469,13 @@ fn test_harvest_cli_tool_harvests_associated_notes() {
         "fixture/notes.json must be written"
     );
     let harvested_notes =
-        diffuse::core::notes::load_notes(&corpus_dir.join("fixture").join("notes.json"));
+        diffuse::core::notes::load_multi_repo_notes(&corpus_dir.join("fixture").join("notes.json"));
     let file_notes = harvested_notes
         .get(repo_k)
         .unwrap()
         .get(rev_k)
         .unwrap()
-        .get("src/kernel/driver_0.c")
+        .get(Path::new("src/kernel/driver_0.c"))
         .unwrap();
     assert_eq!(file_notes.len(), 1);
     assert_eq!(file_notes[0].id, "note-1");

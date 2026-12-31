@@ -9,7 +9,7 @@ use std::{
 
 use serde::Serialize;
 
-use diffuse::core::notes::NotesDB;
+use diffuse::core::notes::MultiRepoNotesDB;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,7 +31,7 @@ pub struct FixtureOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rev_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub notes: Option<NotesDB>,
+    pub notes: Option<MultiRepoNotesDB>,
 }
 
 /// Detects whether `repo_root` is the diffuse codebase using Cargo metadata /

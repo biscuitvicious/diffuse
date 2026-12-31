@@ -47,7 +47,7 @@ fn test_targeted_note_deletion_multiple_notes_on_same_row() {
     // Delete targeted note
     state.delete_note();
 
-    let remaining: Vec<_> = notes_for_file(&state.notes, "test_repo", "", &file).collect();
+    let remaining: Vec<_> = notes_for_file(&state.notes, "", &file).collect();
     assert_eq!(remaining.len(), 1);
     assert_ne!(remaining[0].id, note2_id);
     assert_eq!(remaining[0].text, "First note");
@@ -77,7 +77,7 @@ fn test_delete_note_disabled_on_diff_row_without_selection() {
         state.status_message.as_ref().map(|s| s.text.as_str()),
         Some("no note here")
     );
-    let notes: Vec<_> = notes_for_file(&state.notes, "test_repo", "", &file).collect();
+    let notes: Vec<_> = notes_for_file(&state.notes, "", &file).collect();
     assert_eq!(notes.len(), 1, "note must not be deleted from code line");
 }
 
@@ -93,8 +93,7 @@ fn test_note_status_cycling_open_progress_resolved() {
     state.note_draft = Some("Cycle me".into());
     state.commit_note_draft().expect("note commit must succeed");
 
-    let file_notes: Vec<_> =
-        notes_for_file(&state.notes, "test_repo", "", "filesystem.rs").collect();
+    let file_notes: Vec<_> = notes_for_file(&state.notes, "", "filesystem.rs").collect();
     assert_eq!(file_notes.len(), 1);
     assert_eq!(file_notes[0].status, NoteStatus::Open);
     assert_eq!(state.base_output.files[0].counts.notes, 1);
@@ -107,7 +106,7 @@ fn test_note_status_cycling_open_progress_resolved() {
     // Cycle 1: Open -> InProgress
     let cycled = state.cycle_note_status();
     assert!(cycled);
-    let n = notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+    let n = notes_for_file(&state.notes, "", "filesystem.rs")
         .next()
         .unwrap();
     assert_eq!(n.status, NoteStatus::InProgress);
@@ -131,7 +130,7 @@ fn test_note_status_cycling_open_progress_resolved() {
     // Cycle 2: InProgress -> Resolved
     let cycled2 = state.cycle_note_status();
     assert!(cycled2);
-    let n = notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+    let n = notes_for_file(&state.notes, "", "filesystem.rs")
         .next()
         .unwrap();
     assert_eq!(n.status, NoteStatus::Resolved);
@@ -158,7 +157,7 @@ fn test_note_status_cycling_open_progress_resolved() {
     // Even when hidden in callouts, cycling while on coordinate still works
     let cycled3 = state.cycle_note_status();
     assert!(cycled3);
-    let n = notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+    let n = notes_for_file(&state.notes, "", "filesystem.rs")
         .next()
         .unwrap();
     assert_eq!(n.status, NoteStatus::Open);
@@ -248,7 +247,7 @@ fn test_toggle_show_note_source() {
         }],
         ..Default::default()
     };
-    add_note(&mut state.notes, "test_repo", "", unanchored_note);
+    add_note(&mut state.notes, "", unanchored_note);
     state.bump_notes();
 
     let src = "let test_var = 123;";
@@ -340,7 +339,7 @@ fn test_show_source_only_on_unanchored_notes() {
         }],
         ..Default::default()
     };
-    add_note(&mut state.notes, "test_repo", "", unanchored_note);
+    add_note(&mut state.notes, "", unanchored_note);
     state.bump_notes();
 
     // Toggle show_note_source on
@@ -351,7 +350,7 @@ fn test_show_source_only_on_unanchored_notes() {
     // Anchored note at content_row must NOT display original source rows!
     let anchored_callout = &callouts_on[&content_row];
     let anchored_src = {
-        let n = notes_for_file(&state.notes, "test_repo", "", &file)
+        let n = notes_for_file(&state.notes, "", &file)
             .find(|n| n.text == "Anchored note")
             .unwrap();
         n.original_source_rows[0].text()
@@ -418,7 +417,7 @@ fn test_event_keybindings_x_z_and_shift_s() {
         &mut state,
         KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
     );
-    let n = notes_for_file(&state.notes, "test_repo", "", "filesystem.rs")
+    let n = notes_for_file(&state.notes, "", "filesystem.rs")
         .next()
         .unwrap();
     assert_eq!(n.status, NoteStatus::InProgress);

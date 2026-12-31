@@ -9,8 +9,7 @@ use diffuse_git::mutation::{
 use crate::{
     app::{AppState, VisualTarget},
     core::notes::{
-        DiffCoord, NoteLocation, ReviewNote, add_note, remove_note_by_id, save_notes,
-        update_note_text,
+        DiffCoord, NoteLocation, ReviewNote, add_note, remove_note_by_id, update_note_text,
     },
     types::FlatRowKind,
 };
@@ -45,7 +44,6 @@ pub enum UndoEntry {
         old_line: Option<u32>,
     },
     NoteAdd {
-        repo_key: String,
         rev_key: String,
         file: PathBuf,
         note_id: String,
@@ -53,14 +51,12 @@ pub enum UndoEntry {
         old_line: Option<u32>,
     },
     NoteEdit {
-        repo_key: String,
         rev_key: String,
         file: PathBuf,
         note_id: String,
         old_text: String,
     },
     NoteDelete {
-        repo_key: String,
         rev_key: String,
         file: PathBuf,
         notes: Vec<ReviewNote>,
@@ -180,7 +176,6 @@ impl AppState {
                 true
             }
             UndoEntry::NoteAdd {
-                repo_key,
                 rev_key,
                 file,
                 note_id,
@@ -191,15 +186,14 @@ impl AppState {
                     self.set_status_message("cannot undo: notes disabled".into(), false);
                     return false;
                 };
-                remove_note_by_id(&mut self.notes, &repo_key, &rev_key, &file, &note_id);
-                let _ = save_notes(&notes_scope.db_path, &self.notes);
+                remove_note_by_id(&mut self.notes, &rev_key, &file, &note_id);
+                let _ = notes_scope.save(&self.notes);
                 self.finish_note_undo(&file);
                 self.jump_to_undo_location(&file, new_line, old_line, None);
                 self.set_status_message("undid add note".to_string(), true);
                 true
             }
             UndoEntry::NoteEdit {
-                repo_key,
                 rev_key,
                 file,
                 note_id,
@@ -209,26 +203,17 @@ impl AppState {
                     self.set_status_message("cannot undo: notes disabled".into(), false);
                     return false;
                 };
-                let fallback =
-                    crate::core::notes::find_note_in_repo(&self.notes, &repo_key, &note_id)
-                        .map(|(_, _, n)| location_line_anchor(&n.location))
-                        .unwrap_or((None, None));
-                update_note_text(
-                    &mut self.notes,
-                    &repo_key,
-                    &rev_key,
-                    &file,
-                    &note_id,
-                    old_text,
-                );
-                let _ = save_notes(&notes_scope.db_path, &self.notes);
+                let fallback = crate::core::notes::find_note_in_repo(&self.notes, &note_id)
+                    .map(|(_, _, n)| location_line_anchor(&n.location))
+                    .unwrap_or((None, None));
+                update_note_text(&mut self.notes, &rev_key, &file, &note_id, old_text);
+                let _ = notes_scope.save(&self.notes);
                 self.finish_note_undo(&file);
                 self.jump_to_undo_location(&file, fallback.0, fallback.1, Some(&note_id));
                 self.set_status_message("undid edit note".to_string(), true);
                 true
             }
             UndoEntry::NoteDelete {
-                repo_key,
                 rev_key,
                 file,
                 notes,
@@ -242,9 +227,9 @@ impl AppState {
                     .first()
                     .map(|n| (n.id.clone(), location_line_anchor(&n.location)));
                 for note in notes {
-                    add_note(&mut self.notes, &repo_key, &rev_key, note);
+                    add_note(&mut self.notes, &rev_key, note);
                 }
-                let _ = save_notes(&notes_scope.db_path, &self.notes);
+                let _ = notes_scope.save(&self.notes);
                 self.finish_note_undo(&file);
                 if let Some((note_id, (new_line, old_line))) = focus {
                     self.jump_to_undo_location(&file, new_line, old_line, Some(&note_id));

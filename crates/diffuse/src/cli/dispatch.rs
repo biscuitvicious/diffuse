@@ -17,7 +17,7 @@ use diffuse::{
         validate_git_pathspecs,
     },
     git::{Repository, diff_paths_with_pathspecs, is_inside_work_tree},
-    notes::{default_notes_path, load_notes},
+    notes::resolve_notes_location,
     prelude::*,
     render::{
         Badge, GutterSide, MarkdownFileSummary, render_file_diff_projected, render_file_markdown,
@@ -311,8 +311,8 @@ fn dispatch_path_diff(
         diffuse::git::WhitespaceMode::TrimEquality,
     )?;
 
-    let notes_path = args.notes_file.clone().unwrap_or_else(default_notes_path);
-    let loaded_db = load_notes(&notes_path);
+    let (notes_path, notes_format) =
+        resolve_notes_location(args.notes_file.clone(), None, args.repo_key.as_deref());
 
     let subject = ReviewSubject::Paths {
         old: p1.to_path_buf(),
@@ -323,7 +323,9 @@ fn dispatch_path_diff(
         notes_path,
         args.repo_key.clone(),
         args.rev_key.clone(),
-    );
+    )
+    .with_format(notes_format);
+    let loaded_db = notes_scope.load();
     let spec = ReviewSpec {
         subject,
         paths: pathspecs.to_vec(),
@@ -338,11 +340,8 @@ fn dispatch_path_diff(
         );
 
     let pipeline_opts = PipelineOptions::default()
-        .with_notes(
-            Some(loaded_db),
-            spec.repo_key().map(ToString::to_string),
-            spec.rev_key().map(ToString::to_string),
-        )
+        .with_notes(Some(loaded_db), spec.rev_key().map(ToString::to_string))
+        .with_repo_key(spec.repo_key().map(ToString::to_string))
         .with_show_resolved(show_resolved)
         .with_visual_context(args.context)
         .with_expand_lines(args.expand_lines)
@@ -416,8 +415,8 @@ fn dispatch_diff_stream(
     stdout_tty: bool,
     colorize: bool,
 ) -> io::Result<()> {
-    let notes_path = args.notes_file.clone().unwrap_or_else(default_notes_path);
-    let loaded_db = load_notes(&notes_path);
+    let (notes_path, notes_format) =
+        resolve_notes_location(args.notes_file.clone(), None, args.repo_key.as_deref());
 
     let subject = match diff_opt {
         Some(path) => ReviewSubject::PatchFile(path.to_path_buf()),
@@ -430,7 +429,9 @@ fn dispatch_diff_stream(
         notes_path,
         args.repo_key.clone(),
         args.rev_key.clone(),
-    );
+    )
+    .with_format(notes_format);
+    let loaded_db = notes_scope.load();
     let spec = ReviewSpec {
         subject,
         paths: pathspecs.to_vec(),
@@ -445,11 +446,8 @@ fn dispatch_diff_stream(
         );
 
     let pipeline_opts = PipelineOptions::default()
-        .with_notes(
-            Some(loaded_db),
-            spec.repo_key().map(ToString::to_string),
-            spec.rev_key().map(ToString::to_string),
-        )
+        .with_notes(Some(loaded_db), spec.rev_key().map(ToString::to_string))
+        .with_repo_key(spec.repo_key().map(ToString::to_string))
         .with_show_resolved(show_resolved)
         .with_visual_context(args.context)
         .with_expand_lines(args.expand_lines)
@@ -596,8 +594,11 @@ fn dispatch_git_review(
     {
         report_missing_pathspecs_and_exit(&missing);
     }
-    let notes_path = args.notes_file.clone().unwrap_or_else(default_notes_path);
-    let loaded_db = load_notes(&notes_path);
+    let (notes_path, notes_format) = resolve_notes_location(
+        args.notes_file.clone(),
+        Some(&repo_root),
+        args.repo_key.as_deref(),
+    );
 
     let canonical_root = diffuse_git::path::canonicalize_path(&repo_root);
     let subject = ReviewSubject::Git {
@@ -609,7 +610,9 @@ fn dispatch_git_review(
         notes_path,
         args.repo_key.clone(),
         args.rev_key.clone(),
-    );
+    )
+    .with_format(notes_format);
+    let loaded_db = notes_scope.load();
     let spec = ReviewSpec {
         subject,
         paths: pathspecs.to_vec(),
@@ -624,11 +627,8 @@ fn dispatch_git_review(
         );
 
     let pipeline_opts = PipelineOptions::default()
-        .with_notes(
-            Some(loaded_db),
-            spec.repo_key().map(ToString::to_string),
-            spec.rev_key().map(ToString::to_string),
-        )
+        .with_notes(Some(loaded_db), spec.rev_key().map(ToString::to_string))
+        .with_repo_key(spec.repo_key().map(ToString::to_string))
         .with_show_resolved(show_resolved)
         .with_visual_context(args.context)
         .with_expand_lines(args.expand_lines)

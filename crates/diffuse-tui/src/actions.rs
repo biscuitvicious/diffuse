@@ -150,7 +150,6 @@ pub fn reload_diff(state: &mut AppState) -> Result<(), String> {
         &state.spec.paths,
         ENGINE_CONTEXT,
         Some(&notes_db),
-        state.spec.repo_key(),
         state.spec.rev_key(),
     )
     .map_err(|e| format!("failed to reload git repo: {e}"))?;
@@ -158,9 +157,9 @@ pub fn reload_diff(state: &mut AppState) -> Result<(), String> {
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
             Some(state.notes.clone()),
-            state.spec.repo_key().map(ToString::to_string),
             state.spec.rev_key().map(ToString::to_string),
         )
+        .with_repo_key(state.spec.repo_key().map(ToString::to_string))
         .with_expand_lines(state.expand_lines);
     let mut new_out = run_pipeline_full(
         &git_res.diff,
@@ -197,7 +196,6 @@ pub fn reload_specific_files(state: &mut AppState, paths: &[PathBuf]) -> Result<
         &state.spec.paths,
         ENGINE_CONTEXT,
         Some(&notes_db),
-        state.spec.repo_key(),
         state.spec.rev_key(),
     )
     .map_err(|e| format!("failed to reload git repo: {e}"))?;
@@ -205,9 +203,9 @@ pub fn reload_specific_files(state: &mut AppState, paths: &[PathBuf]) -> Result<
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
             Some(state.notes.clone()),
-            state.spec.repo_key().map(ToString::to_string),
             state.spec.rev_key().map(ToString::to_string),
         )
+        .with_repo_key(state.spec.repo_key().map(ToString::to_string))
         .with_expand_lines(state.expand_lines);
     let mut new_out = run_pipeline_full(
         &git_res.diff,
@@ -249,7 +247,6 @@ pub fn toggle_staged_action(state: &mut AppState) -> Result<(), String> {
         &state.spec.paths,
         ENGINE_CONTEXT,
         Some(&notes_db),
-        state.spec.repo_key(),
         state.spec.rev_key(),
     )
     .map_err(|e| format!("failed to reload git repo: {e}"))?;
@@ -257,9 +254,9 @@ pub fn toggle_staged_action(state: &mut AppState) -> Result<(), String> {
     let pipeline_opts = PipelineOptions::default()
         .with_notes(
             Some(state.notes.clone()),
-            state.spec.repo_key().map(ToString::to_string),
             state.spec.rev_key().map(ToString::to_string),
         )
+        .with_repo_key(state.spec.repo_key().map(ToString::to_string))
         .with_expand_lines(state.expand_lines);
     let mut new_out = run_pipeline_full(
         &git_res.diff,

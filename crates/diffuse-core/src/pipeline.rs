@@ -92,14 +92,8 @@ impl PipelineOptions {
         Self::default()
     }
 
-    pub fn with_notes(
-        mut self,
-        notes_db: Option<NotesDB>,
-        repo_key: Option<String>,
-        rev_key: Option<String>,
-    ) -> Self {
+    pub fn with_notes(mut self, notes_db: Option<NotesDB>, rev_key: Option<String>) -> Self {
         self.notes_db = notes_db;
-        self.target_repo_key = repo_key;
         self.target_rev_key = rev_key;
         self
     }
@@ -190,14 +184,8 @@ impl PipelineInput {
         self
     }
 
-    pub fn with_notes(
-        mut self,
-        db: Option<NotesDB>,
-        repo_key: Option<String>,
-        rev_key: Option<String>,
-    ) -> Self {
+    pub fn with_notes(mut self, db: Option<NotesDB>, rev_key: Option<String>) -> Self {
         self.options.notes_db = db;
-        self.options.target_repo_key = repo_key;
         self.options.target_rev_key = rev_key;
         self
     }
@@ -224,7 +212,7 @@ pub fn run_pipeline(
     diff: impl Into<String>,
     new_content: Option<HashMap<PathBuf, String>>,
 ) -> PipelineOutput {
-    run_pipeline_with_notes(diff, new_content, None, None, None)
+    run_pipeline_with_notes(diff, new_content, None, None)
 }
 
 /// Run the pipeline over a diff with no file contents; produce the
@@ -239,14 +227,13 @@ pub fn run_pipeline_with_notes(
     diff: impl Into<String>,
     new_content: Option<HashMap<PathBuf, String>>,
     notes_db: Option<NotesDB>,
-    repo_key: Option<String>,
     rev_key: Option<String>,
 ) -> PipelineOutput {
     run_pipeline_full(
         diff,
         new_content,
         None,
-        PipelineOptions::default().with_notes(notes_db, repo_key, rev_key),
+        PipelineOptions::default().with_notes(notes_db, rev_key),
     )
 }
 

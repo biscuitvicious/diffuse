@@ -4,8 +4,7 @@ use super::target::VisualTarget;
 use crate::{
     app::AppState,
     core::notes::{
-        NotesDB, find_note_in_repo, query_notes_for_file, remove_note_by_id, save_notes,
-        take_notes_in_range,
+        NotesDB, find_note_in_repo, query_notes_for_file, remove_note_by_id, take_notes_in_range,
     },
 };
 
@@ -22,8 +21,6 @@ impl AppState {
             );
             return;
         };
-        let repo_key = notes_scope.repo_key;
-        let notes_path = notes_scope.db_path;
         if let Some(sel) = self.compute_selection() {
             let file = self
                 .active_output()
@@ -34,7 +31,6 @@ impl AppState {
             let rev_key = notes_scope.rev_key.as_deref().unwrap_or("");
             let removed = take_notes_in_range(
                 &mut self.notes,
-                &repo_key,
                 rev_key,
                 &file_path,
                 sel.start
@@ -46,7 +42,7 @@ impl AppState {
                     .or(sel.end.old_line_num)
                     .map_or(0, |n| n.get()),
             );
-            let _ = save_notes(&notes_path, &self.notes);
+            let _ = notes_scope.save(&self.notes);
             if let Some(fi) = self
                 .base_output
                 .files
@@ -60,7 +56,6 @@ impl AppState {
             let count = removed.len();
             let (note_msg, note_ok) = if count > 0 {
                 self.record_undo(crate::app::UndoEntry::NoteDelete {
-                    repo_key,
                     rev_key: rev_key.to_string(),
                     file: file_path,
                     notes: removed,
@@ -83,16 +78,13 @@ impl AppState {
                 _ => None,
             };
             if let Some((_, note_id)) = note_info {
-                if let Some((rev_k, f_k, note_ref)) =
-                    find_note_in_repo(&self.notes, &repo_key, &note_id)
-                {
+                if let Some((rev_k, f_k, note_ref)) = find_note_in_repo(&self.notes, &note_id) {
                     let file = f_k.to_path_buf();
                     let rev = rev_k.to_string();
                     let deleted_note = note_ref.clone();
-                    let removed =
-                        remove_note_by_id(&mut self.notes, &repo_key, &rev, &file, &note_id);
+                    let removed = remove_note_by_id(&mut self.notes, &rev, &file, &note_id);
                     if removed {
-                        let _ = save_notes(&notes_path, &self.notes);
+                        let _ = notes_scope.save(&self.notes);
                         if let Some(fi) = self.base_output.files.iter().position(|f| f.path == file)
                         {
                             self.sync_file_notes(fi);
@@ -100,7 +92,6 @@ impl AppState {
                         self.bump_notes();
                         self.pending_notes_reload = Some(vec![file.clone()]);
                         self.record_undo(crate::app::UndoEntry::NoteDelete {
-                            repo_key,
                             rev_key: rev,
                             file,
                             notes: vec![deleted_note],
@@ -136,9 +127,7 @@ impl AppState {
         let Some(notes_scope) = self.spec.notes.clone() else {
             return false;
         };
-        let repo_key = notes_scope.repo_key;
-        let notes_path = notes_scope.db_path;
-        let rev_key_opt = notes_scope.rev_key;
+        let rev_key_opt = notes_scope.rev_key.as_deref();
 
         let focused_note = if let Some(target) = self.visual_target_at(self.row_idx, self.vis_line)
         {
@@ -164,14 +153,9 @@ impl AppState {
                 .new_line_num
                 .or(sel.end.old_line_num)
                 .map_or(0, |n| n.get());
-            if let Some(n) = query_notes_for_file(
-                &self.notes,
-                Some(&repo_key),
-                rev_key_opt.as_deref(),
-                &file.path,
-            )
-            .into_iter()
-            .find(|n| n.start() <= sel_end && n.end() >= sel_start)
+            if let Some(n) = query_notes_for_file(&self.notes, rev_key_opt, &file.path)
+                .into_iter()
+                .find(|n| n.start() <= sel_end && n.end() >= sel_start)
             {
                 (n.file.clone(), n.id.clone())
             } else {
@@ -181,14 +165,9 @@ impl AppState {
             && let Some(row) = self.current_flat_row()
             && let Some(c) = self.flat_row_coord(row)
         {
-            if let Some(n) = query_notes_for_file(
-                &self.notes,
-                Some(&repo_key),
-                rev_key_opt.as_deref(),
-                &file.path,
-            )
-            .into_iter()
-            .find(|n| n.start() <= c && n.end() >= c)
+            if let Some(n) = query_notes_for_file(&self.notes, rev_key_opt, &file.path)
+                .into_iter()
+                .find(|n| n.start() <= c && n.end() >= c)
             {
                 (n.file.clone(), n.id.clone())
             } else {
@@ -198,8 +177,7 @@ impl AppState {
             return false;
         };
 
-        let Some((rev_k, f_path, existing)) = find_note_in_repo(&self.notes, &repo_key, &note_id)
-        else {
+        let Some((rev_k, f_path, existing)) = find_note_in_repo(&self.notes, &note_id) else {
             return false;
         };
         let next_status = existing.status.cycle();
@@ -208,7 +186,6 @@ impl AppState {
 
         let updated = crate::core::notes::set_note_status_by_id(
             &mut self.notes,
-            &repo_key,
             &rev_k,
             &file_path,
             &note_id,
@@ -216,7 +193,7 @@ impl AppState {
         );
 
         if updated {
-            let _ = save_notes(&notes_path, &self.notes);
+            let _ = notes_scope.save(&self.notes);
             if let Some(fi) = self
                 .base_output
                 .files

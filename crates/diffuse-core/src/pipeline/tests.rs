@@ -807,7 +807,6 @@ fn test_pipeline_notes_counts_with_resolved_repo() {
     for (i, text) in ["note one", "note two"].iter().enumerate() {
         add_note(
             &mut db,
-            "myrepo",
             "",
             ReviewNote {
                 id: format!("n{i}"),
@@ -823,7 +822,6 @@ fn test_pipeline_notes_counts_with_resolved_repo() {
     // A note on a file absent from the diff must not leak into counts.
     add_note(
         &mut db,
-        "myrepo",
         "",
         ReviewNote {
             id: "other".to_string(),
@@ -838,7 +836,7 @@ fn test_pipeline_notes_counts_with_resolved_repo() {
 
     // The streaming TUI passes the *resolved* repo name (dir basename or
     // --repo-key) — with it, per-file counts.notes and the global sum populate.
-    let opts = PipelineOptions::default().with_notes(Some(db), Some("myrepo".to_string()), None);
+    let opts = PipelineOptions::default().with_notes(Some(db), None);
     let out = run_pipeline_full(diff, None, None, opts);
     assert_eq!(out.files.len(), 1);
     assert_eq!(
@@ -867,7 +865,6 @@ fn test_pipeline_note_status_filtering_and_counts() {
     let mut db = crate::notes::NotesDB::new();
     add_note(
         &mut db,
-        "myrepo",
         "",
         ReviewNote {
             id: "n_open".to_string(),
@@ -880,7 +877,6 @@ fn test_pipeline_note_status_filtering_and_counts() {
     );
     add_note(
         &mut db,
-        "myrepo",
         "",
         ReviewNote {
             id: "n_in_progress".to_string(),
@@ -893,7 +889,6 @@ fn test_pipeline_note_status_filtering_and_counts() {
     );
     add_note(
         &mut db,
-        "myrepo",
         "",
         ReviewNote {
             id: "n_resolved".to_string(),
@@ -907,8 +902,7 @@ fn test_pipeline_note_status_filtering_and_counts() {
 
     // Default: show_resolved = false. Only active (Open + InProgress) notes
     // returned.
-    let opts =
-        PipelineOptions::default().with_notes(Some(db.clone()), Some("myrepo".to_string()), None);
+    let opts = PipelineOptions::default().with_notes(Some(db.clone()), None);
     let out = run_pipeline_full(diff, None, None, opts);
     assert_eq!(out.files.len(), 1);
     let counts = out.files[0].counts;
@@ -930,7 +924,7 @@ fn test_pipeline_note_status_filtering_and_counts() {
 
     // With show_resolved = true: all notes returned.
     let opts_all = PipelineOptions::default()
-        .with_notes(Some(db), Some("myrepo".to_string()), None)
+        .with_notes(Some(db), None)
         .with_show_resolved(true);
     let out_all = run_pipeline_full(diff, None, None, opts_all);
     assert_eq!(
@@ -951,7 +945,6 @@ fn test_pipeline_preserves_all_notes_in_counts() {
     // 1. Note with a content_hash -> kept
     add_note(
         &mut db,
-        "myrepo",
         "",
         ReviewNote {
             id: "clean".into(),
@@ -967,7 +960,6 @@ fn test_pipeline_preserves_all_notes_in_counts() {
     // 2. Note whose hash matches nothing -> kept (displayed on file banner)
     add_note(
         &mut db,
-        "myrepo",
         "",
         ReviewNote {
             id: "mismatch".into(),
@@ -983,7 +975,6 @@ fn test_pipeline_preserves_all_notes_in_counts() {
     // 3. Nonexistent line note -> kept (displayed on file banner)
     add_note(
         &mut db,
-        "myrepo",
         "",
         ReviewNote {
             id: "orphan".into(),
@@ -1000,7 +991,6 @@ fn test_pipeline_preserves_all_notes_in_counts() {
     //    file banner)
     add_note(
         &mut db,
-        "myrepo",
         "",
         ReviewNote {
             id: "unhashed".into(),
@@ -1013,7 +1003,7 @@ fn test_pipeline_preserves_all_notes_in_counts() {
         },
     );
 
-    let opts = PipelineOptions::default().with_notes(Some(db), Some("myrepo".into()), None);
+    let opts = PipelineOptions::default().with_notes(Some(db), None);
     let out = run_pipeline_full(diff, None, None, opts);
     assert_eq!(out.files.len(), 1);
     assert_eq!(
@@ -1351,7 +1341,6 @@ diff --git a/test.rs b/test.rs
     let mut db = HashMap::new();
     add_note(
         &mut db,
-        "repo",
         "",
         gap_note("note-isolated", "isolated review note", 80, 80, true, |n| {
             format!("line {n}")
@@ -1359,7 +1348,7 @@ diff --git a/test.rs b/test.rs
     );
 
     let opts = PipelineOptions::default()
-        .with_notes(Some(db), Some("repo".to_string()), None)
+        .with_notes(Some(db), None)
         .with_visual_context(4);
 
     let output = PipelineInput::new(diff)
@@ -1410,7 +1399,6 @@ diff --git a/test.rs b/test.rs
     // Note at line 20 is distance 4 from hunk end (<= 2*N = 8), so it merges.
     add_note(
         &mut db,
-        "repo",
         "",
         gap_note(
             "note-adjacent",
@@ -1423,7 +1411,7 @@ diff --git a/test.rs b/test.rs
     );
 
     let opts = PipelineOptions::default()
-        .with_notes(Some(db), Some("repo".to_string()), None)
+        .with_notes(Some(db), None)
         .with_visual_context(4);
 
     let output = PipelineInput::new(diff)
@@ -1477,7 +1465,6 @@ diff --git a/test.rs b/test.rs
     // cluster together.
     add_note(
         &mut db,
-        "repo",
         "",
         gap_note("note-cluster-1", "cluster 1", 60, 60, true, |n| {
             format!("line {n}")
@@ -1485,7 +1472,6 @@ diff --git a/test.rs b/test.rs
     );
     add_note(
         &mut db,
-        "repo",
         "",
         gap_note("note-cluster-2", "cluster 2", 65, 65, true, |n| {
             format!("line {n}")
@@ -1493,7 +1479,7 @@ diff --git a/test.rs b/test.rs
     );
 
     let opts = PipelineOptions::default()
-        .with_notes(Some(db), Some("repo".to_string()), None)
+        .with_notes(Some(db), None)
         .with_visual_context(4);
 
     let output = PipelineInput::new(diff)
@@ -1543,10 +1529,10 @@ diff --git a/test.rs b/test.rs
         content_hash: None,
         ..Default::default()
     };
-    add_note(&mut db, "repo", "", note);
+    add_note(&mut db, "", note);
 
     let opts = PipelineOptions::default()
-        .with_notes(Some(db), Some("repo".to_string()), None)
+        .with_notes(Some(db), None)
         .with_visual_context(4);
 
     // No snapshot provided
@@ -1605,7 +1591,6 @@ diff --git a/test.rs b/test.rs
     // Note on Old side at line 50. Delta is +3, so new line is 53.
     add_note(
         &mut db,
-        "repo",
         "",
         gap_note("note-old-side", "old side note", 50, 50, false, |n| {
             format!("old line {n}")
@@ -1613,7 +1598,7 @@ diff --git a/test.rs b/test.rs
     );
 
     let opts = PipelineOptions::default()
-        .with_notes(Some(db), Some("repo".to_string()), None)
+        .with_notes(Some(db), None)
         .with_visual_context(4);
 
     let output = PipelineInput::new(diff)
@@ -1663,7 +1648,6 @@ fn test_synthetic_note_hunk_anchoring() {
     let mut db = HashMap::new();
     crate::notes::add_note(
         &mut db,
-        "repo",
         "",
         gap_note("note-unique", "clean match", 50, 52, true, |n| {
             format!("line {n}")
@@ -1671,7 +1655,7 @@ fn test_synthetic_note_hunk_anchoring() {
     );
 
     let opts = PipelineOptions::default()
-        .with_notes(Some(db), Some("repo".to_string()), None)
+        .with_notes(Some(db), None)
         .with_visual_context(4);
 
     let output = PipelineInput::new(diff)
@@ -1693,14 +1677,13 @@ fn test_synthetic_note_hunk_anchoring() {
     let mut db2 = HashMap::new();
     crate::notes::add_note(
         &mut db2,
-        "repo",
         "",
         gap_note("note-mismatched", "mismatch", 50, 52, true, |n| {
             format!("changed {n}")
         }),
     );
     let opts2 = PipelineOptions::default()
-        .with_notes(Some(db2), Some("repo".to_string()), None)
+        .with_notes(Some(db2), None)
         .with_visual_context(4);
 
     let output2 = PipelineInput::new(diff)

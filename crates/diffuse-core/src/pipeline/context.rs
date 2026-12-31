@@ -18,7 +18,6 @@ use super::{PipelineOptions, classify::build_hunk_output_row, file::process_sing
 pub fn synthesize_note_context_hunks(
     f: &mut DiffFile,
     notes_db: &NotesDB,
-    repo_key: Option<&str>,
     rev_key: Option<&str>,
     visual_context: usize,
 ) {
@@ -27,7 +26,6 @@ pub fn synthesize_note_context_hunks(
     synthesize_note_context_hunks_with_lines(
         f,
         notes_db,
-        repo_key,
         rev_key,
         visual_context,
         &old_content,
@@ -44,7 +42,6 @@ pub fn synthesize_note_context_hunks(
 pub fn synthesize_note_context_hunks_with_lines<S: AsRef<str>>(
     f: &mut DiffFile,
     notes_db: &NotesDB,
-    repo_key: Option<&str>,
     rev_key: Option<&str>,
     visual_context: usize,
     old_content: &[S],
@@ -54,7 +51,7 @@ pub fn synthesize_note_context_hunks_with_lines<S: AsRef<str>>(
     if f.is_binary || f.status == crate::parse::FileStatus::Deleted {
         return;
     }
-    let notes = query_notes_for_file(notes_db, repo_key, rev_key, &f.path);
+    let notes = query_notes_for_file(notes_db, rev_key, &f.path);
     if notes.is_empty() {
         return;
     }

@@ -29,20 +29,12 @@ impl AppState {
     /// directly from spans: no ANSI round-trip.
     pub(crate) fn note_callouts(&self, content_width: usize) -> HashMap<usize, Vec<Line<'static>>> {
         let mut out: HashMap<usize, Vec<Line<'static>>> = HashMap::new();
-        let Some(repo_k) = self.spec.repo_key() else {
-            return out;
-        };
-        if !self.notes.contains_key(repo_k) {
+        if self.spec.notes.is_none() || self.notes.is_empty() {
             return out;
         }
         for (file_idx, f) in self.active_output().files.iter().enumerate() {
             let banner_idx = self.first_row_of_file(file_idx);
-            for n in query_notes_for_file(
-                &self.notes,
-                self.spec.repo_key(),
-                self.spec.rev_key(),
-                &f.path,
-            ) {
+            for n in query_notes_for_file(&self.notes, self.spec.rev_key(), &f.path) {
                 if !self.show_resolved_notes && n.status.is_resolved() {
                     continue;
                 }
@@ -102,12 +94,7 @@ impl AppState {
         };
         let mut note_idx = 0usize;
         let banner_idx = self.first_row_of_file(file_idx);
-        for n in query_notes_for_file(
-            &self.notes,
-            self.spec.repo_key(),
-            self.spec.rev_key(),
-            &f.path,
-        ) {
+        for n in query_notes_for_file(&self.notes, self.spec.rev_key(), &f.path) {
             if !self.show_resolved_notes && n.status.is_resolved() {
                 continue;
             }
@@ -158,12 +145,7 @@ impl AppState {
             return results;
         };
         let banner_idx = self.first_row_of_file(file_idx);
-        for n in query_notes_for_file(
-            &self.notes,
-            self.spec.repo_key(),
-            self.spec.rev_key(),
-            &f.path,
-        ) {
+        for n in query_notes_for_file(&self.notes, self.spec.rev_key(), &f.path) {
             if !self.show_resolved_notes && n.status.is_resolved() {
                 continue;
             }

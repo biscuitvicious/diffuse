@@ -621,8 +621,7 @@ fn test_toggle_staged_for_single_ref_and_header_render() {
     let notes_path = repo_root.join("notes.json");
     let compare = diffuse_core::GitCompare::resolve(&repo, &["HEAD~1".to_string()], false);
     let git_res =
-        load_git_compare_with_notes(&repo_root, &compare, &[], ENGINE_CONTEXT, None, None, None)
-            .unwrap();
+        load_git_compare_with_notes(&repo_root, &compare, &[], ENGINE_CONTEXT, None, None).unwrap();
     let out = run_pipeline_full(
         &git_res.diff,
         Some(git_res.new_content),

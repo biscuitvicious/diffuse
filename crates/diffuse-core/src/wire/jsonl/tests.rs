@@ -1308,7 +1308,6 @@ fn test_non_utf8_paths_wire_jsonl_common_prefix_and_notes_save() {
     let mut db = crate::notes::NotesDB::new();
     crate::notes::add_note(
         &mut db,
-        "repo",
         "",
         crate::notes::ReviewNote {
             id: "n1".to_string(),
@@ -1318,7 +1317,13 @@ fn test_non_utf8_paths_wire_jsonl_common_prefix_and_notes_save() {
             ..Default::default()
         },
     );
-    crate::notes::save_notes(&notes_path, &db).expect("save notes DB with non-UTF-8 file key");
+    crate::notes::save_notes(
+        &notes_path,
+        &db,
+        crate::notes::NotesStorageFormat::NoRepoKey,
+        None,
+    )
+    .expect("save notes DB with non-UTF-8 file key");
     let raw = std::fs::read_to_string(&notes_path).expect("read saved notes");
     assert!(raw.contains("a_\u{FFFD}.rs"));
 }

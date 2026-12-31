@@ -295,10 +295,10 @@ mod tests {
             text: "Note".into(),
             ..Default::default()
         };
-        crate::notes::add_note(&mut db, "myrepo", &c1, note.clone());
-        crate::notes::add_note(&mut db, "myrepo", &c4, note.clone());
-        crate::notes::add_note(&mut db, "myrepo", &format!("{c1}..{c3}"), note.clone());
-        crate::notes::add_note(&mut db, "myrepo", "", note);
+        crate::notes::add_note(&mut db, &c1, note.clone());
+        crate::notes::add_note(&mut db, &c4, note.clone());
+        crate::notes::add_note(&mut db, &format!("{c1}..{c3}"), note.clone());
+        crate::notes::add_note(&mut db, "", note);
 
         let keys_c1 = spec_c1.notes.as_ref().unwrap().matched_rev_keys(&db);
         assert_eq!(keys_c1, vec![c1.as_str()]);

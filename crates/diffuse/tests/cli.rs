@@ -1246,10 +1246,16 @@ fn test_cli_notes_subcommand_suite() {
         original_source_rows: Vec::new(),
     };
 
-    add_note(&mut db, "repo1", "", note_open);
-    add_note(&mut db, "repo1", "", note_prog);
-    add_note(&mut db, "repo1", "", note_res);
-    save_notes(&notes_path, &db).unwrap();
+    add_note(&mut db, "", note_open);
+    add_note(&mut db, "", note_prog);
+    add_note(&mut db, "", note_res);
+    save_notes(
+        &notes_path,
+        &db,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("repo1"),
+    )
+    .unwrap();
 
     let notes_file_arg = notes_path.to_str().unwrap();
 
@@ -1380,10 +1386,12 @@ fn test_cli_notes_subcommand_suite() {
         .output()
         .unwrap();
     assert_eq!(out_reply.status.code(), Some(0));
-    let db = load_notes(&notes_path);
+    let db = load_notes(
+        &notes_path,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("repo1"),
+    );
     let note = db
-        .get("repo1")
-        .unwrap()
         .get("")
         .unwrap()
         .get(Path::new("src/lib.rs"))
@@ -1407,10 +1415,12 @@ fn test_cli_notes_subcommand_suite() {
         .output()
         .unwrap();
     assert_eq!(out_mark_prog.status.code(), Some(0));
-    let db = load_notes(&notes_path);
+    let db = load_notes(
+        &notes_path,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("repo1"),
+    );
     let note = db
-        .get("repo1")
-        .unwrap()
         .get("")
         .unwrap()
         .get(Path::new("src/lib.rs"))
@@ -1433,10 +1443,12 @@ fn test_cli_notes_subcommand_suite() {
         .output()
         .unwrap();
     assert_eq!(out_open.status.code(), Some(0));
-    let db = load_notes(&notes_path);
+    let db = load_notes(
+        &notes_path,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("repo1"),
+    );
     let note = db
-        .get("repo1")
-        .unwrap()
         .get("")
         .unwrap()
         .get(Path::new("src/lib.rs"))
@@ -1460,10 +1472,12 @@ fn test_cli_notes_subcommand_suite() {
         .output()
         .unwrap();
     assert_eq!(out_status.status.code(), Some(0));
-    let db = load_notes(&notes_path);
+    let db = load_notes(
+        &notes_path,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("repo1"),
+    );
     let note = db
-        .get("repo1")
-        .unwrap()
         .get("")
         .unwrap()
         .get(Path::new("src/lib.rs"))
@@ -1521,9 +1535,12 @@ fn test_cli_notes_add_subcommand() {
         "stderr: {}",
         String::from_utf8_lossy(&out1.stderr)
     );
-    let db = load_notes(&notes_path);
-    let repo_map = db.get("test-repo").unwrap();
-    let rev_map = repo_map.values().next().unwrap();
+    let db = load_notes(
+        &notes_path,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("test-repo"),
+    );
+    let rev_map = db.values().next().unwrap();
     let notes = rev_map.get(Path::new("foo.rs")).unwrap();
     assert_eq!(notes.len(), 1);
     let n1 = &notes[0];
@@ -1564,9 +1581,12 @@ fn test_cli_notes_add_subcommand() {
         .output()
         .unwrap();
     assert_eq!(out2.status.code(), Some(0));
-    let db = load_notes(&notes_path);
-    let repo_map = db.get("test-repo").unwrap();
-    let rev_map = repo_map.values().next().unwrap();
+    let db = load_notes(
+        &notes_path,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("test-repo"),
+    );
+    let rev_map = db.values().next().unwrap();
     let notes = rev_map.get(Path::new("foo.rs")).unwrap();
     assert_eq!(notes.len(), 2);
     let n2 = &notes[1];
@@ -1601,9 +1621,12 @@ fn test_cli_notes_add_subcommand() {
         "stderr: {}",
         String::from_utf8_lossy(&out3.stderr)
     );
-    let db = load_notes(&notes_path);
-    let repo_map = db.get("test-repo").unwrap();
-    let rev_map = repo_map.values().next().unwrap();
+    let db = load_notes(
+        &notes_path,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("test-repo"),
+    );
+    let rev_map = db.values().next().unwrap();
     let notes = rev_map.get(Path::new("foo.rs")).unwrap();
     assert_eq!(notes.len(), 3);
     let n3 = &notes[2];
@@ -1707,13 +1730,16 @@ fn test_cli_notes_add_subcommand() {
         String::from_utf8_lossy(&out7.stderr)
     );
 
-    let db = load_notes(&notes_path);
-    let repo_map = db.get("test-repo").unwrap();
+    let db = load_notes(
+        &notes_path,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("test-repo"),
+    );
     let expected_rev_key = format!("{c1_sha}..{c2_sha}");
     assert!(
-        repo_map.contains_key(&expected_rev_key),
+        db.contains_key(&expected_rev_key),
         "expected rev key {expected_rev_key} in test-repo, found: {:?}",
-        repo_map.keys().collect::<Vec<_>>()
+        db.keys().collect::<Vec<_>>()
     );
 
     // Query back using list -r
@@ -1784,7 +1810,11 @@ fn test_notes_list_revisions_and_pathspecs() {
 
     let notes_file = tempfile::NamedTempFile::new().unwrap();
     let notes_path = notes_file.path().to_path_buf();
-    let mut db = load_notes(&notes_path);
+    let mut db = load_notes(
+        &notes_path,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("test-repo"),
+    );
 
     // Notes on c1
     let note_c1_a = ReviewNote {
@@ -1809,8 +1839,8 @@ fn test_notes_list_revisions_and_pathspecs() {
         status: NoteStatus::Open,
         ..Default::default()
     };
-    add_note(&mut db, "test-repo", &c1, note_c1_a);
-    add_note(&mut db, "test-repo", &c1, note_c1_b);
+    add_note(&mut db, &c1, note_c1_a);
+    add_note(&mut db, &c1, note_c1_b);
 
     // Notes on c2
     let note_c2_a = ReviewNote {
@@ -1835,9 +1865,15 @@ fn test_notes_list_revisions_and_pathspecs() {
         status: NoteStatus::Open,
         ..Default::default()
     };
-    add_note(&mut db, "test-repo", &c2, note_c2_a);
-    add_note(&mut db, "test-repo", &c2, note_c2_doc);
-    save_notes(&notes_path, &db).unwrap();
+    add_note(&mut db, &c2, note_c2_a);
+    add_note(&mut db, &c2, note_c2_doc);
+    save_notes(
+        &notes_path,
+        &db,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("test-repo"),
+    )
+    .unwrap();
 
     let notes_file_arg = notes_path.to_str().unwrap();
 
@@ -2013,8 +2049,14 @@ fn test_cli_notes_markdown_highlighting() {
         status: NoteStatus::Open,
         original_source_rows: Vec::new(),
     };
-    add_note(&mut db, "repo1", "", note);
-    save_notes(&notes_path, &db).unwrap();
+    add_note(&mut db, "", note);
+    save_notes(
+        &notes_path,
+        &db,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("repo1"),
+    )
+    .unwrap();
 
     let notes_file_arg = notes_path.to_str().unwrap();
 
@@ -4066,13 +4108,12 @@ fn notes_add_honours_explicit_diff_and_snapshot_dirs_outside_repo() {
         String::from_utf8_lossy(&out_old.stderr)
     );
 
-    let db = load_notes(&notes_path);
-    let notes = &db
-        .get("test-repo")
-        .expect("repo key present")
-        .values()
-        .next()
-        .expect("rev key present")[Path::new("foo.rs")];
+    let db = load_notes(
+        &notes_path,
+        diffuse::core::notes::NotesStorageFormat::RepoKey,
+        Some("test-repo"),
+    );
+    let notes = &db.values().next().expect("rev key present")[Path::new("foo.rs")];
     assert_eq!(notes.len(), 2);
 
     let renamed = notes
@@ -4874,4 +4915,283 @@ fn prune_cli_dry_run_non_tty_guard_and_yes_deletion() {
         .unwrap();
     assert_eq!(keep_out.status.code(), Some(0));
     assert!(fresh_log.exists());
+}
+
+#[test]
+fn notes_default_project_local_storage_in_git_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_base = tmp.path().join("state");
+    let state_dir = isolated_log_state_dir(&state_base);
+    let repo_dir = tmp.path().join("repo");
+    fs::create_dir_all(repo_dir.join("src")).unwrap();
+
+    let repo = init_repo(&repo_dir).unwrap();
+    let head = commit_files(
+        &repo,
+        "init",
+        &[("src/lib.rs", "pub fn answer() -> u32 {\n    41\n}\n")],
+    )
+    .unwrap()
+    .to_string();
+    fs::write(
+        repo_dir.join("src/lib.rs"),
+        "pub fn answer() -> u32 {\n    42\n}\n",
+    )
+    .unwrap();
+
+    let run_diffuse = |cwd: &Path, args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
+        configure_isolated_log_env(&mut cmd, &state_base);
+        cmd.current_dir(cwd).args(args).output().unwrap()
+    };
+
+    // 1. Add note without --notes-file -> stored unwrapped in <repo>/.git/diffuse/notes.json.
+    let add_out = run_diffuse(
+        &repo_dir,
+        &["notes", "add", "src/lib.rs:2", "-m", "local note", "--json"],
+    );
+    assert!(
+        add_out.status.success(),
+        "notes add failed: {}",
+        String::from_utf8_lossy(&add_out.stderr)
+    );
+    let created: serde_json::Value = serde_json::from_slice(&add_out.stdout).unwrap();
+    let note_id = created["id"].as_str().unwrap().to_string();
+
+    let local_notes_path = repo_dir.join(".git").join("diffuse").join("notes.json");
+    assert!(local_notes_path.is_file());
+    let raw: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&local_notes_path).unwrap()).unwrap();
+    let top = raw.as_object().expect("top-level JSON object");
+    assert!(
+        top.contains_key(&head),
+        "expected HEAD key {head}, got {top:?}"
+    );
+    assert_eq!(top.len(), 1);
+    assert!(!state_dir.join("notes.json").exists());
+
+    let statuses = diffuse_git::Repository::open(&repo_dir)
+        .unwrap()
+        .status_unstaged(&[])
+        .unwrap();
+    assert!(
+        !statuses.iter().any(|s| {
+            let p = s.path.to_string_lossy();
+            p.contains("diffuse") || p.contains("notes.json")
+        }),
+        "project-local notes must not appear in git status: {statuses:?}"
+    );
+
+    // 2. List, reply, resolve, and diff --json --resolved operate on local notes.
+    let list_out = run_diffuse(&repo_dir, &["notes", "list", "--json"]);
+    assert!(list_out.status.success());
+    let list_val: serde_json::Value = serde_json::from_slice(&list_out.stdout).unwrap();
+    assert_eq!(list_val["notes"].as_array().unwrap().len(), 1);
+
+    let reply_out = run_diffuse(&repo_dir, &["notes", "reply", &note_id, "-m", "ack"]);
+    assert!(reply_out.status.success());
+    let resolve_out = run_diffuse(&repo_dir, &["notes", "resolve", &note_id]);
+    assert!(resolve_out.status.success());
+
+    // Unwrapped format preserved after mutations.
+    let raw_after: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&local_notes_path).unwrap()).unwrap();
+    assert_eq!(raw_after.as_object().unwrap().len(), 1);
+    assert!(raw_after.as_object().unwrap().contains_key(&head));
+
+    let diff_out = run_diffuse(&repo_dir, &["--json", "--resolved"]);
+    assert!(diff_out.status.success());
+    let diff_stdout = String::from_utf8_lossy(&diff_out.stdout);
+    assert!(diff_stdout.contains("ack"));
+    assert!(diff_stdout.contains("local note"));
+
+    // 3. Moving/renaming the repo directory preserves notes lookup.
+    let moved_dir = tmp.path().join("repo-moved");
+    fs::rename(&repo_dir, &moved_dir).unwrap();
+    let moved_list = run_diffuse(&moved_dir, &["notes", "list", "--all", "--json"]);
+    assert!(moved_list.status.success());
+    let moved_val: serde_json::Value = serde_json::from_slice(&moved_list.stdout).unwrap();
+    assert_eq!(moved_val["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(moved_val["notes"][0]["id"].as_str(), Some(note_id.as_str()));
+
+    // 4. Linked worktree keeps isolated per-worktree notes in .git/worktrees/<name>/diffuse/notes.json.
+    let wt_dir = tmp.path().join("wt-notes");
+    let wt_meta = moved_dir.join(".git").join("worktrees").join("wt-notes");
+    fs::create_dir_all(wt_dir.join("src")).unwrap();
+    fs::create_dir_all(&wt_meta).unwrap();
+    fs::write(wt_meta.join("commondir"), "../..\n").unwrap();
+    fs::write(
+        wt_meta.join("gitdir"),
+        format!("{}\n", wt_dir.join(".git").display()),
+    )
+    .unwrap();
+    fs::write(wt_meta.join("HEAD"), format!("{head}\n")).unwrap();
+    fs::copy(moved_dir.join(".git").join("index"), wt_meta.join("index")).unwrap();
+    fs::write(
+        wt_dir.join(".git"),
+        format!("gitdir: {}\n", wt_meta.display()),
+    )
+    .unwrap();
+    fs::write(
+        wt_dir.join("src/lib.rs"),
+        "pub fn answer() -> u32 {\n    41\n}\n",
+    )
+    .unwrap();
+
+    let wt_note_out = run_diffuse(
+        &wt_dir,
+        &[
+            "notes",
+            "add",
+            "src/lib.rs:1",
+            "-m",
+            "worktree note",
+            "--json",
+        ],
+    );
+    assert!(wt_note_out.status.success());
+    let wt_notes_path = moved_dir
+        .join(".git")
+        .join("worktrees")
+        .join("wt-notes")
+        .join("diffuse")
+        .join("notes.json");
+    assert!(wt_notes_path.is_file());
+
+    let main_all: serde_json::Value = serde_json::from_slice(
+        &run_diffuse(&moved_dir, &["notes", "list", "--all", "--json"]).stdout,
+    )
+    .unwrap();
+    let wt_all: serde_json::Value =
+        serde_json::from_slice(&run_diffuse(&wt_dir, &["notes", "list", "--all", "--json"]).stdout)
+            .unwrap();
+    assert_eq!(main_all["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(wt_all["notes"].as_array().unwrap().len(), 1);
+    assert_ne!(
+        main_all["notes"][0]["id"].as_str(),
+        wt_all["notes"][0]["id"].as_str()
+    );
+
+    // 5. Explicit --notes-file without --repo-key writes unwrapped NoRepoKey
+    //    format (inside a git repo).
+    let standalone_file = tmp.path().join("standalone.json");
+    let standalone_out = run_diffuse(
+        &moved_dir,
+        &[
+            "--notes-file",
+            standalone_file.to_str().unwrap(),
+            "notes",
+            "add",
+            "src/lib.rs:1",
+            "-m",
+            "standalone note",
+        ],
+    );
+    assert!(standalone_out.status.success());
+    let standalone_raw: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&standalone_file).unwrap()).unwrap();
+    let standalone_top = standalone_raw.as_object().unwrap();
+    assert_eq!(standalone_top.len(), 1);
+    assert!(
+        standalone_top.contains_key(&head),
+        "expected unwrapped HEAD key {head}, got {standalone_top:?}"
+    );
+
+    // 6. Explicit --notes-file without --repo-key also works outside a git repo.
+    let non_git_dir = tmp.path().join("non-git");
+    fs::create_dir_all(&non_git_dir).unwrap();
+    fs::write(non_git_dir.join("note.txt"), "hello\n").unwrap();
+    let non_git_notes = tmp.path().join("outside.json");
+    let outside_add = run_diffuse(
+        &non_git_dir,
+        &[
+            "--notes-file",
+            non_git_notes.to_str().unwrap(),
+            "notes",
+            "add",
+            "note.txt:1",
+            "-m",
+            "outside note",
+        ],
+    );
+    assert!(
+        outside_add.status.success(),
+        "notes add outside git with --notes-file failed: {}",
+        String::from_utf8_lossy(&outside_add.stderr)
+    );
+    let outside_list = run_diffuse(
+        &non_git_dir,
+        &[
+            "--notes-file",
+            non_git_notes.to_str().unwrap(),
+            "notes",
+            "list",
+            "--json",
+        ],
+    );
+    assert!(outside_list.status.success());
+    let outside_val: serde_json::Value = serde_json::from_slice(&outside_list.stdout).unwrap();
+    assert_eq!(outside_val["notes"].as_array().unwrap().len(), 1);
+
+    // 7. Explicit --notes-file with --repo-key writes RepoKey format and
+    //    merges multiple repos without clobbering.
+    let shared_file = tmp.path().join("shared-repokey.json");
+    let add_proj_a = run_diffuse(
+        &moved_dir,
+        &[
+            "--notes-file",
+            shared_file.to_str().unwrap(),
+            "--repo-key",
+            "proj-a",
+            "notes",
+            "add",
+            "src/lib.rs:1",
+            "-m",
+            "note a",
+        ],
+    );
+    assert!(add_proj_a.status.success());
+    let add_proj_b = run_diffuse(
+        &moved_dir,
+        &[
+            "--notes-file",
+            shared_file.to_str().unwrap(),
+            "--repo-key",
+            "proj-b",
+            "notes",
+            "add",
+            "src/lib.rs:1",
+            "-m",
+            "note b",
+        ],
+    );
+    assert!(add_proj_b.status.success());
+    let shared_raw: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&shared_file).unwrap()).unwrap();
+    let shared_top = shared_raw.as_object().unwrap();
+    assert!(shared_top.contains_key("proj-a"));
+    assert!(shared_top.contains_key("proj-b"));
+
+    // 8. Pointing --notes-file at an existing RepoKey file without --repo-key
+    //    inside a git repo auto-detects RepoKey and preserves existing entries.
+    let canon_moved = moved_dir.canonicalize().unwrap();
+    let add_auto = run_diffuse(
+        &moved_dir,
+        &[
+            "--notes-file",
+            shared_file.to_str().unwrap(),
+            "notes",
+            "add",
+            "src/lib.rs:1",
+            "-m",
+            "note auto",
+        ],
+    );
+    assert!(add_auto.status.success());
+    let shared_after: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&shared_file).unwrap()).unwrap();
+    let after_top = shared_after.as_object().unwrap();
+    assert!(after_top.contains_key("proj-a"));
+    assert!(after_top.contains_key("proj-b"));
+    assert!(after_top.contains_key(canon_moved.to_str().unwrap()));
 }

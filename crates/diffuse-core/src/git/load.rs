@@ -32,11 +32,10 @@ pub fn load_git_repo_with_notes(
     staged: bool,
     context: usize,
     notes_db: Option<&crate::notes::NotesDB>,
-    repo_key: Option<&str>,
     rev_key: Option<&str>,
 ) -> Result<LoadGitResult, String> {
     load_git_repo_subset_with_notes(
-        repo_root, base_args, paths, paths, staged, context, notes_db, repo_key, rev_key,
+        repo_root, base_args, paths, paths, staged, context, notes_db, rev_key,
     )
 }
 
@@ -53,7 +52,6 @@ pub fn load_git_repo_subset_with_notes(
     staged: bool,
     context: usize,
     notes_db: Option<&crate::notes::NotesDB>,
-    repo_key: Option<&str>,
     rev_key: Option<&str>,
 ) -> Result<LoadGitResult, String> {
     let compare = diffuse_git::GitCompare::from_args(base_args, staged);
@@ -64,7 +62,6 @@ pub fn load_git_repo_subset_with_notes(
         explicit_pathspecs,
         context,
         notes_db,
-        repo_key,
         rev_key,
     )
 }
@@ -78,12 +75,9 @@ pub fn load_git_compare_with_notes(
     paths: &[OsString],
     context: usize,
     notes_db: Option<&crate::notes::NotesDB>,
-    repo_key: Option<&str>,
     rev_key: Option<&str>,
 ) -> Result<LoadGitResult, String> {
-    load_git_compare_subset_with_notes(
-        repo_root, compare, paths, paths, context, notes_db, repo_key, rev_key,
-    )
+    load_git_compare_subset_with_notes(repo_root, compare, paths, paths, context, notes_db, rev_key)
 }
 
 /// Like [`load_git_compare_with_notes`], separating the diff filter `paths`
@@ -98,7 +92,6 @@ pub fn load_git_compare_subset_with_notes(
     explicit_pathspecs: &[OsString],
     context: usize,
     notes_db: Option<&crate::notes::NotesDB>,
-    repo_key: Option<&str>,
     rev_key: Option<&str>,
 ) -> Result<LoadGitResult, String> {
     if !is_inside_work_tree(repo_root) {
@@ -187,15 +180,9 @@ pub fn load_git_compare_subset_with_notes(
 
     // Unmodified files carrying review notes.
     if let Some(db) = notes_db {
-        let default_repo_key = repo_root
-            .canonicalize()
-            .unwrap_or_else(|_| repo_root.to_path_buf());
-        let default_repo_key_str = default_repo_key.to_string_lossy();
-        let effective_repo_key = repo_key.or(Some(default_repo_key_str.as_ref()));
         let default_rev_key = compare.notes_rev_key(&git_repo);
         let effective_rev_key = rev_key.or(default_rev_key.as_deref());
-        let note_files =
-            crate::notes::note_files_for_repo(db, effective_repo_key, effective_rev_key);
+        let note_files = crate::notes::note_files_for_repo(db, effective_rev_key);
         for file_path in note_files {
             if seen_paths.contains(&file_path) {
                 continue;
@@ -216,8 +203,7 @@ pub fn load_git_compare_subset_with_notes(
 
             if let Some(c) = content {
                 let file_lines = crate::pipeline::split_content_lines(&c);
-                let file_notes =
-                    crate::notes::query_notes_for_file(db, repo_key, rev_key, &file_path);
+                let file_notes = crate::notes::query_notes_for_file(db, rev_key, &file_path);
                 if file_notes.is_empty() {
                     continue;
                 }
@@ -256,9 +242,7 @@ pub fn load_git_repo(
     staged: bool,
     context: usize,
 ) -> Result<LoadGitResult, String> {
-    load_git_repo_with_notes(
-        repo_root, base_args, paths, staged, context, None, None, None,
-    )
+    load_git_repo_with_notes(repo_root, base_args, paths, staged, context, None, None)
 }
 
 /// Raw single-file diff output before syntax/LCS pipeline rendering.
@@ -589,19 +573,10 @@ mod tests {
             content_hash: None,
             ..Default::default()
         };
-        crate::notes::add_note(&mut db, "myrepo", &head, note);
+        crate::notes::add_note(&mut db, &head, note);
 
-        let res = load_git_repo_with_notes(
-            dir,
-            &[],
-            &[],
-            false,
-            4,
-            Some(&db),
-            Some("myrepo"),
-            Some(&head),
-        )
-        .unwrap();
+        let res =
+            load_git_repo_with_notes(dir, &[], &[], false, 4, Some(&db), Some(&head)).unwrap();
         assert!(
             res.diff.contains("untouched.rs"),
             "diff must contain unmodified untouched.rs"
@@ -615,11 +590,8 @@ mod tests {
             &res.diff,
             Some(res.new_content),
             Some(res.old_content),
-            crate::pipeline::PipelineOptions::default().with_notes(
-                Some(db.clone()),
-                Some("myrepo".to_string()),
-                Some(head.clone()),
-            ),
+            crate::pipeline::PipelineOptions::default()
+                .with_notes(Some(db.clone()), Some(head.clone())),
         );
         assert_eq!(out.files.len(), 2, "expected modified.rs and untouched.rs");
         let untouched = out

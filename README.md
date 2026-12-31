@@ -226,9 +226,15 @@ File (`n`/`p`) and hunk (`j`/`k`) jumps wrap as well.
 ### 4.3. Review notes
 
 Notes drafted with `m` are persisted to a JSON notes database and
-reattached to their file locations on subsequent invocations. By default
-the database lives under `$XDG_STATE_HOME/diffuse/notes.json`; override
-it with `--notes-file`.
+reattached to their file locations on subsequent invocations. Inside a git
+repository, notes default to `<git-dir>/diffuse/notes.json` (stored per
+worktree and keyed directly by revision without an outer repository key).
+Outside a git repository, the database falls back to
+`$XDG_STATE_HOME/diffuse/notes.json` (or
+`~/.local/state/diffuse/notes.json`) in repository-keyed format. Override
+the path with `--notes-file`; existing non-empty files preserve their
+detected layout, and new files omit the outer repository key unless
+`--repo-key <KEY>` is specified.
 
 Note totals appear alongside the change counts in both header bars.
 Per-hunk note counts appear in the status bar.

@@ -417,7 +417,6 @@ pub fn process_single_diff_file(
         synthesize_note_context_hunks_with_lines(
             &mut f,
             db,
-            opts.target_repo_key.as_deref(),
             opts.target_rev_key.as_deref(),
             opts.visual_context,
             &old_lines,
@@ -612,12 +611,7 @@ pub fn process_single_diff_file(
     }
 
     let raw_notes = match &opts.notes_db {
-        Some(db) => query_notes_for_file(
-            db,
-            opts.target_repo_key.as_deref(),
-            opts.target_rev_key.as_deref(),
-            &f.path,
-        ),
+        Some(db) => query_notes_for_file(db, opts.target_rev_key.as_deref(), &f.path),
         None => Vec::new(),
     };
 

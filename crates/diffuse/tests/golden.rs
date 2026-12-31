@@ -243,11 +243,15 @@ fn load_fixture(name: &str) -> Arc<Fixture> {
 
     let notes_json_path = fixture_dir.join("notes.json");
     let (notes_file, notes_db, repo_key, rev_key) = if notes_json_path.is_file() {
-        let db = diffuse::core::notes::load_notes(&notes_json_path);
         let rk = meta
             .repo_key
             .clone()
             .unwrap_or_else(|| "diffuse".to_string());
+        let db = diffuse::core::notes::load_notes(
+            &notes_json_path,
+            diffuse::core::notes::NotesStorageFormat::RepoKey,
+            Some(&rk),
+        );
         let rvk = meta.rev_key.clone().or_else(|| {
             meta.revision
                 .split_once("..")
@@ -2111,11 +2115,9 @@ fn cached_pipeline_output(name: &str) -> (Arc<Fixture>, Arc<PipelineOutput>) {
         let old_content = (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone());
         let mut opts = diffuse::core::pipeline::PipelineOptions::default();
         if let Some(ref db) = fixture.notes_db {
-            opts = opts.with_notes(
-                Some(db.clone()),
-                fixture.repo_key.clone(),
-                fixture.rev_key.clone(),
-            );
+            opts = opts
+                .with_notes(Some(db.clone()), fixture.rev_key.clone())
+                .with_repo_key(fixture.repo_key.clone());
         }
         Arc::new(diffuse::core::pipeline::run_pipeline_arc(
             Arc::clone(&fixture.diff),
@@ -2137,11 +2139,9 @@ fn run_lib_leg(name: &str, num_files: usize) -> (Arc<Fixture>, Arc<PipelineOutpu
         let old_content = (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone());
         let mut opts = diffuse::core::pipeline::PipelineOptions::default();
         if let Some(ref db) = fixture.notes_db {
-            opts = opts.with_notes(
-                Some(db.clone()),
-                fixture.repo_key.clone(),
-                fixture.rev_key.clone(),
-            );
+            opts = opts
+                .with_notes(Some(db.clone()), fixture.rev_key.clone())
+                .with_repo_key(fixture.repo_key.clone());
         }
         let output = if env::var("GEN_GOLDEN_FILE_DIAG").is_ok() {
             run_pipeline_for_generation(&fixture, opts)
@@ -2427,11 +2427,9 @@ fn run_acceptance_test_impl(is_inited: bool, name: &str, num_files: usize) -> bo
         let old_content = (!fixture.old_content.is_empty()).then(|| fixture.old_content.clone());
         let mut opts = diffuse::core::pipeline::PipelineOptions::default();
         if let Some(ref db) = fixture.notes_db {
-            opts = opts.with_notes(
-                Some(db.clone()),
-                fixture.repo_key.clone(),
-                fixture.rev_key.clone(),
-            );
+            opts = opts
+                .with_notes(Some(db.clone()), fixture.rev_key.clone())
+                .with_repo_key(fixture.repo_key.clone());
         }
         let output = if env::var("GEN_GOLDEN_FILE_DIAG").is_ok() {
             run_pipeline_for_generation(&fixture, opts)

@@ -463,7 +463,7 @@ fn fast_force_reload_leaves_reloaded_badge_without_streaming_flash() {
     commit_files(&repo, "init", &[("a.rs", "fn a() {\n    let x = 1;\n}\n")]).expect("commit");
     std::fs::write(root.join("a.rs"), "fn a() {\n    let x = 2;\n}\n").unwrap();
 
-    let loaded = load_git_repo_with_notes(root, &[], &[], false, 4, None, None, None).unwrap();
+    let loaded = load_git_repo_with_notes(root, &[], &[], false, 4, None, None).unwrap();
     let out = run_pipeline_full(
         &loaded.diff,
         Some(loaded.new_content),

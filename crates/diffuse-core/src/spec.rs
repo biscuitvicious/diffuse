@@ -14,7 +14,7 @@ pub use diffuse_parse::pathspec::{
     pathspec_matches_single, pathspec_strip_exclude, pathspecs_match,
 };
 
-use crate::notes::NotesDB;
+use crate::notes::{NotesDB, NotesStorageFormat, load_notes, save_notes};
 
 fn canonicalize_root(path: &Path) -> PathBuf {
     canonicalize_path(path)
@@ -22,13 +22,15 @@ fn canonicalize_root(path: &Path) -> PathBuf {
 
 /// Persistence location and lookup keys for review notes.
 ///
-/// Always carries a concrete database path (`db_path`) and repository/subject
-/// key (`repo_key`). Disable notes entirely by storing `None` in
-/// [`ReviewSpec::notes`].
+/// Always carries a concrete database path (`db_path`), storage layout
+/// (`format`), and repository/subject key (`repo_key`). Disable notes entirely
+/// by storing `None` in [`ReviewSpec::notes`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotesScope {
     /// Path to the notes JSON database file.
     pub db_path: PathBuf,
+    /// On-disk JSON layout of the notes database file.
+    pub format: NotesStorageFormat,
     /// Repository or subject identifier scoping notes lookup.
     pub repo_key: String,
     /// Optional revision key scoping notes lookup (commit hash, range, or
@@ -47,9 +49,30 @@ impl NotesScope {
     ) -> Self {
         Self {
             db_path: db_path.into(),
+            format: NotesStorageFormat::RepoKey,
             repo_key: repo_key.into(),
             rev_key,
         }
+    }
+
+    /// Set the on-disk storage layout for this notes scope.
+    #[must_use]
+    pub fn with_format(mut self, format: NotesStorageFormat) -> Self {
+        self.format = format;
+        self
+    }
+
+    /// Load the notes database backing this scope from disk.
+    #[must_use]
+    pub fn load(&self) -> NotesDB {
+        let key = (!self.repo_key.is_empty()).then_some(self.repo_key.as_str());
+        load_notes(&self.db_path, self.format, key)
+    }
+
+    /// Persist `db` to the file backing this scope using its configured format.
+    pub fn save(&self, db: &NotesDB) -> std::io::Result<()> {
+        let key = (!self.repo_key.is_empty()).then_some(self.repo_key.as_str());
+        save_notes(&self.db_path, db, self.format, key)
     }
 
     /// Construct a [`NotesScope`] backed by
@@ -86,24 +109,19 @@ impl NotesScope {
         self
     }
 
-    /// Identify revision keys in `db` matching this scope under
-    /// `self.repo_key`.
+    /// Identify revision keys in `db` matching this scope.
     #[must_use]
     pub fn matched_rev_keys<'a>(&self, db: &'a NotesDB) -> Vec<&'a str> {
-        let Some(rev_map) = db.get(&self.repo_key) else {
-            return Vec::new();
-        };
-
         let mut matched = Vec::new();
         if let Some(target_rev) = self.rev_key.as_deref() {
-            for cand_rev in rev_map.keys() {
+            for cand_rev in db.keys() {
                 if cand_rev == target_rev || crate::notes::commit_spec_matches(target_rev, cand_rev)
                 {
                     matched.push(cand_rev.as_str());
                 }
             }
         } else {
-            for cand_rev in rev_map.keys() {
+            for cand_rev in db.keys() {
                 matched.push(cand_rev.as_str());
             }
         }
@@ -545,8 +563,8 @@ mod tests {
             text: "hi".into(),
             ..Default::default()
         };
-        crate::notes::add_note(&mut db, "myrepo", "abc1234", make_note("n1"));
-        crate::notes::add_note(&mut db, "myrepo", "def5678", make_note("n2"));
+        crate::notes::add_note(&mut db, "abc1234", make_note("n1"));
+        crate::notes::add_note(&mut db, "def5678", make_note("n2"));
 
         let all_revs = NotesScope::new("/tmp/notes.json", "myrepo", None);
         assert_eq!(all_revs.matched_rev_keys(&db), vec!["abc1234", "def5678"]);
@@ -554,8 +572,62 @@ mod tests {
         let one_rev = NotesScope::new("/tmp/notes.json", "myrepo", Some("abc1234".into()));
         assert_eq!(one_rev.matched_rev_keys(&db), vec!["abc1234"]);
 
-        let missing = NotesScope::new("/tmp/notes.json", "other", None);
-        assert!(missing.matched_rev_keys(&db).is_empty());
+        let empty_db = NotesDB::new();
+        assert!(all_revs.matched_rev_keys(&empty_db).is_empty());
+    }
+
+    #[test]
+    fn test_notes_scope_load_and_save_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        let keyed_path = dir.path().join("keyed.json");
+        let unkeyed_path = dir.path().join("unkeyed.json");
+
+        let mut db = NotesDB::new();
+        crate::notes::add_note(
+            &mut db,
+            "rev1",
+            crate::notes::ReviewNote {
+                id: "n1".into(),
+                file: "a.rs".into(),
+                text: "hello".into(),
+                ..Default::default()
+            },
+        );
+
+        let keyed_scope = NotesScope::new(&keyed_path, "myrepo", Some("rev1".into()));
+        assert_eq!(
+            keyed_scope.format,
+            crate::notes::NotesStorageFormat::RepoKey
+        );
+        keyed_scope.save(&db).unwrap();
+        let raw_keyed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&keyed_path).unwrap()).unwrap();
+        assert!(raw_keyed.as_object().unwrap().contains_key("myrepo"));
+        let loaded_keyed = keyed_scope.load();
+        assert_eq!(
+            crate::notes::notes_for_file(&loaded_keyed, "rev1", "a.rs").count(),
+            1
+        );
+
+        let unkeyed_scope = NotesScope::new(&unkeyed_path, "myrepo", Some("rev1".into()))
+            .with_format(crate::notes::NotesStorageFormat::NoRepoKey);
+        assert_eq!(
+            unkeyed_scope.format,
+            crate::notes::NotesStorageFormat::NoRepoKey
+        );
+        unkeyed_scope.save(&db).unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&unkeyed_path).unwrap()).unwrap();
+        assert!(raw.as_object().unwrap().contains_key("rev1"));
+        assert!(!raw.as_object().unwrap().contains_key("myrepo"));
+
+        let loaded_unkeyed = NotesScope::new(&unkeyed_path, "renamed", Some("rev1".into()))
+            .with_format(crate::notes::NotesStorageFormat::NoRepoKey)
+            .load();
+        assert_eq!(
+            crate::notes::notes_for_file(&loaded_unkeyed, "rev1", "a.rs").count(),
+            1
+        );
     }
 
     #[test]

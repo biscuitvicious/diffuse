@@ -8,6 +8,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use super::store::{NotesStorageFormat, detect_notes_format};
+
 /// Default state directory for diffuse: `$XDG_STATE_HOME/diffuse`, else
 /// `~/.local/state/diffuse`, else `.diffuse` relative to the cwd.
 ///
@@ -32,6 +34,53 @@ pub(crate) fn state_dir_from(xdg_state_home: Option<OsString>, home: Option<OsSt
 /// Default notes database path (`$XDG_STATE_HOME/diffuse/notes.json`).
 pub fn default_notes_path() -> PathBuf {
     default_state_dir().join("notes.json")
+}
+
+/// Per-worktree project-local notes path (`<git-dir>/diffuse/notes.json`) for
+/// the git repository containing `path`, or `None` outside a git repository.
+pub fn git_notes_path(path: &Path) -> Option<PathBuf> {
+    let repo = diffuse_git::Repository::open(path)
+        .or_else(|_| diffuse_git::Repository::discover(path))
+        .ok()?;
+    Some(repo.git_dir().join("diffuse").join("notes.json"))
+}
+
+/// Resolve the notes database path and storage format for an invocation.
+///
+/// Precedence:
+/// 1. Explicit `--notes-file`:
+///    - `--repo-key ""` forces [`NotesStorageFormat::NoRepoKey`].
+///    - An existing non-empty file preserves its detected layout.
+///    - A new or empty file selects [`NotesStorageFormat::RepoKey`] when
+///      `--repo-key` is explicitly supplied, otherwise
+///      [`NotesStorageFormat::NoRepoKey`].
+/// 2. Inside a git repository: `<git-dir>/diffuse/notes.json` using
+///    [`NotesStorageFormat::NoRepoKey`].
+/// 3. Outside a git repository: [`default_notes_path`] using
+///    [`NotesStorageFormat::RepoKey`].
+pub fn resolve_notes_location(
+    explicit_notes_file: Option<PathBuf>,
+    repo_root: Option<&Path>,
+    explicit_repo_key: Option<&str>,
+) -> (PathBuf, NotesStorageFormat) {
+    if let Some(path) = explicit_notes_file {
+        if explicit_repo_key == Some("") {
+            return (path, NotesStorageFormat::NoRepoKey);
+        }
+        if let Some(detected) = detect_notes_format(&path) {
+            return (path, detected);
+        }
+        let format = if explicit_repo_key.is_some() {
+            NotesStorageFormat::RepoKey
+        } else {
+            NotesStorageFormat::NoRepoKey
+        };
+        return (path, format);
+    }
+    if let Some(local_path) = repo_root.and_then(git_notes_path) {
+        return (local_path, NotesStorageFormat::NoRepoKey);
+    }
+    (default_notes_path(), NotesStorageFormat::RepoKey)
 }
 
 /// Default TUI resume-position path (`$XDG_STATE_HOME/diffuse/state.json`).
@@ -179,5 +228,148 @@ mod tests {
         assert!(!id2.is_empty());
         assert_ne!(id1, id2);
         assert_eq!(id1.split('-').count(), 3);
+    }
+
+    #[test]
+    fn test_git_notes_path_and_resolve_location() {
+        use super::super::store::{
+            MultiRepoNotesDB, NotesDB, NotesStorageFormat, add_note, save_multi_repo_notes,
+            save_notes,
+        };
+
+        // No repo root -> user-state RepoKey fallback.
+        assert_eq!(
+            resolve_notes_location(None, None, None),
+            (default_notes_path(), NotesStorageFormat::RepoKey)
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        // Non-git directory -> None / RepoKey fallback.
+        assert_eq!(git_notes_path(dir), None);
+        assert_eq!(
+            resolve_notes_location(None, Some(dir), None),
+            (default_notes_path(), NotesStorageFormat::RepoKey)
+        );
+
+        // Normal git repo.
+        let repo_dir = dir.join("main");
+        std::fs::create_dir_all(repo_dir.join("sub")).unwrap();
+        let repo = diffuse_git::testing::init_repo(&repo_dir).unwrap();
+        let head =
+            diffuse_git::testing::commit_files(&repo, "init", &[("a.rs", "fn a() {}\n")]).unwrap();
+
+        let canon_repo = repo_dir.canonicalize().unwrap();
+        let expected_main = canon_repo.join(".git").join("diffuse").join("notes.json");
+        let canon_notes = |p: PathBuf| {
+            p.parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .canonicalize()
+                .unwrap()
+                .join("diffuse")
+                .join("notes.json")
+        };
+        assert_eq!(
+            git_notes_path(&repo_dir).map(canon_notes),
+            Some(expected_main.clone())
+        );
+
+        // Subdirectory discovers the same git metadata file.
+        assert_eq!(
+            git_notes_path(&repo_dir.join("sub")).map(canon_notes),
+            Some(expected_main.clone())
+        );
+
+        let (resolved_path, resolved_fmt) = resolve_notes_location(None, Some(&repo_dir), None);
+        assert_eq!(resolved_fmt, NotesStorageFormat::NoRepoKey);
+        assert_eq!(canon_notes(resolved_path), expected_main);
+
+        // Explicit --notes-file cases:
+        // 1. New file without --repo-key -> NoRepoKey.
+        let new_unkeyed = dir.join("new_unkeyed.json");
+        assert_eq!(
+            resolve_notes_location(Some(new_unkeyed.clone()), Some(&repo_dir), None),
+            (new_unkeyed, NotesStorageFormat::NoRepoKey)
+        );
+        // 2. New file with explicit --repo-key <KEY> -> RepoKey.
+        let new_keyed = dir.join("new_keyed.json");
+        assert_eq!(
+            resolve_notes_location(Some(new_keyed.clone()), Some(&repo_dir), Some("my-repo")),
+            (new_keyed, NotesStorageFormat::RepoKey)
+        );
+        // 3. Explicit --repo-key "" always forces NoRepoKey (even on existing RepoKey file).
+        let existing_keyed = dir.join("existing_keyed.json");
+        let mut inner = NotesDB::new();
+        add_note(
+            &mut inner,
+            "r1",
+            super::super::note::ReviewNote {
+                id: "n1".into(),
+                file: "a.rs".into(),
+                text: "hi".into(),
+                ..Default::default()
+            },
+        );
+        let mut multi = MultiRepoNotesDB::new();
+        multi.insert("repo1".into(), inner.clone());
+        save_multi_repo_notes(&existing_keyed, &multi).unwrap();
+        assert_eq!(
+            resolve_notes_location(Some(existing_keyed.clone()), Some(&repo_dir), None),
+            (existing_keyed.clone(), NotesStorageFormat::RepoKey)
+        );
+        assert_eq!(
+            resolve_notes_location(Some(existing_keyed.clone()), Some(&repo_dir), Some("")),
+            (existing_keyed, NotesStorageFormat::NoRepoKey)
+        );
+        // 4. Existing NoRepoKey file preserves NoRepoKey even if --repo-key is supplied.
+        let existing_unkeyed = dir.join("existing_unkeyed.json");
+        save_notes(
+            &existing_unkeyed,
+            &inner,
+            NotesStorageFormat::NoRepoKey,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_notes_location(
+                Some(existing_unkeyed.clone()),
+                Some(&repo_dir),
+                Some("ignored")
+            ),
+            (existing_unkeyed, NotesStorageFormat::NoRepoKey)
+        );
+
+        // Linked git worktree gets its own per-worktree metadata file.
+        let wt_dir = dir.join("wt");
+        let wt_meta = repo_dir.join(".git").join("worktrees").join("wt");
+        std::fs::create_dir_all(&wt_dir).unwrap();
+        std::fs::create_dir_all(&wt_meta).unwrap();
+        std::fs::write(wt_meta.join("commondir"), "../..\n").unwrap();
+        std::fs::write(
+            wt_meta.join("gitdir"),
+            format!("{}\n", wt_dir.join(".git").display()),
+        )
+        .unwrap();
+        std::fs::write(wt_meta.join("HEAD"), format!("{head}\n")).unwrap();
+        std::fs::write(
+            wt_dir.join(".git"),
+            format!("gitdir: {}\n", wt_meta.display()),
+        )
+        .unwrap();
+
+        let wt_notes = git_notes_path(&wt_dir).expect("worktree notes path");
+        let wt_git_dir = wt_notes
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap();
+        let expected_wt_git_dir = canon_repo.join(".git").join("worktrees").join("wt");
+        assert_eq!(wt_git_dir, expected_wt_git_dir);
+        assert_ne!(wt_notes, expected_main);
     }
 }

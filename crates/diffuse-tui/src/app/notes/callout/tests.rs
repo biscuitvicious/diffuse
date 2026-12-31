@@ -23,7 +23,6 @@ fn test_note_callouts_render_across_all_files_and_banners() {
     // Add unanchored note to second.rs (file 1)
     add_note(
         &mut state.notes,
-        "test_repo",
         "",
         ReviewNote {
             id: "note-file-1".into(),
@@ -77,7 +76,6 @@ fn test_note_callouts_on_collapsed_file_render_on_banner() {
     let coord = crate::core::notes::DiffCoord::from_row(&anchor_row).unwrap();
     add_note(
         &mut state.notes,
-        "test_repo",
         "",
         ReviewNote {
             id: "inline-note-file-1".into(),
@@ -133,7 +131,6 @@ fn test_note_callouts_full_markdown_multiline_and_wrap() {
     let banner_idx = state.first_row_of_file(0);
     add_note(
         &mut state.notes,
-        "test_repo",
         "",
         ReviewNote {
             id: "md-note".into(),
@@ -240,7 +237,6 @@ fn test_note_callout_gutter_band_and_terminal_line() {
 
     add_note(
         &mut state.notes,
-        "test_repo",
         "",
         ReviewNote {
             id: "gutter-note".into(),
@@ -329,7 +325,6 @@ fn test_note_callout_empty_text_renders_one_line() {
 
     add_note(
         &mut state.notes,
-        "test_repo",
         "",
         ReviewNote {
             id: "empty-note".into(),
@@ -371,7 +366,6 @@ fn test_note_callout_long_line_wrapping() {
 
     add_note(
         &mut state.notes,
-        "test_repo",
         "",
         ReviewNote {
             id: "wrap-test".into(),
@@ -428,7 +422,6 @@ fn test_table_note_width_at_narrow_content_width() {
     let table = "| State & Style | Alignment & Code | Metrics | Long Tokens & Wrapping |\n| :--- | :---: | ---: | :--- |\n| ✅ **Ready** | `cargo test` | 100.0% | Normal text with multiple wrapped words |\n| 🔄 *Active* | [diffuse](https://diffuse.rs) | +42 ms | Supercalifragilisticexpialidocious |\n| ⬜ Pending | ~~deprecated~~ | $1,234.56 | `diffuse::render::terminal::wrap_cell` |\n| 🦀 **Mixed** 🚀 | *italic* & **bold** | -99 | **Bold across multiple lines when squashed** |\n| ⚠️ Warning | | 0.00 | Unicode: 👩‍💻 and 🇩🇪 |";
     add_note(
         &mut state.notes,
-        "test_repo",
         "",
         ReviewNote {
             id: "table-note".into(),
@@ -549,7 +542,6 @@ fn test_note_block_lines_focus_preserves_status_glyphs() {
     ] {
         add_note(
             &mut state.notes,
-            "test_repo",
             "",
             ReviewNote {
                 id: id.into(),
@@ -677,7 +669,7 @@ fn test_sticky_banner_note_scrolls_line_by_line_beneath_sticky_header() {
         created_at: 100,
         ..Default::default()
     };
-    add_note(&mut state.notes, "test_repo", "", note);
+    add_note(&mut state.notes, "", note);
     state.bump_notes();
 
     let callouts = state.note_callouts(80);

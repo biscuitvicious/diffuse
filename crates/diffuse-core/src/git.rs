@@ -278,18 +278,7 @@ mod tests {
             crate::pipeline::PipelineOptions::default(),
         );
         let (meta_tx, _meta_rx) = mpsc::channel();
-        stream_git_repo_to_producer(
-            dir,
-            &[range],
-            &[],
-            false,
-            4,
-            producer,
-            &meta_tx,
-            None,
-            None,
-            None,
-        );
+        stream_git_repo_to_producer(dir, &[range], &[], false, 4, producer, &meta_tx, None, None);
         let files: Vec<_> = consumer.collect();
         assert!(
             files
@@ -332,18 +321,7 @@ mod tests {
             crate::pipeline::PipelineOptions::default(),
         );
         let (meta_tx, _meta_rx) = mpsc::channel();
-        stream_git_repo_to_producer(
-            dir,
-            &[],
-            &[],
-            false,
-            4,
-            producer,
-            &meta_tx,
-            None,
-            None,
-            None,
-        );
+        stream_git_repo_to_producer(dir, &[], &[], false, 4, producer, &meta_tx, None, None);
         let files: Vec<_> = consumer.collect();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].old_bytes, Some(initial_content.len()));

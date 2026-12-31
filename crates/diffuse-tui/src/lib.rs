@@ -62,13 +62,10 @@ pub enum StreamMeta {
 /// that currently carries notes (visible or not), plus `previously` noted paths
 /// so note removal can drop a synthetic file from the view.
 fn affected_notes_files(state: &AppState, previously: &[PathBuf]) -> Vec<PathBuf> {
-    let mut affected: HashSet<PathBuf> = diffuse_core::notes::note_files_for_repo(
-        &state.notes,
-        state.spec.repo_key(),
-        state.spec.rev_key(),
-    )
-    .into_iter()
-    .collect();
+    let mut affected: HashSet<PathBuf> =
+        diffuse_core::notes::note_files_for_repo(&state.notes, state.spec.rev_key())
+            .into_iter()
+            .collect();
     for p in previously {
         affected.insert(p.clone());
     }
@@ -185,9 +182,9 @@ impl ActiveStream {
         let pipeline_opts = diffuse_core::PipelineOptions::default()
             .with_notes(
                 Some(notes_db),
-                state.spec.repo_key().map(ToString::to_string),
                 state.spec.rev_key().map(ToString::to_string),
             )
+            .with_repo_key(state.spec.repo_key().map(ToString::to_string))
             .with_expand_lines(state.expand_lines)
             .with_lazy_collapsed(true)
             .with_show_resolved(true);
@@ -880,11 +877,7 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
                     }
 
                     let old_note_files: Vec<PathBuf> = if reload_notes {
-                        diffuse_core::notes::note_files_for_repo(
-                            &state.notes,
-                            state.spec.repo_key(),
-                            state.spec.rev_key(),
-                        )
+                        diffuse_core::notes::note_files_for_repo(&state.notes, state.spec.rev_key())
                     } else {
                         Vec::new()
                     };

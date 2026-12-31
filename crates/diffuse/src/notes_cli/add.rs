@@ -147,8 +147,9 @@ pub fn handle_add(
     args: &Args,
     db: &mut NotesDB,
     notes_path: &Path,
+    notes_format: NotesStorageFormat,
     repo: Repo,
-    repo_key: &str,
+    repo_key: Option<&str>,
     current_dir: &Path,
 ) -> io::Result<()> {
     // 1. Resolve the target file and coordinate spans.
@@ -398,12 +399,8 @@ pub fn handle_add(
     {
         let mut prov_db = db.clone();
         let prov_rev = add_rev_key.as_str();
-        add_note(&mut prov_db, repo_key, prov_rev, provisional_note);
-        let opts = PipelineOptions::default().with_notes(
-            Some(prov_db),
-            Some(repo_key.to_string()),
-            Some(prov_rev.to_string()),
-        );
+        add_note(&mut prov_db, prov_rev, provisional_note);
+        let opts = PipelineOptions::default().with_notes(Some(prov_db), Some(prov_rev.to_string()));
         let out = run_pipeline_full(
             &review.diff,
             Some(review.new_content),
@@ -465,8 +462,8 @@ pub fn handle_add(
     };
 
     // 6. Persist and output.
-    add_note(db, repo_key, &add_rev_key, final_note.clone());
-    save_notes(notes_path, db)?;
+    add_note(db, &add_rev_key, final_note.clone());
+    save_notes(notes_path, db, notes_format, repo_key)?;
 
     if json {
         println!(

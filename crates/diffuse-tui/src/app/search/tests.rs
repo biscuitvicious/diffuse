@@ -340,8 +340,8 @@ fn test_git_backed_unloaded_search_async_cancellation_and_manual_expand() {
     std::fs::remove_file(root.join("gamma.rs")).unwrap();
     std::fs::write(root.join("delta.rs"), "fn unique_untracked_needle() {}\n").unwrap();
 
-    let loaded = load_git_repo_with_notes(root, &[], &[], false, 4, None, None, None)
-        .expect("load git repo");
+    let loaded =
+        load_git_repo_with_notes(root, &[], &[], false, 4, None, None).expect("load git repo");
     let mut out = crate::core::pipeline::run_pipeline_full(
         &loaded.diff,
         Some(loaded.new_content),

@@ -111,12 +111,10 @@ fn main() {
         resolved_revision.clone()
     };
 
-    let notes_path = args
-        .notes_file
-        .unwrap_or_else(diffuse::core::notes::default_notes_path);
+    let (notes_path, notes_format) =
+        diffuse::core::notes::resolve_notes_location(args.notes_file, Some(&repo_root), None);
 
     let (harvested_notes, repo_key, rev_key) = if notes_path.is_file() {
-        let db = diffuse::core::notes::load_notes(&notes_path);
         let canonical_root = repo_root
             .canonicalize()
             .unwrap_or_else(|_| repo_root.clone());
@@ -129,22 +127,22 @@ fn main() {
             compare,
         };
         let scope =
-            diffuse::core::ReviewSpec::resolve_notes_scope(&subject, notes_path, None, None);
+            diffuse::core::ReviewSpec::resolve_notes_scope(&subject, notes_path, None, None)
+                .with_format(notes_format);
+        let db = scope.load();
         let rk = scope.repo_key.as_str();
         let matched_revs = scope.matched_rev_keys(&db);
-        let mut notes_map: diffuse::core::notes::NotesDB = HashMap::new();
-        if let Some(rev_map) = db.get(rk) {
-            let mut harvested_revs = HashMap::new();
-            for rev in &matched_revs {
-                if let Some(file_notes) = rev_map.get(*rev)
-                    && !file_notes.is_empty()
-                {
-                    harvested_revs.insert((*rev).to_string(), file_notes.clone());
-                }
+        let mut harvested_revs = HashMap::new();
+        for rev in &matched_revs {
+            if let Some(file_notes) = db.get(*rev)
+                && !file_notes.is_empty()
+            {
+                harvested_revs.insert((*rev).to_string(), file_notes.clone());
             }
-            if !harvested_revs.is_empty() {
-                notes_map.insert(rk.to_string(), harvested_revs);
-            }
+        }
+        let mut notes_map: diffuse::core::notes::MultiRepoNotesDB = HashMap::new();
+        if !harvested_revs.is_empty() {
+            notes_map.insert(rk.to_string(), harvested_revs);
         }
         if notes_map.is_empty() {
             (None, None, None)
@@ -255,7 +253,7 @@ fn main() {
             fs::write(corpus_dir.join("meta.json"), meta_json).expect("write meta.json");
 
             if let Some(ref notes) = harvested_notes {
-                diffuse::core::notes::save_notes(&fixture_dir.join("notes.json"), notes)
+                diffuse::core::notes::save_multi_repo_notes(&fixture_dir.join("notes.json"), notes)
                     .expect("write fixture/notes.json");
                 let note_count: usize = notes
                     .values()

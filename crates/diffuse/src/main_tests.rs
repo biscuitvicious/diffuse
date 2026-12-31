@@ -665,7 +665,7 @@ fn test_clap_root_help_sections_and_options() {
     assert!(help.contains("--structure"));
     assert!(help.contains("--theme"));
     assert!(help.contains("--notes-file"));
-    assert!(help.contains("~/.local/state/diffuse/notes.json"));
+    assert!(help.contains("<git-dir>/diffuse/notes.json"));
 
     // Verify "Given..." text is removed from root long_about
     assert!(!help.contains("Given a unified diff"));

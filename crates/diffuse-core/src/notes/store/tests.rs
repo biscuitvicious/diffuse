@@ -16,13 +16,13 @@ fn test_notes_add_and_query() {
         ..Default::default()
     };
 
-    add_note(&mut db, "myrepo", "c1", note.clone());
+    add_note(&mut db, "c1", note.clone());
 
-    let repo_notes: Vec<_> = notes_for_file(&db, "myrepo", "c1", "src/main.rs").collect();
-    assert_eq!(repo_notes.len(), 1);
-    assert_eq!(repo_notes[0].id, "n1");
+    let rev_notes: Vec<_> = notes_for_file(&db, "c1", "src/main.rs").collect();
+    assert_eq!(rev_notes.len(), 1);
+    assert_eq!(rev_notes[0].id, "n1");
 
-    let all: Vec<_> = all_notes(&db, "myrepo").collect();
+    let all: Vec<_> = all_notes(&db).collect();
     assert_eq!(all.len(), 1);
 }
 
@@ -48,13 +48,13 @@ fn test_notes_remove() {
         ..Default::default()
     };
 
-    add_note(&mut db, "myrepo", "c1", note1);
-    add_note(&mut db, "myrepo", "c1", note2);
+    add_note(&mut db, "c1", note1);
+    add_note(&mut db, "c1", note2);
 
-    let removed = remove_notes_in_range(&mut db, "myrepo", "c1", "src/main.rs", 12, 18);
+    let removed = remove_notes_in_range(&mut db, "c1", "src/main.rs", 12, 18);
     assert_eq!(removed, 1);
 
-    let remaining: Vec<_> = notes_for_file(&db, "myrepo", "c1", "src/main.rs").collect();
+    let remaining: Vec<_> = notes_for_file(&db, "c1", "src/main.rs").collect();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].id, "n2");
 }
@@ -81,65 +81,34 @@ fn test_remove_note_by_id_targeted() {
         ..Default::default()
     };
 
-    add_note(&mut db, "myrepo", "c1", note1);
-    add_note(&mut db, "myrepo", "c1", note2);
+    add_note(&mut db, "c1", note1);
+    add_note(&mut db, "c1", note2);
 
-    // Target specifically note1
-    assert!(remove_note_by_id(
-        &mut db,
-        "myrepo",
-        "c1",
-        "src/main.rs",
-        "n1"
-    ));
-    let remaining: Vec<_> = notes_for_file(&db, "myrepo", "c1", "src/main.rs").collect();
+    assert!(remove_note_by_id(&mut db, "c1", "src/main.rs", "n1"));
+    let remaining: Vec<_> = notes_for_file(&db, "c1", "src/main.rs").collect();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].id, "n2");
     assert_eq!(remaining[0].text, "Second (same line)");
 
-    // Non-existent ID, rev, or repo returns false
+    // Non-existent ID, rev, or file returns false.
     assert!(!remove_note_by_id(
         &mut db,
-        "myrepo",
         "c1",
         "src/main.rs",
         "nonexistent"
     ));
     assert!(!remove_note_by_id(
         &mut db,
-        "unknown_repo",
-        "c1",
-        "src/main.rs",
-        "n2"
-    ));
-    assert!(!remove_note_by_id(
-        &mut db,
-        "myrepo",
         "unknown_rev",
         "src/main.rs",
         "n2"
     ));
-    assert!(!remove_note_by_id(
-        &mut db,
-        "myrepo",
-        "c1",
-        "unknown_file.rs",
-        "n2"
-    ));
+    assert!(!remove_note_by_id(&mut db, "c1", "unknown_file.rs", "n2"));
 
-    // Removing last note cleans up file entry in DB
-    assert!(remove_note_by_id(
-        &mut db,
-        "myrepo",
-        "c1",
-        "src/main.rs",
-        "n2"
-    ));
-    assert_eq!(
-        notes_for_file(&db, "myrepo", "c1", "src/main.rs").count(),
-        0
-    );
-    assert!(!db.get("myrepo").unwrap().contains_key("c1"));
+    // Removing last note cleans up file and rev entries in DB.
+    assert!(remove_note_by_id(&mut db, "c1", "src/main.rs", "n2"));
+    assert_eq!(notes_for_file(&db, "c1", "src/main.rs").count(), 0);
+    assert!(!db.contains_key("c1"));
 }
 
 #[test]
@@ -154,18 +123,17 @@ fn test_update_note_text_targeted() {
         content_hash: None,
         ..Default::default()
     };
-    add_note(&mut db, "myrepo", "c1", note);
+    add_note(&mut db, "c1", note);
 
     assert!(update_note_text(
         &mut db,
-        "myrepo",
         "c1",
         "src/main.rs",
         "n1",
         "Updated text".into()
     ));
 
-    let updated: Vec<_> = notes_for_file(&db, "myrepo", "c1", "src/main.rs").collect();
+    let updated: Vec<_> = notes_for_file(&db, "c1", "src/main.rs").collect();
     assert_eq!(updated.len(), 1);
     assert_eq!(updated[0].id, "n1");
     assert_eq!(updated[0].text, "Updated text");
@@ -173,10 +141,8 @@ fn test_update_note_text_targeted() {
     assert_eq!(updated[0].end(), 15);
     assert_eq!(updated[0].created_at, 1000);
 
-    // Non-existent ID, file, rev, or repo returns false
     assert!(!update_note_text(
         &mut db,
-        "myrepo",
         "c1",
         "src/main.rs",
         "nonexistent",
@@ -184,15 +150,6 @@ fn test_update_note_text_targeted() {
     ));
     assert!(!update_note_text(
         &mut db,
-        "unknown_repo",
-        "c1",
-        "src/main.rs",
-        "n1",
-        "New text".into()
-    ));
-    assert!(!update_note_text(
-        &mut db,
-        "myrepo",
         "unknown_rev",
         "src/main.rs",
         "n1",
@@ -200,7 +157,6 @@ fn test_update_note_text_targeted() {
     ));
     assert!(!update_note_text(
         &mut db,
-        "myrepo",
         "c1",
         "other.rs",
         "n1",
@@ -220,27 +176,23 @@ fn test_notes_isolated_across_heads() {
         content_hash: None,
         ..Default::default()
     };
-    add_note(&mut db, "myrepo", "h1", note);
+    add_note(&mut db, "h1", note);
 
-    assert_eq!(notes_for_file(&db, "myrepo", "h1", "lib.rs").count(), 1);
-    // Bare repo or a different head must not see the note.
-    assert_eq!(notes_for_file(&db, "myrepo", "", "lib.rs").count(), 0);
-    assert_eq!(notes_for_file(&db, "myrepo", "h2", "lib.rs").count(), 0);
+    assert_eq!(notes_for_file(&db, "h1", "lib.rs").count(), 1);
+    assert_eq!(notes_for_file(&db, "", "lib.rs").count(), 0);
+    assert_eq!(notes_for_file(&db, "h2", "lib.rs").count(), 0);
 }
 
 #[test]
 fn test_commit_spec_matches() {
-    // Both single commits: prefix matching in both directions
     assert!(commit_spec_matches("abc12345", "abc12"));
     assert!(commit_spec_matches("abc12", "abc12345"));
     assert!(commit_spec_matches("abc12345", "abc12345"));
     assert!(!commit_spec_matches("abc12345", "def678"));
 
-    // Range vs single commit: never matches
     assert!(!commit_spec_matches("abc12..def34", "abc12"));
     assert!(!commit_spec_matches("abc12", "abc12..def34"));
 
-    // Both ranges: both base and tip must match
     assert!(commit_spec_matches("abc12345..def67890", "abc12..def67"));
     assert!(commit_spec_matches("abc12..def67", "abc12345..def67890"));
     assert!(!commit_spec_matches("abc12345..def67890", "xyz99..def67"));
@@ -248,14 +200,20 @@ fn test_commit_spec_matches() {
 }
 
 #[test]
-fn test_notes_persistence() {
-    let tmp = tempfile::NamedTempFile::new().unwrap();
-    let file = tmp.path();
+fn test_notes_persistence_repo_key_and_no_repo_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let keyed_file = dir.path().join("shared.json");
+    let unkeyed_file = dir.path().join("local").join("notes.json");
 
-    let mut db = NotesDB::new();
+    // Missing files return empty DBs and None format.
+    assert_eq!(detect_notes_format(&keyed_file), None);
+    assert!(load_notes(&keyed_file, NotesStorageFormat::RepoKey, Some("repo1")).is_empty());
+    assert!(load_notes(&keyed_file, NotesStorageFormat::RepoKey, None).is_empty());
+    assert!(load_notes(&unkeyed_file, NotesStorageFormat::NoRepoKey, None).is_empty());
+
+    let mut db1 = NotesDB::new();
     add_note(
-        &mut db,
-        "repo1",
+        &mut db1,
         "c1",
         ReviewNote {
             id: "n1".into(),
@@ -267,14 +225,91 @@ fn test_notes_persistence() {
             ..Default::default()
         },
     );
+    let mut db2 = NotesDB::new();
+    add_note(
+        &mut db2,
+        "c2",
+        ReviewNote {
+            id: "n2".into(),
+            file: "other.rs".into(),
+            location: NoteLocation::line(DiffCoord::new_side(7)),
+            text: "second repo".into(),
+            created_at: 600,
+            content_hash: None,
+            ..Default::default()
+        },
+    );
 
-    save_notes(file, &db).unwrap();
+    // RepoKey saves merge without clobbering other repos.
+    save_notes(
+        &keyed_file,
+        &db1,
+        NotesStorageFormat::RepoKey,
+        Some("repo1"),
+    )
+    .unwrap();
+    save_notes(
+        &keyed_file,
+        &db2,
+        NotesStorageFormat::RepoKey,
+        Some("repo2"),
+    )
+    .unwrap();
+    assert_eq!(
+        detect_notes_format(&keyed_file),
+        Some(NotesStorageFormat::RepoKey)
+    );
+    let loaded1 = load_notes(&keyed_file, NotesStorageFormat::RepoKey, Some("repo1"));
+    let loaded2 = load_notes(&keyed_file, NotesStorageFormat::RepoKey, Some("repo2"));
+    assert_eq!(notes_for_file(&loaded1, "c1", "lib.rs").count(), 1);
+    assert_eq!(notes_for_file(&loaded2, "c2", "other.rs").count(), 1);
 
-    let loaded = load_notes(file);
-    assert_eq!(loaded.len(), 1);
-    let loaded_notes: Vec<_> = notes_for_file(&loaded, "repo1", "c1", "lib.rs").collect();
-    assert_eq!(loaded_notes.len(), 1);
-    assert_eq!(loaded_notes[0].text, "**important**");
+    // Saving an empty DB removes only that repo_key entry, preserving repo2.
+    save_notes(
+        &keyed_file,
+        &NotesDB::new(),
+        NotesStorageFormat::RepoKey,
+        Some("repo1"),
+    )
+    .unwrap();
+    let multi = load_multi_repo_notes(&keyed_file);
+    assert!(!multi.contains_key("repo1"));
+    assert!(multi.contains_key("repo2"));
+
+    // NoRepoKey writes unwrapped 2-level JSON and ignores repo_key on load.
+    save_notes(
+        &unkeyed_file,
+        &db1,
+        NotesStorageFormat::NoRepoKey,
+        Some("ignored"),
+    )
+    .unwrap();
+    assert_eq!(
+        detect_notes_format(&unkeyed_file),
+        Some(NotesStorageFormat::NoRepoKey)
+    );
+    let raw: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&unkeyed_file).unwrap()).unwrap();
+    let top = raw.as_object().expect("top-level JSON object");
+    assert_eq!(top.len(), 1);
+    assert!(top.contains_key("c1"));
+    assert!(!top.contains_key("ignored"));
+    let reloaded = load_notes(&unkeyed_file, NotesStorageFormat::NoRepoKey, Some("other"));
+    assert_eq!(
+        notes_for_file(&reloaded, "c1", "lib.rs")
+            .next()
+            .unwrap()
+            .text,
+        "**important**"
+    );
+
+    // detect_notes_format edge cases: empty {}, nested empty {"rev": {}},
+    // non-object JSON, corrupt JSON.
+    let edge = dir.path().join("edge.json");
+    for content in ["{}", r#"{"rev": {}}"#, "[]", "{not valid json"] {
+        fs::write(&edge, content).unwrap();
+        assert_eq!(detect_notes_format(&edge), None, "content: {content}");
+    }
 }
 
 #[test]
@@ -298,40 +333,20 @@ fn test_query_notes_for_file_scoping_and_standalone() {
         content_hash: None,
         ..Default::default()
     };
-    add_note(&mut db, "myrepo", "commit123", note1.clone());
-    add_note(&mut db, "standalone_repo", "", note2.clone());
+    add_note(&mut db, "commit123", note1.clone());
+    add_note(&mut db, "commit456", note2.clone());
 
-    // 1. Exact match
-    let exact = query_notes_for_file(&db, Some("myrepo"), Some("commit123"), "src/lib.rs");
-    assert_eq!(exact.len(), 1);
-    assert_eq!(exact[0].id, "n1");
-
-    // 2. Prefix match on revision
-    let prefix_match = query_notes_for_file(&db, Some("myrepo"), Some("commit12"), "src/lib.rs");
-    assert_eq!(prefix_match.len(), 1);
-    assert_eq!(prefix_match[0].id, "n1");
-
-    // 3. Querying with rev = None queries across all revisions for that repo
-    let all_revs = query_notes_for_file(&db, Some("myrepo"), None, "src/lib.rs");
-    assert_eq!(all_revs.len(), 1);
-    assert_eq!(all_revs[0].id, "n1");
-
-    let standalone = query_notes_for_file(&db, Some("standalone_repo"), None, "src/other.rs");
-    assert_eq!(standalone.len(), 1);
-    assert_eq!(standalone[0].id, "n2");
-
-    // 4. Missing repo returns empty vec (fail-fast: notes disabled outside
-    //    repo)
-    let missing_repo = query_notes_for_file(&db, None, None, "src/lib.rs");
-    assert!(missing_repo.is_empty());
-
-    // 5. Querying scoped commit does not leak notes from other commits
-    let mut db_multi = NotesDB::new();
-    add_note(&mut db_multi, "myrepo", "commit123", note1.clone());
-    add_note(&mut db_multi, "myrepo", "commit456", note2.clone());
-    let leaked = query_notes_for_file(&db_multi, Some("myrepo"), Some("commit123"), "src/other.rs");
+    assert_eq!(
+        query_notes_for_file(&db, Some("commit123"), "src/lib.rs").len(),
+        1
+    );
+    assert_eq!(
+        query_notes_for_file(&db, Some("commit12"), "src/lib.rs").len(),
+        1
+    );
+    assert_eq!(query_notes_for_file(&db, None, "src/lib.rs").len(), 1);
     assert!(
-        leaked.is_empty(),
+        query_notes_for_file(&db, Some("commit123"), "src/other.rs").is_empty(),
         "Notes from commit456 must not leak when querying commit123"
     );
 }
@@ -348,12 +363,11 @@ fn test_query_notes_for_file_multi_rev_order_is_deterministic() {
         ..Default::default()
     };
     let mut db = NotesDB::new();
-    add_note(&mut db, "myrepo", "c-rev", mk("from-c"));
-    add_note(&mut db, "myrepo", "a-rev", mk("from-a"));
-    add_note(&mut db, "myrepo", "b-rev", mk("from-b"));
+    add_note(&mut db, "c-rev", mk("from-c"));
+    add_note(&mut db, "a-rev", mk("from-a"));
+    add_note(&mut db, "b-rev", mk("from-b"));
 
-    // rev_key=None spans all revisions: must come back in sorted rev order.
-    let all = query_notes_for_file(&db, Some("myrepo"), None, "src/lib.rs");
+    let all = query_notes_for_file(&db, None, "src/lib.rs");
     let ids: Vec<&str> = all.iter().map(|n| n.id.as_str()).collect();
     assert_eq!(ids, vec!["from-a", "from-b", "from-c"]);
 }
@@ -379,38 +393,22 @@ fn test_note_files_for_repo() {
         content_hash: None,
         ..Default::default()
     };
-    add_note(&mut db, "myrepo", "commit123", note1);
-    add_note(&mut db, "myrepo", "commit123", note2);
+    add_note(&mut db, "commit123", note1);
+    add_note(&mut db, "commit123", note2);
 
-    // Exact rev match
-    let files = note_files_for_repo(&db, Some("myrepo"), Some("commit123"));
     assert_eq!(
-        files,
+        note_files_for_repo(&db, Some("commit123")),
         vec!["src/lib.rs".to_string(), "src/untouched.rs".to_string()]
     );
-
-    // Prefix rev match
-    let files = note_files_for_repo(&db, Some("myrepo"), Some("commit12"));
     assert_eq!(
-        files,
+        note_files_for_repo(&db, Some("commit12")),
         vec!["src/lib.rs".to_string(), "src/untouched.rs".to_string()]
     );
-
-    // Query across all revisions
-    let files = note_files_for_repo(&db, Some("myrepo"), None);
     assert_eq!(
-        files,
+        note_files_for_repo(&db, None),
         vec!["src/lib.rs".to_string(), "src/untouched.rs".to_string()]
     );
-
-    // None repo returns empty
-    let files = note_files_for_repo(&db, None, None);
-    assert!(files.is_empty());
-
-    // Non-existent repo returns empty
-    let empty_db = NotesDB::new();
-    let files = note_files_for_repo(&empty_db, Some("other"), None);
-    assert!(files.is_empty());
+    assert!(note_files_for_repo(&NotesDB::new(), None).is_empty());
 }
 
 #[test]
@@ -426,84 +424,47 @@ fn test_notes_db_status_and_reply_operations() {
         status: NoteStatus::Open,
         original_source_rows: Vec::new(),
     };
-    add_note(&mut db, "repo1", "c1", note);
+    add_note(&mut db, "c1", note);
 
-    // set_note_status_by_id
     assert!(set_note_status_by_id(
         &mut db,
-        "repo1",
         "c1",
         "src/lib.rs",
         "n1",
         NoteStatus::InProgress
     ));
-    let n = notes_for_file(&db, "repo1", "c1", "src/lib.rs")
-        .next()
-        .unwrap();
+    let n = notes_for_file(&db, "c1", "src/lib.rs").next().unwrap();
     assert_eq!(n.status, NoteStatus::InProgress);
 
-    // resolve_note_by_id
-    assert!(resolve_note_by_id(
-        &mut db,
-        "repo1",
-        "c1",
-        "src/lib.rs",
-        "n1"
-    ));
-    let n = notes_for_file(&db, "repo1", "c1", "src/lib.rs")
-        .next()
-        .unwrap();
+    assert!(resolve_note_by_id(&mut db, "c1", "src/lib.rs", "n1"));
+    let n = notes_for_file(&db, "c1", "src/lib.rs").next().unwrap();
     assert_eq!(n.status, NoteStatus::Resolved);
 
-    // reopen_note_by_id
-    assert!(reopen_note_by_id(
-        &mut db,
-        "repo1",
-        "c1",
-        "src/lib.rs",
-        "n1"
-    ));
-    let n = notes_for_file(&db, "repo1", "c1", "src/lib.rs")
-        .next()
-        .unwrap();
+    assert!(reopen_note_by_id(&mut db, "c1", "src/lib.rs", "n1"));
+    let n = notes_for_file(&db, "c1", "src/lib.rs").next().unwrap();
     assert_eq!(n.status, NoteStatus::Open);
 
-    // reply_to_note_by_id with status update
     assert!(reply_to_note_by_id(
         &mut db,
-        "repo1",
         "c1",
         "src/lib.rs",
         "n1",
         "Addressed!",
         Some(NoteStatus::Resolved)
     ));
-    let n = notes_for_file(&db, "repo1", "c1", "src/lib.rs")
-        .next()
-        .unwrap();
+    let n = notes_for_file(&db, "c1", "src/lib.rs").next().unwrap();
     assert_eq!(n.status, NoteStatus::Resolved);
     assert_eq!(n.text, "Addressed!\n\n> initial comment");
 
-    // Missing notes return false
     assert!(!set_note_status_by_id(
         &mut db,
-        "repo1",
         "c1",
         "src/lib.rs",
         "missing",
         NoteStatus::Open
     ));
-    assert!(!set_note_status_by_id(
-        &mut db,
-        "missing_repo",
-        "c1",
-        "src/lib.rs",
-        "n1",
-        NoteStatus::Open
-    ));
     assert!(!reply_to_note_by_id(
         &mut db,
-        "repo1",
         "c1",
         "src/lib.rs",
         "missing",
@@ -525,43 +486,27 @@ fn test_find_and_update_note_in_repo() {
         status: NoteStatus::Open,
         original_source_rows: Vec::new(),
     };
-    let note2 = ReviewNote {
-        id: "def-456".into(),
-        file: "src/util.rs".into(),
-        location: NoteLocation::line(DiffCoord::old_side(20)),
-        text: "second note".into(),
-        created_at: 200,
-        content_hash: None,
-        status: NoteStatus::InProgress,
-        original_source_rows: Vec::new(),
-    };
-    add_note(&mut db, "myrepo", "commit1", note1);
-    add_note(&mut db, "other", "commit2", note2);
+    add_note(&mut db, "commit1", note1);
 
-    // Exact match by id with repo
-    let (rev, file, n) = find_note_in_repo(&db, "myrepo", "abc-123").expect("found");
+    let (rev, file, n) = find_note_in_repo(&db, "abc-123").expect("found");
     assert_eq!(rev, "commit1");
     assert_eq!(file, "src/main.rs");
     assert_eq!(n.id, "abc-123");
 
-    // Prefix match
-    let (rev, file, n) = find_note_in_repo(&db, "myrepo", "abc").expect("found prefix");
+    let (rev, file, n) = find_note_in_repo(&db, "abc").expect("found prefix");
     assert_eq!(rev, "commit1");
     assert_eq!(file, "src/main.rs");
     assert_eq!(n.id, "abc-123");
 
-    // Note from other repo is NOT found in myrepo (fail-fast isolation!)
-    assert!(find_note_in_repo(&db, "myrepo", "def").is_none());
+    assert!(find_note_in_repo(&db, "def").is_none());
 
-    // Update note in repo
-    let updated = update_note_in_repo(&mut db, "myrepo", "abc", |n| {
+    let updated = update_note_in_repo(&mut db, "abc", |n| {
         n.status = NoteStatus::Resolved;
     });
     assert!(updated);
-    let (_, _, n) = find_note_in_repo(&db, "myrepo", "abc-123").unwrap();
+    let (_, _, n) = find_note_in_repo(&db, "abc-123").unwrap();
     assert_eq!(n.status, NoteStatus::Resolved);
 
-    // Delete note in repo
-    assert!(delete_note_in_repo(&mut db, "myrepo", "abc"));
-    assert!(find_note_in_repo(&db, "myrepo", "abc-123").is_none());
+    assert!(delete_note_in_repo(&mut db, "abc"));
+    assert!(find_note_in_repo(&db, "abc-123").is_none());
 }
