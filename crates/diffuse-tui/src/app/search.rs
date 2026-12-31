@@ -933,6 +933,14 @@ impl AppState {
         };
         progress.flush_into(search);
         if !progress.jump_on_done {
+            let needs_active = search.active.is_none() && !search.matches.is_empty();
+            if needs_active {
+                let cur_coord = self.document_coord_at_flat(self.row_idx);
+                if let Some(search) = self.search.as_mut() {
+                    search.active =
+                        pick_initial_match(&search.matches, cur_coord, search.direction);
+                }
+            }
             return true;
         }
         let (origin, direction, mode) = (search.origin, search.direction, search.mode);
@@ -1004,6 +1012,7 @@ impl AppState {
         }
 
         let new_file_matches = self.collect_loaded_file_search_matches(fi, &query);
+        let cur_coord = self.document_coord_at_flat(self.row_idx);
         let jump_target = if let Some(ref mut search) = self.search {
             let resolved_pending = splice_file_matches(
                 search,
@@ -1022,6 +1031,10 @@ impl AppState {
                     None
                 }
             } else {
+                if search.active.is_none() && !search.matches.is_empty() {
+                    search.active =
+                        pick_initial_match(&search.matches, cur_coord, search.direction);
+                }
                 None
             }
         } else {

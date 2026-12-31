@@ -274,6 +274,7 @@ impl AppState {
         self.new_line_num = crate::types::LineNumTracking::new(0, init_w);
         if self.active_output().files.is_empty() {
             self.clear_layout_state();
+            self.refresh_search_matches();
             return;
         }
 
@@ -302,6 +303,7 @@ impl AppState {
 
         if self.active_output().files.is_empty() {
             self.clear_layout_state();
+            self.refresh_search_matches();
             return;
         }
 
@@ -378,6 +380,7 @@ impl AppState {
             self.rebuild_flat_preserving_snapshot(snapshot);
             self.recalculate_line_num_width();
         }
+        self.refresh_search_matches();
     }
 
     /// Drop all current diff output and state back to a clean starting baseline

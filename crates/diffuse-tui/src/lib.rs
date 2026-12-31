@@ -266,6 +266,7 @@ impl ActiveStream {
             }
             state.rebuild_flat_preserving_snapshot(&snapshot);
             state.recalculate_line_num_width();
+            state.refresh_search_matches();
             state.bump_content();
         }
     }
@@ -337,7 +338,6 @@ impl ActiveStream {
             self.flush_all(state);
             if let Some(reload) = self.reload.take() {
                 state.retain_files_preserving_snapshot(&reload.seen_paths, &reload.snapshot);
-                state.refresh_search_matches();
             }
             match self.announce_reload {
                 ReloadAnnounce::Background => {
