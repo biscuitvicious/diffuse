@@ -1,3 +1,7 @@
 [submodule "diffuse-golden"]
 	path = tests/golden
 	url = https://github.com/biscuitvicious/diffuse-golden.git
+
+[submodule "diffuse-calcus"]
+	path = tests/calcus
+	url = https://github.com/biscuitvicious/diffuse-calcus.git
