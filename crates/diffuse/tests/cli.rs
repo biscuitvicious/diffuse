@@ -4008,8 +4008,6 @@ fn corrupt_hunk_counts_exit_2_with_informative_stderr() {
 /// the snapshots carry the real review content.
 #[test]
 fn notes_add_honours_explicit_diff_and_snapshot_dirs_outside_repo() {
-    
-
     let tmp = tempfile::tempdir().unwrap();
     // Decoy working-tree content: must never leak into the created notes.
     fs::write(tmp.path().join("foo.rs"), "decoy line\n".repeat(5)).unwrap();

@@ -283,18 +283,20 @@ impl AppState {
                 diffuse_core::wire::MovSide::Src => {
                     let left_pref_w = crate::app::geometry::vis::EXPAND_GUTTER_WIDTH
                         + diffuse_render::gutter_width(self.old_line_num.width);
-                    (left_pref_w >= 2 && left_pref_w <= left_w).then_some(left_pref_w - 2)
+                    left_pref_w.checked_sub(2).filter(|_| left_pref_w <= left_w)
                 }
                 diffuse_core::wire::MovSide::Tgt => {
                     let right_pref_w = crate::app::geometry::vis::EXPAND_GUTTER_WIDTH
                         + diffuse_render::gutter_width(self.new_line_num.width);
-                    (right_w > 0 && right_pref_w >= 2 && right_pref_w <= right_w)
-                        .then_some(left_w + 1 + right_pref_w - 2)
+                    right_pref_w
+                        .checked_sub(2)
+                        .filter(|_| right_w > 0 && right_pref_w <= right_w)
+                        .map(|c| left_w + 1 + c)
                 }
             }
         } else {
             let (pref_w, _) = self.effective_unified_metrics(cw);
-            (pref_w >= 2).then_some(pref_w - 2)
+            pref_w.checked_sub(2)
         }
     }
 

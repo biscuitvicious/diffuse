@@ -1764,7 +1764,11 @@ fn splice_file_matches(
             search.active = Some(active - old_len + new_len);
         } else if active >= start {
             search.active = prev_active_in_file.and_then(find_in_file).or_else(|| {
-                (!search.matches.is_empty()).then_some(start.min(search.matches.len() - 1))
+                search
+                    .matches
+                    .len()
+                    .checked_sub(1)
+                    .map(|last| start.min(last))
             });
         }
     }

@@ -153,7 +153,7 @@ impl AppState {
             if let Some(active) = search.active
                 && active >= search.matches.len()
             {
-                search.active = (!search.matches.is_empty()).then_some(search.matches.len() - 1);
+                search.active = search.matches.len().checked_sub(1);
             }
         }
     }
@@ -658,5 +658,63 @@ mod tests {
         });
         assert_eq!(paths(&state), vec!["README.md", "dir/sub/z.rs"]);
         assert!(state.collapsed_files.contains(&1));
+    }
+
+    #[test]
+    fn test_remove_file_with_last_active_search_match_clears_active_without_overflow() {
+        use crate::app::{SearchDirection, SearchMatch, SearchOrigin, SearchState};
+
+        let make_file = |path: &str| OutputFile {
+            path: PathBuf::from(path),
+            status: "modified".into(),
+            ..OutputFile::default()
+        };
+        let make_match = |file_idx: usize| SearchMatch {
+            file_idx,
+            hunk_idx: 0,
+            row_in_hunk: 0,
+            side: crate::app::SearchSide::Unified,
+            pieces: vec![(0, 1)],
+            old_line: None,
+            new_line: Some(1),
+            is_unloaded: false,
+        };
+
+        // Single file with the only active match -> removing it clears active without panic.
+        let mut state = AppState::new(
+            PipelineOutput {
+                files: vec![make_file("only.rs")],
+                branch: "main".into(),
+                untracked_skipped: Vec::new(),
+            },
+            "test".into(),
+            temp_notes_path(),
+            crate::render::DiffuseTheme::dark(),
+        );
+        let origin = SearchOrigin {
+            row_idx: 0,
+            vis_line: 0,
+            scroll: 0,
+        };
+        let mut search = SearchState::new_prompt(SearchDirection::Forward, "a", origin);
+        search.matches = vec![make_match(0)];
+        search.active = Some(0);
+        state.search = Some(search);
+
+        state.shift_file_indices_after_remove(0);
+        let s = state.search.as_ref().unwrap();
+        assert!(s.matches.is_empty());
+        assert_eq!(s.active, None);
+
+        // Two files with one match each -> removing the second clamps active to 0.
+        let mut search = SearchState::new_prompt(SearchDirection::Forward, "a", origin);
+        search.matches = vec![make_match(0), make_match(1)];
+        search.active = Some(1);
+        state.search = Some(search);
+
+        state.shift_file_indices_after_remove(1);
+        let s = state.search.as_ref().unwrap();
+        assert_eq!(s.matches.len(), 1);
+        assert_eq!(s.active, Some(0));
     }
 }

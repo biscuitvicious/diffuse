@@ -696,3 +696,31 @@ fn test_reopen_prompt_keeps_previous_matches_during_rescan() {
     assert_eq!(search.matches.len(), 1, "previous matches stay visible");
     assert_eq!(search.active, Some(0));
 }
+
+#[test]
+fn test_splice_file_matches_clearing_last_active_match_does_not_overflow() {
+    let origin = SearchOrigin {
+        row_idx: 0,
+        vis_line: 0,
+        scroll: 0,
+    };
+
+    // Removing the only match in file 0 leaves matches empty -> active becomes None.
+    let mut search = SearchState::new_prompt(SearchDirection::Forward, "alpha", origin);
+    search.matches = vec![unloaded_match()];
+    search.active = Some(0);
+    assert_eq!(splice_file_matches(&mut search, 0, Vec::new(), None), None);
+    assert!(search.matches.is_empty());
+    assert_eq!(search.active, None);
+
+    // Removing file 1's match when file 0 still has a match clamps active to 0.
+    let mut m0 = unloaded_match();
+    m0.file_idx = 0;
+    let mut m1 = unloaded_match();
+    m1.file_idx = 1;
+    search.matches = vec![m0, m1];
+    search.active = Some(1);
+    assert_eq!(splice_file_matches(&mut search, 1, Vec::new(), None), None);
+    assert_eq!(search.matches.len(), 1);
+    assert_eq!(search.active, Some(0));
+}
