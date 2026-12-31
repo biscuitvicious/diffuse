@@ -15,9 +15,10 @@ pub const OSC11_QUERY: &[u8] = b"\x1b]11;?\x1b\\";
 #[cfg(unix)]
 const OSC11_FINISH_GRACE: Duration = Duration::from_millis(20);
 
-/// Budget for the interactive TUI's OSC 11 read: its first frame may not wait
-/// on the terminal.
-const TUI_QUERY_TIMEOUT: Duration = Duration::from_millis(30);
+/// Budget for the interactive TUI's OSC 11 read: matches
+/// [`PAGER_QUERY_TIMEOUT`] so high-latency light terminals avoid flashing an
+/// inverted dark initial frame.
+const TUI_QUERY_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Budget for the one-shot pager's OSC 11 read: no frame waits on it, and
 /// terminal emulators under load answer well after the TUI's budget. A reply
@@ -302,7 +303,7 @@ pub fn detect_terminal_mode() -> Option<TerminalMode> {
 
 /// Full detection pipeline for interactive sessions: the environment tiers
 /// of [`detect_terminal_mode`], then the OSC 11 dynamic query with a
-/// non-blocking 30ms timeout.
+/// 250ms timeout.
 ///
 /// Call ONLY when the process owns the terminal for its whole lifetime
 /// (raw mode held, all stdin consumed — the interactive TUI). A one-shot

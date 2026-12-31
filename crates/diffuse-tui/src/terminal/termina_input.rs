@@ -1,6 +1,8 @@
 //! Translation from `termina` typed terminal events to the canonical
 //! [`crate::event::Event`] model consumed by `diffuse-tui`.
 
+#[cfg(any(unix, test))]
+use diffuse_render::theme::parse_osc11_response;
 use diffuse_render::theme::{TerminalMode, classify_luminance};
 use ratatui::termina::{
     WindowSize as TermWindowSize,
@@ -231,11 +233,16 @@ pub(crate) struct SgrPixelsProbe {
 }
 
 /// DECRQM query for SGR-Pixels (`?1016`), XTWINOPS text-area pixel size
-/// (`14t`), and cell pixel size (`16t`), followed by a primary device
-/// attributes (`DA1`) sentinel so terminals terminate the startup probe
-/// immediately without waiting for timeout.
+/// (`14t`), and cell pixel size (`16t`). Sent before `OSC 11` and the `DA1`
+/// sentinel so FIFO terminals deliver the entire OSC 11 reply before `DA1`.
 #[cfg(unix)]
-pub(crate) const SGR_PIXELS_PROBE_QUERY: &[u8] = b"\x1b[?1016$p\x1b[14t\x1b[16t\x1b[c";
+pub(crate) const SGR_PIXELS_PROBE_QUERIES: &[u8] = b"\x1b[?1016$p\x1b[14t\x1b[16t";
+
+/// Primary device attributes (`DA1`) sentinel appended last to the startup
+/// probe so terminals terminate the probe immediately without waiting for
+/// timeout.
+#[cfg(unix)]
+pub(crate) const DA1_QUERY: &[u8] = b"\x1b[c";
 
 /// Parse a raw terminal byte buffer for a `DECRPM` reply to mode `1016`
 /// (`CSI ? 1016 ; <Ps> $ y`), returning `Some(true)` for set/reset/
@@ -294,24 +301,82 @@ pub(crate) fn parse_sgr_pixels_probe(buf: &[u8]) -> SgrPixelsProbe {
     }
 }
 
-/// Returns `true` when `buf` contains a primary device attributes (`DA1`)
-/// response (`CSI ? <params> c`), indicating the terminal has finished
-/// answering [`SGR_PIXELS_PROBE_QUERY`].
+/// Returns the byte offset immediately after the `c` terminator of a primary
+/// device attributes (`DA1`) response (`CSI ? <params> c`), if present.
 #[cfg(any(unix, test))]
 #[must_use]
-pub(crate) fn has_da1_response(buf: &[u8]) -> bool {
+pub(crate) fn da1_response_end(buf: &[u8]) -> Option<usize> {
     const INTRO: &[u8] = b"\x1b[?";
     let mut i = 0;
     while let Some(offset) = buf[i..].windows(INTRO.len()).position(|w| w == INTRO) {
-        let rest = &buf[i + offset + INTRO.len()..];
+        let params_start = i + offset + INTRO.len();
+        let rest = &buf[params_start..];
         if let Some(term) = rest.iter().position(|b| !matches!(b, b'0'..=b'9' | b';'))
             && rest[term] == b'c'
         {
-            return true;
+            return Some(params_start + term + 1);
         }
-        i += offset + INTRO.len();
+        i = params_start;
+    }
+    None
+}
+
+/// Returns `true` when `buf` contains a primary device attributes (`DA1`)
+/// response (`CSI ? <params> c`), indicating the terminal has finished
+/// answering [`DA1_QUERY`].
+#[cfg(any(unix, test))]
+#[must_use]
+pub(crate) fn has_da1_response(buf: &[u8]) -> bool {
+    da1_response_end(buf).is_some()
+}
+
+/// Returns `true` when `buf` has a `DA1` reply followed by a trailing lone
+/// `ESC` or an unterminated `OSC` (`ESC ] ...`) sequence, so the startup probe
+/// keeps buffering instead of dropping a split reply across the reader handoff.
+#[cfg(any(unix, test))]
+#[must_use]
+pub(crate) fn has_trailing_incomplete_osc(buf: &[u8]) -> bool {
+    let Some(da1_end) = da1_response_end(buf) else {
+        return false;
+    };
+    let tail = &buf[da1_end..];
+    if tail.ends_with(b"\x1b") {
+        return true;
+    }
+    if let Some(osc_start) = tail.windows(2).rposition(|w| w == b"\x1b]") {
+        let after = &tail[osc_start + 2..];
+        let terminated = after.contains(&0x07) || after.windows(2).any(|w| w == b"\x1b\\");
+        return !terminated;
     }
     false
+}
+
+/// Extract a completed OSC 11 background luminance reply directly from raw
+/// bytes, returning `None` if absent, unterminated, or malformed.
+#[cfg(any(unix, test))]
+#[must_use]
+pub(crate) fn extract_completed_osc11_mode(buf: &[u8]) -> Option<TerminalMode> {
+    const PREFIX: &[u8] = b"\x1b]11;";
+    let mut i = 0;
+    while let Some(offset) = buf[i..].windows(PREFIX.len()).position(|w| w == PREFIX) {
+        let start = i + offset;
+        let body = &buf[start + PREFIX.len()..];
+        let bel_end = body.iter().position(|&b| b == 0x07).map(|p| p + 1);
+        let st_end = body.windows(2).position(|w| w == b"\x1b\\").map(|p| p + 2);
+        let end = match (bel_end, st_end) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let end = end?;
+        let slice = &buf[start..start + PREFIX.len() + end];
+        if let Ok(text) = std::str::from_utf8(slice)
+            && let Some((r, g, b)) = parse_osc11_response(text)
+        {
+            return Some(classify_luminance(r, g, b));
+        }
+        i = start + PREFIX.len() + end;
+    }
+    None
 }
 
 /// Extract the terminal background luminance mode from a `termina` OSC 11
@@ -719,5 +784,52 @@ mod tests {
         assert!(!has_da1_response(b"\x1b[?1016;2$y"));
         assert!(!has_da1_response(b"\x1b[?62;22m"));
         assert!(!has_da1_response(b"\x1b[?62;22"));
+    }
+
+    #[test]
+    fn test_da1_response_end_and_trailing_incomplete_osc() {
+        assert_eq!(da1_response_end(b"\x1b[?1016;2$y"), None);
+        assert!(!has_trailing_incomplete_osc(b"\x1b[?1016;2$y"));
+
+        // Standard FIFO reply: OSC 11 arrives before DA1.
+        let fifo = b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\\x1b[?1;2c";
+        assert!(has_da1_response(fifo));
+        assert!(!has_trailing_incomplete_osc(fifo));
+
+        // Complete OSC 11 after DA1 (ST and BEL terminators).
+        assert!(!has_trailing_incomplete_osc(
+            b"\x1b[?1;2c\x1b]11;rgb:ffff/ffff/ffff\x1b\\"
+        ));
+        assert!(!has_trailing_incomplete_osc(
+            b"\x1b[?1;2c\x1b]11;rgb:0000/0000/0000\x07"
+        ));
+
+        // Partial OSC 11 or trailing ESC after DA1 must keep buffering.
+        assert!(has_trailing_incomplete_osc(b"\x1b[?1;2c\x1b]11;rgb:ffff/"));
+        assert!(has_trailing_incomplete_osc(b"\x1b[?1;2c\x1b"));
+    }
+
+    #[test]
+    fn test_extract_completed_osc11_mode() {
+        assert_eq!(
+            extract_completed_osc11_mode(b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\"),
+            Some(TerminalMode::Light)
+        );
+        assert_eq!(
+            extract_completed_osc11_mode(b"\x1b]11;rgb:00/00/00\x07"),
+            Some(TerminalMode::Dark)
+        );
+        assert_eq!(
+            extract_completed_osc11_mode(b"\x1b]11;rgb:f/f/f\x1b\\"),
+            Some(TerminalMode::Light)
+        );
+        assert_eq!(
+            extract_completed_osc11_mode(b"\x1b]11;rgb:ffff/ffff/ffff"),
+            None
+        );
+        assert_eq!(
+            extract_completed_osc11_mode(b"\x1b]10;rgb:ffff/ffff/ffff\x1b\\"),
+            None
+        );
     }
 }

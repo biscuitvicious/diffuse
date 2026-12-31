@@ -33,7 +33,10 @@ use ratatui::{
 };
 
 #[cfg(unix)]
-use self::termina_input::{SGR_PIXELS_PROBE_QUERY, has_da1_response, parse_sgr_pixels_probe};
+use self::termina_input::{
+    DA1_QUERY, SGR_PIXELS_PROBE_QUERIES, extract_completed_osc11_mode, has_da1_response,
+    has_trailing_incomplete_osc, parse_sgr_pixels_probe,
+};
 use self::{
     scroll_region::{
         RowFingerprints, apply_scroll_to_buffer, plan_scroll_region_with_fingerprints,
@@ -49,11 +52,13 @@ use crate::event::Event;
 /// full `220×60` ANSI repaint in a single `write(2)` syscall).
 const TERMINAL_BUF_CAPACITY: usize = 64 * 1024;
 
-/// Maximum pre-first-frame wait for an OSC 11 reply. Replies arriving later
-/// over high-latency links (SSH/VPN) are delivered asynchronously via
-/// [`PollOutcome::BackgroundMode`] without ever blocking startup or leaving
-/// raw mode.
-const TUI_OSC11_INITIAL_TIMEOUT: Duration = Duration::from_millis(30);
+/// Maximum pre-first-frame wait for an OSC 11 reply. Matches
+/// `PAGER_QUERY_TIMEOUT` (250 ms) so high-latency light terminals (SSH /
+/// Electron ~25–150 ms RTT) render their first frame in the right palette
+/// instead of flashing an inverted dark frame, while fast local terminals exit
+/// immediately (~1–2 ms) and even slower/silent terminals fall back
+/// asynchronously via [`PollOutcome::BackgroundMode`].
+const TUI_OSC11_INITIAL_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Maximum wait for the asynchronous startup `DECRQM ?1016$p` + `14t`/`16t` +
 /// `DA1` probe. Sent after entering the alternate screen so it adds 0 ms to
@@ -314,12 +319,31 @@ impl PendingSgrProbe {
         }
     }
 
-    fn ingest(&mut self, chunk: &[u8], maybe_more: bool) {
+    fn ingest(&mut self, chunk: &[u8]) {
         if self.buf.len() < Self::MAX_PROBE_BYTES {
             let take = chunk.len().min(Self::MAX_PROBE_BYTES - self.buf.len());
             self.buf.extend_from_slice(&chunk[..take]);
         }
-        self.parser.parse(chunk, maybe_more);
+        // Keep `maybe_more = true` while the probe is active so a chunk ending
+        // in `\x1b` is never prematurely flushed as a lone Escape key.
+        self.parser.parse(chunk, true);
+    }
+
+    fn finish(&mut self) {
+        self.parser.parse(&[], false);
+    }
+
+    fn ready_to_finalize(&self, awaiting_osc11: bool) -> bool {
+        if !has_da1_response(&self.buf) {
+            return false;
+        }
+        if awaiting_osc11
+            && self.buf.len() < Self::MAX_PROBE_BYTES
+            && has_trailing_incomplete_osc(&self.buf)
+        {
+            return false;
+        }
+        true
     }
 }
 
@@ -377,6 +401,75 @@ fn apply_sgr_probe_result<W: Write>(
         "negotiated mouse coordinate mode"
     );
     (sgr_pixels_active, pixel_grid, pixel_cell_size)
+}
+
+#[cfg(unix)]
+struct StartupOsc11ProbeState {
+    pending_sgr_probe: Option<PendingSgrProbe>,
+    awaiting_osc11: bool,
+    initial_bg_mode: Option<TerminalMode>,
+    pending_events: VecDeque<Event>,
+    sgr_pixels_active: bool,
+    pixel_grid: Option<PixelGrid>,
+    pixel_cell_size: Option<(f64, f64)>,
+}
+
+#[cfg(unix)]
+fn wait_startup_osc11_with_probe<W: Write>(
+    out: &mut W,
+    ws: Option<termina::WindowSize>,
+    deadline: Instant,
+    state: &mut StartupOsc11ProbeState,
+    clock: impl Fn() -> Instant,
+    mut poll_chunk: impl FnMut(i32) -> io::Result<StdinPoll>,
+) {
+    while state.awaiting_osc11
+        && state.pending_sgr_probe.is_some()
+        && let Some(remaining) = deadline.checked_duration_since(clock())
+        && !remaining.is_zero()
+    {
+        let wait_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+        let Ok(StdinPoll::Ready(chunk)) = poll_chunk(wait_ms) else {
+            break;
+        };
+        let ready = state.pending_sgr_probe.as_mut().is_some_and(|probe| {
+            probe.ingest(&chunk);
+            drain_startup_parser(
+                &mut probe.parser,
+                &mut state.awaiting_osc11,
+                &mut state.initial_bg_mode,
+                &mut state.pending_events,
+                None,
+            );
+            if state.awaiting_osc11
+                && let Some(mode) = extract_completed_osc11_mode(&probe.buf)
+            {
+                state.initial_bg_mode = Some(mode);
+                state.awaiting_osc11 = false;
+            }
+            probe.ready_to_finalize(state.awaiting_osc11)
+        });
+        if ready && let Some(mut probe) = state.pending_sgr_probe.take() {
+            let (active, grid, cell) = apply_sgr_probe_result(out, ws, &probe);
+            state.sgr_pixels_active = active;
+            state.pixel_grid = grid;
+            state.pixel_cell_size = cell;
+            probe.finish();
+            drain_startup_parser(
+                &mut probe.parser,
+                &mut state.awaiting_osc11,
+                &mut state.initial_bg_mode,
+                &mut state.pending_events,
+                state.pixel_grid,
+            );
+            if state.awaiting_osc11
+                && let Some(mode) = extract_completed_osc11_mode(&probe.buf)
+            {
+                state.initial_bg_mode = Some(mode);
+                state.awaiting_osc11 = false;
+            }
+        }
+    }
 }
 
 fn resolve_pixel_grid(
@@ -641,7 +734,7 @@ impl TerminalGuard {
         let mut pending_sgr_probe = None;
         #[cfg(unix)]
         if is_tty && sgr_pixels_enabled_from_env() {
-            if raw_term.write_all(SGR_PIXELS_PROBE_QUERY).is_ok() {
+            if raw_term.write_all(SGR_PIXELS_PROBE_QUERIES).is_ok() {
                 need_flush = true;
                 pending_sgr_probe = Some(PendingSgrProbe::new(TUI_SGR_PIXELS_PROBE_TIMEOUT, ws));
             } else {
@@ -653,6 +746,14 @@ impl TerminalGuard {
             need_flush = true;
             awaiting_osc11 = true;
         }
+        #[cfg(unix)]
+        if pending_sgr_probe.is_some() {
+            if raw_term.write_all(DA1_QUERY).is_ok() {
+                need_flush = true;
+            } else {
+                pending_sgr_probe = None;
+            }
+        }
         if need_flush {
             raw_term.flush()?;
         }
@@ -661,46 +762,31 @@ impl TerminalGuard {
         if awaiting_osc11 {
             let deadline = Instant::now() + TUI_OSC11_INITIAL_TIMEOUT;
             #[cfg(unix)]
-            while awaiting_osc11
-                && pending_sgr_probe.is_some()
-                && let Some(remaining) = deadline.checked_duration_since(Instant::now())
-            {
-                if remaining.is_zero() {
-                    break;
-                }
-                let wait_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
-                let Ok(StdinPoll::Ready(chunk)) = poll_stdin_chunk(wait_ms) else {
-                    break;
+            if pending_sgr_probe.is_some() {
+                let mut probe_state = StartupOsc11ProbeState {
+                    pending_sgr_probe: pending_sgr_probe.take(),
+                    awaiting_osc11,
+                    initial_bg_mode,
+                    pending_events: std::mem::take(&mut pending_events),
+                    sgr_pixels_active,
+                    pixel_grid,
+                    pixel_cell_size,
                 };
-                let da1_done = if let Some(probe) = pending_sgr_probe.as_mut() {
-                    probe.ingest(&chunk, chunk.len() == STDIN_READ_CHUNK);
-                    has_da1_response(&probe.buf)
-                } else {
-                    false
-                };
-                if da1_done && let Some(mut probe) = pending_sgr_probe.take() {
-                    let (active, grid, cell) = apply_sgr_probe_result(&mut raw_term, ws, &probe);
-                    sgr_pixels_active = active;
-                    pixel_grid = grid;
-                    pixel_cell_size = cell;
-                    drain_startup_parser(
-                        &mut probe.parser,
-                        &mut awaiting_osc11,
-                        &mut initial_bg_mode,
-                        &mut pending_events,
-                        pixel_grid,
-                    );
-                    continue;
-                }
-                if let Some(probe) = pending_sgr_probe.as_mut() {
-                    drain_startup_parser(
-                        &mut probe.parser,
-                        &mut awaiting_osc11,
-                        &mut initial_bg_mode,
-                        &mut pending_events,
-                        None,
-                    );
-                }
+                wait_startup_osc11_with_probe(
+                    &mut raw_term,
+                    ws,
+                    deadline,
+                    &mut probe_state,
+                    Instant::now,
+                    poll_stdin_chunk,
+                );
+                pending_sgr_probe = probe_state.pending_sgr_probe;
+                awaiting_osc11 = probe_state.awaiting_osc11;
+                initial_bg_mode = probe_state.initial_bg_mode;
+                pending_events = probe_state.pending_events;
+                sgr_pixels_active = probe_state.sgr_pixels_active;
+                pixel_grid = probe_state.pixel_grid;
+                pixel_cell_size = probe_state.pixel_cell_size;
             }
             #[cfg(unix)]
             let run_reader_osc11 = awaiting_osc11 && pending_sgr_probe.is_none();
@@ -776,6 +862,7 @@ impl TerminalGuard {
         self.sgr_pixels_active.set(active);
         self.pixel_grid.set(grid);
         self.pixel_cell_size.set(cell);
+        probe_state.finish();
         let active_grid = active.then_some(grid).flatten();
         let mut pending = self.pending_events.borrow_mut();
         while let Some(raw) = probe_state.parser.pop() {
@@ -789,6 +876,12 @@ impl TerminalGuard {
             if let Some(ev) = convert_termina_event_with_pixels(raw, active_grid) {
                 pending.push_back(ev);
             }
+        }
+        if self.awaiting_osc11.get()
+            && let Some(mode) = extract_completed_osc11_mode(&probe_state.buf)
+        {
+            self.awaiting_osc11.set(false);
+            self.pending_bg_mode.set(Some(mode));
         }
     }
 
@@ -930,14 +1023,15 @@ impl TerminalGuard {
                     }
                 }
                 Ok(StdinPoll::Ready(chunk)) => {
-                    let da1_done = if let Some(probe) = self.pending_sgr_probe.borrow_mut().as_mut()
-                    {
-                        probe.ingest(&chunk, chunk.len() == STDIN_READ_CHUNK);
-                        has_da1_response(&probe.buf)
+                    let ready = if let Some(probe) = self.pending_sgr_probe.borrow_mut().as_mut() {
+                        probe.ingest(&chunk);
+                        let still_waiting = self.awaiting_osc11.get()
+                            && extract_completed_osc11_mode(&probe.buf).is_none();
+                        probe.ready_to_finalize(still_waiting)
                     } else {
                         false
                     };
-                    if da1_done {
+                    if ready {
                         if let Some(outcome) = self.finish_pending_sgr_probe() {
                             return Some(outcome);
                         }
@@ -1444,5 +1538,206 @@ mod tests {
             Some(p1),
             Some(p2)
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_wait_startup_osc11_expires_on_fake_clock_and_hands_off_probe() {
+        let base = Instant::now();
+        let deadline = base + TUI_OSC11_INITIAL_TIMEOUT;
+        let now = StdCell::new(base);
+        let calls = StdCell::new(0usize);
+        let mut out = Vec::new();
+        let mut state = StartupOsc11ProbeState {
+            pending_sgr_probe: Some(PendingSgrProbe::new(TUI_SGR_PIXELS_PROBE_TIMEOUT, None)),
+            awaiting_osc11: true,
+            initial_bg_mode: None,
+            pending_events: VecDeque::new(),
+            sgr_pixels_active: false,
+            pixel_grid: None,
+            pixel_cell_size: None,
+        };
+
+        wait_startup_osc11_with_probe(
+            &mut out,
+            None,
+            deadline,
+            &mut state,
+            || now.get(),
+            |wait_ms| {
+                let n = calls.get();
+                calls.set(n + 1);
+                match n {
+                    0 => {
+                        assert_eq!(wait_ms, 250);
+                        now.set(base + Duration::from_millis(150));
+                        Ok(StdinPoll::Ready(b"\x1b[?1016;2$y".to_vec()))
+                    }
+                    1 => {
+                        assert_eq!(wait_ms, 100);
+                        now.set(base + Duration::from_millis(250));
+                        Ok(StdinPoll::Ready(b"\x1b[4;800;1000t".to_vec()))
+                    }
+                    other => panic!("unexpected poll_chunk call {other}"),
+                }
+            },
+        );
+
+        assert_eq!(calls.get(), 2);
+        assert!(state.awaiting_osc11);
+        assert_eq!(state.initial_bg_mode, None);
+        assert!(state.pending_sgr_probe.is_some());
+        assert!(out.is_empty());
+
+        // Immediate exit on StdinPoll::Timeout leaves probe open for async polling.
+        let mut timeout_state = StartupOsc11ProbeState {
+            pending_sgr_probe: Some(PendingSgrProbe::new(TUI_SGR_PIXELS_PROBE_TIMEOUT, None)),
+            awaiting_osc11: true,
+            initial_bg_mode: None,
+            pending_events: VecDeque::new(),
+            sgr_pixels_active: false,
+            pixel_grid: None,
+            pixel_cell_size: None,
+        };
+        let timeout_calls = StdCell::new(0usize);
+        wait_startup_osc11_with_probe(
+            &mut out,
+            None,
+            deadline,
+            &mut timeout_state,
+            || base,
+            |wait_ms| {
+                assert_eq!(wait_ms, 250);
+                timeout_calls.set(timeout_calls.get() + 1);
+                Ok(StdinPoll::Timeout)
+            },
+        );
+        assert_eq!(timeout_calls.get(), 1);
+        assert!(timeout_state.awaiting_osc11);
+        assert!(timeout_state.pending_sgr_probe.is_some());
+        assert!(out.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_wait_startup_osc11_handles_split_escape_enables_sgr_and_preserves_keys() {
+        use crate::event::KeyCode;
+
+        let base = Instant::now();
+        let deadline = base + TUI_OSC11_INITIAL_TIMEOUT;
+        let now = StdCell::new(base);
+        let calls = StdCell::new(0usize);
+        let ws = Some(termina::WindowSize {
+            cols: 100,
+            rows: 40,
+            pixel_width: Some(1000),
+            pixel_height: Some(800),
+        });
+        let mut out = Vec::new();
+        let mut state = StartupOsc11ProbeState {
+            pending_sgr_probe: Some(PendingSgrProbe::new(TUI_SGR_PIXELS_PROBE_TIMEOUT, ws)),
+            awaiting_osc11: true,
+            initial_bg_mode: None,
+            pending_events: VecDeque::new(),
+            sgr_pixels_active: false,
+            pixel_grid: None,
+            pixel_cell_size: None,
+        };
+
+        wait_startup_osc11_with_probe(
+            &mut out,
+            ws,
+            deadline,
+            &mut state,
+            || now.get(),
+            |_| {
+                let n = calls.get();
+                calls.set(n + 1);
+                now.set(now.get() + Duration::from_millis(40));
+                match n {
+                    0 => Ok(StdinPoll::Ready(
+                        b"\x1b[?1016;2$y\x1b[4;800;1000t\x1b[6;20;10t\x1b[?1;2c\x1b".to_vec(),
+                    )),
+                    1 => Ok(StdinPoll::Ready(b"]11;rgb:ffff/ffff/ffff\x1b\\j".to_vec())),
+                    other => panic!("unexpected poll_chunk call {other}"),
+                }
+            },
+        );
+
+        assert_eq!(calls.get(), 2);
+        assert_eq!(state.initial_bg_mode, Some(TerminalMode::Light));
+        assert!(!state.awaiting_osc11);
+        assert!(state.pending_sgr_probe.is_none());
+        assert!(state.sgr_pixels_active);
+        assert!(state.pixel_grid.is_some());
+        assert!(state.pixel_cell_size.is_some());
+        assert!(
+            out.windows(b"\x1b[?1016h".len())
+                .any(|w| w == b"\x1b[?1016h"),
+            "expected SGR-Pixels enable sequence in {:?}",
+            String::from_utf8_lossy(&out)
+        );
+        assert!(
+            matches!(
+                state.pending_events.as_slices(),
+                ([Event::Key(k)], []) if k.code == KeyCode::Char('j')
+            ),
+            "expected only keypress 'j', got: {:?}",
+            state.pending_events
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_wait_startup_osc11_finalizes_sgr_when_da1_arrives_without_osc11() {
+        let base = Instant::now();
+        let deadline = base + TUI_OSC11_INITIAL_TIMEOUT;
+        let now = StdCell::new(base);
+        let calls = StdCell::new(0usize);
+        let ws = Some(termina::WindowSize {
+            cols: 100,
+            rows: 40,
+            pixel_width: Some(1000),
+            pixel_height: Some(800),
+        });
+        let mut out = Vec::new();
+        let mut state = StartupOsc11ProbeState {
+            pending_sgr_probe: Some(PendingSgrProbe::new(TUI_SGR_PIXELS_PROBE_TIMEOUT, ws)),
+            awaiting_osc11: true,
+            initial_bg_mode: None,
+            pending_events: VecDeque::new(),
+            sgr_pixels_active: false,
+            pixel_grid: None,
+            pixel_cell_size: None,
+        };
+
+        wait_startup_osc11_with_probe(
+            &mut out,
+            ws,
+            deadline,
+            &mut state,
+            || now.get(),
+            |_| {
+                let n = calls.get();
+                calls.set(n + 1);
+                now.set(now.get() + Duration::from_millis(30));
+                assert_eq!(n, 0, "loop must exit once DA1 finalizes the probe");
+                Ok(StdinPoll::Ready(
+                    b"\x1b[?1016;2$y\x1b[4;800;1000t\x1b[6;20;10t\x1b[?1;2c".to_vec(),
+                ))
+            },
+        );
+
+        assert_eq!(calls.get(), 1);
+        assert!(state.pending_sgr_probe.is_none());
+        assert!(state.awaiting_osc11);
+        assert_eq!(state.initial_bg_mode, None);
+        assert!(state.sgr_pixels_active);
+        assert!(
+            out.windows(b"\x1b[?1016h".len())
+                .any(|w| w == b"\x1b[?1016h"),
+            "expected SGR-Pixels enable sequence in {:?}",
+            String::from_utf8_lossy(&out)
+        );
     }
 }

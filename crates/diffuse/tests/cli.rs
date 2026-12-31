@@ -3505,10 +3505,11 @@ mod pty_tests {
         });
     }
 
-    /// A high-latency terminal (e.g. Tailscale + SSH + Zellij, RTT > 30 ms)
-    /// answering OSC 11 after the initial frame must never echo `11;rgb:...`
-    /// onto the terminal and must still switch the `termina` TUI live to the
-    /// reported light palette once the reply arrives.
+    /// A high-latency terminal (e.g. Tailscale + SSH + Zellij, RTT > 250 ms)
+    /// answering OSC 11 after the initial startup wait must never echo
+    /// `11;rgb:...` onto the terminal and must still switch the `termina` TUI
+    /// live from its dark fallback to the reported light palette once the
+    /// reply arrives.
     #[test]
     fn tui_late_osc11_reply_never_echoes_and_updates_theme_on_termina() {
         use io::{Read, Write};
@@ -3516,11 +3517,11 @@ mod pty_tests {
         let mut pty = spawn_review_on_pty(None);
         let started = Instant::now();
         let mut seen = Vec::new();
-        let mut query_seen_at: Option<Instant> = None;
+        let mut query_seen = false;
         let mut answered_at: Option<Instant> = None;
         let mut alt_screen_seen_at: Option<Instant> = None;
+        let mut dark_frame_seen_at: Option<Instant> = None;
         let mut chunk = [0u8; 4096];
-        let delay = Duration::from_millis(75);
         let budget = Duration::from_secs(2);
 
         while started.elapsed() < budget {
@@ -3531,21 +3532,25 @@ mod pty_tests {
                     if alt_screen_seen_at.is_none() && seen.windows(5).any(|w| w == b"?1049") {
                         alt_screen_seen_at = Some(Instant::now());
                     }
-                    if query_seen_at.is_none() && seen.windows(6).any(|w| w == b"\x1b]11;?") {
-                        query_seen_at = Some(Instant::now());
+                    if !query_seen && seen.windows(6).any(|w| w == b"\x1b]11;?") {
+                        query_seen = true;
+                    }
+                    if dark_frame_seen_at.is_none()
+                        && seen
+                            .windows(DARK_PALETTE_BG.len())
+                            .any(|w| w == DARK_PALETTE_BG)
+                    {
+                        dark_frame_seen_at = Some(Instant::now());
                     }
                 }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
                 Err(_) => break,
             }
-            if answered_at.is_none()
-                && let Some(t) = query_seen_at
-                && t.elapsed() >= delay
-            {
+            if answered_at.is_none() && query_seen && dark_frame_seen_at.is_some() {
                 answered_at = Some(Instant::now());
                 pty.master_mut()
                     .write_all(OSC11_LIGHT_REPLY)
-                    .expect("failed to answer delayed OSC 11 query");
+                    .expect("failed to answer late OSC 11 query");
             }
             if answered_at.is_some()
                 && seen
@@ -3558,22 +3563,102 @@ mod pty_tests {
         }
 
         assert!(
+            query_seen,
+            "TUI must emit the OSC 11 query before a late reply is sent, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+        assert!(
             alt_screen_seen_at
                 .zip(answered_at)
                 .is_some_and(|(alt, ans)| alt < ans),
-            "TUI must enter alternate screen before the delayed 75ms OSC 11 reply is sent, alt_screen={:?}, answered={:?}",
+            "TUI must enter alternate screen before the late OSC 11 reply is sent, alt_screen={:?}, answered={:?}",
             alt_screen_seen_at.map(|t| t.duration_since(started)),
             answered_at.map(|t| t.duration_since(started)),
         );
+        assert!(
+            dark_frame_seen_at
+                .zip(answered_at)
+                .is_some_and(|(dark, ans)| dark < ans),
+            "TUI must render its dark fallback before the late OSC 11 reply is sent, dark={:?}, answered={:?}",
+            dark_frame_seen_at.map(|t| t.duration_since(started)),
+            answered_at.map(|t| t.duration_since(started)),
+        );
+        assert!(
+            !seen.windows(7).any(|w| w == b"11;rgb:"),
+            "late OSC 11 reply must never be echoed onto the terminal, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+        assert!(
+            seen.windows(LIGHT_PALETTE_BG.len())
+                .any(|w| w == LIGHT_PALETTE_BG),
+            "termina TUI must adopt the light palette when a late OSC 11 reply arrives, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+    }
+
+    /// A light terminal answering OSC 11 within the 250 ms startup wait (e.g.
+    /// SSH / Electron ~25–150 ms RTT) must render its very first frame in the
+    /// light palette with zero inverted dark-mode flash.
+    #[test]
+    fn tui_delayed_light_osc11_within_startup_budget_never_flashes_dark() {
+        use io::{Read, Write};
+
+        let mut pty = spawn_review_on_pty(None);
+        let started = Instant::now();
+        let mut seen = Vec::new();
+        let mut query_seen_at: Option<Instant> = None;
+        let mut answered = false;
+        let mut chunk = [0u8; 4096];
+        let delay = Duration::from_millis(100);
+        let budget = Duration::from_secs(2);
+
+        while started.elapsed() < budget {
+            match pty.master_mut().read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    seen.extend_from_slice(&chunk[..n]);
+                    if query_seen_at.is_none() && seen.windows(6).any(|w| w == b"\x1b]11;?") {
+                        query_seen_at = Some(Instant::now());
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => break,
+            }
+            if !answered
+                && let Some(t) = query_seen_at
+                && t.elapsed() >= delay
+            {
+                answered = true;
+                pty.master_mut()
+                    .write_all(OSC11_LIGHT_REPLY)
+                    .expect("failed to answer delayed OSC 11 query");
+            }
+            if answered
+                && seen
+                    .windows(LIGHT_PALETTE_BG.len())
+                    .any(|w| w == LIGHT_PALETTE_BG)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
         assert!(
             !seen.windows(7).any(|w| w == b"11;rgb:"),
             "delayed OSC 11 reply must never be echoed onto the terminal, pty saw: {:?}",
             String::from_utf8_lossy(&seen)
         );
         assert!(
+            !seen
+                .windows(DARK_PALETTE_BG.len())
+                .any(|w| w == DARK_PALETTE_BG),
+            "TUI must not flash an inverted dark frame when light OSC 11 arrives within startup budget, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+        assert!(
             seen.windows(LIGHT_PALETTE_BG.len())
                 .any(|w| w == LIGHT_PALETTE_BG),
-            "termina TUI must adopt the light palette when a delayed OSC 11 reply arrives, pty saw: {:?}",
+            "TUI must render in the light palette when OSC 11 arrives within startup budget, pty saw: {:?}",
             String::from_utf8_lossy(&seen)
         );
     }
@@ -3649,6 +3734,118 @@ mod pty_tests {
             seen.windows(SGR_PIXELS_ENABLE.len())
                 .any(|w| w == SGR_PIXELS_ENABLE),
             "TUI must enable ?1016h after receiving a delayed SGR-Pixels reply, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+    }
+
+    /// Sending `OSC 11` before `DA1` guarantees FIFO terminals answer OSC 11
+    /// before finalizing `PendingSgrProbe`; even if a terminal emits `DA1`
+    /// followed by a split OSC 11 reply across two chunks, the TUI must keep
+    /// buffering until OSC 11 completes, switch to light mode, never echo the
+    /// reply, and enable `?1016h`.
+    #[test]
+    fn tui_split_da1_and_osc11_reply_adopts_light_theme_and_enables_1016() {
+        use io::{Read, Write};
+
+        const OSC11_QUERY_BYTES: &[u8] = b"\x1b]11;?";
+        const DA1_QUERY_BYTES: &[u8] = b"\x1b[c";
+        const SGR_PIXELS_ENABLE: &[u8] = b"\x1b[?1016h";
+        const CHUNK_1: &[u8] =
+            b"\x1b[?1016;2$y\x1b[4;646;1767t\x1b[6;21;8t\x1b[?1;2c\x1b]11;rgb:ffff/";
+        const CHUNK_2: &[u8] = b"ffff/ffff\x1b\\";
+
+        let mut pty = spawn_review_on_pty(None);
+        let started = Instant::now();
+        let mut seen = Vec::new();
+        let mut queries_seen_at: Option<Instant> = None;
+        let mut sent_chunk1_at: Option<Instant> = None;
+        let mut sent_chunk2 = false;
+        let mut chunk = [0u8; 4096];
+        let budget = Duration::from_secs(2);
+
+        while started.elapsed() < budget {
+            match pty.master_mut().read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    seen.extend_from_slice(&chunk[..n]);
+                    if queries_seen_at.is_none()
+                        && seen
+                            .windows(OSC11_QUERY_BYTES.len())
+                            .any(|w| w == OSC11_QUERY_BYTES)
+                        && seen
+                            .windows(DA1_QUERY_BYTES.len())
+                            .any(|w| w == DA1_QUERY_BYTES)
+                    {
+                        queries_seen_at = Some(Instant::now());
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => break,
+            }
+            if sent_chunk1_at.is_none()
+                && let Some(t) = queries_seen_at
+                && t.elapsed() >= Duration::from_millis(40)
+            {
+                sent_chunk1_at = Some(Instant::now());
+                pty.master_mut()
+                    .write_all(CHUNK_1)
+                    .expect("failed to write DA1 + partial OSC 11 chunk");
+            }
+            if !sent_chunk2
+                && let Some(t) = sent_chunk1_at
+                && t.elapsed() >= Duration::from_millis(25)
+            {
+                sent_chunk2 = true;
+                pty.master_mut()
+                    .write_all(CHUNK_2)
+                    .expect("failed to write OSC 11 completion chunk");
+            }
+            if sent_chunk2
+                && seen
+                    .windows(SGR_PIXELS_ENABLE.len())
+                    .any(|w| w == SGR_PIXELS_ENABLE)
+                && seen
+                    .windows(LIGHT_PALETTE_BG.len())
+                    .any(|w| w == LIGHT_PALETTE_BG)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        let osc_pos = seen
+            .windows(OSC11_QUERY_BYTES.len())
+            .position(|w| w == OSC11_QUERY_BYTES);
+        let da1_pos = seen
+            .windows(DA1_QUERY_BYTES.len())
+            .position(|w| w == DA1_QUERY_BYTES);
+        assert!(
+            osc_pos.zip(da1_pos).is_some_and(|(o, d)| o < d),
+            "OSC 11 query must be emitted before DA1 sentinel, osc_pos={osc_pos:?}, da1_pos={da1_pos:?}, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+        assert!(
+            !seen.windows(7).any(|w| w == b"11;rgb:"),
+            "split OSC 11 reply must never be echoed onto the terminal, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+        assert!(
+            seen.windows(SGR_PIXELS_ENABLE.len())
+                .any(|w| w == SGR_PIXELS_ENABLE),
+            "TUI must enable ?1016h after split DA1 + OSC 11 reply, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+        assert!(
+            !seen
+                .windows(DARK_PALETTE_BG.len())
+                .any(|w| w == DARK_PALETTE_BG),
+            "TUI must not flash an inverted dark frame when split DA1 + OSC 11 arrives within startup budget, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+        assert!(
+            seen.windows(LIGHT_PALETTE_BG.len())
+                .any(|w| w == LIGHT_PALETTE_BG),
+            "TUI must adopt the light palette when OSC 11 is split across the DA1 chunk boundary, pty saw: {:?}",
             String::from_utf8_lossy(&seen)
         );
     }
