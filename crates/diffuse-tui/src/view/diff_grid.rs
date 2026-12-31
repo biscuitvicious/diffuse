@@ -267,4 +267,53 @@ mod tests {
         );
         assert!(!g_over.to_string().contains('│'));
     }
+
+    #[test]
+    fn test_collapsed_split_file_header_is_not_duplicated() {
+        let theme = DiffuseTheme::dark();
+        let f = dummy_file();
+        let badge = Badge {
+            idx: 0,
+            total: Some(1),
+        };
+        let filename = f.path.to_string_lossy();
+
+        let expanded_txt = file_header_text(&f, badge, false);
+        let collapsed_txt = file_header_text(&f, badge, true);
+        let w = display_width(&expanded_txt).max(display_width(&collapsed_txt)) * 2 + 10;
+
+        let expanded = file_header_segment_line_for_focus(
+            &f,
+            badge,
+            false,
+            FocusCategory::Cursor,
+            Cursor::Rest,
+            0,
+            w,
+            true,
+            &theme,
+            None,
+        )
+        .to_string();
+        assert!(expanded.contains('│'));
+        assert_eq!(expanded.matches(filename.as_ref()).count(), 2);
+
+        let collapsed = file_header_segment_line_for_focus(
+            &f,
+            badge,
+            true,
+            FocusCategory::Cursor,
+            Cursor::Rest,
+            0,
+            w,
+            true,
+            &theme,
+            None,
+        )
+        .to_string();
+        assert!(!collapsed.contains('│'));
+        assert_eq!(collapsed.matches(filename.as_ref()).count(), 1);
+        assert_eq!(display_width(&collapsed), w);
+        assert!(collapsed.ends_with('━'));
+    }
 }

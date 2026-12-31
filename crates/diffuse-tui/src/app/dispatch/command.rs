@@ -760,6 +760,9 @@ impl AppState {
                                                 let is_collapsed = self
                                                     .collapsed_files
                                                     .contains(&item.file_idx);
+                                                if is_collapsed {
+                                                    return None;
+                                                }
                                                 let txt =
                                                     crate::view::diff_grid::file_header_text_with_prefix(
                                                         f,

@@ -75,9 +75,10 @@ pub fn file_header_segment_line(
 
 /// Same as [`file_header_segment_line`], styling the banner surface from an
 /// explicit `(FocusCategory, Cursor)` tier (supporting cursor and hover
-/// highlights independently). When `side_by_side` is true and the banner
-/// (through its trailing space) fits in both split panes, duplicates the
-/// aligned header into the right pane separated by the center divider `│`.
+/// highlights independently). When `side_by_side` is true, the file is
+/// expanded (`!is_collapsed`), and the banner (through its trailing space)
+/// fits in both split panes, duplicates the aligned header into the right pane
+/// separated by the center divider `│`.
 #[allow(clippy::too_many_arguments)]
 pub fn file_header_segment_line_for_focus(
     file: &OutputFile,
@@ -118,6 +119,7 @@ pub fn file_header_segment_line_for_focus(
     let spans = banner_spans(&banner, &rename_ranges);
 
     if side_by_side
+        && !is_collapsed
         && seg_start == 0
         && let Some((left_w, right_w)) = split_header_pane_widths(content_width, total_w)
     {

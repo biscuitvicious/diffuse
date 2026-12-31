@@ -2343,3 +2343,91 @@ fn test_file_finder_page_home_end_empty_and_prerender_step() {
         assert_eq!(s.file_finder.as_ref().unwrap().selected_idx, 0);
     }
 }
+
+#[test]
+fn test_side_by_side_collapsed_file_header_deduplicated_and_no_phantom_right_caret() {
+    let mut s = state_with_rows().with_side_by_side(true);
+    let width = 160u16;
+    let height = 20u16;
+    let mouse = |kind: MouseEventKind, col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let row_text = |st: &mut AppState, row: u16| -> String {
+        let buf = st.render_to_buffer(width, height);
+        (0..width)
+            .map(|x| buf[(x, row)].symbol())
+            .collect::<String>()
+    };
+
+    // Expanded state: header appears in both panes separated by '│'.
+    let expanded_row = row_text(&mut s, 2);
+    assert!(
+        expanded_row.contains('│'),
+        "expected split divider in expanded header: {expanded_row:?}"
+    );
+    let filename = s.active_output().files[0]
+        .path
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(expanded_row.matches(&filename).count(), 2);
+
+    // Compute the exact right-pane caret column for the expanded file header.
+    let cw = s.effective_content_width();
+    let f = &s.active_output().files[0];
+    let txt = crate::view::diff_grid::file_header_text_with_prefix(f, s.file_badge(0), false, None);
+    let header_w = diffuse_render::width::display_width(&txt);
+    let (left_w, _) = diffuse_render::split_header_pane_widths(cw, header_w)
+        .expect("expanded header must fit in split panes at width 160");
+    let right_caret_col =
+        (s.last_diff_x + left_w + 1 + crate::view::diff_grid::FILE_HEADER_INDICATOR_COL) as u16;
+    let left_caret_col = (s.last_diff_x + crate::view::diff_grid::FILE_HEADER_INDICATOR_COL) as u16;
+
+    // Clicking the right-pane caret collapses the file.
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            right_caret_col,
+            2
+        )]
+    ));
+    assert!(s.collapsed_files.contains(&0));
+
+    // Collapsed state: header is deduplicated (no '│', single filename).
+    let collapsed_row = row_text(&mut s, 2);
+    assert!(
+        !collapsed_row.contains('│'),
+        "collapsed file header must not duplicate across panes: {collapsed_row:?}"
+    );
+    assert_eq!(collapsed_row.matches(&filename).count(), 1);
+
+    // Clicking the former right-pane caret column must NOT toggle expand.
+    let _ = dispatch_event_batch(
+        &mut s,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            right_caret_col,
+            2,
+        )],
+    );
+    assert!(
+        s.collapsed_files.contains(&0),
+        "former right-pane caret must not be a phantom hit target when collapsed"
+    );
+
+    // Clicking the left-pane caret expands the file again.
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            left_caret_col,
+            2
+        )]
+    ));
+    assert!(!s.collapsed_files.contains(&0));
+}
