@@ -17,6 +17,7 @@ use crate::{
 };
 
 mod anchor;
+pub(crate) mod click;
 mod collapse;
 mod context;
 mod dispatch;
@@ -40,6 +41,7 @@ mod sync;
 mod undo;
 
 pub use crate::types::ProjectionMode;
+pub use click::MULTI_CLICK_TIMEOUT;
 pub use notes::VisualTarget;
 pub(crate) use projection::ActiveFileChange;
 pub use search::{
@@ -96,7 +98,7 @@ pub struct AppState {
     /// `Shift+Click` / right-click can start a subline selection from it.
     pub(crate) subline_pivot: Option<subline::PendingSublineAnchor>,
     /// Last left-click timestamp/coordinates for double-/triple-click detection.
-    pub(crate) last_click: Option<subline::LastClick>,
+    pub(crate) clicks: click::ClickTracker,
     /// Text queued by selection copy for the live TUI loop to emit via OSC 52
     /// and `arboard`. Kept on `AppState` so tests never touch the OS clipboard.
     pub pending_clipboard: Option<String>,

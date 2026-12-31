@@ -738,10 +738,13 @@ impl AppState {
                                 }
 
                                 // Clicking the collapse/expand triangle on a
-                                // file header toggles the file — the click is
-                                // swallowed and does not select the row.
+                                // file header toggles the file immediately;
+                                // double-clicking anywhere else on the header
+                                // banner toggles it while a single click only
+                                // selects the row.
                                 if let Some(item) = self.flat.get(i)
                                     && item.is_file_header()
+                                    && target_vis < s + seg_counts[i]
                                 {
                                     let is_binary = self
                                         .active_output()
@@ -783,8 +786,25 @@ impl AppState {
                                             in_caret(eff_col) || right_col.is_some_and(in_caret);
                                         if hit_indicator {
                                             let fi = item.file_idx;
+                                            self.clicks.clear();
                                             self.execute(TuiCommand::ToggleCollapseFile(Some(fi)));
                                             break;
+                                        }
+                                        if !shift {
+                                            if self.row_idx != i {
+                                                self.clicks.clear();
+                                            }
+                                            if self.clicks.record_double(
+                                                row,
+                                                col,
+                                                std::time::Instant::now(),
+                                            ) {
+                                                let fi = item.file_idx;
+                                                self.execute(TuiCommand::ToggleCollapseFile(Some(
+                                                    fi,
+                                                )));
+                                                break;
+                                            }
                                         }
                                     }
                                 }

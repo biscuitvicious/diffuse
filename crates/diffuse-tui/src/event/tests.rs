@@ -2431,3 +2431,207 @@ fn test_side_by_side_collapsed_file_header_deduplicated_and_no_phantom_right_car
     ));
     assert!(!s.collapsed_files.contains(&0));
 }
+
+#[test]
+fn test_file_header_double_click_toggles_collapse_while_caret_is_single_click() {
+    let mut s = state_with_rows();
+    let width = 160u16;
+    let height = 20u16;
+    let mouse = |kind: MouseEventKind, col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let shift_mouse = |kind: MouseEventKind, col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row,
+            modifiers: KeyModifiers::SHIFT,
+        })
+    };
+    let _ = s.render_to_buffer(width, height);
+    let header_row = 2u16;
+    let non_caret_col = (s.last_diff_x + 15) as u16;
+    let caret_col = (s.last_diff_x + crate::view::diff_grid::FILE_HEADER_INDICATOR_COL) as u16;
+
+    // 1. Single click on non-caret header selects the row without collapsing.
+    s.row_idx = 1;
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            non_caret_col,
+            header_row
+        )]
+    ));
+    assert_eq!(s.row_idx, 0);
+    assert!(!s.collapsed_files.contains(&0));
+
+    // 2. Second click within MULTI_CLICK_TIMEOUT collapses the file.
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            non_caret_col,
+            header_row
+        )]
+    ));
+    assert!(s.collapsed_files.contains(&0));
+
+    // 3. Third click starts a fresh streak (stays collapsed); fourth click expands.
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            non_caret_col,
+            header_row
+        )]
+    ));
+    assert!(s.collapsed_files.contains(&0));
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            non_caret_col,
+            header_row
+        )]
+    ));
+    assert!(!s.collapsed_files.contains(&0));
+
+    // 4. Slow clicks past MULTI_CLICK_TIMEOUT do not toggle.
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            non_caret_col,
+            header_row
+        )]
+    ));
+    s.clicks.last.as_mut().unwrap().at -=
+        crate::app::MULTI_CLICK_TIMEOUT + std::time::Duration::from_millis(50);
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            non_caret_col,
+            header_row
+        )]
+    ));
+    assert!(!s.collapsed_files.contains(&0));
+
+    // 5. Caret remains single-click (collapses then expands immediately).
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            caret_col,
+            header_row
+        )]
+    ));
+    assert!(s.collapsed_files.contains(&0));
+    assert!(dispatch_event_batch(
+        &mut s,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            caret_col,
+            header_row
+        )]
+    ));
+    assert!(!s.collapsed_files.contains(&0));
+
+    // 6. Side-by-side expanded right-pane non-caret header double-click collapses.
+    let mut sbs = state_with_rows().with_side_by_side(true);
+    let _ = sbs.render_to_buffer(width, height);
+    let cw = sbs.effective_content_width();
+    let f = &sbs.active_output().files[0];
+    let txt =
+        crate::view::diff_grid::file_header_text_with_prefix(f, sbs.file_badge(0), false, None);
+    let header_w = diffuse_render::width::display_width(&txt);
+    let (left_w, _) = diffuse_render::split_header_pane_widths(cw, header_w).unwrap();
+    let right_non_caret = (sbs.last_diff_x + left_w + 1 + 15) as u16;
+    assert!(dispatch_event_batch(
+        &mut sbs,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            right_non_caret,
+            header_row
+        )]
+    ));
+    assert!(!sbs.collapsed_files.contains(&0));
+    assert!(dispatch_event_batch(
+        &mut sbs,
+        vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            right_non_caret,
+            header_row
+        )]
+    ));
+    assert!(sbs.collapsed_files.contains(&0));
+
+    // 7a. Shift-clicking header twice does not toggle collapse.
+    let mut sh = state_with_rows();
+    let _ = sh.render_to_buffer(width, height);
+    for _ in 0..2 {
+        assert!(dispatch_event_batch(
+            &mut sh,
+            vec![shift_mouse(
+                MouseEventKind::Down(MouseButton::Left),
+                non_caret_col,
+                header_row
+            )]
+        ));
+    }
+    assert!(!sh.collapsed_files.contains(&0));
+
+    // 7b. Double-clicking a file-level note callout attached below the header does not toggle.
+    let mut noted = state_with_rows();
+    let note_file = noted.active_output().files[0].path.clone();
+    noted.notes.add(
+        "",
+        diffuse_core::notes::ReviewNote {
+            id: "file-note-1".into(),
+            file: note_file,
+            location: diffuse_core::notes::NoteLocation::File,
+            text: "file level note".into(),
+            created_at: 1,
+            content_hash: None,
+            status: diffuse_core::notes::NoteStatus::Open,
+            original_source_rows: Vec::new(),
+        },
+    );
+    noted.sync_all_notes();
+    let _ = noted.render_to_buffer(width, height);
+    let note_row = header_row + 1;
+    for _ in 0..2 {
+        let _ = dispatch_event_batch(
+            &mut noted,
+            vec![mouse(
+                MouseEventKind::Down(MouseButton::Left),
+                non_caret_col,
+                note_row,
+            )],
+        );
+    }
+    assert!(!noted.collapsed_files.contains(&0));
+
+    // 7c. Double-clicking a binary file header does not expand/toggle it.
+    let mut bin = state_with_rows();
+    bin.base_output.files[0].is_binary = true;
+    bin.collapsed_files.insert(0);
+    let _ = bin.render_to_buffer(width, height);
+    for _ in 0..2 {
+        let _ = dispatch_event_batch(
+            &mut bin,
+            vec![mouse(
+                MouseEventKind::Down(MouseButton::Left),
+                non_caret_col,
+                header_row,
+            )],
+        );
+    }
+    assert!(bin.collapsed_files.contains(&0));
+}

@@ -94,7 +94,7 @@ impl AppState {
             subline_sel: None,
             pending_subline_anchor: None,
             subline_pivot: None,
-            last_click: None,
+            clicks: crate::app::click::ClickTracker::default(),
             pending_clipboard: None,
             shift_selecting: false,
             theme,

@@ -2,7 +2,7 @@
 //! with unified-mode side steering (auto-inference, `Ctrl`-click, `Tab` flip)
 //! and pure clipboard-text extraction.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use diffuse_core::{
     ModSide,
@@ -18,10 +18,6 @@ use crate::{
     types::{ProjectionMode, SelectionGranularity, SelectionSide, SublineSelection},
 };
 
-/// Maximum elapsed time between successive clicks at the same cell to count as
-/// a double- or triple-click.
-pub(crate) const MULTI_CLICK_TIMEOUT: Duration = Duration::from_millis(400);
-
 /// Pending single-click code-area anchor awaiting drag movement before
 /// promoting into an active [`SublineSelection`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,15 +28,6 @@ pub(crate) struct PendingSublineAnchor {
     pub(crate) grapheme_range: (usize, usize),
     pub(crate) side: SelectionSide,
     pub(crate) split_pane: Option<SelectionSide>,
-}
-
-/// Recent left-click timestamp, position, and click streak (`1..=3`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LastClick {
-    pub(crate) at: Instant,
-    pub(crate) row: usize,
-    pub(crate) col: usize,
-    pub(crate) count: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -864,22 +851,7 @@ impl AppState {
             return false;
         };
 
-        let count = match self.last_click {
-            Some(prev)
-                if prev.row == row
-                    && prev.col == col
-                    && now.saturating_duration_since(prev.at) <= MULTI_CLICK_TIMEOUT =>
-            {
-                (prev.count % 3) + 1
-            }
-            _ => 1,
-        };
-        self.last_click = Some(LastClick {
-            at: now,
-            row,
-            col,
-            count,
-        });
+        let count = self.clicks.record(row, col, now, 3);
 
         let side = if split_pane.is_some() {
             inferred_side
