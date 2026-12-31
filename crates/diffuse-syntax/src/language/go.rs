@@ -126,6 +126,7 @@ pub fn profile() -> LangProfile {
         single_quote: crate::profile::SingleQuoteKind::Char(crate::profile::CharLiteralProfile::GO),
         raw_hash_strings: false,
         makefile: false,
+        python_prefixed_strings: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()

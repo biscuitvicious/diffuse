@@ -3,8 +3,9 @@
 use crate::profile::{CharLiteralProfile, LangProfile, SingleQuoteKind};
 
 use super::unicode::{
-    scan_block, scan_bt, scan_dstr, scan_hex, scan_ident, scan_num_or_other, scan_quoted,
-    scan_rust_raw, scan_single_quote, scan_to_eol, scan_ws,
+    scan_block, scan_bt, scan_dstr, scan_hex, scan_ident, scan_num_or_other,
+    scan_python_prefixed_str, scan_quoted, scan_rust_raw, scan_single_quote, scan_to_eol,
+    scan_triple_quoted, scan_ws,
 };
 
 /// The token spans of the syntax regex's `find_iter` — a hand-rolled
@@ -43,12 +44,35 @@ pub fn for_each_syntax_token_span(
                 && bytes[i + 1] == b'r'
             {
                 scan_rust_raw_bytes(bytes, i, 2).unwrap_or_else(|| scan_ident_bytes(bytes, i))
+            } else if profile.python_prefixed_strings
+                && matches!(b.to_ascii_lowercase(), b'r' | b'u' | b'b' | b'f')
+            {
+                scan_python_prefixed_str_bytes(bytes, i)
+                    .unwrap_or_else(|| scan_ident_bytes(bytes, i))
             } else if !profile.raw_hash_strings && b == b'r' && i + 1 < n && bytes[i + 1] == b'"' {
                 scan_quoted_bytes(bytes, i + 1, b'"').unwrap_or_else(|| scan_ident_bytes(bytes, i))
             } else if b == b'"' {
-                scan_dstr_bytes(bytes, i)
+                if profile.python_prefixed_strings
+                    && i + 2 < n
+                    && bytes[i + 1] == b'"'
+                    && bytes[i + 2] == b'"'
+                {
+                    scan_triple_quoted_bytes(bytes, i, b'"')
+                        .unwrap_or_else(|| scan_dstr_bytes(bytes, i))
+                } else {
+                    scan_dstr_bytes(bytes, i)
+                }
             } else if b == b'\'' {
-                scan_single_quote_bytes(bytes, i, profile)
+                if profile.python_prefixed_strings
+                    && i + 2 < n
+                    && bytes[i + 1] == b'\''
+                    && bytes[i + 2] == b'\''
+                {
+                    scan_triple_quoted_bytes(bytes, i, b'\'')
+                        .unwrap_or_else(|| scan_single_quote_bytes(bytes, i, profile))
+                } else {
+                    scan_single_quote_bytes(bytes, i, profile)
+                }
             } else if b == b'`' {
                 scan_bt_bytes(bytes, i)
             } else if b == b'0' && i + 1 < n && bytes[i + 1] == b'x' {
@@ -87,12 +111,33 @@ pub fn for_each_syntax_token_span(
                 && chars[i + 1].1 == 'r'
             {
                 scan_rust_raw(&chars, i, 2).unwrap_or_else(|| scan_ident(&chars, i))
+            } else if profile.python_prefixed_strings
+                && matches!(c.to_ascii_lowercase(), 'r' | 'u' | 'b' | 'f')
+            {
+                scan_python_prefixed_str(&chars, i).unwrap_or_else(|| scan_ident(&chars, i))
             } else if !profile.raw_hash_strings && c == 'r' && i + 1 < n && chars[i + 1].1 == '"' {
                 scan_quoted(&chars, i + 1, '"').unwrap_or_else(|| scan_ident(&chars, i))
             } else if c == '"' {
-                scan_dstr(&chars, i)
+                if profile.python_prefixed_strings
+                    && i + 2 < n
+                    && chars[i + 1].1 == '"'
+                    && chars[i + 2].1 == '"'
+                {
+                    scan_triple_quoted(&chars, i, '"').unwrap_or_else(|| scan_dstr(&chars, i))
+                } else {
+                    scan_dstr(&chars, i)
+                }
             } else if c == '\'' {
-                scan_single_quote(text, &chars, i, profile)
+                if profile.python_prefixed_strings
+                    && i + 2 < n
+                    && chars[i + 1].1 == '\''
+                    && chars[i + 2].1 == '\''
+                {
+                    scan_triple_quoted(&chars, i, '\'')
+                        .unwrap_or_else(|| scan_single_quote(text, &chars, i, profile))
+                } else {
+                    scan_single_quote(text, &chars, i, profile)
+                }
             } else if c == '`' {
                 scan_bt(&chars, i)
             } else if c == '0' && i + 1 < n && chars[i + 1].1 == 'x' {
@@ -188,6 +233,53 @@ fn scan_quoted_bytes(bytes: &[u8], i: usize, quote: u8) -> Option<usize> {
         }
     }
     None
+}
+
+#[inline(always)]
+fn scan_triple_quoted_bytes(bytes: &[u8], i: usize, quote: u8) -> Option<usize> {
+    let n = bytes.len();
+    let mut j = i + 3;
+    while j + 2 < n {
+        let b = bytes[j];
+        if b == b'\\' {
+            j += 2;
+        } else if b == quote && bytes[j + 1] == quote && bytes[j + 2] == quote {
+            return Some(j + 3);
+        } else if b == b'\n' {
+            return None;
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
+#[inline(always)]
+fn scan_python_prefixed_str_bytes(bytes: &[u8], i: usize) -> Option<usize> {
+    let n = bytes.len();
+    let b0 = bytes[i].to_ascii_lowercase();
+    let q_idx = if i + 2 < n
+        && matches!(
+            (b0, bytes[i + 1].to_ascii_lowercase()),
+            (b'r', b'b') | (b'b', b'r') | (b'r', b'f') | (b'f', b'r')
+        )
+        && matches!(bytes[i + 2], b'"' | b'\'')
+    {
+        i + 2
+    } else if i + 1 < n
+        && matches!(b0, b'r' | b'u' | b'b' | b'f')
+        && matches!(bytes[i + 1], b'"' | b'\'')
+    {
+        i + 1
+    } else {
+        return None;
+    };
+    let quote = bytes[q_idx];
+    if q_idx + 2 < n && bytes[q_idx + 1] == quote && bytes[q_idx + 2] == quote {
+        scan_triple_quoted_bytes(bytes, q_idx, quote)
+    } else {
+        scan_quoted_bytes(bytes, q_idx, quote)
+    }
 }
 
 #[inline(always)]

@@ -1143,3 +1143,120 @@ fn test_makefile_syntax_classification() {
     );
     assert!(mk.has_open_trailing_operator("LIB_SRCS := \\"));
 }
+
+#[test]
+fn test_python_match_case_and_prefixed_strings() {
+    let py = lang_profile("py").expect("python profile");
+    let rs = lang_profile("rs").expect("rust profile");
+
+    // Python 3.10+ soft keywords `match` / `case`.
+    let m_toks = colors_of("    match expr:", Some(py));
+    assert!(m_toks.contains(&(TokenColor::Keyword, "match")));
+    let c_toks = colors_of("        case NumberLit(value=value):", Some(py));
+    assert!(c_toks.contains(&(TokenColor::Keyword, "case")));
+
+    // 1-char and 2-char prefixed strings (both quotes, mixed case, empty).
+    for lit in [
+        r#"f"error: {exc}""#,
+        r#"f'{"expr":{x}}'"#,
+        r#"F"hi""#,
+        r#"b"bytes""#,
+        r#"b'bytes'"#,
+        r#"r'raw\n'"#,
+        r#"R"raw""#,
+        r#"u"uni""#,
+        r#"u'uni'"#,
+        r#"f"""#,
+        r#"f''"#,
+        r#"rf"raw {x}""#,
+        r#"fr'raw {x}'"#,
+        r#"rb"raw bytes""#,
+        r#"br'raw bytes'"#,
+        r#"RF"hi""#,
+        r#"Br'hi'"#,
+    ] {
+        assert_eq!(
+            colors_of(lit, Some(py)),
+            vec![(TokenColor::String, lit)],
+            "prefixed Python string {lit:?}"
+        );
+    }
+
+    // Single-line triple-quoted strings (with and without prefix).
+    for lit in [
+        r#""""say "hi" """"#,
+        r#"'''it's ok'''"#,
+        r#"f"""hello "world" {x}""""#,
+        r#"r'''raw 'x' '''"#,
+    ] {
+        assert_eq!(
+            colors_of(lit, Some(py)),
+            vec![(TokenColor::String, lit)],
+            "triple-quoted Python string {lit:?}"
+        );
+    }
+
+    // Unicode fallback path.
+    let uni_f = colors_of(r#"msg = f"café: {x}""#, Some(py));
+    assert!(
+        uni_f.contains(&(TokenColor::String, r#"f"café: {x}""#)),
+        "unicode f-string: {uni_f:?}"
+    );
+    let uni_rf = colors_of(r#"raw = rf'naïve {y}'"#, Some(py));
+    assert!(
+        uni_rf.contains(&(TokenColor::String, r#"rf'naïve {y}'"#)),
+        "unicode rf-string: {uni_rf:?}"
+    );
+    let uni_doc = colors_of(r#"doc = """em — "dash" """"#, Some(py));
+    assert!(
+        uni_doc.contains(&(TokenColor::String, r#""""em — "dash" """"#)),
+        "unicode triple-quoted string: {uni_doc:?}"
+    );
+
+    // Negative cases: normal identifiers, unterminated prefix, non-Python.
+    for ident in ["for", "from", "break", "return", "false", "bin", "rf_val"] {
+        assert!(
+            !colors_of(ident, Some(py))
+                .iter()
+                .any(|&(col, _)| col == TokenColor::String),
+            "identifier {ident:?} must not classify as String"
+        );
+    }
+    let unterm = colors_of(r#"f"unterminated"#, Some(py));
+    assert!(
+        unterm.contains(&(TokenColor::Default, "f")),
+        "unterminated f-string must not classify `f` as String: {unterm:?}"
+    );
+    let rs_f = colors_of(r#"f"hi""#, Some(rs));
+    assert!(
+        rs_f.contains(&(TokenColor::Default, "f"))
+            && rs_f.contains(&(TokenColor::String, r#""hi""#)),
+        "Rust must not merge Python string prefix `f`: {rs_f:?}"
+    );
+
+    // PEP 695 context-aware `type` soft keyword.
+    for alias in [
+        "type Expr = NumberLit | ImagLit",
+        "    type Point[T] = tuple[T, T]",
+        "type MultiLine[",
+    ] {
+        let toks = colors_of(alias, Some(py));
+        assert!(
+            toks.contains(&(TokenColor::Keyword, "type")),
+            "expected `type` as Keyword in {alias:?}: {toks:?}"
+        );
+    }
+    for (expr, expected) in [
+        ("type(x)", TokenColor::Function),
+        ("type = 1", TokenColor::Default),
+        ("x: type[int]", TokenColor::Default),
+        ("isinstance(x, type)", TokenColor::Default),
+        ("type is int", TokenColor::Default),
+    ] {
+        let toks = colors_of(expr, Some(py));
+        assert!(
+            toks.contains(&(expected, "type")),
+            "expected `type` as {expected:?} in {expr:?}: {toks:?}"
+        );
+    }
+}

@@ -80,6 +80,55 @@ pub(super) fn scan_dstr(chars: &[(usize, char)], i: usize) -> usize {
     scan_quoted(chars, i, '"').unwrap_or(i + 1)
 }
 
+/// Single-line triple-quoted Python string (`"""..."""` or `'''...'''`).
+/// Returns `None` if unterminated before end of line.
+pub(super) fn scan_triple_quoted(chars: &[(usize, char)], i: usize, quote: char) -> Option<usize> {
+    let n = chars.len();
+    let mut j = i + 3;
+    while j + 2 < n {
+        let c = chars[j].1;
+        if c == '\\' {
+            j += 2;
+        } else if c == quote && chars[j + 1].1 == quote && chars[j + 2].1 == quote {
+            return Some(j + 3);
+        } else if c == '\n' {
+            return None;
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
+/// Python prefixed string (`f"..."`, `b'...'`, `rf"..."`, etc.), supporting
+/// single-line triple quotes. Returns `None` if not a valid prefixed string.
+pub(super) fn scan_python_prefixed_str(chars: &[(usize, char)], i: usize) -> Option<usize> {
+    let n = chars.len();
+    let c0 = chars[i].1.to_ascii_lowercase();
+    let q_idx = if i + 2 < n
+        && matches!(
+            (c0, chars[i + 1].1.to_ascii_lowercase()),
+            ('r', 'b') | ('b', 'r') | ('r', 'f') | ('f', 'r')
+        )
+        && matches!(chars[i + 2].1, '"' | '\'')
+    {
+        i + 2
+    } else if i + 1 < n
+        && matches!(c0, 'r' | 'u' | 'b' | 'f')
+        && matches!(chars[i + 1].1, '"' | '\'')
+    {
+        i + 1
+    } else {
+        return None;
+    };
+    let quote = chars[q_idx].1;
+    if q_idx + 2 < n && chars[q_idx + 1].1 == quote && chars[q_idx + 2].1 == quote {
+        scan_triple_quoted(chars, q_idx, quote)
+    } else {
+        scan_quoted(chars, q_idx, quote)
+    }
+}
+
 pub(super) fn scan_sstr(chars: &[(usize, char)], i: usize) -> usize {
     scan_quoted(chars, i, '\'').unwrap_or(i + 1)
 }

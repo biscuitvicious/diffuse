@@ -129,6 +129,7 @@ pub fn profile() -> LangProfile {
         single_quote: SingleQuoteKind::String,
         raw_hash_strings: false,
         makefile: true,
+        python_prefixed_strings: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()

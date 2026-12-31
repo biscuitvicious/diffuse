@@ -131,6 +131,9 @@ pub struct LangProfile {
     /// Whether the language uses Makefile syntax (targets, recipe lines,
     /// `$(VAR)`, `$@`).
     pub makefile: bool,
+    /// Whether the language supports Python-style prefixed strings (`f"..."`,
+    /// `b'...'`, `rf"..."`, etc.) and single-line triple-quoted strings.
+    pub python_prefixed_strings: bool,
     /// Precomputed single-probe union of `keywords`, `literals`,
     /// `builtin_types`, and `operator_keywords` backing
     /// [`Self::is_non_salient`].

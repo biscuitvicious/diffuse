@@ -127,6 +127,48 @@ fn is_rust_raw_string_token(tok: &str) -> bool {
 }
 
 #[inline]
+fn is_python_prefixed_string_token(tok: &str) -> bool {
+    let bytes = tok.as_bytes();
+    if bytes.len() >= 3
+        && matches!(
+            (bytes[0].to_ascii_lowercase(), bytes[1].to_ascii_lowercase()),
+            (b'r', b'b') | (b'b', b'r') | (b'r', b'f') | (b'f', b'r')
+        )
+        && matches!(bytes[2], b'"' | b'\'')
+    {
+        return true;
+    }
+    bytes.len() >= 2
+        && matches!(bytes[0].to_ascii_lowercase(), b'r' | b'u' | b'b' | b'f')
+        && matches!(bytes[1], b'"' | b'\'')
+}
+
+fn is_python_type_alias_keyword(
+    text: &str,
+    start: usize,
+    end: usize,
+    profile: &LangProfile,
+) -> bool {
+    if !is_leading_hws(text, start) {
+        return false;
+    }
+    let after = &text[end..];
+    let trimmed = skip_hws(after);
+    if trimmed.len() == after.len() {
+        return false;
+    }
+    let bytes = trimmed.as_bytes();
+    if !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+        return false;
+    }
+    let ident_len = bytes
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+        .count();
+    !profile.is_keyword(&trimmed[..ident_len])
+}
+
+#[inline]
 fn skip_hws(text: &str) -> &str {
     text.trim_start_matches([' ', '\t'])
 }
@@ -450,6 +492,7 @@ fn for_each_classified_token_dyn<'a>(
             || tok.starts_with('`')
             || tok.starts_with("r\"")
             || (profile.raw_hash_strings && is_rust_raw_string_token(tok))
+            || (profile.python_prefixed_strings && is_python_prefixed_string_token(tok))
         {
             TokenColor::String
         } else if tok.starts_with("0x")
@@ -460,7 +503,12 @@ fn for_each_classified_token_dyn<'a>(
         } else if is_ident_token(tok) {
             if profile.is_builtin_type(tok) {
                 TokenColor::Type
-            } else if profile.is_keyword(tok) || profile.is_operator_keyword(tok) {
+            } else if profile.is_keyword(tok)
+                || profile.is_operator_keyword(tok)
+                || (profile.python_prefixed_strings
+                    && tok == "type"
+                    && is_python_type_alias_keyword(text, start, end, profile))
+            {
                 TokenColor::Keyword
             } else if profile.is_literal(tok) {
                 TokenColor::Literal

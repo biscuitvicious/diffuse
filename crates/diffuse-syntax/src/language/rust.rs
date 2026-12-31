@@ -150,6 +150,7 @@ pub fn profile() -> LangProfile {
         ),
         raw_hash_strings: true,
         makefile: false,
+        python_prefixed_strings: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()
