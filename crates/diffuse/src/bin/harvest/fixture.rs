@@ -70,12 +70,22 @@ pub fn is_diffuse_repo(repo_root: &Path) -> bool {
     false
 }
 
+/// Detects whether `repo_root` is the `diffuse-calcus` companion repository.
+pub fn is_calcus_repo(repo_root: &Path) -> bool {
+    if !repo_root.join("SPEC.md").is_file() {
+        return false;
+    }
+    fs::read_to_string(repo_root.join("spec/stages.yaml"))
+        .is_ok_and(|content| content.lines().any(|line| line.trim() == "project: calcus"))
+}
+
 /// Resolves the golden fixture name for tagging: either explicit `--tag <NAME>`
-/// or derived from `--output`.
+/// or derived from `--output` when `auto_tag` is enabled (harvesting from
+/// `diffuse` or `diffuse-calcus`).
 pub fn resolve_golden_name(
     tag_arg: Option<&str>,
     output: Option<&Path>,
-    in_diffuse: bool,
+    auto_tag: bool,
 ) -> Result<Option<String>, String> {
     if let Some(tag_val) = tag_arg {
         if !tag_val.is_empty() {
@@ -91,7 +101,7 @@ pub fn resolve_golden_name(
             })?;
         return Ok(Some(name.to_string()));
     }
-    if in_diffuse {
+    if auto_tag {
         return Ok(output
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str())

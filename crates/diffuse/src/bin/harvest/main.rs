@@ -30,7 +30,7 @@ use diffuse_git::Repository;
 use serde::Serialize;
 
 use args::{Args, exclude_pathspecs};
-use fixture::{FixtureOutput, is_diffuse_repo, resolve_golden_name};
+use fixture::{FixtureOutput, is_calcus_repo, is_diffuse_repo, resolve_golden_name};
 use git::{resolve_revision, target_revision_endpoint};
 
 fn main() {
@@ -50,7 +50,9 @@ fn main() {
         .repo
         .unwrap_or_else(|| env::current_dir().expect("valid current dir"));
     let in_diffuse = is_diffuse_repo(&repo_root);
-    let golden_name = resolve_golden_name(args.tag.as_deref(), args.output.as_deref(), in_diffuse)
+    let in_calcus = is_calcus_repo(&repo_root);
+    let auto_tag = in_diffuse || in_calcus;
+    let golden_name = resolve_golden_name(args.tag.as_deref(), args.output.as_deref(), auto_tag)
         .unwrap_or_else(|e| {
             eprintln!("harvest: {e}");
             process::exit(1);
@@ -271,7 +273,7 @@ fn main() {
         println!("{json}");
     }
 
-    if (in_diffuse || args.tag.is_some())
+    if (auto_tag || args.tag.is_some())
         && let Some(ref golden) = golden_name
     {
         let repo = Repository::open(&repo_root).unwrap_or_else(|e| {

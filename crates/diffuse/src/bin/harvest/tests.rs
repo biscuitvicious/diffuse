@@ -7,7 +7,7 @@ use diffuse_git::testing::{commit_files, init_repo};
 
 use super::{
     args::{Args, exclude_pathspecs},
-    fixture::{is_diffuse_repo, resolve_golden_name},
+    fixture::{is_calcus_repo, is_diffuse_repo, resolve_golden_name},
     git::{resolve_revision, target_revision_endpoint},
 };
 
@@ -130,11 +130,18 @@ fn test_resolve_golden_name() {
         Some("my-tag".to_string())
     );
 
-    // In diffuse repo, automatically derives from output path
-    let out = Path::new("tests/golden/scrollbar-grab-drag");
+    // In auto-tag mode, automatically derives from output path
+    let out = Path::new("tests/golden/diffuse/scrollbar-grab-drag");
     assert_eq!(
         resolve_golden_name(None, Some(out), true).unwrap(),
         Some("scrollbar-grab-drag".to_string())
+    );
+
+    // Project-nested calcus output path derives basename in auto-tag mode
+    let calcus_out = Path::new("tests/golden/calcus/c-4");
+    assert_eq!(
+        resolve_golden_name(None, Some(calcus_out), true).unwrap(),
+        Some("c-4".to_string())
     );
 
     // Not in diffuse repo without explicit tag
@@ -158,6 +165,41 @@ fn test_is_diffuse_repo() {
 
     let tmp = tempfile::tempdir().unwrap();
     assert!(!is_diffuse_repo(tmp.path()));
+}
+
+#[test]
+fn test_is_calcus_repo() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(!is_calcus_repo(tmp.path()));
+
+    // SPEC.md alone without spec/stages.yaml is not calcus.
+    std::fs::write(tmp.path().join("SPEC.md"), "# spec\n").unwrap();
+    assert!(!is_calcus_repo(tmp.path()));
+
+    // spec/stages.yaml for another project is not calcus.
+    std::fs::create_dir_all(tmp.path().join("spec")).unwrap();
+    std::fs::write(
+        tmp.path().join("spec/stages.yaml"),
+        "schema_version: 1\nproject: other\n",
+    )
+    .unwrap();
+    assert!(!is_calcus_repo(tmp.path()));
+
+    // Matching SPEC.md + project: calcus returns true.
+    std::fs::write(
+        tmp.path().join("spec/stages.yaml"),
+        "schema_version: 1\nproject: calcus\n",
+    )
+    .unwrap();
+    assert!(is_calcus_repo(tmp.path()));
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir.parent().unwrap().parent().unwrap();
+    assert!(!is_calcus_repo(root));
+    let calcus_dir = root.join("tests/calcus");
+    if calcus_dir.join("SPEC.md").is_file() {
+        assert!(is_calcus_repo(&calcus_dir));
+    }
 }
 
 #[test]

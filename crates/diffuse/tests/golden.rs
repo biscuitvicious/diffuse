@@ -2645,6 +2645,8 @@ corpus_tests!(
 corpus_tests!(diffcoord_anchoring, "diffuse/diffcoord-anchoring", 38);
 corpus_tests!(expanded_diff_badge, "diffuse/expanded-diff-badge", 6);
 corpus_tests!(os_native_paths, "diffuse/os-native-paths", 119);
+corpus_tests!(calcus_c_4, "calcus/c-4", 6);
+corpus_tests!(calcus_c_5, "calcus/c-5", 14);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
