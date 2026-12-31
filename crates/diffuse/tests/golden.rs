@@ -1779,10 +1779,11 @@ fn assert_structure_matches(output: &PipelineOutput, name: &str) {
 /// Spawn the golden `diffuse` binary for a bin-leg comparison with a
 /// hermetic environment: the ambient shell must not rewrite the bytes under
 /// comparison (`COLUMNS` rewidths the row fills; the theme indicators
-/// reselect the palette). Only diagnostics-only keys pass through — they can
-/// surface on child crash paths, never in golden stdout.
+/// reselect the palette). Only diagnostics-only keys and `QEMU_LD_PREFIX`
+/// (dynamic-loader sysroot for QEMU user-mode cross-testing) pass through —
+/// they never affect golden stdout.
 fn hermetic_bin_cmd() -> Command {
-    const PASSTHROUGH: &[&str] = &["RUST_BACKTRACE", "RUST_LIB_BACKTRACE"];
+    const PASSTHROUGH: &[&str] = &["RUST_BACKTRACE", "RUST_LIB_BACKTRACE", "QEMU_LD_PREFIX"];
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
     // NB: the method is `env_clear`, not `clear_env`.
     cmd.env_clear();

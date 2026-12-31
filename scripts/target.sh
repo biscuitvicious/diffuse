@@ -504,6 +504,46 @@ resolve_target_runner() {
     return 1
 }
 
+# Check whether a foreign Linux glibc target has a usable dynamic linker /
+# sysroot available for qemu user-mode execution. Echoes an alternate sysroot
+# prefix (suitable for QEMU_LD_PREFIX) when the loader lives outside `/`.
+# Returns 0 if the target is not a glibc target or a loader is found, else 1.
+detect_foreign_gnu_sysroot() {
+    local target="$1"
+    local loader=""
+    local alt_prefix=""
+
+    case "$target" in
+        aarch64-unknown-linux-gnu)
+            loader="lib/ld-linux-aarch64.so.1"
+            alt_prefix="/usr/aarch64-linux-gnu"
+            ;;
+        x86_64-unknown-linux-gnu)
+            loader="lib64/ld-linux-x86-64.so.2"
+            alt_prefix="/usr/x86_64-linux-gnu"
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+
+    if [ -e "/$loader" ]; then
+        return 0
+    fi
+    if [ -n "${QEMU_LD_PREFIX:-}" ] && [ -e "${QEMU_LD_PREFIX%/}/$loader" ]; then
+        return 0
+    fi
+    if [ -e "$alt_prefix/sys-root/$loader" ]; then
+        echo "$alt_prefix/sys-root"
+        return 0
+    fi
+    if [ -e "$alt_prefix/$loader" ]; then
+        echo "$alt_prefix"
+        return 0
+    fi
+    return 1
+}
+
 # Resolve the highest achievable verification plan for target on host.
 # Prints 4 tab-separated fields:
 #   tier    : test | build | check
@@ -573,6 +613,10 @@ resolve_target_plan() {
     case "$target" in
         aarch64-unknown-linux-*|x86_64-unknown-linux-*|arm-unknown-linux-*|armv7-unknown-linux-*)
             if has_binfmt_misc_for_target "$target"; then
+                if [[ "$target" == *-unknown-linux-gnu ]] && ! detect_foreign_gnu_sysroot "$target" >/dev/null; then
+                    printf 'build\t%s\tnone\t%s; binfmt_misc/qemu present, missing foreign glibc sysroot\n' "$builder" "$builder_label"
+                    return 0
+                fi
                 printf 'test\t%s\tbinfmt\t%s + binfmt_misc/qemu\n' "$builder" "$builder_label"
                 return 0
             fi
@@ -633,6 +677,8 @@ run_target_verification() {
     local runner="$4"
 
     (
+        export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
+
         local upper_target lower_target
         upper_target="$(echo "$target" | tr '[:lower:]-' '[:upper:]_')"
         lower_target="$(echo "$target" | tr '-' '_')"
@@ -668,6 +714,13 @@ run_target_verification() {
             native|none)
                 ;;
             binfmt)
+                if [ -z "${QEMU_LD_PREFIX:-}" ]; then
+                    local sysroot=""
+                    sysroot="$(detect_foreign_gnu_sysroot "$target" || true)"
+                    if [ -n "$sysroot" ]; then
+                        export QEMU_LD_PREFIX="$sysroot"
+                    fi
+                fi
                 export DIFFUSE_TEST_TIMEOUT_SCALE="${DIFFUSE_TEST_TIMEOUT_SCALE:-5}"
                 ;;
             wine|wine64)

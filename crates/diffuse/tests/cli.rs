@@ -5138,7 +5138,7 @@ fn notes_default_project_local_storage_in_git_metadata() {
 
     // 8. Pointing --notes-file at an existing RepoKey file without --repo-key
     //    inside a git repo auto-detects RepoKey and preserves existing entries.
-    let canon_moved = moved_dir.canonicalize().unwrap();
+    let canon_moved = diffuse_git::path::canonicalize_path(&moved_dir);
     let add_auto = run_diffuse(
         &moved_dir,
         &[
@@ -5157,5 +5157,10 @@ fn notes_default_project_local_storage_in_git_metadata() {
     let after_top = shared_after.as_object().unwrap();
     assert!(after_top.contains_key("proj-a"));
     assert!(after_top.contains_key("proj-b"));
-    assert!(after_top.contains_key(canon_moved.to_str().unwrap()));
+    assert!(
+        after_top.contains_key(canon_moved.to_str().unwrap()),
+        "expected key {:?} in {:?}",
+        canon_moved,
+        after_top.keys().collect::<Vec<_>>()
+    );
 }

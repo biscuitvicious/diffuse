@@ -81,6 +81,18 @@ fn pairing_time(num_lines: usize) -> Option<Duration> {
     Some(elapsed)
 }
 
+/// Scale a strict wall-clock latency budget only when an emulated test runner
+/// (such as QEMU user-mode or Wine) explicitly sets
+/// `DIFFUSE_TEST_TIMEOUT_SCALE`. Native runs always keep the exact `1x` budget.
+fn scaled_latency_budget(base: Duration) -> Duration {
+    let scale = std::env::var("DIFFUSE_TEST_TIMEOUT_SCALE")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|&n| n >= 1)
+        .unwrap_or(1);
+    base.saturating_mul(scale)
+}
+
 #[test]
 fn test_big_replace_pairing_time() {
     // Gated: past the narrow-band threshold with realistic long lines.
@@ -88,7 +100,7 @@ fn test_big_replace_pairing_time() {
         return;
     };
     assert!(
-        elapsed < Duration::from_secs(3),
+        elapsed < scaled_latency_budget(Duration::from_secs(3)),
         "large-hunk pairing regressed (narrow band not engaging?): {elapsed:?}"
     );
 }
@@ -104,7 +116,7 @@ fn test_stress_full_replace_pairing_time() {
         return;
     };
     assert!(
-        elapsed < Duration::from_secs(10),
+        elapsed < scaled_latency_budget(Duration::from_secs(10)),
         "full-workload pairing regressed: {elapsed:?}"
     );
 }
@@ -163,7 +175,7 @@ fn test_wholesale_replace_pairing_time() {
     // so parallel workspace runs never flake while catching multi-tape
     // regressions immediately.
     assert!(
-        elapsed < Duration::from_millis(1500),
+        elapsed < scaled_latency_budget(Duration::from_millis(1500)),
         "wholesale replacement pairing regressed: {elapsed:?}"
     );
 }
