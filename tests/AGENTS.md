@@ -55,6 +55,8 @@ discipline for any change in golden output.
 | `calcus/cpp-4` | ✅ | ✅ | 0% validated | `calcus` C++20 stage 4: `std::complex<double>` value model, imaginary literals, `conj`/`re`/`im`/`arg`, and complex formatting |
 | `calcus/go-4` | ✅ | ✅ | 0% validated | `calcus` Go stage 4: `complex128` + `math/cmplx`, imaginary literals, `conj`/`re`/`im`/`arg`, `clearNegZero` branch-cut handling, and complex formatting |
 | `calcus/go-5` | ✅ | ✅ | 0% validated | `calcus` Go stage 5: trigonometry, CLI flags, RFC-8259 JSON formatting, and module split (`main.go` split into `cmd/calcus/` and `internal/calc/`) |
+| `calcus/python-4` | ✅ | ✅ | 0% validated | `calcus` Python 3.12 stage 4: `Complex` frozen dataclass, imaginary literals, `conj`/`re`/`im`/`arg`, `-0.0` branch-cut normalization, and complex formatting |
+| `calcus/python-5` | ✅ | ✅ | 0% validated | `calcus` Python 3.12 stage 5: trigonometry, CLI flags, RFC-8259 JSON formatting, and module split (`calcus.py` split into `calcus/` package and `tests/`) |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`,

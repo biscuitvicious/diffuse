@@ -2651,6 +2651,8 @@ corpus_tests!(calcus_cpp_3, "calcus/cpp-3", 4);
 corpus_tests!(calcus_cpp_4, "calcus/cpp-4", 6);
 corpus_tests!(calcus_go_4, "calcus/go-4", 4);
 corpus_tests!(calcus_go_5, "calcus/go-5", 12);
+corpus_tests!(calcus_python_4, "calcus/python-4", 4);
+corpus_tests!(calcus_python_5, "calcus/python-5", 16);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -4106,5 +4108,81 @@ fn test_makefile_highlighting_in_calcus_golden() {
     assert!(
         has_colored(compile, "$<", TokenColor::Type),
         "expected `$<` as Type in {compile:?}"
+    );
+}
+
+#[test]
+fn test_python_highlighting_in_calcus_golden() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    use diffuse::syntax::color::TokenColor;
+
+    let (_, out) = cached_pipeline_output("calcus/python-5");
+    let find_file = |path: &str| {
+        out.files
+            .iter()
+            .find(|f| f.path == Path::new(path))
+            .unwrap_or_else(|| panic!("{path} in calcus/python-5"))
+    };
+    fn find_row<'a>(file: &'a OutputFile, needle: &str) -> &'a OutputRow {
+        file.hunks
+            .iter()
+            .flat_map(|h| &h.rows)
+            .find(|r| r.new_text().contains(needle))
+            .unwrap_or_else(|| panic!("row containing {needle:?} in {}", file.path.display()))
+    }
+
+    let eval_file = find_file("python/calcus/evaluator.py");
+    let match_row = find_row(eval_file, "match expr:");
+    assert!(
+        match_row
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Keyword && r.text.trim() == "match"),
+        "expected `match` keyword in {match_row:?}"
+    );
+    let case_row = find_row(eval_file, "case NumberLit");
+    assert!(
+        case_row
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Keyword && r.text.trim() == "case"),
+        "expected `case` keyword in {case_row:?}"
+    );
+    let fstr_row = find_row(eval_file, r#"f"unknown identifier {name!r}""#);
+    assert!(
+        fstr_row
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::String && r.text == r#"f"unknown identifier {name!r}""#),
+        "expected whole f-string as single String token in {fstr_row:?}"
+    );
+
+    let fmt_file = find_file("python/calcus/formatter.py");
+    let fmt_fstr = find_row(fmt_file, r#"f'{{"expr":{escaped_expr},"real":{real_num},'"#);
+    assert!(
+        fmt_fstr.runs.iter().any(|r| r.color == TokenColor::String
+            && r.text == r#"f'{{"expr":{escaped_expr},"real":{real_num},'"#),
+        "expected single-quoted f-string as single String token in {fmt_fstr:?}"
+    );
+
+    let ast_file = find_file("python/calcus/ast_nodes.py");
+    let expr_alias = find_row(ast_file, "type Expr =");
+    assert!(
+        expr_alias
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Keyword && r.text.trim() == "type"),
+        "expected `type` alias keyword in {expr_alias:?}"
+    );
+    let builtin_alias = find_row(eval_file, "type BuiltinFn =");
+    assert!(
+        builtin_alias
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Keyword && r.text.trim() == "type"),
+        "expected `type` alias keyword in {builtin_alias:?}"
     );
 }
