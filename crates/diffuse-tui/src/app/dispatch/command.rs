@@ -1,14 +1,19 @@
-use crate::{app::AppState, command::TuiCommand};
+use crate::{app::AppState, command::TuiCommand, event::PixelY};
 
 impl AppState {
-    /// Execute a coalesced command `repeat` times in a single state update
-    /// when the command supports multi-step execution.
-    pub(crate) fn execute_repeated(&mut self, cmd: TuiCommand, repeat: usize) {
+    /// Execute a coalesced command `repeat` times, forwarding optional
+    /// SGR-Pixels vertical precision for single-step mouse commands.
+    pub(crate) fn execute_repeated_with_pixel_y(
+        &mut self,
+        cmd: TuiCommand,
+        repeat: usize,
+        pixel_y: Option<PixelY>,
+    ) {
         if repeat == 0 {
             return;
         }
         if repeat == 1 {
-            self.execute(cmd);
+            self.execute_with_pixel_y(cmd, pixel_y);
             return;
         }
         if !matches!(cmd, TuiCommand::EndMouseDrag) {
@@ -54,6 +59,12 @@ impl AppState {
 
     /// Execute a high-level user command to mutate application state.
     pub fn execute(&mut self, cmd: TuiCommand) {
+        self.execute_with_pixel_y(cmd, None);
+    }
+
+    /// Execute a high-level user command with optional SGR-Pixels vertical
+    /// precision for scrollbar click and drag commands.
+    pub(crate) fn execute_with_pixel_y(&mut self, cmd: TuiCommand, pixel_y: Option<PixelY>) {
         // New user input invalidates a viewport pin and any pending auto-scroll
         // on streaming load — except the trailing mouse-up of the very
         // click that created it (the terminal backend delivers Down and Up, and
@@ -539,26 +550,32 @@ impl AppState {
                 if is_on_scrollbar {
                     self.is_dragging_file_browser_scrollbar = false;
                     self.file_browser_scrollbar_drag_grab = None;
+                    self.file_browser_scrollbar_drag_grab_exact = None;
                     self.clear_hover();
-                    self.on_scrollbar_click(row, col);
+                    self.on_scrollbar_click(row, col, pixel_y);
                 } else if in_file_browser {
                     self.is_dragging_scrollbar = false;
                     self.scrollbar_drag_grab = None;
+                    self.scrollbar_drag_grab_exact = None;
                     let rel_row = row - header_offset;
                     if self.is_on_file_browser_scrollbar(col) {
                         self.clear_hover();
-                        self.on_file_browser_scrollbar_click(rel_row);
+                        let rel_y_halves = self.file_browser_pixel_y_halves(pixel_y);
+                        self.on_file_browser_scrollbar_click(rel_row, rel_y_halves);
                     } else if col < self.last_file_browser_width {
                         self.is_dragging_file_browser_scrollbar = false;
                         self.file_browser_scrollbar_drag_grab = None;
+                        self.file_browser_scrollbar_drag_grab_exact = None;
                         self.on_file_browser_click(rel_row);
                         self.on_mouse_move(row, col);
                     }
                 } else {
                     self.is_dragging_scrollbar = false;
                     self.scrollbar_drag_grab = None;
+                    self.scrollbar_drag_grab_exact = None;
                     self.is_dragging_file_browser_scrollbar = false;
                     self.file_browser_scrollbar_drag_grab = None;
+                    self.file_browser_scrollbar_drag_grab_exact = None;
                     if in_viewport && col >= diff_x {
                         let local_col = col - diff_x;
                         let row_in_viewport = row - header_offset;
@@ -861,8 +878,10 @@ impl AppState {
                 self.clear_hover();
                 self.is_dragging_scrollbar = false;
                 self.scrollbar_drag_grab = None;
+                self.scrollbar_drag_grab_exact = None;
                 self.is_dragging_file_browser_scrollbar = false;
                 self.file_browser_scrollbar_drag_grab = None;
+                self.file_browser_scrollbar_drag_grab_exact = None;
                 let header_offset = self.last_viewport_start;
                 let vh = self.viewport_height;
                 let diff_x = self.last_diff_x;
@@ -962,9 +981,13 @@ impl AppState {
                     "MouseDrag"
                 );
                 if self.is_dragging_file_browser_scrollbar {
-                    self.on_file_browser_scrollbar_drag(row.saturating_sub(header_offset));
+                    let rel_y_halves = self.file_browser_pixel_y_halves(pixel_y);
+                    self.on_file_browser_scrollbar_drag(
+                        row.saturating_sub(header_offset),
+                        rel_y_halves,
+                    );
                 } else if self.is_dragging_scrollbar {
-                    self.on_scrollbar_drag(row);
+                    self.on_scrollbar_drag(row, pixel_y);
                 } else if shift && self.on_extend_drag(row, col) {
                     // Extended active subline selection via Shift+Drag.
                 } else if !shift && self.on_subline_drag(row, col) {

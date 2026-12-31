@@ -159,6 +159,9 @@ pub struct AppState {
     /// Signed sub-cell grab offset recorded when dragging the file browser
     /// scrollbar thumb.
     pub file_browser_scrollbar_drag_grab: Option<isize>,
+    /// Continuous half-row grab offset recorded during an SGR-Pixels file
+    /// browser scrollbar drag.
+    pub(crate) file_browser_scrollbar_drag_grab_exact: Option<f64>,
     /// Transient hovered row index in the flattened file browser tree.
     pub file_browser_hover: Option<usize>,
     /// Whether the mouse pointer is currently hovering anywhere inside the
@@ -213,6 +216,9 @@ pub struct AppState {
     /// Signed sub-cell grab offset `(click_row * 2) - start_halves` recorded
     /// when a scrollbar thumb drag begins, preserving half-cell phase.
     pub scrollbar_drag_grab: Option<isize>,
+    /// Continuous half-row grab offset recorded during an SGR-Pixels scrollbar
+    /// drag.
+    pub(crate) scrollbar_drag_grab_exact: Option<f64>,
     /// Exact fractional visual scroll position accumulated across consecutive
     /// relative scrollbar touch/wheel events so integer rounding cannot drift
     /// over long drags. Cleared on any non-scrollbar scroll.

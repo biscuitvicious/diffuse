@@ -1,5 +1,6 @@
 use crate::{
     app::{AppState, geometry::ScrollbarCell},
+    event::PixelY,
     types::HoverTarget,
 };
 
@@ -183,7 +184,7 @@ impl AppState {
         a || b
     }
 
-    pub(crate) fn on_scrollbar_click(&mut self, row: usize, col: usize) {
+    pub(crate) fn on_scrollbar_click(&mut self, row: usize, col: usize, pixel_y: Option<PixelY>) {
         let cw = self.last_content_width;
         let track_h = self.screen_height;
         let vh = self.viewport_height;
@@ -195,20 +196,53 @@ impl AppState {
         if let Some(sub) =
             Self::scrollbar_subcell_for_exact(track_h, vh, total_vis, effective_scroll)
         {
+            let max_scroll = total_vis.saturating_sub(vh);
+            let thumb_size = sub.size_halves / 2;
+            let span_halves = track_h.saturating_sub(thumb_size) * 2;
             if sub.cell_at(row) != ScrollbarCell::Track {
                 // Clicked directly on the rendered thumb (including half-cell
                 // edge cells): preserve current scroll position and record the
-                // signed sub-cell grab offset in halves.
+                // signed sub-cell grab offset.
                 let grab_halves = (row * 2) as isize - sub.start_halves as isize;
                 self.scrollbar_drag_grab = Some(grab_halves);
+                self.scrollbar_drag_grab_exact = pixel_y.map(|py| {
+                    let y_halves = py.to_halves(track_h);
+                    let exact_start = Self::scrollbar_exact_start_halves(
+                        track_h,
+                        thumb_size,
+                        max_scroll,
+                        effective_scroll,
+                    );
+                    y_halves - exact_start
+                });
                 tracing::debug!(
                     row,
                     col,
                     start_halves = sub.start_halves,
                     size_halves = sub.size_halves,
                     grab_halves,
+                    grab_exact = ?self.scrollbar_drag_grab_exact,
                     "scrollbar thumb grab (no snap)"
                 );
+            } else if let Some(py) = pixel_y {
+                // Track seek in SGR-Pixels mode: center thumb continuously on
+                // the clicked pixel Y and anchor subsequent drag there.
+                let y_halves = py.to_halves(track_h);
+                let target_halves =
+                    (y_halves - (sub.size_halves as f64 / 2.0)).clamp(0.0, span_halves as f64);
+                let exact_scroll = Self::scrollbar_exact_scroll_for_halves(
+                    track_h,
+                    thumb_size,
+                    max_scroll,
+                    target_halves,
+                );
+                tracing::debug!(row, col, exact_scroll, "scrollbar pixel track seek");
+                self.scroll_to_visual(exact_scroll.round() as usize);
+                self.scrollbar_scroll_exact = Some(exact_scroll);
+                self.scrollbar_drag_grab =
+                    Self::scrollbar_subcell_for_exact(track_h, vh, total_vis, exact_scroll)
+                        .map(|new_sub| (row * 2) as isize - new_sub.start_halves as isize);
+                self.scrollbar_drag_grab_exact = Some(y_halves - target_halves);
             } else {
                 // Clicked on the track outside the thumb: seek immediately on
                 // the half-cell scale and anchor drag relative to the new thumb
@@ -220,6 +254,7 @@ impl AppState {
                 self.scrollbar_drag_grab =
                     Self::scrollbar_subcell_for_exact(track_h, vh, total_vis, self.scroll as f64)
                         .map(|new_sub| (row * 2) as isize - new_sub.start_halves as isize);
+                self.scrollbar_drag_grab_exact = None;
             }
         } else {
             let target_vis =
@@ -227,16 +262,40 @@ impl AppState {
             tracing::debug!(row, col, target_vis, "scrollbar mousedown");
             self.scroll_to_visual(target_vis);
             self.scrollbar_drag_grab = None;
+            self.scrollbar_drag_grab_exact = None;
         }
     }
 
-    pub(crate) fn on_scrollbar_drag(&mut self, row: usize) {
+    pub(crate) fn on_scrollbar_drag(&mut self, row: usize, pixel_y: Option<PixelY>) {
         let cw = self.last_content_width;
         let track_h = self.screen_height;
         let vh = self.viewport_height;
         let geo = self.cached_geometry(cw);
         let total_vis = geo.total_vis_lines;
         let header_vis = geo.counts.first().copied().unwrap_or(1);
+        if let (Some(py), Some(grab_exact)) = (pixel_y, self.scrollbar_drag_grab_exact)
+            && let Some(thumb_size) = Self::scrollbar_thumb_size(track_h, vh, total_vis)
+        {
+            let max_scroll = total_vis.saturating_sub(vh);
+            let y_halves = py.to_halves(track_h);
+            let exact_scroll = Self::scrollbar_exact_scroll_for_halves(
+                track_h,
+                thumb_size,
+                max_scroll,
+                y_halves - grab_exact,
+            );
+            tracing::debug!(
+                row,
+                y_halves,
+                exact_scroll,
+                grab_exact,
+                prev_scroll = self.scroll,
+                "scrollbar pixel drag"
+            );
+            self.scroll_to_visual(exact_scroll.round() as usize);
+            self.scrollbar_scroll_exact = Some(exact_scroll);
+            return;
+        }
         let target_vis = if let Some(grab_halves) = self.scrollbar_drag_grab {
             if row == 0 {
                 0
@@ -355,8 +414,10 @@ impl AppState {
         );
         self.is_dragging_scrollbar = false;
         self.scrollbar_drag_grab = None;
+        self.scrollbar_drag_grab_exact = None;
         self.is_dragging_file_browser_scrollbar = false;
         self.file_browser_scrollbar_drag_grab = None;
+        self.file_browser_scrollbar_drag_grab_exact = None;
         if self.finish_subline_drag() {
             return;
         }

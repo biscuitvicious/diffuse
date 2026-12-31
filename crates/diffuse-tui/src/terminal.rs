@@ -32,12 +32,16 @@ use ratatui::{
     },
 };
 
+#[cfg(unix)]
+use self::termina_input::{SGR_PIXELS_PROBE_QUERY, has_da1_response, parse_sgr_pixels_probe};
 use self::{
     scroll_region::{
         RowFingerprints, apply_scroll_to_buffer, plan_scroll_region_with_fingerprints,
         scroll_region_enabled_from_env, write_scroll_region,
     },
-    termina_input::{convert_termina_event, extract_termina_osc11_mode},
+    termina_input::{
+        PixelGrid, SgrPixelsProbe, convert_termina_event_with_pixels, extract_termina_osc11_mode,
+    },
 };
 use crate::event::Event;
 
@@ -50,6 +54,13 @@ const TERMINAL_BUF_CAPACITY: usize = 64 * 1024;
 /// [`PollOutcome::BackgroundMode`] without ever blocking startup or leaving
 /// raw mode.
 const TUI_OSC11_INITIAL_TIMEOUT: Duration = Duration::from_millis(30);
+
+/// Maximum wait for the asynchronous startup `DECRQM ?1016$p` + `14t`/`16t` +
+/// `DA1` probe. Sent after entering the alternate screen so it adds 0 ms to
+/// terminal takeover; terminates immediately on `DA1` (~1–2 ms local, ~25 ms
+/// over SSH in Ghostty, ~92 ms in Antigravity IDE/xterm.js over SSH).
+#[cfg(unix)]
+const TUI_SGR_PIXELS_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Buffered, byte-counting [`termina::Terminal`] wrapper shared with
 /// [`TerminalGuard`] so `TerminaBackend` flushes each frame in one write while
@@ -189,9 +200,10 @@ fn write_termina_leave_modes<W: Write>(out: &mut W) -> io::Result<()> {
     let pop_kitty = Csi::Keyboard(Keyboard::PopFlags(1));
     write!(
         out,
-        "{}{}{}{}{}{}{}{}{pop_kitty}",
+        "{}{}{}{}{}{}{}{}{}{pop_kitty}",
         reset(DecPrivateModeCode::SynchronizedOutput),
         reset(DecPrivateModeCode::BracketedPaste),
+        reset(DecPrivateModeCode::SGRPixelsMouse),
         reset(DecPrivateModeCode::SGRMouse),
         reset(DecPrivateModeCode::AnyEventMouse),
         reset(DecPrivateModeCode::ButtonEventMouse),
@@ -200,6 +212,198 @@ fn write_termina_leave_modes<W: Write>(out: &mut W) -> io::Result<()> {
         set(DecPrivateModeCode::ShowCursor),
     )?;
     out.flush()
+}
+
+fn write_sgr_pixels_mode<W: Write>(out: &mut W, enable: bool) -> io::Result<()> {
+    let mode = DecPrivateMode::Code(DecPrivateModeCode::SGRPixelsMouse);
+    let seq = if enable {
+        Csi::Mode(Mode::SetDecPrivateMode(mode))
+    } else {
+        Csi::Mode(Mode::ResetDecPrivateMode(mode))
+    };
+    write!(out, "{seq}")?;
+    out.flush()
+}
+
+#[cfg(unix)]
+fn sgr_pixels_enabled_from_env() -> bool {
+    std::env::var("DIFFUSE_SGR_PIXELS").as_deref() != Ok("0")
+}
+
+#[cfg(unix)]
+const STDIN_READ_CHUNK: usize = 256;
+
+#[cfg(unix)]
+enum StdinPoll {
+    Ready(Vec<u8>),
+    Timeout,
+    Disconnected,
+}
+
+#[cfg(unix)]
+fn poll_stdin_chunk(wait_ms: i32) -> io::Result<StdinPoll> {
+    loop {
+        let mut fds = [libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        }];
+        // SAFETY: `fds` points to a valid single-element stack array.
+        let ret = unsafe { libc::poll(fds.as_mut_ptr(), 1, wait_ms) };
+        if ret < 0 {
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(io::Error::last_os_error());
+        }
+        if ret == 0 {
+            return Ok(StdinPoll::Timeout);
+        }
+        let revents = fds[0].revents;
+        if (revents & libc::POLLIN) == 0 {
+            if (revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0 {
+                return Ok(StdinPoll::Disconnected);
+            }
+            return Ok(StdinPoll::Timeout);
+        }
+        let mut chunk = [0u8; STDIN_READ_CHUNK];
+        loop {
+            // SAFETY: `chunk` is a valid 256-byte mutable stack buffer.
+            let read =
+                unsafe { libc::read(libc::STDIN_FILENO, chunk.as_mut_ptr().cast(), chunk.len()) };
+            if read < 0 {
+                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(io::Error::last_os_error());
+            }
+            if read == 0 {
+                return Ok(StdinPoll::Disconnected);
+            }
+            return Ok(StdinPoll::Ready(chunk[..read as usize].to_vec()));
+        }
+    }
+}
+
+/// In-flight asynchronous SGR-Pixels (`?1016`) and XTWINOPS (`14t`/`16t`)
+/// startup probe. Feeds every byte read from raw `stdin` into `termina`'s
+/// [`termina::Parser`] so OSC 11 replies and keypresses are never delayed or
+/// lost while inspecting the raw stream for `DECRPM ?1016` (which `termina`
+/// 0.4.0 drops) and `DA1`.
+#[cfg(unix)]
+struct PendingSgrProbe {
+    parser: termina::Parser,
+    buf: Vec<u8>,
+    started: Instant,
+    deadline: Instant,
+    ws: Option<termina::WindowSize>,
+}
+
+#[cfg(unix)]
+impl PendingSgrProbe {
+    const MAX_PROBE_BYTES: usize = 512;
+
+    fn new(timeout: Duration, ws: Option<termina::WindowSize>) -> Self {
+        let started = Instant::now();
+        Self {
+            parser: termina::Parser::default(),
+            buf: Vec::with_capacity(96),
+            started,
+            deadline: started + timeout,
+            ws,
+        }
+    }
+
+    fn ingest(&mut self, chunk: &[u8], maybe_more: bool) {
+        if self.buf.len() < Self::MAX_PROBE_BYTES {
+            let take = chunk.len().min(Self::MAX_PROBE_BYTES - self.buf.len());
+            self.buf.extend_from_slice(&chunk[..take]);
+        }
+        self.parser.parse(chunk, maybe_more);
+    }
+}
+
+#[cfg(unix)]
+fn drain_startup_parser(
+    parser: &mut termina::Parser,
+    awaiting_osc11: &mut bool,
+    initial_bg_mode: &mut Option<TerminalMode>,
+    pending_events: &mut VecDeque<Event>,
+    pixel_grid: Option<PixelGrid>,
+) {
+    while let Some(raw) = parser.pop() {
+        if *awaiting_osc11 && let Some(mode) = extract_termina_osc11_mode(&raw) {
+            *initial_bg_mode = Some(mode);
+            *awaiting_osc11 = false;
+            continue;
+        }
+        if let Some(ev) = convert_termina_event_with_pixels(raw, pixel_grid) {
+            pending_events.push_back(ev);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn apply_sgr_probe_result<W: Write>(
+    out: &mut W,
+    ws: Option<termina::WindowSize>,
+    probe_state: &PendingSgrProbe,
+) -> (bool, Option<PixelGrid>, Option<(f64, f64)>) {
+    tracing::debug!(
+        elapsed_ms = probe_state.started.elapsed().as_millis(),
+        raw_reply = %String::from_utf8_lossy(&probe_state.buf).escape_debug(),
+        "sgr-pixels startup probe reply"
+    );
+    let parsed = parse_sgr_pixels_probe(&probe_state.buf);
+    let mut sgr_pixels_active = false;
+    let mut pixel_grid = None;
+    let mut pixel_cell_size = None;
+    if parsed.sgr_pixels == Some(true) {
+        let (grid, cell) = resolve_pixel_grid(ws, parsed, None);
+        if grid.is_some() {
+            let _ = write_sgr_pixels_mode(out, true);
+            sgr_pixels_active = true;
+            pixel_grid = grid;
+            pixel_cell_size = cell;
+        }
+    }
+    tracing::info!(
+        sgr_pixels = sgr_pixels_active,
+        probe = ?parsed.sgr_pixels,
+        csi14t = ?parsed.window_pixels,
+        csi16t = ?parsed.cell_pixels,
+        window_size = ?ws,
+        pixel_grid = ?pixel_grid,
+        "negotiated mouse coordinate mode"
+    );
+    (sgr_pixels_active, pixel_grid, pixel_cell_size)
+}
+
+fn resolve_pixel_grid(
+    ws: Option<termina::WindowSize>,
+    probe: SgrPixelsProbe,
+    fallback_cell: Option<(f64, f64)>,
+) -> (Option<PixelGrid>, Option<(f64, f64)>) {
+    let Some(ws) = ws else {
+        return (None, fallback_cell);
+    };
+    if let Some((pw, ph)) = probe.window_pixels
+        && let Some(grid) = PixelGrid::from_dimensions(ws.cols, ws.rows, pw, ph)
+    {
+        return (Some(grid), grid.cell_size());
+    }
+    if let Some(grid) = PixelGrid::from_window_size(ws) {
+        return (Some(grid), grid.cell_size());
+    }
+    if let Some((cw, ch)) = probe
+        .cell_pixels
+        .map(|(cw, ch)| (f64::from(cw), f64::from(ch)))
+        .or(fallback_cell)
+        && let Some(grid) = PixelGrid::from_cell_size(ws.cols, ws.rows, cw, ch)
+    {
+        return (Some(grid), Some((cw, ch)));
+    }
+    (None, fallback_cell)
 }
 
 /// In-memory no-op Ratatui [`Backend`] used to stage rendered frames and
@@ -313,6 +517,12 @@ pub struct TerminalGuard {
     frame_bytes: Arc<AtomicUsize>,
     initial_bg_mode: Option<TerminalMode>,
     awaiting_osc11: StdCell<bool>,
+    pending_bg_mode: StdCell<Option<TerminalMode>>,
+    #[cfg(unix)]
+    pending_sgr_probe: RefCell<Option<PendingSgrProbe>>,
+    pixel_grid: StdCell<Option<PixelGrid>>,
+    pixel_cell_size: StdCell<Option<(f64, f64)>>,
+    sgr_pixels_active: StdCell<bool>,
     pending_events: RefCell<VecDeque<Event>>,
     active: bool,
 }
@@ -414,28 +624,104 @@ impl TerminalGuard {
         });
         raw_term.enter_raw_mode()?;
         write_termina_enter_modes(&mut raw_term)?;
-        let reader = raw_term.event_reader();
-
+        let is_tty = io::stdin().is_terminal() && io::stdout().is_terminal();
+        #[cfg(unix)]
+        let ws = raw_term.get_dimensions().ok();
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut sgr_pixels_active = false;
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut pixel_grid = None;
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut pixel_cell_size = None;
         let mut initial_bg_mode = None;
         let mut awaiting_osc11 = false;
         let mut pending_events = VecDeque::new();
-        if probe_osc11 && io::stdin().is_terminal() && io::stdout().is_terminal() {
+        let mut need_flush = false;
+        #[cfg(unix)]
+        let mut pending_sgr_probe = None;
+        #[cfg(unix)]
+        if is_tty && sgr_pixels_enabled_from_env() {
+            if raw_term.write_all(SGR_PIXELS_PROBE_QUERY).is_ok() {
+                need_flush = true;
+                pending_sgr_probe = Some(PendingSgrProbe::new(TUI_SGR_PIXELS_PROBE_TIMEOUT, ws));
+            } else {
+                tracing::debug!("failed to write sgr-pixels startup probe query");
+            }
+        }
+        if is_tty && probe_osc11 {
             raw_term.write_all(OSC11_QUERY)?;
-            raw_term.flush()?;
+            need_flush = true;
             awaiting_osc11 = true;
+        }
+        if need_flush {
+            raw_term.flush()?;
+        }
+
+        let reader = raw_term.event_reader();
+        if awaiting_osc11 {
             let deadline = Instant::now() + TUI_OSC11_INITIAL_TIMEOUT;
-            while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-                if remaining.is_zero() || !reader.poll(Some(remaining), |_| true)? {
+            #[cfg(unix)]
+            while awaiting_osc11
+                && pending_sgr_probe.is_some()
+                && let Some(remaining) = deadline.checked_duration_since(Instant::now())
+            {
+                if remaining.is_zero() {
                     break;
                 }
-                let raw = reader.read(|_| true)?;
-                if let Some(mode) = extract_termina_osc11_mode(&raw) {
-                    initial_bg_mode = Some(mode);
-                    awaiting_osc11 = false;
+                let wait_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+                let Ok(StdinPoll::Ready(chunk)) = poll_stdin_chunk(wait_ms) else {
                     break;
+                };
+                let da1_done = if let Some(probe) = pending_sgr_probe.as_mut() {
+                    probe.ingest(&chunk, chunk.len() == STDIN_READ_CHUNK);
+                    has_da1_response(&probe.buf)
+                } else {
+                    false
+                };
+                if da1_done && let Some(mut probe) = pending_sgr_probe.take() {
+                    let (active, grid, cell) = apply_sgr_probe_result(&mut raw_term, ws, &probe);
+                    sgr_pixels_active = active;
+                    pixel_grid = grid;
+                    pixel_cell_size = cell;
+                    drain_startup_parser(
+                        &mut probe.parser,
+                        &mut awaiting_osc11,
+                        &mut initial_bg_mode,
+                        &mut pending_events,
+                        pixel_grid,
+                    );
+                    continue;
                 }
-                if let Some(ev) = convert_termina_event(raw) {
-                    pending_events.push_back(ev);
+                if let Some(probe) = pending_sgr_probe.as_mut() {
+                    drain_startup_parser(
+                        &mut probe.parser,
+                        &mut awaiting_osc11,
+                        &mut initial_bg_mode,
+                        &mut pending_events,
+                        None,
+                    );
+                }
+            }
+            #[cfg(unix)]
+            let run_reader_osc11 = awaiting_osc11 && pending_sgr_probe.is_none();
+            #[cfg(not(unix))]
+            let run_reader_osc11 = awaiting_osc11;
+            if run_reader_osc11 {
+                while awaiting_osc11
+                    && let Some(remaining) = deadline.checked_duration_since(Instant::now())
+                {
+                    if remaining.is_zero() || !reader.poll(Some(remaining), |_| true)? {
+                        break;
+                    }
+                    let raw = reader.read(|_| true)?;
+                    if let Some(mode) = extract_termina_osc11_mode(&raw) {
+                        initial_bg_mode = Some(mode);
+                        awaiting_osc11 = false;
+                        continue;
+                    }
+                    if let Some(ev) = convert_termina_event_with_pixels(raw, None) {
+                        pending_events.push_back(ev);
+                    }
                 }
             }
         }
@@ -464,6 +750,12 @@ impl TerminalGuard {
             frame_bytes,
             initial_bg_mode,
             awaiting_osc11: StdCell::new(awaiting_osc11),
+            pending_bg_mode: StdCell::new(None),
+            #[cfg(unix)]
+            pending_sgr_probe: RefCell::new(pending_sgr_probe),
+            pixel_grid: StdCell::new(pixel_grid),
+            pixel_cell_size: StdCell::new(pixel_cell_size),
+            sgr_pixels_active: StdCell::new(sgr_pixels_active),
             pending_events: RefCell::new(pending_events),
             active: true,
         })
@@ -475,10 +767,39 @@ impl TerminalGuard {
         self.initial_bg_mode
     }
 
+    #[cfg(unix)]
+    fn finalize_sgr_probe(&self, mut probe_state: PendingSgrProbe) {
+        let mut raw_term = self.terminal.borrow_mut();
+        let ws = raw_term.get_dimensions().ok().or(probe_state.ws);
+        let (active, grid, cell) = apply_sgr_probe_result(&mut *raw_term, ws, &probe_state);
+        drop(raw_term);
+        self.sgr_pixels_active.set(active);
+        self.pixel_grid.set(grid);
+        self.pixel_cell_size.set(cell);
+        let active_grid = active.then_some(grid).flatten();
+        let mut pending = self.pending_events.borrow_mut();
+        while let Some(raw) = probe_state.parser.pop() {
+            if self.awaiting_osc11.get()
+                && let Some(mode) = extract_termina_osc11_mode(&raw)
+            {
+                self.awaiting_osc11.set(false);
+                self.pending_bg_mode.set(Some(mode));
+                continue;
+            }
+            if let Some(ev) = convert_termina_event_with_pixels(raw, active_grid) {
+                pending.push_back(ev);
+            }
+        }
+    }
+
     /// Suspend terminal raw mode and alternate screen (e.g. to run an external
     /// editor).
     pub fn suspend(&mut self) -> io::Result<()> {
         if self.active {
+            #[cfg(unix)]
+            {
+                self.pending_sgr_probe.borrow_mut().take();
+            }
             write_termina_leave_modes(&mut self.backend)?;
             self.terminal.borrow_mut().enter_cooked_mode()?;
             self.active = false;
@@ -489,8 +810,25 @@ impl TerminalGuard {
     /// Resume terminal raw mode and alternate screen after suspension.
     pub fn resume(&mut self) -> io::Result<()> {
         if !self.active {
-            self.terminal.borrow_mut().enter_raw_mode()?;
-            write_termina_enter_modes(&mut self.backend)?;
+            let mut raw = self.terminal.borrow_mut();
+            raw.enter_raw_mode()?;
+            write_termina_enter_modes(&mut *raw)?;
+            if self.sgr_pixels_active.get() {
+                let (grid, cell) = resolve_pixel_grid(
+                    raw.get_dimensions().ok(),
+                    SgrPixelsProbe::default(),
+                    self.pixel_cell_size.get(),
+                );
+                if grid.is_some() {
+                    let _ = write_sgr_pixels_mode(&mut *raw, true);
+                    self.pixel_grid.set(grid);
+                    self.pixel_cell_size.set(cell);
+                } else {
+                    self.pixel_grid.set(None);
+                    self.sgr_pixels_active.set(false);
+                }
+            }
+            drop(raw);
             clear_backend_for_repaint(&mut self.backend)?;
             self.screen_buf = None;
             self.screen_fp = None;
@@ -508,18 +846,147 @@ impl TerminalGuard {
             .unwrap_or((80, 24))
     }
 
+    fn pop_queued_outcome(&self) -> Option<PollOutcome> {
+        if let Some(mode) = self.pending_bg_mode.take() {
+            return Some(PollOutcome::BackgroundMode(mode));
+        }
+        self.pending_events
+            .borrow_mut()
+            .pop_front()
+            .map(PollOutcome::Event)
+    }
+
+    #[cfg(unix)]
+    fn finish_pending_sgr_probe(&self) -> Option<PollOutcome> {
+        if let Some(probe) = self.pending_sgr_probe.borrow_mut().take() {
+            self.finalize_sgr_probe(probe);
+        }
+        self.pop_queued_outcome()
+    }
+
+    #[cfg(unix)]
+    fn poll_pending_sgr_probe(&self, timeout: Duration, started: Instant) -> Option<PollOutcome> {
+        loop {
+            let active_grid = self
+                .sgr_pixels_active
+                .get()
+                .then(|| self.pixel_grid.get())
+                .flatten();
+            let next_wait = {
+                let mut slot = self.pending_sgr_probe.borrow_mut();
+                let probe = slot.as_mut()?;
+                while let Some(raw) = probe.parser.pop() {
+                    if self.awaiting_osc11.get()
+                        && let Some(mode) = extract_termina_osc11_mode(&raw)
+                    {
+                        self.awaiting_osc11.set(false);
+                        return Some(PollOutcome::BackgroundMode(mode));
+                    }
+                    if let Some(ev) = convert_termina_event_with_pixels(raw, active_grid) {
+                        return Some(PollOutcome::Event(ev));
+                    }
+                }
+                let now = Instant::now();
+                if now >= probe.deadline {
+                    None
+                } else {
+                    let rem_call = timeout.saturating_sub(started.elapsed());
+                    let rem_probe = probe.deadline.saturating_duration_since(now);
+                    let wait_ms = if timeout.is_zero() {
+                        0
+                    } else {
+                        rem_call
+                            .min(rem_probe)
+                            .as_millis()
+                            .clamp(1, i32::MAX as u128) as i32
+                    };
+                    Some(wait_ms)
+                }
+            };
+            let Some(wait_ms) = next_wait else {
+                if let Some(outcome) = self.finish_pending_sgr_probe() {
+                    return Some(outcome);
+                }
+                return (timeout.is_zero() || started.elapsed() >= timeout)
+                    .then_some(PollOutcome::Idle);
+            };
+            match poll_stdin_chunk(wait_ms) {
+                Ok(StdinPoll::Disconnected) | Err(_) => return Some(PollOutcome::Disconnected),
+                Ok(StdinPoll::Timeout) => {
+                    let expired = self
+                        .pending_sgr_probe
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|p| Instant::now() >= p.deadline);
+                    if expired {
+                        if let Some(outcome) = self.finish_pending_sgr_probe() {
+                            return Some(outcome);
+                        }
+                        return (timeout.is_zero() || started.elapsed() >= timeout)
+                            .then_some(PollOutcome::Idle);
+                    }
+                    if timeout.is_zero() || started.elapsed() >= timeout {
+                        return Some(PollOutcome::Idle);
+                    }
+                }
+                Ok(StdinPoll::Ready(chunk)) => {
+                    let da1_done = if let Some(probe) = self.pending_sgr_probe.borrow_mut().as_mut()
+                    {
+                        probe.ingest(&chunk, chunk.len() == STDIN_READ_CHUNK);
+                        has_da1_response(&probe.buf)
+                    } else {
+                        false
+                    };
+                    if da1_done {
+                        if let Some(outcome) = self.finish_pending_sgr_probe() {
+                            return Some(outcome);
+                        }
+                        return (timeout.is_zero() || started.elapsed() >= timeout)
+                            .then_some(PollOutcome::Idle);
+                    }
+                }
+            }
+        }
+    }
+
     /// Poll for a terminal event, measuring how long the wait took so that a
     /// dead event source is reported as [`PollOutcome::Disconnected`].
     pub fn poll_outcome(&self, timeout: Duration) -> PollOutcome {
-        if let Some(ev) = self.pending_events.borrow_mut().pop_front() {
-            return PollOutcome::Event(ev);
+        if let Some(outcome) = self.pop_queued_outcome() {
+            return outcome;
         }
         let started = Instant::now();
-        match poll_termina_event(&self.reader, timeout, started, &self.awaiting_osc11) {
+        #[cfg(unix)]
+        if self.pending_sgr_probe.borrow().is_some()
+            && let Some(outcome) = self.poll_pending_sgr_probe(timeout, started)
+        {
+            return outcome;
+        }
+        let rem = timeout.saturating_sub(started.elapsed());
+        if !timeout.is_zero() && rem.is_zero() {
+            return PollOutcome::Idle;
+        }
+        let poll_started = Instant::now();
+        let active_grid = self
+            .sgr_pixels_active
+            .get()
+            .then(|| self.pixel_grid.get())
+            .flatten();
+        match poll_termina_event(
+            &self.reader,
+            rem,
+            poll_started,
+            &self.awaiting_osc11,
+            active_grid,
+            &self.pixel_grid,
+            &self.pixel_cell_size,
+            &self.sgr_pixels_active,
+            &self.terminal,
+        ) {
             Ok(TerminaPoll::BackgroundMode(mode)) => PollOutcome::BackgroundMode(mode),
             Ok(TerminaPoll::Event(ev)) => PollOutcome::Event(ev),
-            Ok(TerminaPoll::None) => classify_poll(timeout, started.elapsed(), Ok(None)),
-            Err(err) => classify_poll(timeout, started.elapsed(), Err(err)),
+            Ok(TerminaPoll::None) => classify_poll(rem, poll_started.elapsed(), Ok(None)),
+            Err(err) => classify_poll(rem, poll_started.elapsed(), Err(err)),
         }
     }
 
@@ -655,12 +1122,19 @@ enum TerminaPoll {
 /// OSC 11 background luminance reply when `awaiting_osc11` is set and
 /// discarding other protocol replies (`Csi`/`Osc`/`Dcs`) and key-release
 /// events so they never accumulate in the reader's buffer.
+#[allow(clippy::too_many_arguments)]
 fn poll_termina_event(
     reader: &EventReader,
     timeout: Duration,
     started: Instant,
     awaiting_osc11: &StdCell<bool>,
+    initial_pixel_grid: Option<PixelGrid>,
+    pixel_grid: &StdCell<Option<PixelGrid>>,
+    pixel_cell_size: &StdCell<Option<(f64, f64)>>,
+    sgr_pixels_active: &StdCell<bool>,
+    terminal: &Rc<RefCell<PlatformTerminal>>,
 ) -> io::Result<TerminaPoll> {
+    let mut cur_grid = initial_pixel_grid;
     loop {
         let remaining = timeout.saturating_sub(started.elapsed());
         if !reader.poll(Some(remaining), |_| true)? {
@@ -673,7 +1147,23 @@ fn poll_termina_event(
             awaiting_osc11.set(false);
             return Ok(TerminaPoll::BackgroundMode(mode));
         }
-        if let Some(ev) = convert_termina_event(raw) {
+        if sgr_pixels_active.get()
+            && let ratatui::termina::Event::WindowResized(ws) = &raw
+        {
+            let (next_grid, next_cell) =
+                resolve_pixel_grid(Some(*ws), SgrPixelsProbe::default(), pixel_cell_size.get());
+            if next_grid.is_some() {
+                pixel_grid.set(next_grid);
+                pixel_cell_size.set(next_cell);
+                cur_grid = next_grid;
+            } else {
+                pixel_grid.set(None);
+                sgr_pixels_active.set(false);
+                cur_grid = None;
+                let _ = write_sgr_pixels_mode(&mut *terminal.borrow_mut(), false);
+            }
+        }
+        if let Some(ev) = convert_termina_event_with_pixels(raw, cur_grid) {
             return Ok(TerminaPoll::Event(ev));
         }
         if !timeout.is_zero() && started.elapsed() >= timeout {

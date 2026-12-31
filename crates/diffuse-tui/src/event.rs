@@ -4,7 +4,7 @@ mod types;
 
 pub use types::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEvent,
-    MouseEventKind,
+    MouseEventKind, PixelY,
 };
 
 use super::{
@@ -17,11 +17,16 @@ use super::{
 struct CoalescedCommand {
     cmd: TuiCommand,
     repeat: usize,
+    pixel_y: Option<PixelY>,
 }
 
 impl CoalescedCommand {
-    fn new(cmd: TuiCommand) -> Self {
-        Self { cmd, repeat: 1 }
+    fn new(cmd: TuiCommand, pixel_y: Option<PixelY>) -> Self {
+        Self {
+            cmd,
+            repeat: 1,
+            pixel_y,
+        }
     }
 }
 
@@ -79,11 +84,12 @@ enum MergeOutcome {
 fn try_merge_coalesced(
     pending: &mut Option<CoalescedCommand>,
     next: TuiCommand,
+    next_pixel_y: Option<PixelY>,
     policy: CoalescePolicy,
     state: &AppState,
 ) -> MergeOutcome {
     let Some(cur) = pending.as_mut() else {
-        *pending = Some(CoalescedCommand::new(next));
+        *pending = Some(CoalescedCommand::new(next, next_pixel_y));
         return MergeOutcome::Merged;
     };
 
@@ -93,6 +99,7 @@ fn try_merge_coalesced(
             if std::mem::discriminant(&cur.cmd) == std::mem::discriminant(&next) {
                 cur.cmd = next;
                 cur.repeat = 1;
+                cur.pixel_y = next_pixel_y;
                 MergeOutcome::Merged
             } else {
                 MergeOutcome::Incompatible(next)
@@ -245,41 +252,48 @@ pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) -> 
     let mut handled_any = false;
 
     for ev in events {
+        let mouse_parts = ev.mouse_parts();
         if state.is_in_modal()
-            && let Event::Mouse(mouse) = ev
+            && let Some((mouse, _)) = mouse_parts
         {
             if let Some(p) = pending.take() {
-                state.execute_repeated(p.cmd, p.repeat);
+                state.execute_repeated_with_pixel_y(p.cmd, p.repeat, p.pixel_y);
             }
             if handle_modal_mouse_event(state, mouse) {
                 handled_any = true;
             }
             continue;
         }
-        if let Event::Mouse(MouseEvent {
-            kind: MouseEventKind::Moved,
-            column,
-            row,
-            ..
-        }) = ev
+        if let Some((
+            MouseEvent {
+                kind: MouseEventKind::Moved,
+                column,
+                row,
+                ..
+            },
+            _,
+        )) = mouse_parts
         {
             let col = (column as i16).max(0) as usize;
             let row = (row as i16).max(0) as usize;
             if let Some(p) = pending.take() {
-                state.execute_repeated(p.cmd, p.repeat);
+                state.execute_repeated_with_pixel_y(p.cmd, p.repeat, p.pixel_y);
             }
             if state.on_mouse_move(row, col) {
                 handled_any = true;
             }
             continue;
         }
-        if let Event::Mouse(MouseEvent {
-            kind: MouseEventKind::Up(_),
-            ..
-        }) = ev
+        if let Some((
+            MouseEvent {
+                kind: MouseEventKind::Up(_),
+                ..
+            },
+            _,
+        )) = mouse_parts
         {
             if let Some(p) = pending.take() {
-                state.execute_repeated(p.cmd, p.repeat);
+                state.execute_repeated_with_pixel_y(p.cmd, p.repeat, p.pixel_y);
             }
             if state.has_active_mouse_drag() {
                 state.execute(TuiCommand::EndMouseDrag);
@@ -289,7 +303,7 @@ pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) -> 
             }
             continue;
         }
-        if let Event::Mouse(mouse) = ev
+        if let Some((mouse, _)) = mouse_parts
             && resolve_mouse_command(state, mouse).is_none()
         {
             continue;
@@ -302,7 +316,7 @@ pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) -> 
 
         if state.is_in_modal() {
             if let Some(p) = pending.take() {
-                state.execute_repeated(p.cmd, p.repeat);
+                state.execute_repeated_with_pixel_y(p.cmd, p.repeat, p.pixel_y);
             }
             handle_event(state, ev);
             continue;
@@ -310,27 +324,28 @@ pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) -> 
 
         let Some(cmd) = resolve_normal_event(state, &ev) else {
             if let Some(p) = pending.take() {
-                state.execute_repeated(p.cmd, p.repeat);
+                state.execute_repeated_with_pixel_y(p.cmd, p.repeat, p.pixel_y);
             }
             handle_event(state, ev);
             continue;
         };
 
+        let next_pixel_y = mouse_parts.and_then(|(_, py)| py);
         let policy = effective_coalesce_policy(state, &cmd);
-        match try_merge_coalesced(&mut pending, cmd, policy, state) {
+        match try_merge_coalesced(&mut pending, cmd, next_pixel_y, policy, state) {
             MergeOutcome::Merged => {}
             MergeOutcome::Incompatible(next_cmd) => {
                 if let Some(p) = pending.take() {
-                    state.execute_repeated(p.cmd, p.repeat);
+                    state.execute_repeated_with_pixel_y(p.cmd, p.repeat, p.pixel_y);
                 }
                 if state.is_in_modal() {
                     handle_event(state, ev);
                 } else {
                     let next_policy = effective_coalesce_policy(state, &next_cmd);
                     if next_policy == CoalescePolicy::Never {
-                        state.execute(next_cmd);
+                        state.execute_with_pixel_y(next_cmd, next_pixel_y);
                     } else {
-                        pending = Some(CoalescedCommand::new(next_cmd));
+                        pending = Some(CoalescedCommand::new(next_cmd, next_pixel_y));
                     }
                 }
             }
@@ -338,7 +353,7 @@ pub(crate) fn dispatch_event_batch(state: &mut AppState, events: Vec<Event>) -> 
     }
 
     if let Some(p) = pending {
-        state.execute_repeated(p.cmd, p.repeat);
+        state.execute_repeated_with_pixel_y(p.cmd, p.repeat, p.pixel_y);
     }
     handled_any
 }
@@ -349,7 +364,7 @@ fn resolve_normal_event(state: &AppState, event: &Event) -> Option<TuiCommand> {
     }
     match event {
         Event::Key(key) => resolve_normal_key_command(state, *key),
-        Event::Mouse(mouse) => resolve_mouse_command(state, *mouse),
+        Event::Mouse(mouse) | Event::MousePixel(mouse, _) => resolve_mouse_command(state, *mouse),
         _ => None,
     }
 }
@@ -362,29 +377,46 @@ fn resolve_normal_event(state: &AppState, event: &Event) -> Option<TuiCommand> {
 /// Relative events (scroll ticks, keypresses, clicks, releases) are never
 /// dropped.
 pub(crate) fn push_coalesced_event(batch: &mut Vec<Event>, event: Event) {
-    let replaces_prev = match (batch.last(), &event) {
+    let replaces_prev = match (
+        batch.last().and_then(Event::mouse_parts),
+        event.mouse_parts(),
+    ) {
         (
-            Some(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Drag(prev_btn),
-                ..
-            })),
-            Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Drag(cur_btn),
-                ..
-            }),
+            Some((
+                MouseEvent {
+                    kind: MouseEventKind::Drag(prev_btn),
+                    ..
+                },
+                _,
+            )),
+            Some((
+                MouseEvent {
+                    kind: MouseEventKind::Drag(cur_btn),
+                    ..
+                },
+                _,
+            )),
         ) => prev_btn == cur_btn,
         (
-            Some(Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Moved,
-                ..
-            })),
-            Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Moved,
-                ..
-            }),
-        )
-        | (Some(Event::Resize(_, _)), Event::Resize(_, _)) => true,
-        _ => false,
+            Some((
+                MouseEvent {
+                    kind: MouseEventKind::Moved,
+                    ..
+                },
+                _,
+            )),
+            Some((
+                MouseEvent {
+                    kind: MouseEventKind::Moved,
+                    ..
+                },
+                _,
+            )),
+        ) => true,
+        _ => matches!(
+            (batch.last(), &event),
+            (Some(Event::Resize(_, _)), Event::Resize(_, _))
+        ),
     };
     if replaces_prev {
         if let Some(last) = batch.last_mut() {
@@ -399,7 +431,8 @@ pub(crate) fn push_coalesced_event(batch: &mut Vec<Event>, event: Event) {
 pub fn handle_event(state: &mut AppState, event: Event) {
     match event {
         Event::Key(key) => handle_key_event(state, key),
-        Event::Mouse(mouse) => handle_mouse_event(state, mouse),
+        Event::Mouse(mouse) => handle_mouse_event(state, mouse, None),
+        Event::MousePixel(mouse, pixel_y) => handle_mouse_event(state, mouse, Some(pixel_y)),
         Event::Paste(text) => handle_paste_event(state, &text),
         Event::Resize(width, height) => {
             state.clear_hover();
@@ -1081,7 +1114,7 @@ fn handle_modal_mouse_event(state: &mut AppState, mouse: MouseEvent) -> bool {
     false
 }
 
-fn handle_mouse_event(state: &mut AppState, mouse: MouseEvent) {
+fn handle_mouse_event(state: &mut AppState, mouse: MouseEvent, pixel_y: Option<PixelY>) {
     let col = (mouse.column as i16).max(0) as usize;
     let row = (mouse.row as i16).max(0) as usize;
 
@@ -1099,7 +1132,7 @@ fn handle_mouse_event(state: &mut AppState, mouse: MouseEvent) {
         return;
     }
     if let Some(cmd) = resolve_mouse_command(state, mouse) {
-        state.execute(cmd);
+        state.execute_with_pixel_y(cmd, pixel_y);
     }
 }
 

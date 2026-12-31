@@ -8175,3 +8175,142 @@ fn test_file_header_shows_colored_status_marker_before_filename_golden() {
     assert_eq!(buf[(q_col, y2)].fg, add_fg);
     assert!(buf[(q_col, y2)].modifier.contains(Modifier::BOLD));
 }
+
+#[test]
+fn test_sgr_pixels_scrollbar_subcell_drag_golden() {
+    use diffuse_tui::event::{
+        Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind, PixelY, handle_event,
+    };
+
+    let Some(out) = load_scrollbar_grab_drag() else {
+        return;
+    };
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    )
+    .with_side_by_side(false);
+    state.show_file_browser = Some(true);
+
+    let (w, h) = (120u16, 30u16);
+    let cell_h = 20u16;
+    let pixel_h = h * cell_h;
+    let _ = state.render_to_buffer(w, h);
+    let (_, _, _, total_vis) = state.visual_geometry(state.last_content_width);
+    let max_scroll = total_vis.saturating_sub(state.viewport_height);
+    assert!(max_scroll > 50, "golden must have substantial scroll range");
+
+    let bar_col = (state.last_diff_x + state.last_content_width) as u16;
+    let py = |y_px: u16| PixelY {
+        y_px,
+        pixel_height: pixel_h,
+    };
+    let mouse_px = |kind: MouseEventKind, col: u16, y_px: u16| {
+        let row = (y_px / cell_h).min(h - 1);
+        Event::MousePixel(
+            MouseEvent {
+                kind,
+                column: col,
+                row,
+                modifiers: KeyModifiers::NONE,
+            },
+            py(y_px),
+        )
+    };
+
+    // 1. Grab the thumb at row 0 and drag purely within cell row 0 (0px -> 10px -> 18px).
+    //    Scroll must advance strictly monotonically without snapping to 1 cell.
+    handle_event(
+        &mut state,
+        mouse_px(MouseEventKind::Down(MouseButton::Left), bar_col, 2),
+    );
+    assert!(state.is_dragging_scrollbar);
+    assert_eq!(state.scroll, 0, "grabbing thumb must not snap");
+
+    handle_event(
+        &mut state,
+        mouse_px(MouseEventKind::Drag(MouseButton::Left), bar_col, 10),
+    );
+    let scroll_10px = state.scroll;
+    assert!(
+        scroll_10px > 0,
+        "sub-cell pixel drag (+8px within row 0) must advance scroll"
+    );
+
+    handle_event(
+        &mut state,
+        mouse_px(MouseEventKind::Drag(MouseButton::Left), bar_col, 18),
+    );
+    let scroll_18px = state.scroll;
+    assert!(
+        scroll_18px > scroll_10px,
+        "continuing pixel drag within row 0 must keep advancing smoothly ({scroll_10px} -> {scroll_18px})"
+    );
+
+    // 2. Dragging to the bottom pixel reaches exact max_scroll; top pixel returns to 0.
+    handle_event(
+        &mut state,
+        mouse_px(
+            MouseEventKind::Drag(MouseButton::Left),
+            bar_col,
+            pixel_h - 1,
+        ),
+    );
+    assert_eq!(state.scroll, max_scroll);
+    handle_event(
+        &mut state,
+        mouse_px(MouseEventKind::Drag(MouseButton::Left), bar_col, 0),
+    );
+    assert_eq!(state.scroll, 0);
+    handle_event(
+        &mut state,
+        mouse_px(MouseEventKind::Up(MouseButton::Left), bar_col, 0),
+    );
+    assert!(!state.is_dragging_scrollbar);
+
+    // 3. Track seek in pixel mode seeks smoothly near clicked Y and clears on mouse-up.
+    handle_event(
+        &mut state,
+        mouse_px(
+            MouseEventKind::Down(MouseButton::Left),
+            bar_col,
+            pixel_h / 2,
+        ),
+    );
+    assert!(
+        state.scroll > 0 && state.scroll < max_scroll,
+        "pixel track click at midpoint must land strictly inside scroll range"
+    );
+    assert!(state.scrollbar_scroll_exact.is_some());
+    handle_event(
+        &mut state,
+        mouse_px(MouseEventKind::Up(MouseButton::Left), bar_col, pixel_h / 2),
+    );
+
+    // 4. File-browser scrollbar supports pixel drag when it has overflow.
+    if state.last_file_browser_has_scrollbar {
+        let fb_bar = state.last_file_browser_width as u16;
+        let header_y = (state.last_viewport_start as u16) * cell_h;
+        handle_event(
+            &mut state,
+            mouse_px(
+                MouseEventKind::Down(MouseButton::Left),
+                fb_bar,
+                header_y + 2,
+            ),
+        );
+        assert!(state.is_dragging_file_browser_scrollbar);
+        handle_event(
+            &mut state,
+            mouse_px(MouseEventKind::Drag(MouseButton::Left), fb_bar, pixel_h - 1),
+        );
+        assert!(state.file_browser_scroll > 0);
+        handle_event(
+            &mut state,
+            mouse_px(MouseEventKind::Up(MouseButton::Left), fb_bar, pixel_h - 1),
+        );
+        assert!(!state.is_dragging_file_browser_scrollbar);
+    }
+}

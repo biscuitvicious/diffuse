@@ -3577,6 +3577,81 @@ mod pty_tests {
             String::from_utf8_lossy(&seen)
         );
     }
+
+    /// A delayed SGR-Pixels (`DECRQM ?1016`) + XTWINOPS (`14t`/`16t`) + `DA1`
+    /// reply arriving after alternate-screen takeover must still enable
+    /// `?1016h` asynchronously without blocking startup.
+    #[test]
+    fn tui_late_sgr_pixels_reply_enables_1016_without_blocking_takeover() {
+        use io::{Read, Write};
+
+        const SGR_PIXELS_QUERY: &[u8] = b"\x1b[?1016$p";
+        const SGR_PIXELS_ENABLE: &[u8] = b"\x1b[?1016h";
+        const SGR_PIXELS_REPLY: &[u8] = b"\x1b[?1016;2$y\x1b[4;646;1767t\x1b[6;21;8t\x1b[?1;2c";
+
+        let mut pty = spawn_review_on_pty(Some("dark"));
+        let started = Instant::now();
+        let mut seen = Vec::new();
+        let mut alt_screen_seen_at: Option<Instant> = None;
+        let mut query_seen_at: Option<Instant> = None;
+        let mut answered_at: Option<Instant> = None;
+        let mut chunk = [0u8; 4096];
+        let delay = Duration::from_millis(75);
+        let budget = Duration::from_secs(2);
+
+        while started.elapsed() < budget {
+            match pty.master_mut().read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    seen.extend_from_slice(&chunk[..n]);
+                    if alt_screen_seen_at.is_none() && seen.windows(5).any(|w| w == b"?1049") {
+                        alt_screen_seen_at = Some(Instant::now());
+                    }
+                    if query_seen_at.is_none()
+                        && seen
+                            .windows(SGR_PIXELS_QUERY.len())
+                            .any(|w| w == SGR_PIXELS_QUERY)
+                    {
+                        query_seen_at = Some(Instant::now());
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => break,
+            }
+            if answered_at.is_none()
+                && let Some(t) = query_seen_at
+                && t.elapsed() >= delay
+            {
+                answered_at = Some(Instant::now());
+                pty.master_mut()
+                    .write_all(SGR_PIXELS_REPLY)
+                    .expect("failed to answer delayed SGR-Pixels probe");
+            }
+            if answered_at.is_some()
+                && seen
+                    .windows(SGR_PIXELS_ENABLE.len())
+                    .any(|w| w == SGR_PIXELS_ENABLE)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        assert!(
+            alt_screen_seen_at
+                .zip(answered_at)
+                .is_some_and(|(alt, ans)| alt < ans),
+            "TUI must enter alternate screen before the delayed 75ms SGR-Pixels reply is sent, alt_screen={:?}, answered={:?}",
+            alt_screen_seen_at.map(|t| t.duration_since(started)),
+            answered_at.map(|t| t.duration_since(started)),
+        );
+        assert!(
+            seen.windows(SGR_PIXELS_ENABLE.len())
+                .any(|w| w == SGR_PIXELS_ENABLE),
+            "TUI must enable ?1016h after receiving a delayed SGR-Pixels reply, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+    }
 }
 
 #[cfg(unix)]

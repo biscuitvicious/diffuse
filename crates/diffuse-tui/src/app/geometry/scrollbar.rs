@@ -159,6 +159,40 @@ impl AppState {
         })
     }
 
+    /// Continuous thumb start offset in half-row units (`0.0..=span_halves`)
+    /// for an exact fractional `scroll` position.
+    #[must_use]
+    pub(crate) fn scrollbar_exact_start_halves(
+        track_h: usize,
+        thumb_size: usize,
+        max_scroll: usize,
+        scroll: f64,
+    ) -> f64 {
+        let span_halves = track_h.saturating_sub(thumb_size) * 2;
+        if max_scroll == 0 || span_halves == 0 {
+            0.0
+        } else {
+            (scroll / max_scroll as f64).clamp(0.0, 1.0) * span_halves as f64
+        }
+    }
+
+    /// Exact fractional scroll position corresponding to a continuous
+    /// `target_halves` offset clamped to `0.0..=span_halves`.
+    #[must_use]
+    pub(crate) fn scrollbar_exact_scroll_for_halves(
+        track_h: usize,
+        thumb_size: usize,
+        max_scroll: usize,
+        target_halves: f64,
+    ) -> f64 {
+        let span_halves = track_h.saturating_sub(thumb_size) * 2;
+        if max_scroll == 0 || span_halves == 0 {
+            0.0
+        } else {
+            (target_halves.clamp(0.0, span_halves as f64) / span_halves as f64) * max_scroll as f64
+        }
+    }
+
     /// Continuous half-block subcell thumb geometry over a scrollbar track of
     /// height `track_h` (`track_h * 2` vertical resolution) for `scroll` within
     /// `total_vis_lines`.

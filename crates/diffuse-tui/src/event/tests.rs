@@ -2635,3 +2635,32 @@ fn test_file_header_double_click_toggles_collapse_while_caret_is_single_click() 
     }
     assert!(bin.collapsed_files.contains(&0));
 }
+
+#[test]
+fn test_push_coalesced_event_keeps_latest_mouse_pixel_drag() {
+    let mut batch = Vec::new();
+    let drag_px = |y_px: u16| {
+        Event::MousePixel(
+            MouseEvent {
+                kind: MouseEventKind::Drag(MouseButton::Left),
+                column: 79,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            },
+            PixelY {
+                y_px,
+                pixel_height: 480,
+            },
+        )
+    };
+    push_coalesced_event(&mut batch, drag_px(4));
+    push_coalesced_event(&mut batch, drag_px(12));
+    assert_eq!(batch.len(), 1);
+    assert_eq!(
+        batch[0].mouse_parts().and_then(|(_, py)| py),
+        Some(PixelY {
+            y_px: 12,
+            pixel_height: 480,
+        })
+    );
+}

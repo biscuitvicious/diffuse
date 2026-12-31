@@ -697,6 +697,7 @@ dependencies = [
  "diffuse-syntax",
  "flate2",
  "gix",
+ "libc",
  "notify",
  "ratatui",
  "rayon",
