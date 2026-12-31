@@ -452,3 +452,29 @@ fn test_file_header_banner_size_delta_plain_coloring() {
         .expect("must have status tag span");
     assert_eq!(del_span.role, HeaderRole::Path);
 }
+
+#[test]
+fn test_collapsed_file_header_omits_collapsed_badge() {
+    let theme = DiffuseTheme::dark();
+    let file = banner_test_file();
+    let spec = FileHeaderSpec {
+        badge: Some(Badge {
+            idx: 0,
+            total: Some(1),
+        }),
+        is_collapsed: true,
+        common_prefix: None,
+    };
+    let text = file_header_text(&file, &spec);
+    assert!(
+        text.contains("▶ "),
+        "collapsed header must keep the collapsed caret: {text:?}"
+    );
+    assert!(
+        !text.contains("[collapsed]"),
+        "collapsed header must omit [collapsed] badge: {text:?}"
+    );
+    let banner = file_header_banner(&file, &spec, &theme, Cursor::Rest);
+    assert_eq!(banner.text, text);
+    assert!(banner.spans.iter().all(|s| !s.text.contains("[collapsed]")));
+}

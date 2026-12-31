@@ -234,8 +234,7 @@ fn test_file_header_wrapping_preserves_common_prefix_and_underline() {
     let common_prefix = Some(Path::new("crates/"));
 
     // Total plain text:
-    // "──── ▶ diffuse-core/src/{algo/mod.rs => algo.rs} (100B) -0 +0 ~0
-    // [collapsed] "
+    // "━━━━ ▶ diffuse-core/src/{algo/mod.rs => algo.rs} (100B) -0 +0 ~0 "
     let full_text = file_header_text_with_prefix(
         &file,
         Badge {

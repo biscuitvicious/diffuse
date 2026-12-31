@@ -149,11 +149,6 @@ fn walk(
         spans.push(base(&notes));
     }
 
-    if spec.is_collapsed {
-        text.push_str(" [collapsed]");
-        spans.push(base(" [collapsed]"));
-    }
-
     // The trailing gap separates the banner from the next row.
     text.push(' ');
     spans.push(base(" "));

@@ -183,8 +183,12 @@ index 1111111..2222222 100644
     let frame = state.render_frame(100, 30);
     let plain_frame = crate::render::strip_ansi(&frame);
     assert!(
-        plain_frame.contains("▶ 2/2 untracked.rs +1 (untracked, +21B) [collapsed]"),
-        "frame shows collapsed indicator"
+        plain_frame.contains("▶ 2/2 untracked.rs +1 (untracked, +21B)"),
+        "frame shows collapsed caret"
+    );
+    assert!(
+        !plain_frame.contains("[collapsed]"),
+        "collapsed header must omit [collapsed] badge: {plain_frame}"
     );
 
     // Toggle collapse on file 1 to expand it
