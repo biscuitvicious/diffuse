@@ -132,17 +132,10 @@ fn main() {
         let db = scope.load();
         let rk = scope.repo_key.as_str();
         let matched_revs = scope.matched_rev_keys(&db);
-        let mut harvested_revs = HashMap::new();
-        for rev in &matched_revs {
-            if let Some(file_notes) = db.get(*rev)
-                && !file_notes.is_empty()
-            {
-                harvested_revs.insert((*rev).to_string(), file_notes.clone());
-            }
-        }
+        let harvested = db.select_revs(&matched_revs);
         let mut notes_map: diffuse::core::notes::MultiRepoNotesDB = HashMap::new();
-        if !harvested_revs.is_empty() {
-            notes_map.insert(rk.to_string(), harvested_revs);
+        if !harvested.is_empty() {
+            notes_map.insert(rk.to_string(), harvested);
         }
         if notes_map.is_empty() {
             (None, None, None)
@@ -257,9 +250,7 @@ fn main() {
                     .expect("write fixture/notes.json");
                 let note_count: usize = notes
                     .values()
-                    .flat_map(|revs| revs.values())
-                    .flat_map(|files| files.values())
-                    .map(Vec::len)
+                    .map(diffuse::core::notes::NotesDB::note_count)
                     .sum();
                 eprintln!(
                     "Harvested {} review notes to {}",

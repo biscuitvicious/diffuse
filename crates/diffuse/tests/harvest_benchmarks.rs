@@ -412,7 +412,7 @@ fn test_harvest_cli_tool_harvests_associated_notes() {
 
     // Create notes DB with a note attached to c2
     let notes_path = dir.path().join("test_notes.json");
-    let mut db: diffuse::core::notes::NotesDB = HashMap::new();
+    let mut db = diffuse::core::notes::NotesDB::new();
     let note = diffuse::core::notes::ReviewNote {
         id: "note-1".to_string(),
         file: "src/kernel/driver_0.c".to_string(),
@@ -435,14 +435,14 @@ fn test_harvest_cli_tool_harvests_associated_notes() {
         diffuse::core::ReviewSpec::resolve_notes_scope(&subject, notes_path.clone(), None, None);
     let repo_k = scope.repo_key.as_str();
     let rev_k = scope.rev_key.as_deref().unwrap();
-    diffuse::core::notes::add_note(&mut db, rev_k, note);
-    diffuse::core::notes::save_notes(
-        &notes_path,
-        &db,
-        diffuse::core::notes::NotesStorageFormat::RepoKey,
-        Some(repo_k),
-    )
-    .unwrap();
+    diffuse::core::notes::db.add(rev_k, note);
+    diffuse::core::notes::db
+        .save(
+            &notes_path,
+            diffuse::core::notes::NotesStorageFormat::RepoKey,
+            Some(repo_k),
+        )
+        .unwrap();
 
     // 1. Harvest commit with --notes-file
     let corpus_dir = dir.path().join("notes_corpus");

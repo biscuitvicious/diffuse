@@ -7,7 +7,6 @@ use diffuse_tui::{
     AppState, TuiCommand,
     core::{
         PipelineOptions,
-        notes::notes_for_file,
         pipeline::{PipelineInput, run_pipeline_full},
         wire::PipelineOutput,
     },
@@ -323,14 +322,14 @@ fn test_notes_commit_and_delete_via_public_api() {
     state.note_draft = Some("review this".into());
     state.commit_note_draft().expect("note commit must succeed");
     assert!(state.note_draft.is_none());
-    assert_eq!(notes_for_file(&state.notes, "", &file).count(), 1);
+    assert_eq!(state.notes.notes_for_file("", &file).count(), 1);
     let frame = state.render_frame(100, 30);
     assert!(frame.contains("💬"), "committed note must show callout");
 
     // Targeted deletion requires focusing the note line
     state.move_down();
     state.delete_note();
-    assert_eq!(notes_for_file(&state.notes, "", &file).count(), 0);
+    assert_eq!(state.notes.notes_for_file("", &file).count(), 0);
 }
 
 #[test]
@@ -351,9 +350,9 @@ fn test_rev_key_scopes_state_to_commit() {
 
     // Visible under the scoped rev_key, invisible under bare/empty or
     // any other commit; the display name stays human-readable.
-    assert_eq!(notes_for_file(&state.notes, "abc1234", &file).count(), 1);
-    assert_eq!(notes_for_file(&state.notes, "", &file).count(), 0);
-    assert_eq!(notes_for_file(&state.notes, "def5678", &file).count(), 0);
+    assert_eq!(state.notes.notes_for_file("abc1234", &file).count(), 1);
+    assert_eq!(state.notes.notes_for_file("", &file).count(), 0);
+    assert_eq!(state.notes.notes_for_file("def5678", &file).count(), 0);
     assert_eq!(state.repo, "test_repo");
 }
 

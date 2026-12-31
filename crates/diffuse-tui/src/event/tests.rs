@@ -551,7 +551,7 @@ fn test_note_commit_on_range_selection() {
         Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)),
     );
 
-    let notes: Vec<_> = crate::core::notes::notes_for_file(&s.notes, "", "filesystem.rs").collect();
+    let notes: Vec<_> = s.notes.notes_for_file("", "filesystem.rs").collect();
     assert_eq!(notes.len(), 1, "note must be saved");
     assert_eq!(notes[0].start(), 1025);
     assert_eq!(notes[0].end(), 1027);
@@ -580,7 +580,7 @@ fn test_note_delete_on_range_selection() {
         Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
     );
 
-    let notes: Vec<_> = crate::core::notes::notes_for_file(&s.notes, "", "filesystem.rs").collect();
+    let notes: Vec<_> = s.notes.notes_for_file("", "filesystem.rs").collect();
     assert_eq!(notes.len(), 0, "note must be deleted by range selection");
 }
 
@@ -1795,7 +1795,9 @@ fn test_hunk_edit_mode_preserves_note_cycle_and_layered_esc() {
     assert!(!s.hunk_edit);
 
     // Outside hunk edit mode, `x` still cycles note status without discarding.
-    let status_before = crate::core::notes::notes_for_file(&s.notes, "", "filesystem.rs")
+    let status_before = s
+        .notes
+        .notes_for_file("", "filesystem.rs")
         .next()
         .expect("saved note")
         .status;
@@ -1803,7 +1805,9 @@ fn test_hunk_edit_mode_preserves_note_cycle_and_layered_esc() {
         &mut s,
         Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)),
     );
-    let status_after = crate::core::notes::notes_for_file(&s.notes, "", "filesystem.rs")
+    let status_after = s
+        .notes
+        .notes_for_file("", "filesystem.rs")
         .next()
         .expect("saved note")
         .status;
@@ -2173,10 +2177,7 @@ fn test_ctrl_z_undoes_and_palette_reflects_availability() {
     );
     assert!(s.last_undo.is_none());
     assert!(!palette_labels(&s).contains(&"Undo last edit"));
-    assert_eq!(
-        diffuse_core::notes::notes_for_file(&s.notes, "", "a.rs").count(),
-        0
-    );
+    assert_eq!(s.notes.notes_for_file("", "a.rs").count(), 0);
 }
 
 #[test]

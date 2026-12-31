@@ -233,8 +233,7 @@ mod tests {
     #[test]
     fn test_git_notes_path_and_resolve_location() {
         use super::super::store::{
-            MultiRepoNotesDB, NotesDB, NotesStorageFormat, add_note, save_multi_repo_notes,
-            save_notes,
+            MultiRepoNotesDB, NotesDB, NotesStorageFormat, save_multi_repo_notes,
         };
 
         // No repo root -> user-state RepoKey fallback.
@@ -303,8 +302,7 @@ mod tests {
         // 3. Explicit --repo-key "" always forces NoRepoKey (even on existing RepoKey file).
         let existing_keyed = dir.join("existing_keyed.json");
         let mut inner = NotesDB::new();
-        add_note(
-            &mut inner,
+        inner.add(
             "r1",
             super::super::note::ReviewNote {
                 id: "n1".into(),
@@ -326,13 +324,9 @@ mod tests {
         );
         // 4. Existing NoRepoKey file preserves NoRepoKey even if --repo-key is supplied.
         let existing_unkeyed = dir.join("existing_unkeyed.json");
-        save_notes(
-            &existing_unkeyed,
-            &inner,
-            NotesStorageFormat::NoRepoKey,
-            None,
-        )
-        .unwrap();
+        inner
+            .save(&existing_unkeyed, NotesStorageFormat::NoRepoKey, None)
+            .unwrap();
         assert_eq!(
             resolve_notes_location(
                 Some(existing_unkeyed.clone()),

@@ -7,7 +7,7 @@ use ratatui::text::Line;
 
 use crate::{
     app::AppState,
-    core::notes::{ReviewNote, query_notes_for_file},
+    core::notes::ReviewNote,
     render::{NoteCalloutFocus, render_note_callout_lines, render_note_callout_spans},
     view::span::line_from_spans,
 };
@@ -34,7 +34,7 @@ impl AppState {
         }
         for (file_idx, f) in self.active_output().files.iter().enumerate() {
             let banner_idx = self.first_row_of_file(file_idx);
-            for n in query_notes_for_file(&self.notes, self.spec.rev_key(), &f.path) {
+            for n in self.notes.query_for_file(self.spec.rev_key(), &f.path) {
                 if !self.show_resolved_notes && n.status.is_resolved() {
                     continue;
                 }
@@ -94,7 +94,7 @@ impl AppState {
         };
         let mut note_idx = 0usize;
         let banner_idx = self.first_row_of_file(file_idx);
-        for n in query_notes_for_file(&self.notes, self.spec.rev_key(), &f.path) {
+        for n in self.notes.query_for_file(self.spec.rev_key(), &f.path) {
             if !self.show_resolved_notes && n.status.is_resolved() {
                 continue;
             }
@@ -145,7 +145,7 @@ impl AppState {
             return results;
         };
         let banner_idx = self.first_row_of_file(file_idx);
-        for n in query_notes_for_file(&self.notes, self.spec.rev_key(), &f.path) {
+        for n in self.notes.query_for_file(self.spec.rev_key(), &f.path) {
             if !self.show_resolved_notes && n.status.is_resolved() {
                 continue;
             }

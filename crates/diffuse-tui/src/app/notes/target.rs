@@ -173,7 +173,7 @@ mod tests {
         app::{AppState, temp_notes_path},
         core::{
             PipelineOptions,
-            notes::{LineHash, ReviewNote, add_note},
+            notes::{LineHash, ReviewNote},
             pipeline::run_pipeline_full,
         },
     };
@@ -205,7 +205,7 @@ mod tests {
             original_source_rows: vec![anchor_row.clone()],
             ..Default::default()
         };
-        add_note(&mut state.notes, "", valid_note);
+        state.notes.add("", valid_note);
         let callouts = state.note_callouts(80);
         assert_eq!(
             callouts.len(),
@@ -230,7 +230,7 @@ mod tests {
             content_hash: Some(LineHash::from_hex("deadbeef").unwrap()),
             ..Default::default()
         };
-        add_note(&mut state.notes, "", mismatch_note);
+        state.notes.add("", mismatch_note);
         let callouts_mismatch = state.note_callouts(80);
         assert_eq!(
             callouts_mismatch.len(),
@@ -255,7 +255,7 @@ mod tests {
             content_hash: Some(LineHash::from_hex("87654321").unwrap()),
             ..Default::default()
         };
-        add_note(&mut state.notes, "", nonexistent_line_note);
+        state.notes.add("", nonexistent_line_note);
         let callouts_orphan = state.note_callouts(80);
         assert_eq!(
             callouts_orphan.len(),
@@ -280,7 +280,7 @@ mod tests {
             content_hash: None,
             ..Default::default()
         };
-        add_note(&mut state.notes, "", unhashed_note);
+        state.notes.add("", unhashed_note);
         let callouts_unhashed = state.note_callouts(80);
         assert_eq!(
             callouts_unhashed.len(),
@@ -325,7 +325,7 @@ mod tests {
             original_source_rows: rows,
             ..Default::default()
         };
-        add_note(&mut state.notes, "", valid_multiline);
+        state.notes.add("", valid_multiline);
         let callouts = state.note_callouts(80);
         assert_eq!(
             callouts.len(),
@@ -352,7 +352,7 @@ mod tests {
             content_hash: LineHash::of_rows(std::slice::from_ref(&first_row)),
             ..Default::default()
         };
-        add_note(&mut state.notes, "", mismatch_multiline);
+        state.notes.add("", mismatch_multiline);
         let callouts_mismatch = state.note_callouts(80);
         assert!(
             callouts_mismatch.contains_key(&banner_idx),
@@ -437,8 +437,8 @@ diff --git a/test.rs b/test.rs
             ..Default::default()
         };
 
-        let mut db = HashMap::new();
-        add_note(&mut db, "", note);
+        let mut db = crate::core::notes::NotesDB::new();
+        db.add("", note);
 
         let opts = PipelineOptions::default()
             .with_notes(Some(db.clone()), None)
@@ -469,10 +469,13 @@ diff --git a/test.rs b/test.rs
             },
             original_source_rows: window.clone(),
             content_hash: LineHash::of_rows(&window),
-            ..db[""][Path::new("test.rs")][0].clone()
+            ..db.notes_for_file("", Path::new("test.rs"))
+                .next()
+                .unwrap()
+                .clone()
         };
-        let mut db = HashMap::new();
-        add_note(&mut db, "", relocated);
+        let mut db = crate::core::notes::NotesDB::new();
+        db.add("", relocated);
 
         let mut state = AppState::new(
             out,
@@ -490,7 +493,14 @@ diff --git a/test.rs b/test.rs
             "must not be on file banner"
         );
 
-        let target_row = state.note_target_row(0, &state.notes[""][Path::new("test.rs")][0]);
+        let target_row = state.note_target_row(
+            0,
+            state
+                .notes
+                .notes_for_file("", Path::new("test.rs"))
+                .next()
+                .unwrap(),
+        );
         assert_ne!(
             target_row, banner_idx,
             "target row must be inside the merged hunk"

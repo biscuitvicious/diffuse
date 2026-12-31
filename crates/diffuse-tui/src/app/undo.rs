@@ -8,9 +8,7 @@ use diffuse_git::mutation::{
 
 use crate::{
     app::{AppState, VisualTarget},
-    core::notes::{
-        DiffCoord, NoteLocation, ReviewNote, add_note, remove_note_by_id, update_note_text,
-    },
+    core::notes::{DiffCoord, NoteLocation, ReviewNote},
     types::FlatRowKind,
 };
 
@@ -186,7 +184,7 @@ impl AppState {
                     self.set_status_message("cannot undo: notes disabled".into(), false);
                     return false;
                 };
-                remove_note_by_id(&mut self.notes, &rev_key, &file, &note_id);
+                self.notes.remove_by_id(&rev_key, &file, &note_id);
                 let _ = notes_scope.save(&self.notes);
                 self.finish_note_undo(&file);
                 self.jump_to_undo_location(&file, new_line, old_line, None);
@@ -203,10 +201,12 @@ impl AppState {
                     self.set_status_message("cannot undo: notes disabled".into(), false);
                     return false;
                 };
-                let fallback = crate::core::notes::find_note_in_repo(&self.notes, &note_id)
+                let fallback = self
+                    .notes
+                    .find(&note_id)
                     .map(|(_, _, n)| location_line_anchor(&n.location))
                     .unwrap_or((None, None));
-                update_note_text(&mut self.notes, &rev_key, &file, &note_id, old_text);
+                self.notes.update_text(&rev_key, &file, &note_id, old_text);
                 let _ = notes_scope.save(&self.notes);
                 self.finish_note_undo(&file);
                 self.jump_to_undo_location(&file, fallback.0, fallback.1, Some(&note_id));
@@ -227,7 +227,7 @@ impl AppState {
                     .first()
                     .map(|n| (n.id.clone(), location_line_anchor(&n.location)));
                 for note in notes {
-                    add_note(&mut self.notes, &rev_key, note);
+                    self.notes.add(&rev_key, note);
                 }
                 let _ = notes_scope.save(&self.notes);
                 self.finish_note_undo(&file);

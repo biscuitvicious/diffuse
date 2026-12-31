@@ -27,7 +27,7 @@ use crate::{
         mark_cross_cluster_moves_with_profile, mark_moves_with_profile, relocate_tail_orphans,
         resolve_mov_pairs_by_line,
     },
-    notes::{NoteStatus, query_notes_for_file},
+    notes::NoteStatus,
     parse::{DiffFile, Row, RowKind},
     wire::{OutputFence, OutputFile, OutputHunk, OutputNote, OutputRow, OutputRun},
 };
@@ -611,7 +611,7 @@ pub fn process_single_diff_file(
     }
 
     let raw_notes = match &opts.notes_db {
-        Some(db) => query_notes_for_file(db, opts.target_rev_key.as_deref(), &f.path),
+        Some(db) => db.query_for_file(opts.target_rev_key.as_deref(), &f.path),
         None => Vec::new(),
     };
 

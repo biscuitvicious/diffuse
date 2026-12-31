@@ -62,10 +62,11 @@ pub enum StreamMeta {
 /// that currently carries notes (visible or not), plus `previously` noted paths
 /// so note removal can drop a synthetic file from the view.
 fn affected_notes_files(state: &AppState, previously: &[PathBuf]) -> Vec<PathBuf> {
-    let mut affected: HashSet<PathBuf> =
-        diffuse_core::notes::note_files_for_repo(&state.notes, state.spec.rev_key())
-            .into_iter()
-            .collect();
+    let mut affected: HashSet<PathBuf> = state
+        .notes
+        .files(state.spec.rev_key())
+        .into_iter()
+        .collect();
     for p in previously {
         affected.insert(p.clone());
     }
@@ -877,7 +878,7 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
                     }
 
                     let old_note_files: Vec<PathBuf> = if reload_notes {
-                        diffuse_core::notes::note_files_for_repo(&state.notes, state.spec.rev_key())
+                        state.notes.files(state.spec.rev_key())
                     } else {
                         Vec::new()
                     };

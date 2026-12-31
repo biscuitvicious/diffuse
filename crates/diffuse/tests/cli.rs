@@ -1191,7 +1191,7 @@ fn diffuse_staged_flag_excludes_untracked_files() {
 fn test_cli_notes_subcommand_suite() {
     use diffuse::core::{
         merge::RunKind,
-        notes::{NoteStatus, NotesDB, ReviewNote, add_note, load_notes, save_notes},
+        notes::{NoteStatus, NotesDB, ReviewNote},
         parse::RowKind,
         wire::{OutputRow, OutputRun},
     };
@@ -1246,12 +1246,11 @@ fn test_cli_notes_subcommand_suite() {
         original_source_rows: Vec::new(),
     };
 
-    add_note(&mut db, "", note_open);
-    add_note(&mut db, "", note_prog);
-    add_note(&mut db, "", note_res);
-    save_notes(
+    db.add("", note_open);
+    db.add("", note_prog);
+    db.add("", note_res);
+    db.save(
         &notes_path,
-        &db,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("repo1"),
     )
@@ -1386,19 +1385,12 @@ fn test_cli_notes_subcommand_suite() {
         .output()
         .unwrap();
     assert_eq!(out_reply.status.code(), Some(0));
-    let db = load_notes(
+    let db = diffuse::core::notes::NotesDB::load(
         &notes_path,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("repo1"),
     );
-    let note = db
-        .get("")
-        .unwrap()
-        .get(Path::new("src/lib.rs"))
-        .unwrap()
-        .iter()
-        .find(|n| n.id == "note-open")
-        .unwrap();
+    let (_, _, note) = db.find_by_id("note-open").unwrap();
     assert_eq!(note.status, NoteStatus::Resolved);
     assert_eq!(note.text, "I have addressed it\n\n> Fix this issue");
 
@@ -1415,19 +1407,12 @@ fn test_cli_notes_subcommand_suite() {
         .output()
         .unwrap();
     assert_eq!(out_mark_prog.status.code(), Some(0));
-    let db = load_notes(
+    let db = diffuse::core::notes::NotesDB::load(
         &notes_path,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("repo1"),
     );
-    let note = db
-        .get("")
-        .unwrap()
-        .get(Path::new("src/lib.rs"))
-        .unwrap()
-        .iter()
-        .find(|n| n.id == "note-open")
-        .unwrap();
+    let (_, _, note) = db.find_by_id("note-open").unwrap();
     assert_eq!(note.status, NoteStatus::InProgress);
 
     // 9. Open / Reopen
@@ -1443,19 +1428,12 @@ fn test_cli_notes_subcommand_suite() {
         .output()
         .unwrap();
     assert_eq!(out_open.status.code(), Some(0));
-    let db = load_notes(
+    let db = diffuse::core::notes::NotesDB::load(
         &notes_path,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("repo1"),
     );
-    let note = db
-        .get("")
-        .unwrap()
-        .get(Path::new("src/lib.rs"))
-        .unwrap()
-        .iter()
-        .find(|n| n.id == "note-open")
-        .unwrap();
+    let (_, _, note) = db.find_by_id("note-open").unwrap();
     assert_eq!(note.status, NoteStatus::Open);
 
     // 10. Status explicit
@@ -1472,25 +1450,18 @@ fn test_cli_notes_subcommand_suite() {
         .output()
         .unwrap();
     assert_eq!(out_status.status.code(), Some(0));
-    let db = load_notes(
+    let db = diffuse::core::notes::NotesDB::load(
         &notes_path,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("repo1"),
     );
-    let note = db
-        .get("")
-        .unwrap()
-        .get(Path::new("src/lib.rs"))
-        .unwrap()
-        .iter()
-        .find(|n| n.id == "note-open")
-        .unwrap();
+    let (_, _, note) = db.find_by_id("note-open").unwrap();
     assert_eq!(note.status, NoteStatus::Resolved);
 }
 
 #[test]
 fn test_cli_notes_add_subcommand() {
-    use diffuse::core::notes::{NoteStatus, load_notes};
+    use diffuse::core::notes::NoteStatus;
 
     let tmp = tempfile::tempdir().unwrap();
     let notes_path = tmp.path().join("notes.json");
@@ -1535,13 +1506,12 @@ fn test_cli_notes_add_subcommand() {
         "stderr: {}",
         String::from_utf8_lossy(&out1.stderr)
     );
-    let db = load_notes(
+    let db = diffuse::core::notes::NotesDB::load(
         &notes_path,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("test-repo"),
     );
-    let rev_map = db.values().next().unwrap();
-    let notes = rev_map.get(Path::new("foo.rs")).unwrap();
+    let notes = db.query_for_file(None, "foo.rs");
     assert_eq!(notes.len(), 1);
     let n1 = &notes[0];
     assert_eq!(n1.file, Path::new("foo.rs"));
@@ -1581,13 +1551,12 @@ fn test_cli_notes_add_subcommand() {
         .output()
         .unwrap();
     assert_eq!(out2.status.code(), Some(0));
-    let db = load_notes(
+    let db = diffuse::core::notes::NotesDB::load(
         &notes_path,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("test-repo"),
     );
-    let rev_map = db.values().next().unwrap();
-    let notes = rev_map.get(Path::new("foo.rs")).unwrap();
+    let notes = db.query_for_file(None, "foo.rs");
     assert_eq!(notes.len(), 2);
     let n2 = &notes[1];
     assert_eq!(n2.start(), 3);
@@ -1621,13 +1590,12 @@ fn test_cli_notes_add_subcommand() {
         "stderr: {}",
         String::from_utf8_lossy(&out3.stderr)
     );
-    let db = load_notes(
+    let db = diffuse::core::notes::NotesDB::load(
         &notes_path,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("test-repo"),
     );
-    let rev_map = db.values().next().unwrap();
-    let notes = rev_map.get(Path::new("foo.rs")).unwrap();
+    let notes = db.query_for_file(None, "foo.rs");
     assert_eq!(notes.len(), 3);
     let n3 = &notes[2];
     assert_eq!(n3.start(), 3);
@@ -1730,16 +1698,16 @@ fn test_cli_notes_add_subcommand() {
         String::from_utf8_lossy(&out7.stderr)
     );
 
-    let db = load_notes(
+    let db = diffuse::core::notes::NotesDB::load(
         &notes_path,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("test-repo"),
     );
     let expected_rev_key = format!("{c1_sha}..{c2_sha}");
     assert!(
-        db.contains_key(&expected_rev_key),
+        db.contains_rev(&expected_rev_key),
         "expected rev key {expected_rev_key} in test-repo, found: {:?}",
-        db.keys().collect::<Vec<_>>()
+        db.rev_keys().collect::<Vec<_>>()
     );
 
     // Query back using list -r
@@ -1782,7 +1750,7 @@ fn test_cli_notes_add_subcommand() {
 
 #[test]
 fn test_notes_list_revisions_and_pathspecs() {
-    use diffuse::core::notes::{NoteStatus, ReviewNote, add_note, load_notes, save_notes};
+    use diffuse::core::notes::{NoteStatus, ReviewNote};
 
     let dir = tempfile::tempdir().unwrap();
     let repo = init_repo(dir.path()).unwrap();
@@ -1810,7 +1778,7 @@ fn test_notes_list_revisions_and_pathspecs() {
 
     let notes_file = tempfile::NamedTempFile::new().unwrap();
     let notes_path = notes_file.path().to_path_buf();
-    let mut db = load_notes(
+    let mut db = diffuse::core::notes::NotesDB::load(
         &notes_path,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("test-repo"),
@@ -1839,8 +1807,8 @@ fn test_notes_list_revisions_and_pathspecs() {
         status: NoteStatus::Open,
         ..Default::default()
     };
-    add_note(&mut db, &c1, note_c1_a);
-    add_note(&mut db, &c1, note_c1_b);
+    db.add(&c1, note_c1_a);
+    db.add(&c1, note_c1_b);
 
     // Notes on c2
     let note_c2_a = ReviewNote {
@@ -1865,11 +1833,10 @@ fn test_notes_list_revisions_and_pathspecs() {
         status: NoteStatus::Open,
         ..Default::default()
     };
-    add_note(&mut db, &c2, note_c2_a);
-    add_note(&mut db, &c2, note_c2_doc);
-    save_notes(
+    db.add(&c2, note_c2_a);
+    db.add(&c2, note_c2_doc);
+    db.save(
         &notes_path,
-        &db,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("test-repo"),
     )
@@ -2030,7 +1997,7 @@ fn test_notes_list_revisions_and_pathspecs() {
 
 #[test]
 fn test_cli_notes_markdown_highlighting() {
-    use diffuse::core::notes::{NoteStatus, NotesDB, ReviewNote, add_note, save_notes};
+    use diffuse::core::notes::{NoteStatus, NotesDB, ReviewNote};
 
     let dir = tempfile::tempdir().unwrap();
     let notes_path = dir.path().join("notes.json");
@@ -2049,10 +2016,9 @@ fn test_cli_notes_markdown_highlighting() {
         status: NoteStatus::Open,
         original_source_rows: Vec::new(),
     };
-    add_note(&mut db, "", note);
-    save_notes(
+    db.add("", note);
+    db.save(
         &notes_path,
-        &db,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("repo1"),
     )
@@ -4042,7 +4008,7 @@ fn corrupt_hunk_counts_exit_2_with_informative_stderr() {
 /// the snapshots carry the real review content.
 #[test]
 fn notes_add_honours_explicit_diff_and_snapshot_dirs_outside_repo() {
-    use diffuse::core::notes::load_notes;
+    
 
     let tmp = tempfile::tempdir().unwrap();
     // Decoy working-tree content: must never leak into the created notes.
@@ -4108,12 +4074,12 @@ fn notes_add_honours_explicit_diff_and_snapshot_dirs_outside_repo() {
         String::from_utf8_lossy(&out_old.stderr)
     );
 
-    let db = load_notes(
+    let db = diffuse::core::notes::NotesDB::load(
         &notes_path,
         diffuse::core::notes::NotesStorageFormat::RepoKey,
         Some("test-repo"),
     );
-    let notes = &db.values().next().expect("rev key present")[Path::new("foo.rs")];
+    let notes = db.query_for_file(None, "foo.rs");
     assert_eq!(notes.len(), 2);
 
     let renamed = notes

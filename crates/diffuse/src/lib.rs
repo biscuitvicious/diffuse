@@ -58,9 +58,8 @@ pub use diffuse_core::{
     NoteStatus, NotesDB, NotesScope, PipelineInput, PipelineOptions, Repo, ReviewNote, ReviewSpec,
     ReviewSubject, RevisionRange,
     notes::{
-        MultiRepoNotesDB, NotesStorageFormat, add_note, default_notes_path, detect_notes_format,
-        git_notes_path, load_multi_repo_notes, load_notes, resolve_notes_location,
-        save_multi_repo_notes, save_notes,
+        MultiRepoNotesDB, NotesStorageFormat, default_notes_path, detect_notes_format,
+        git_notes_path, load_multi_repo_notes, resolve_notes_location, save_multi_repo_notes,
     },
     parse::{Hunk, HunkCountMismatch, Row, RowKind},
     pipeline::{run_pipeline, run_pipeline_full},
@@ -98,9 +97,8 @@ pub mod prelude {
         ReviewSpec, ReviewSubject, RevisionRange,
         merge::RunKind,
         notes::{
-            MultiRepoNotesDB, NotesStorageFormat, add_note, default_notes_path,
-            detect_notes_format, git_notes_path, load_multi_repo_notes, load_notes,
-            resolve_notes_location, save_multi_repo_notes, save_notes,
+            MultiRepoNotesDB, NotesStorageFormat, default_notes_path, detect_notes_format,
+            git_notes_path, load_multi_repo_notes, resolve_notes_location, save_multi_repo_notes,
         },
         parse::{Hunk, HunkCountMismatch, Row, RowKind},
         pipeline::{run_pipeline, run_pipeline_full},

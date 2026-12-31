@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use diffuse_syntax::{fence::fence_regions, profile::LangProfile};
 
 use crate::{
-    notes::{NotesDB, ReviewNote, query_notes_for_file},
+    notes::{NotesDB, ReviewNote},
     parse::{CtxLine, DiffFile, Hunk, Row},
     visible::Side as VisibleSide,
     wire::{OutputRow, OutputRun},
@@ -51,7 +51,7 @@ pub fn synthesize_note_context_hunks_with_lines<S: AsRef<str>>(
     if f.is_binary || f.status == crate::parse::FileStatus::Deleted {
         return;
     }
-    let notes = query_notes_for_file(notes_db, rev_key, &f.path);
+    let notes = notes_db.query_for_file(rev_key, &f.path);
     if notes.is_empty() {
         return;
     }

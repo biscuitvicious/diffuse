@@ -16,13 +16,8 @@ pub use path::{
 };
 pub(crate) use store::commit_spec_matches;
 pub use store::{
-    MultiRepoNotesDB, NotesDB, NotesStorageFormat, add_note, all_notes, delete_note_in_repo,
-    detect_notes_format, find_note_by_id, find_note_in_repo, load_multi_repo_notes, load_notes,
-    note_files_for_repo, notes_for_file, open_note_by_id, query_notes_for_file, remove_file_notes,
-    remove_note_by_id, remove_notes_in_range, reopen_note_by_id, reply_to_note_by_id,
-    resolve_note_by_id, save_multi_repo_notes, save_notes, set_note_status_by_id,
-    set_note_status_in_repo, take_notes_in_range, update_note_in_repo, update_note_text,
-    without_resolved,
+    MultiRepoNotesDB, NotesDB, NotesStorageFormat, detect_notes_format, load_multi_repo_notes,
+    save_multi_repo_notes,
 };
 
 pub use crate::pipeline::note_runs;

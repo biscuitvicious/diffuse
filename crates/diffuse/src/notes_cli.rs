@@ -43,7 +43,7 @@ pub fn run_notes_command(notes_args: &NotesArgs, args: &Args) -> io::Result<()> 
         process::exit(1);
     }
     let repo_key = repo_key.as_deref();
-    let mut db = load_notes(&notes_path, notes_format, repo_key);
+    let mut db = NotesDB::load(&notes_path, notes_format, repo_key);
 
     match &notes_args.action {
         None | Some(NotesAction::List { .. }) => list::handle_list(

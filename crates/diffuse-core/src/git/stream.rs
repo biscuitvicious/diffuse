@@ -159,7 +159,7 @@ pub fn stream_git_compare_to_producer(
     if let Some(db) = notes_db {
         let default_rev_key = compare.notes_rev_key(&git_repo);
         let effective_rev_key = rev_key.or(default_rev_key.as_deref());
-        let note_files = crate::notes::note_files_for_repo(db, effective_rev_key);
+        let note_files = db.files(effective_rev_key);
         for file_path in note_files {
             if seen_paths.contains(&file_path) {
                 continue;
@@ -180,7 +180,7 @@ pub fn stream_git_compare_to_producer(
 
             if let Some(c) = content {
                 let file_lines = crate::pipeline::split_content_lines(&c);
-                let file_notes = crate::notes::query_notes_for_file(db, rev_key, &file_path);
+                let file_notes = db.query_for_file(rev_key, &file_path);
                 if file_notes.is_empty() {
                     continue;
                 }

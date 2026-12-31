@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use crate::{
     app::AppState,
     core::{
-        notes::{NotesDB, ReviewNote, note_runs, query_notes_for_file},
+        notes::{NotesDB, ReviewNote, note_runs},
         wire::OutputNote,
     },
 };
@@ -89,7 +89,8 @@ impl AppState {
         notes_db: &NotesDB,
         rev_key: Option<&str>,
     ) {
-        let notes: Vec<OutputNote> = query_notes_for_file(notes_db, rev_key, &f.path)
+        let notes: Vec<OutputNote> = notes_db
+            .query_for_file(rev_key, &f.path)
             .into_iter()
             .map(|n| OutputNote {
                 id: n.id.clone(),
@@ -143,8 +144,7 @@ impl AppState {
     /// aggregated delta summary.
     pub fn diff_notes_db(old: &NotesDB, new: &NotesDB) -> NotesChangeSummary {
         fn collect_notes(db: &NotesDB) -> HashMap<&str, &ReviewNote> {
-            db.values()
-                .flat_map(|file_map| file_map.values().flatten())
+            db.all_notes()
                 .map(|note| (note.id.as_str(), note))
                 .collect()
         }
@@ -238,12 +238,12 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, path::Path};
+    use std::path::Path;
 
     use super::super::tests::sample_output;
     use crate::{
         app::AppState,
-        core::notes::{NoteStatus, ReviewNote, add_note},
+        core::notes::{NoteStatus, ReviewNote},
     };
 
     #[test]
@@ -273,8 +273,7 @@ mod tests {
 
         // Add an unanchored note (mismatched hash) directly to notes DB and
         // sync
-        add_note(
-            &mut state.notes,
+        state.notes.add(
             "",
             ReviewNote {
                 id: "banner-note".into(),
@@ -312,7 +311,7 @@ mod tests {
 
     #[test]
     fn test_diff_notes_db_resolved_and_unresolved() {
-        let mut old_db = HashMap::new();
+        let mut old_db = crate::core::notes::NotesDB::new();
         let note1 = ReviewNote {
             id: "note-1".into(),
             file: "src/lib.rs".into(),
@@ -323,17 +322,10 @@ mod tests {
             status: NoteStatus::Open,
             ..Default::default()
         };
-        add_note(&mut old_db, "", note1.clone());
+        old_db.add("", note1.clone());
 
         let mut new_db = old_db.clone();
-        let n = new_db
-            .get_mut("")
-            .unwrap()
-            .get_mut(Path::new("src/lib.rs"))
-            .unwrap()
-            .get_mut(0)
-            .unwrap();
-        n.status = NoteStatus::Resolved;
+        new_db.set_status("note-1", NoteStatus::Resolved);
 
         let summary = AppState::diff_notes_db(&old_db, &new_db);
         assert_eq!(summary.active_delta, -1);
@@ -355,7 +347,7 @@ mod tests {
 
     #[test]
     fn test_diff_notes_db_add_delete_edit() {
-        let mut db1 = HashMap::new();
+        let mut db1 = crate::core::notes::NotesDB::new();
         let note1 = ReviewNote {
             id: "note-1".into(),
             file: "src/lib.rs".into(),
@@ -366,7 +358,7 @@ mod tests {
             status: NoteStatus::Open,
             ..Default::default()
         };
-        add_note(&mut db1, "", note1);
+        db1.add("", note1);
 
         // Addition
         let mut db2 = db1.clone();
@@ -380,7 +372,7 @@ mod tests {
             status: NoteStatus::Open,
             ..Default::default()
         };
-        add_note(&mut db2, "", note2);
+        db2.add("", note2);
 
         let summary_add = AppState::diff_notes_db(&db1, &db2);
         assert_eq!(summary_add.added, 1);
@@ -393,13 +385,7 @@ mod tests {
 
         // Edit
         let mut db3 = db1.clone();
-        db3.get_mut("")
-            .unwrap()
-            .get_mut(Path::new("src/lib.rs"))
-            .unwrap()
-            .get_mut(0)
-            .unwrap()
-            .text = "Updated text".into();
+        db3.update_text("", "src/lib.rs", "note-1", "Updated text".into());
         let summary_edit = AppState::diff_notes_db(&db1, &db3);
         assert_eq!(summary_edit.edited, 1);
         assert_eq!(
@@ -410,12 +396,10 @@ mod tests {
 
     #[test]
     fn test_reload_notes_from_disk_updates_counts_and_hides_resolved() {
-        use diffuse_core::notes::save_notes;
-
         let tmp = tempfile::NamedTempFile::new().unwrap();
         let notes_path = tmp.path().to_path_buf();
 
-        let mut db = HashMap::new();
+        let mut db = crate::core::notes::NotesDB::new();
         let note = ReviewNote {
             id: "n1".into(),
             file: "filesystem.rs".into(),
@@ -426,10 +410,9 @@ mod tests {
             status: NoteStatus::Open,
             ..Default::default()
         };
-        add_note(&mut db, "", note);
-        save_notes(
+        db.add("", note);
+        db.save(
             &notes_path,
-            &db,
             diffuse_core::notes::NotesStorageFormat::RepoKey,
             Some("test_repo"),
         )
@@ -457,21 +440,14 @@ mod tests {
 
         // Now resolve note on disk
         let mut resolved_db = db.clone();
+        resolved_db.set_status("n1", NoteStatus::Resolved);
         resolved_db
-            .get_mut("")
-            .unwrap()
-            .get_mut(Path::new("filesystem.rs"))
-            .unwrap()
-            .get_mut(0)
-            .unwrap()
-            .status = NoteStatus::Resolved;
-        save_notes(
-            &notes_path,
-            &resolved_db,
-            diffuse_core::notes::NotesStorageFormat::RepoKey,
-            Some("test_repo"),
-        )
-        .unwrap();
+            .save(
+                &notes_path,
+                diffuse_core::notes::NotesStorageFormat::RepoKey,
+                Some("test_repo"),
+            )
+            .unwrap();
 
         // Reload from disk
         let msg = state.reload_notes_from_disk();
@@ -504,12 +480,10 @@ mod tests {
 
     #[test]
     fn test_reload_notes_from_disk_cursor_on_resolved_note_is_clamped_safely() {
-        use diffuse_core::notes::save_notes;
-
         let tmp = tempfile::NamedTempFile::new().unwrap();
         let notes_path = tmp.path().to_path_buf();
 
-        let mut db = HashMap::new();
+        let mut db = crate::core::notes::NotesDB::new();
         let note = ReviewNote {
             id: "n1".into(),
             file: "filesystem.rs".into(),
@@ -520,10 +494,9 @@ mod tests {
             status: NoteStatus::Open,
             ..Default::default()
         };
-        add_note(&mut db, "", note);
-        save_notes(
+        db.add("", note);
+        db.save(
             &notes_path,
-            &db,
             diffuse_core::notes::NotesStorageFormat::RepoKey,
             Some("test_repo"),
         )
@@ -538,27 +511,27 @@ mod tests {
         state.notes = db.clone();
         state.sync_all_notes();
 
-        let target_row = state.note_target_row(0, &state.notes[""][Path::new("filesystem.rs")][0]);
+        let target_row = state.note_target_row(
+            0,
+            state
+                .notes
+                .notes_for_file("", "filesystem.rs")
+                .next()
+                .unwrap(),
+        );
         state.row_idx = target_row;
         state.vis_line = 1;
 
         // Resolve note on disk
         let mut resolved_db = db.clone();
+        resolved_db.set_status("n1", NoteStatus::Resolved);
         resolved_db
-            .get_mut("")
-            .unwrap()
-            .get_mut(Path::new("filesystem.rs"))
-            .unwrap()
-            .get_mut(0)
-            .unwrap()
-            .status = NoteStatus::Resolved;
-        save_notes(
-            &notes_path,
-            &resolved_db,
-            diffuse_core::notes::NotesStorageFormat::RepoKey,
-            Some("test_repo"),
-        )
-        .unwrap();
+            .save(
+                &notes_path,
+                diffuse_core::notes::NotesStorageFormat::RepoKey,
+                Some("test_repo"),
+            )
+            .unwrap();
 
         // Reload from disk (show_resolved_notes is false)
         let _ = state.reload_notes_from_disk();
@@ -570,7 +543,7 @@ mod tests {
 
     #[test]
     fn test_diff_notes_db_in_progress_and_plural_formatting() {
-        let mut db1 = HashMap::new();
+        let mut db1 = crate::core::notes::NotesDB::new();
         let note1 = ReviewNote {
             id: "note-1".into(),
             file: "src/lib.rs".into(),
@@ -591,25 +564,19 @@ mod tests {
             status: NoteStatus::Open,
             ..Default::default()
         };
-        add_note(&mut db1, "", note1);
-        add_note(&mut db1, "", note2);
+        db1.add("", note1);
+        db1.add("", note2);
 
         // Transition note1 from Open -> InProgress
         let mut db2 = db1.clone();
-        db2.get_mut("")
-            .unwrap()
-            .get_mut(Path::new("src/lib.rs"))
-            .unwrap()
-            .get_mut(0)
-            .unwrap()
-            .status = NoteStatus::InProgress;
+        db2.set_status("note-1", NoteStatus::InProgress);
 
         let summary = AppState::diff_notes_db(&db1, &db2);
         assert_eq!(summary.in_progress_delta, 1);
         assert_eq!(summary.format_message(), "↻ notes updated (+1 in progress)");
 
         // Plural additions and deletions
-        let empty_db = HashMap::new();
+        let empty_db = crate::core::notes::NotesDB::new();
         let add_two = AppState::diff_notes_db(&empty_db, &db1);
         assert_eq!(add_two.added, 2);
         assert_eq!(add_two.format_message(), "↻ notes updated (+2 notes)");
@@ -621,10 +588,7 @@ mod tests {
 
     #[test]
     fn test_tui_repo_local_notes_commit_edit_status_delete_undo_and_reload() {
-        use crate::core::{
-            NotesScope, ReviewSpec,
-            notes::{NotesStorageFormat, notes_for_file},
-        };
+        use crate::core::{NotesScope, ReviewSpec, notes::NotesStorageFormat};
 
         let dir = tempfile::tempdir().unwrap();
         let notes_path = dir.path().join("diffuse").join("notes.json");
@@ -657,7 +621,7 @@ mod tests {
         // Cycle status -> persists unwrapped JSON.
         assert!(state.cycle_note_status());
         assert_eq!(read_top_keys(&notes_path), vec!["rev1".to_string()]);
-        let after_cycle: Vec<_> = notes_for_file(&state.notes, "rev1", &file).collect();
+        let after_cycle: Vec<_> = state.notes.notes_for_file("rev1", &file).collect();
         assert_eq!(after_cycle[0].status, NoteStatus::InProgress);
 
         // Delete -> writes empty `{}`.
@@ -670,9 +634,16 @@ mod tests {
 
         // External edit on unwrapped JSON file -> reload_notes_from_disk detects it.
         let mut external =
-            crate::core::notes::load_notes(&notes_path, NotesStorageFormat::NoRepoKey, None);
-        external.get_mut("rev1").unwrap().get_mut(&file).unwrap()[0].status = NoteStatus::Resolved;
-        crate::core::notes::save_notes(&notes_path, &external, NotesStorageFormat::NoRepoKey, None)
+            crate::core::notes::NotesDB::load(&notes_path, NotesStorageFormat::NoRepoKey, None);
+        let ext_id = external
+            .notes_for_file("rev1", &file)
+            .next()
+            .unwrap()
+            .id
+            .clone();
+        assert!(external.set_status(&ext_id, NoteStatus::Resolved));
+        external
+            .save(&notes_path, NotesStorageFormat::NoRepoKey, None)
             .unwrap();
 
         let msg = state.reload_notes_from_disk();
@@ -693,7 +664,7 @@ mod tests {
             ),
         );
         let state = state.with_spec(renamed_spec);
-        assert!(state.notes.contains_key("rev1"));
+        assert!(state.notes.contains_rev("rev1"));
 
         // with_spec with Global format on same unwrapped file does not match repo_renamed.
         let global_spec = ReviewSpec::diff_stream(

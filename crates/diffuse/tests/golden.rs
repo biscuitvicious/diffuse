@@ -247,7 +247,7 @@ fn load_fixture(name: &str) -> Arc<Fixture> {
             .repo_key
             .clone()
             .unwrap_or_else(|| "diffuse".to_string());
-        let db = diffuse::core::notes::load_notes(
+        let db = diffuse::core::notes::NotesDB::load(
             &notes_json_path,
             diffuse::core::notes::NotesStorageFormat::RepoKey,
             Some(&rk),

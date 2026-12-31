@@ -10,7 +10,7 @@ use std::{
 
 use diffuse::{
     git::{ENGINE_CONTEXT, is_inside_work_tree, load_git_repo},
-    notes::{DiffCoord, LineHash, NoteLocation, add_note, generate_note_id, now_millis},
+    notes::{DiffCoord, LineHash, NoteLocation, generate_note_id, now_millis},
     prelude::*,
 };
 
@@ -399,7 +399,7 @@ pub fn handle_add(
     {
         let mut prov_db = db.clone();
         let prov_rev = add_rev_key.as_str();
-        add_note(&mut prov_db, prov_rev, provisional_note);
+        prov_db.add(prov_rev, provisional_note);
         let opts = PipelineOptions::default().with_notes(Some(prov_db), Some(prov_rev.to_string()));
         let out = run_pipeline_full(
             &review.diff,
@@ -462,8 +462,8 @@ pub fn handle_add(
     };
 
     // 6. Persist and output.
-    add_note(db, &add_rev_key, final_note.clone());
-    save_notes(notes_path, db, notes_format, repo_key)?;
+    db.add(&add_rev_key, final_note.clone());
+    db.save(notes_path, notes_format, repo_key)?;
 
     if json {
         println!(

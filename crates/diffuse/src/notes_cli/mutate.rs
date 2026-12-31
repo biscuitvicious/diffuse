@@ -6,10 +6,7 @@ use std::{
     process,
 };
 
-use diffuse::{
-    notes::{find_note_in_repo, reply_to_note_text, update_note_in_repo},
-    prelude::*,
-};
+use diffuse::{notes::reply_to_note_text, prelude::*};
 
 use super::format::{plain_row_texts, print_note_text, print_rows_with_context};
 use crate::{Args, init_color_mode};
@@ -22,7 +19,7 @@ pub fn handle_show(
     args: &Args,
     db: &NotesDB,
 ) -> io::Result<()> {
-    let found = find_note_in_repo(db, id);
+    let found = db.find(id);
     let (_rev, file, note) = match found {
         Some(res) => res,
         None => {
@@ -127,7 +124,7 @@ pub fn handle_reply(
     };
 
     let mut updated_status = None;
-    let updated = update_note_in_repo(db, id, |n| {
+    let updated = db.update(id, |n| {
         n.text = reply_to_note_text(&n.text, &reply_content);
         if let Some(s) = target_status {
             n.status = s;
@@ -139,7 +136,7 @@ pub fn handle_reply(
         eprintln!("diffuse: note '{id}' not found");
         process::exit(1);
     }
-    save_notes(notes_path, db, notes_format, repo_key)?;
+    db.save(notes_path, notes_format, repo_key)?;
     let st = updated_status.unwrap();
     println!("Replied to note {id} (status: {} {:?})", st.glyph(), st);
 
@@ -153,14 +150,14 @@ pub fn handle_progress(
     notes_format: NotesStorageFormat,
     repo_key: Option<&str>,
 ) -> io::Result<()> {
-    let updated = update_note_in_repo(db, id, |n| {
+    let updated = db.update(id, |n| {
         n.status = NoteStatus::InProgress;
     });
     if !updated {
         eprintln!("diffuse: note '{id}' not found");
         process::exit(1);
     }
-    save_notes(notes_path, db, notes_format, repo_key)?;
+    db.save(notes_path, notes_format, repo_key)?;
     println!("Marked note {id} as in-progress 🔄");
     Ok(())
 }
@@ -172,14 +169,14 @@ pub fn handle_resolve(
     notes_format: NotesStorageFormat,
     repo_key: Option<&str>,
 ) -> io::Result<()> {
-    let updated = update_note_in_repo(db, id, |n| {
+    let updated = db.update(id, |n| {
         n.status = NoteStatus::Resolved;
     });
     if !updated {
         eprintln!("diffuse: note '{id}' not found");
         process::exit(1);
     }
-    save_notes(notes_path, db, notes_format, repo_key)?;
+    db.save(notes_path, notes_format, repo_key)?;
     println!("Marked note {id} as resolved ✅");
     Ok(())
 }
@@ -191,14 +188,14 @@ pub fn handle_open(
     notes_format: NotesStorageFormat,
     repo_key: Option<&str>,
 ) -> io::Result<()> {
-    let updated = update_note_in_repo(db, id, |n| {
+    let updated = db.update(id, |n| {
         n.status = NoteStatus::Open;
     });
     if !updated {
         eprintln!("diffuse: note '{id}' not found");
         process::exit(1);
     }
-    save_notes(notes_path, db, notes_format, repo_key)?;
+    db.save(notes_path, notes_format, repo_key)?;
     println!("Reopened note {id} 💬");
     Ok(())
 }
@@ -222,14 +219,14 @@ pub fn handle_status(
             process::exit(1);
         }
     };
-    let updated = update_note_in_repo(db, id, |n| {
+    let updated = db.update(id, |n| {
         n.status = parsed_status;
     });
     if !updated {
         eprintln!("diffuse: note '{id}' not found");
         process::exit(1);
     }
-    save_notes(notes_path, db, notes_format, repo_key)?;
+    db.save(notes_path, notes_format, repo_key)?;
     println!(
         "Updated note {id} status to {} {:?}",
         parsed_status.glyph(),

@@ -1306,8 +1306,7 @@ fn test_non_utf8_paths_wire_jsonl_common_prefix_and_notes_save() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let notes_path = tmp.path().join("notes.json");
     let mut db = crate::notes::NotesDB::new();
-    crate::notes::add_note(
-        &mut db,
+    db.add(
         "",
         crate::notes::ReviewNote {
             id: "n1".to_string(),
@@ -1317,9 +1316,8 @@ fn test_non_utf8_paths_wire_jsonl_common_prefix_and_notes_save() {
             ..Default::default()
         },
     );
-    crate::notes::save_notes(
+    db.save(
         &notes_path,
-        &db,
         crate::notes::NotesStorageFormat::NoRepoKey,
         None,
     )
@@ -1445,8 +1443,7 @@ fn test_windows_backslash_drive_prefix_and_lone_surrogate_wire_paths() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let notes_path = tmp.path().join("notes.json");
     let mut db = crate::notes::NotesDB::new();
-    crate::notes::add_note(
-        &mut db,
+    db.add(
         "repo",
         "",
         crate::notes::ReviewNote {

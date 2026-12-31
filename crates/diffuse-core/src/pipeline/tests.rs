@@ -800,13 +800,10 @@ fn test_pipeline_low_caps_do_not_leak_across_multi_hunk_rayon_runs() {
 
 #[test]
 fn test_pipeline_notes_counts_with_resolved_repo() {
-    use crate::notes::add_note;
-
     let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old one\n+new one\n old two\n";
     let mut db = crate::notes::NotesDB::new();
     for (i, text) in ["note one", "note two"].iter().enumerate() {
-        add_note(
-            &mut db,
+        db.add(
             "",
             ReviewNote {
                 id: format!("n{i}"),
@@ -820,8 +817,7 @@ fn test_pipeline_notes_counts_with_resolved_repo() {
         );
     }
     // A note on a file absent from the diff must not leak into counts.
-    add_note(
-        &mut db,
+    db.add(
         "",
         ReviewNote {
             id: "other".to_string(),
@@ -859,12 +855,11 @@ fn test_pipeline_notes_counts_with_resolved_repo() {
 
 #[test]
 fn test_pipeline_note_status_filtering_and_counts() {
-    use crate::notes::{NoteStatus, ReviewNote, add_note};
+    use crate::notes::{NoteStatus, ReviewNote};
 
     let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old one\n+new one\n old two\n";
     let mut db = crate::notes::NotesDB::new();
-    add_note(
-        &mut db,
+    db.add(
         "",
         ReviewNote {
             id: "n_open".to_string(),
@@ -875,8 +870,7 @@ fn test_pipeline_note_status_filtering_and_counts() {
             ..Default::default()
         },
     );
-    add_note(
-        &mut db,
+    db.add(
         "",
         ReviewNote {
             id: "n_in_progress".to_string(),
@@ -887,8 +881,7 @@ fn test_pipeline_note_status_filtering_and_counts() {
             ..Default::default()
         },
     );
-    add_note(
-        &mut db,
+    db.add(
         "",
         ReviewNote {
             id: "n_resolved".to_string(),
@@ -937,14 +930,13 @@ fn test_pipeline_note_status_filtering_and_counts() {
 
 #[test]
 fn test_pipeline_preserves_all_notes_in_counts() {
-    use crate::notes::{LineHash, ReviewNote, add_note};
+    use crate::notes::{LineHash, ReviewNote};
 
     let diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old one\n+new one\n old two\n";
     let mut db = crate::notes::NotesDB::new();
 
     // 1. Note with a content_hash -> kept
-    add_note(
-        &mut db,
+    db.add(
         "",
         ReviewNote {
             id: "clean".into(),
@@ -958,8 +950,7 @@ fn test_pipeline_preserves_all_notes_in_counts() {
     );
 
     // 2. Note whose hash matches nothing -> kept (displayed on file banner)
-    add_note(
-        &mut db,
+    db.add(
         "",
         ReviewNote {
             id: "mismatch".into(),
@@ -973,8 +964,7 @@ fn test_pipeline_preserves_all_notes_in_counts() {
     );
 
     // 3. Nonexistent line note -> kept (displayed on file banner)
-    add_note(
-        &mut db,
+    db.add(
         "",
         ReviewNote {
             id: "orphan".into(),
@@ -989,8 +979,7 @@ fn test_pipeline_preserves_all_notes_in_counts() {
 
     // 4. Note without a content_hash on an existing line -> kept (displayed on
     //    file banner)
-    add_note(
-        &mut db,
+    db.add(
         "",
         ReviewNote {
             id: "unhashed".into(),
@@ -1317,8 +1306,6 @@ fn gap_note(
 
 #[test]
 fn test_isolated_note_hunk_synthesis() {
-    use crate::notes::add_note;
-
     let mut lines = Vec::new();
     for i in 1..=100 {
         lines.push(format!("line {i}"));
@@ -1338,9 +1325,8 @@ diff --git a/test.rs b/test.rs
     let mut new_content = HashMap::new();
     new_content.insert(PathBuf::from("test.rs"), full_content);
 
-    let mut db = HashMap::new();
-    add_note(
-        &mut db,
+    let mut db = crate::notes::NotesDB::new();
+    db.add(
         "",
         gap_note("note-isolated", "isolated review note", 80, 80, true, |n| {
             format!("line {n}")
@@ -1373,8 +1359,6 @@ diff --git a/test.rs b/test.rs
 
 #[test]
 fn test_boundary_adjacent_note_merging() {
-    use crate::notes::add_note;
-
     let mut lines = Vec::new();
     for i in 1..=100 {
         lines.push(format!("line {i}"));
@@ -1394,11 +1378,10 @@ diff --git a/test.rs b/test.rs
     let mut new_content = HashMap::new();
     new_content.insert(PathBuf::from("test.rs"), full_content);
 
-    let mut db = HashMap::new();
+    let mut db = crate::notes::NotesDB::new();
     // Diff hunk with visual_context=4 ends around line 12 + 4 = 16.
     // Note at line 20 is distance 4 from hunk end (<= 2*N = 8), so it merges.
-    add_note(
-        &mut db,
+    db.add(
         "",
         gap_note(
             "note-adjacent",
@@ -1439,8 +1422,6 @@ diff --git a/test.rs b/test.rs
 
 #[test]
 fn test_multi_note_clustering_in_gap() {
-    use crate::notes::add_note;
-
     let mut lines = Vec::new();
     for i in 1..=100 {
         lines.push(format!("line {i}"));
@@ -1460,18 +1441,16 @@ diff --git a/test.rs b/test.rs
     let mut new_content = HashMap::new();
     new_content.insert(PathBuf::from("test.rs"), full_content);
 
-    let mut db = HashMap::new();
+    let mut db = crate::notes::NotesDB::new();
     // Note 1 at line 60, Note 2 at line 65. Distance is 5 <= 2*N = 8, so
     // cluster together.
-    add_note(
-        &mut db,
+    db.add(
         "",
         gap_note("note-cluster-1", "cluster 1", 60, 60, true, |n| {
             format!("line {n}")
         }),
     );
-    add_note(
-        &mut db,
+    db.add(
         "",
         gap_note("note-cluster-2", "cluster 2", 65, 65, true, |n| {
             format!("line {n}")
@@ -1505,8 +1484,6 @@ diff --git a/test.rs b/test.rs
 
 #[test]
 fn test_missing_snapshot_content_fallback() {
-    use crate::notes::add_note;
-
     let diff = "\
 diff --git a/test.rs b/test.rs
 --- a/test.rs
@@ -1517,7 +1494,7 @@ diff --git a/test.rs b/test.rs
 +line 11 modified
  line 12
 ";
-    let mut db = HashMap::new();
+    let mut db = crate::notes::NotesDB::new();
     let note = ReviewNote {
         id: "note-no-snap".into(),
         file: "test.rs".into(),
@@ -1529,7 +1506,7 @@ diff --git a/test.rs b/test.rs
         content_hash: None,
         ..Default::default()
     };
-    add_note(&mut db, "", note);
+    db.add("", note);
 
     let opts = PipelineOptions::default()
         .with_notes(Some(db), None)
@@ -1547,8 +1524,6 @@ diff --git a/test.rs b/test.rs
 
 #[test]
 fn test_note_on_old_side_gap_line_mapping() {
-    use crate::notes::add_note;
-
     // Old file: 100 lines
     let mut old_lines = Vec::new();
     for i in 1..=100 {
@@ -1587,10 +1562,9 @@ diff --git a/test.rs b/test.rs
     let mut old_map = HashMap::new();
     old_map.insert(PathBuf::from("test.rs"), old_content);
 
-    let mut db = HashMap::new();
+    let mut db = crate::notes::NotesDB::new();
     // Note on Old side at line 50. Delta is +3, so new line is 53.
-    add_note(
-        &mut db,
+    db.add(
         "",
         gap_note("note-old-side", "old side note", 50, 50, false, |n| {
             format!("old line {n}")
@@ -1645,9 +1619,8 @@ fn test_synthetic_note_hunk_anchoring() {
 
     // Note 1: multi-line note (lines 50..=52) that matches cleanly and is
     // unique.
-    let mut db = HashMap::new();
-    crate::notes::add_note(
-        &mut db,
+    let mut db = crate::notes::NotesDB::new();
+    db.add(
         "",
         gap_note("note-unique", "clean match", 50, 52, true, |n| {
             format!("line {n}")
@@ -1674,9 +1647,8 @@ fn test_synthetic_note_hunk_anchoring() {
 
     // Note 2: stored rows do NOT match the file content -> gate rejects the
     // note and no hunk is synthesized!
-    let mut db2 = HashMap::new();
-    crate::notes::add_note(
-        &mut db2,
+    let mut db2 = crate::notes::NotesDB::new();
+    db2.add(
         "",
         gap_note("note-mismatched", "mismatch", 50, 52, true, |n| {
             format!("changed {n}")

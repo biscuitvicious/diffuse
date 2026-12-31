@@ -14,7 +14,7 @@ pub use diffuse_parse::pathspec::{
     pathspec_matches_single, pathspec_strip_exclude, pathspecs_match,
 };
 
-use crate::notes::{NotesDB, NotesStorageFormat, load_notes, save_notes};
+use crate::notes::{NotesDB, NotesStorageFormat};
 
 fn canonicalize_root(path: &Path) -> PathBuf {
     canonicalize_path(path)
@@ -66,13 +66,13 @@ impl NotesScope {
     #[must_use]
     pub fn load(&self) -> NotesDB {
         let key = (!self.repo_key.is_empty()).then_some(self.repo_key.as_str());
-        load_notes(&self.db_path, self.format, key)
+        NotesDB::load(&self.db_path, self.format, key)
     }
 
     /// Persist `db` to the file backing this scope using its configured format.
     pub fn save(&self, db: &NotesDB) -> std::io::Result<()> {
         let key = (!self.repo_key.is_empty()).then_some(self.repo_key.as_str());
-        save_notes(&self.db_path, db, self.format, key)
+        db.save(&self.db_path, self.format, key)
     }
 
     /// Construct a [`NotesScope`] backed by
@@ -114,15 +114,15 @@ impl NotesScope {
     pub fn matched_rev_keys<'a>(&self, db: &'a NotesDB) -> Vec<&'a str> {
         let mut matched = Vec::new();
         if let Some(target_rev) = self.rev_key.as_deref() {
-            for cand_rev in db.keys() {
+            for cand_rev in db.rev_keys() {
                 if cand_rev == target_rev || crate::notes::commit_spec_matches(target_rev, cand_rev)
                 {
-                    matched.push(cand_rev.as_str());
+                    matched.push(cand_rev);
                 }
             }
         } else {
-            for cand_rev in db.keys() {
-                matched.push(cand_rev.as_str());
+            for cand_rev in db.rev_keys() {
+                matched.push(cand_rev);
             }
         }
 
@@ -563,8 +563,8 @@ mod tests {
             text: "hi".into(),
             ..Default::default()
         };
-        crate::notes::add_note(&mut db, "abc1234", make_note("n1"));
-        crate::notes::add_note(&mut db, "def5678", make_note("n2"));
+        db.add("abc1234", make_note("n1"));
+        db.add("def5678", make_note("n2"));
 
         let all_revs = NotesScope::new("/tmp/notes.json", "myrepo", None);
         assert_eq!(all_revs.matched_rev_keys(&db), vec!["abc1234", "def5678"]);
@@ -583,8 +583,7 @@ mod tests {
         let unkeyed_path = dir.path().join("unkeyed.json");
 
         let mut db = NotesDB::new();
-        crate::notes::add_note(
-            &mut db,
+        db.add(
             "rev1",
             crate::notes::ReviewNote {
                 id: "n1".into(),
@@ -604,10 +603,7 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&keyed_path).unwrap()).unwrap();
         assert!(raw_keyed.as_object().unwrap().contains_key("myrepo"));
         let loaded_keyed = keyed_scope.load();
-        assert_eq!(
-            crate::notes::notes_for_file(&loaded_keyed, "rev1", "a.rs").count(),
-            1
-        );
+        assert_eq!(loaded_keyed.notes_for_file("rev1", "a.rs").count(), 1);
 
         let unkeyed_scope = NotesScope::new(&unkeyed_path, "myrepo", Some("rev1".into()))
             .with_format(crate::notes::NotesStorageFormat::NoRepoKey);
@@ -624,10 +620,7 @@ mod tests {
         let loaded_unkeyed = NotesScope::new(&unkeyed_path, "renamed", Some("rev1".into()))
             .with_format(crate::notes::NotesStorageFormat::NoRepoKey)
             .load();
-        assert_eq!(
-            crate::notes::notes_for_file(&loaded_unkeyed, "rev1", "a.rs").count(),
-            1
-        );
+        assert_eq!(loaded_unkeyed.notes_for_file("rev1", "a.rs").count(), 1);
     }
 
     #[test]

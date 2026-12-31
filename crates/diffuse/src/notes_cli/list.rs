@@ -96,15 +96,11 @@ pub fn handle_list(
 
     let mut all_notes: Vec<(&Path, &ReviewNote)> = Vec::new();
     for rk in &rev_keys {
-        if let Some(file_map) = db.get(*rk) {
-            for (file, notes) in file_map {
-                if !list_spec.matches_path(file, current_dir) {
-                    continue;
-                }
-                for note in notes {
-                    all_notes.push((file.as_path(), note));
-                }
+        for (file, note) in db.notes_for_rev(rk) {
+            if !list_spec.matches_path(file, current_dir) {
+                continue;
             }
+            all_notes.push((file, note));
         }
     }
     all_notes.sort_by(|(f1, n1), (f2, n2)| f1.cmp(f2).then_with(|| n1.start().cmp(&n2.start())));

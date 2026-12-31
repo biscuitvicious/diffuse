@@ -6,10 +6,7 @@ use std::process;
 use super::target::VisualTarget;
 use crate::{
     app::AppState,
-    core::notes::{
-        DiffCoord, LineHash, NoteLocation, ReviewNote, add_note, find_note_in_repo, now_millis,
-        update_note_text,
-    },
+    core::notes::{DiffCoord, LineHash, NoteLocation, ReviewNote, now_millis},
 };
 
 impl AppState {
@@ -82,13 +79,13 @@ impl AppState {
             return Err("empty note");
         }
         if let Some(id) = editing_id {
-            if let Some((rev_k, file_k, note)) = find_note_in_repo(&self.notes, &id) {
+            if let Some((rev_k, file_k, note)) = self.notes.find(&id) {
                 let loc = note.location;
                 let file = file_k.to_path_buf();
                 let rev = rev_k.to_string();
                 let old_text = note.text.clone();
                 let changed = old_text != text;
-                let updated = update_note_text(&mut self.notes, &rev, &file, &id, text);
+                let updated = self.notes.update_text(&rev, &file, &id, text);
                 if updated {
                     let _ = notes_scope.save(&self.notes);
                     if let Some(fi) = self.base_output.files.iter().position(|f| f.path == file) {
@@ -194,7 +191,7 @@ impl AppState {
         };
         let note_id = note.id.clone();
         let rev_key = notes_scope.rev_key.as_deref().unwrap_or("").to_string();
-        add_note(&mut self.notes, &rev_key, note);
+        self.notes.add(&rev_key, note);
         let _ = notes_scope.save(&self.notes);
         if let Some(fi) = self
             .base_output
@@ -223,7 +220,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::super::tests::sample_output;
-    use crate::{app::AppState, core::notes::notes_for_file};
+    use crate::app::AppState;
 
     #[test]
     fn test_note_commit_records_content_hash() {
@@ -240,7 +237,7 @@ mod tests {
         state.note_draft = Some("note with hash".into());
         state.commit_note_draft().expect("note commit must succeed");
 
-        let notes: Vec<_> = notes_for_file(&state.notes, "", &file).collect();
+        let notes: Vec<_> = state.notes.notes_for_file("", &file).collect();
         assert_eq!(notes.len(), 1);
         let hash = notes[0]
             .content_hash
@@ -286,7 +283,7 @@ mod tests {
         assert!(state.note_draft.is_none());
         assert!(state.editing_note_id.is_none());
 
-        let notes: Vec<_> = notes_for_file(&state.notes, "", &file).collect();
+        let notes: Vec<_> = state.notes.notes_for_file("", &file).collect();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].id, orig_id, "editing must preserve note id");
         assert_eq!(notes[0].text, "Updated comment text!");
