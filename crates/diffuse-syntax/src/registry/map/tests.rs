@@ -274,6 +274,18 @@ fn test_builtin_rules_and_custom_rule_overrides() {
         ("include/foo.hh", "cpp"),
         ("include/foo.hpp", "cpp"),
         ("include/foo.hxx", "cpp"),
+        ("Makefile", "makefile"),
+        ("c/Makefile", "makefile"),
+        ("makefile", "makefile"),
+        ("GNUmakefile", "makefile"),
+        ("BSDmakefile", "makefile"),
+        ("Makefile.am", "makefile"),
+        ("Makefile.in", "makefile"),
+        ("build/Makefile.common", "makefile"),
+        ("rules.mk", "makefile"),
+        ("sub/common.mk", "makefile"),
+        ("build.mak", "makefile"),
+        ("tasks.make", "makefile"),
     ] {
         assert_eq!(
             lang_profile_for_path(path).map(|p| p.name),
@@ -283,6 +295,13 @@ fn test_builtin_rules_and_custom_rule_overrides() {
     }
 
     assert_eq!(lang_profile("c++").map(|p| p.name), Some("cpp"));
+    for alias in ["makefile", "make", "mk", "gnumake"] {
+        assert_eq!(
+            lang_profile(alias).map(|p| p.name),
+            Some("makefile"),
+            "alias={alias}"
+        );
+    }
 
     // Standard extensions and unknown paths still fall back cleanly.
     assert_eq!(

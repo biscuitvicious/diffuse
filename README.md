@@ -65,10 +65,10 @@ file contents, *diffuse* performs the following analyses:
 - **Syntax classification.** Tokens are annotated with language-specific
   syntactic roles (such as keywords, strings, comments, operators, and
   punctuation) across built-in profiles for Rust, TypeScript/JavaScript,
-  Python/Starlark, Shell, C, C++, Java, Go, Markdown (including
+  Python/Starlark, Shell, Makefile, C, C++, Java, Go, Markdown (including
   fenced-code highlighting), TOML, YAML, and JSON/JSONL, with built-in
   filename rules for common config and build files (such as `Cargo.lock`,
-  `BUILD`, and `.env`).
+  `Makefile`, `BUILD`, and `.env`).
 - **Flexible layouts and projections.** Automatically uses side-by-side
   (split) layout when both panes individually reach at least 80 columns,
   alongside unified inline view, expanded modification rows, raw unified

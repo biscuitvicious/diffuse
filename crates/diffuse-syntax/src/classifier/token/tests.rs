@@ -936,3 +936,210 @@ fn test_rust_raw_hash_strings_and_non_rust_raw_strings() {
         ]
     );
 }
+
+#[test]
+fn test_makefile_syntax_classification() {
+    let mk = lang_profile("mk").expect("makefile profile");
+
+    // Comments.
+    assert_eq!(
+        colors_of("# build config", Some(mk)),
+        vec![(TokenColor::Comment, "# build config")]
+    );
+
+    // Directives and keywords.
+    for (line, kw) in [
+        ("include rules.mk", "include"),
+        ("-include deps.mk", "include"),
+        ("sinclude opt.mk", "sinclude"),
+        ("ifeq ($(OS),Windows_NT)", "ifeq"),
+        ("ifneq ($(A),$(B))", "ifneq"),
+        ("ifdef DEBUG", "ifdef"),
+        ("ifndef RELEASE", "ifndef"),
+        ("else", "else"),
+        ("endif", "endif"),
+        ("define FOO", "define"),
+        ("endef", "endef"),
+        ("export BAR", "export"),
+        ("override CC = gcc", "override"),
+        ("private X = 1", "private"),
+        ("undefine FOO", "undefine"),
+        ("unexport BAR", "unexport"),
+        ("vpath %.c src", "vpath"),
+    ] {
+        let toks = colors_of(line, Some(mk));
+        assert!(
+            toks.contains(&(TokenColor::Keyword, kw)),
+            "expected keyword {kw:?} in {line:?}: {toks:?}"
+        );
+    }
+
+    // Variable assignments.
+    for (line, lhs, op) in [
+        ("CC ?= cc", "CC", "?"),
+        ("LDLIBS := -lm", "LDLIBS", ":"),
+        ("FOO ::= bar", "FOO", ":"),
+        ("CFLAGS += -Wall", "CFLAGS", "+"),
+        ("VER != uname", "VER", "!"),
+        ("SIMPLE = a:b", "SIMPLE", "="),
+        ("export BAR := 1", "BAR", ":"),
+    ] {
+        let toks = colors_of(line, Some(mk));
+        assert!(
+            toks.contains(&(TokenColor::Type, lhs)),
+            "expected LHS var {lhs:?} as Type in {line:?}: {toks:?}"
+        );
+        assert!(
+            toks.contains(&(TokenColor::Operator, op)),
+            "expected assignment op {op:?} as Operator in {line:?}: {toks:?}"
+        );
+        assert!(
+            toks.contains(&(TokenColor::Operator, "=")),
+            "expected `=` as Operator in {line:?}: {toks:?}"
+        );
+    }
+    let exp_toks = colors_of("export BAR := 1", Some(mk));
+    assert!(exp_toks.contains(&(TokenColor::Keyword, "export")));
+    let ovr_toks = colors_of("override CC = gcc", Some(mk));
+    assert!(ovr_toks.contains(&(TokenColor::Keyword, "override")));
+    let prv_toks = colors_of("private X = 1", Some(mk));
+    assert!(prv_toks.contains(&(TokenColor::Keyword, "private")));
+
+    // Special built-in targets.
+    for (line, name) in [
+        (".PHONY: all test clean", "PHONY"),
+        (".DELETE_ON_ERROR:", "DELETE_ON_ERROR"),
+        (".ONESHELL:", "ONESHELL"),
+    ] {
+        let toks = colors_of(line, Some(mk));
+        assert!(
+            toks.contains(&(TokenColor::Attribute, ".")),
+            "expected `.` as Attribute in {line:?}: {toks:?}"
+        );
+        assert!(
+            toks.contains(&(TokenColor::Attribute, name)),
+            "expected {name:?} as Attribute in {line:?}: {toks:?}"
+        );
+        assert!(
+            toks.contains(&(TokenColor::Punctuation, ":")),
+            "expected `:` as Punctuation in {line:?}: {toks:?}"
+        );
+    }
+
+    // Rule targets and order-only prerequisite `|`.
+    let all_toks = colors_of("all: $(BIN)", Some(mk));
+    assert!(all_toks.contains(&(TokenColor::Function, "all")));
+    assert!(all_toks.contains(&(TokenColor::Type, "BIN")));
+
+    let clean_toks = colors_of("clean:", Some(mk));
+    assert!(clean_toks.contains(&(TokenColor::Function, "clean")));
+    assert!(clean_toks.contains(&(TokenColor::Punctuation, ":")));
+
+    let pat_toks = colors_of("$(OBJ_DIR)/%.o: $(SRC_DIR)/%.c | $(OBJ_DIR)", Some(mk));
+    assert!(pat_toks.contains(&(TokenColor::Type, "OBJ_DIR")));
+    assert!(pat_toks.contains(&(TokenColor::Type, "SRC_DIR")));
+    assert!(pat_toks.contains(&(TokenColor::Operator, "|")));
+
+    // Variable and automatic variable references, plus escaped `$$`.
+    for (line, expected_var) in [
+        ("$(BUILD_DIR)", "BUILD_DIR"),
+        ("${CC}", "CC"),
+        ("$(@D)", "@"),
+        ("$(SRCS:.c=.o)", "SRCS"),
+    ] {
+        let toks = colors_of(line, Some(mk));
+        assert!(
+            toks.contains(&(TokenColor::Type, expected_var)),
+            "expected var {expected_var:?} as Type in {line:?}: {toks:?}"
+        );
+    }
+    for auto in ["@", "<", "^", "*", "?", "+", "|"] {
+        let s = format!("${auto}");
+        let toks = colors_of(&s, Some(mk));
+        assert_eq!(
+            toks,
+            vec![(TokenColor::Type, "$"), (TokenColor::Type, auto)],
+            "auto var {s:?}: {toks:?}"
+        );
+    }
+    for escaped in ["$$HOME", "$$@"] {
+        let toks = colors_of(escaped, Some(mk));
+        assert!(
+            !toks.iter().any(|&(c, _)| c == TokenColor::Type),
+            "escaped dollar {escaped:?} must not trigger Type: {toks:?}"
+        );
+        assert_eq!(toks[0], (TokenColor::Punctuation, "$"));
+        assert_eq!(toks[1], (TokenColor::Punctuation, "$"));
+    }
+
+    // Built-in Make functions vs plain variable with matching name.
+    let patsubst_toks = colors_of(
+        "$(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(LIB_SRCS))",
+        Some(mk),
+    );
+    assert!(patsubst_toks.contains(&(TokenColor::Function, "patsubst")));
+    assert!(patsubst_toks.contains(&(TokenColor::Type, "SRC_DIR")));
+    assert!(patsubst_toks.contains(&(TokenColor::Type, "OBJ_DIR")));
+    assert!(patsubst_toks.contains(&(TokenColor::Type, "LIB_SRCS")));
+
+    let filter_out_toks = colors_of("$(filter-out %.h,$(SRCS))", Some(mk));
+    assert!(filter_out_toks.contains(&(TokenColor::Function, "filter")));
+    assert!(filter_out_toks.contains(&(TokenColor::Function, "-")));
+    assert!(filter_out_toks.contains(&(TokenColor::Function, "out")));
+    assert!(filter_out_toks.contains(&(TokenColor::Type, "SRCS")));
+
+    let nested_if = colors_of("$(if $(filter $(A),$(B)),$(C),$(D))", Some(mk));
+    assert!(nested_if.contains(&(TokenColor::Function, "if")));
+    assert!(nested_if.contains(&(TokenColor::Function, "filter")));
+    for v in ["A", "B", "C", "D"] {
+        assert!(nested_if.contains(&(TokenColor::Type, v)));
+    }
+
+    let shell_toks = colors_of("$(shell uname)", Some(mk));
+    assert!(shell_toks.contains(&(TokenColor::Function, "shell")));
+
+    let dir_var = colors_of("$(dir)", Some(mk));
+    assert!(
+        dir_var.contains(&(TokenColor::Type, "dir")),
+        "`$(dir)` without args must classify as variable Type: {dir_var:?}"
+    );
+
+    // Computed nested variable name `$($(VAR))`.
+    let nested_var = colors_of("$($(VAR))", Some(mk));
+    assert!(
+        nested_var.contains(&(TokenColor::Type, "VAR")),
+        "nested var `$($(VAR))`: {nested_var:?}"
+    );
+
+    // Recipe lines.
+    let echo_toks = colors_of("\t@echo \"done\"", Some(mk));
+    assert!(echo_toks.contains(&(TokenColor::Attribute, "@")));
+    assert!(echo_toks.contains(&(TokenColor::String, "\"done\"")));
+
+    let cc_toks = colors_of("\t$(CC) $(CFLAGS) -o $@ $<", Some(mk));
+    assert!(cc_toks.contains(&(TokenColor::Type, "CC")));
+    assert!(cc_toks.contains(&(TokenColor::Type, "CFLAGS")));
+    assert!(cc_toks.contains(&(TokenColor::Type, "@")));
+    assert!(cc_toks.contains(&(TokenColor::Type, "<")));
+
+    let cont_toks = colors_of("\t-Wall", Some(mk));
+    assert!(
+        !cont_toks.iter().any(|&(c, _)| c == TokenColor::Attribute),
+        "flag continuation `-Wall` must not highlight `-` as Attribute: {cont_toks:?}"
+    );
+
+    // Profile structural queries.
+    assert!(mk.is_attribute_line(".PHONY: all test"));
+    assert!(mk.is_import_statement("include rules.mk"));
+    assert!(mk.is_import_statement("-include deps.mk"));
+    assert!(mk.is_import_statement("sinclude opt.mk"));
+    assert_eq!(
+        mk.fn_decl
+            .as_ref()
+            .and_then(|re| re.captures("all: $(BIN)"))
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str()),
+        Some("all")
+    );
+    assert!(mk.has_open_trailing_operator("LIB_SRCS := \\"));
+}

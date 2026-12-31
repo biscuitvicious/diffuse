@@ -4029,3 +4029,82 @@ fn test_rust_raw_hash_string_classified_whole_in_golden() {
     }
     assert_eq!(covered, expected_lit.len());
 }
+
+#[test]
+fn test_makefile_highlighting_in_calcus_golden() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    use diffuse::syntax::color::TokenColor;
+
+    let (_, out) = cached_pipeline_output("calcus/c-5");
+    let file = out
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("c/Makefile"))
+        .expect("c/Makefile in calcus/c-5");
+
+    let find_row = |needle: &str| {
+        file.hunks
+            .iter()
+            .flat_map(|h| &h.rows)
+            .find(|r| r.new_text().contains(needle))
+            .unwrap_or_else(|| panic!("row containing {needle:?} in c/Makefile"))
+    };
+
+    let has_colored = |row: &OutputRow, text: &str, color: TokenColor| {
+        let new_line = row.new_text();
+        let Some(span_start) = new_line.find(text) else {
+            return false;
+        };
+        let span_end = span_start + text.len();
+        let mut pos = 0usize;
+        let mut covered = 0usize;
+        for r in &row.runs {
+            if matches!(r.kind, RunKind::Del | RunKind::MovedSrc) {
+                continue;
+            }
+            let end = pos + r.text.len();
+            if end > span_start && pos < span_end {
+                if r.color != color {
+                    return false;
+                }
+                covered += end.min(span_end) - pos.max(span_start);
+            }
+            pos = end;
+        }
+        covered == text.len()
+    };
+
+    let obj_dir = find_row("OBJ_DIR := $(BUILD_DIR)/obj");
+    assert!(has_colored(obj_dir, "OBJ_DIR", TokenColor::Type));
+    assert!(has_colored(obj_dir, ":=", TokenColor::Operator));
+    assert!(has_colored(obj_dir, "BUILD_DIR", TokenColor::Type));
+
+    let lib_objs = find_row("LIB_OBJS := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(LIB_SRCS))");
+    assert!(has_colored(lib_objs, "LIB_OBJS", TokenColor::Type));
+    assert!(has_colored(lib_objs, "patsubst", TokenColor::Function));
+    assert!(has_colored(lib_objs, "SRC_DIR", TokenColor::Type));
+    assert!(has_colored(lib_objs, "OBJ_DIR", TokenColor::Type));
+    assert!(has_colored(lib_objs, "LIB_SRCS", TokenColor::Type));
+
+    let phony = find_row(".PHONY: all test unit acceptance clean");
+    assert!(has_colored(phony, ".PHONY", TokenColor::Attribute));
+
+    let all_target = find_row("all: $(BIN)");
+    assert!(has_colored(all_target, "all", TokenColor::Function));
+    assert!(has_colored(all_target, "BIN", TokenColor::Type));
+
+    let compile = find_row("$(CC) $(CFLAGS) -I$(SRC_DIR) -c -o $@ $<");
+    for var in ["CC", "CFLAGS", "SRC_DIR", "$@"] {
+        assert!(
+            has_colored(compile, var, TokenColor::Type),
+            "expected {var:?} as Type in {compile:?}"
+        );
+    }
+    assert!(
+        has_colored(compile, "$<", TokenColor::Type),
+        "expected `$<` as Type in {compile:?}"
+    );
+}

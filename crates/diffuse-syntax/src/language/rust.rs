@@ -149,6 +149,7 @@ pub fn profile() -> LangProfile {
             crate::profile::CharLiteralProfile::RUST,
         ),
         raw_hash_strings: true,
+        makefile: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()

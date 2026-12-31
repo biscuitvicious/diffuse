@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use super::{
+    makefile::MakefileState,
     markdown::{for_each_markdown_token_dyn_with_header, for_each_markdown_token_with_header},
     table::is_line_alignment_row,
 };
@@ -78,8 +79,12 @@ fn is_operator_symbol(text: &str, start: usize, end: usize) -> bool {
         b'.' => {
             (start > 0 && bytes[start - 1] == b'.') || (end < bytes.len() && bytes[end] == b'.')
         }
-        // Short declaration / walrus (`:=`); single `:` and `::` are punctuation.
-        b':' => end < bytes.len() && bytes[end] == b'=',
+        // Short declaration / walrus (`:=`) and GNU Make immediate assignment
+        // (`::=`); single `:` and `::` are punctuation.
+        b':' => {
+            (end < bytes.len() && bytes[end] == b'=')
+                || (end + 1 < bytes.len() && bytes[end] == b':' && bytes[end + 1] == b'=')
+        }
         _ => false,
     }
 }
@@ -322,6 +327,7 @@ fn for_each_classified_token_dyn<'a>(
     let mut last = 0usize;
     let mut expect_pp_directive = false;
     let mut attr_state: Option<AttrState> = None;
+    let mut make_state = profile.makefile.then(|| MakefileState::new(text));
     for_each_syntax_token_span(text, profile, |start, end| {
         if start > last {
             f(ClassifiedToken {
@@ -364,7 +370,11 @@ fn for_each_classified_token_dyn<'a>(
         }
 
         let is_ws = tok.chars().all(char::is_whitespace);
-        let color = if let Some(c) = classify_attr_token(&mut attr_state, tok, is_ws) {
+        let color = if let Some(c) = make_state
+            .as_mut()
+            .and_then(|st| st.classify_token(text, start, end, is_ws, profile))
+            .or_else(|| classify_attr_token(&mut attr_state, tok, is_ws))
+        {
             c
         } else if tok == "#"
             && !profile.preprocessor_directives.is_empty()

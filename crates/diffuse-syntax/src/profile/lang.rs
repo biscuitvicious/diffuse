@@ -128,6 +128,9 @@ pub struct LangProfile {
     /// Whether the language supports Rust-style hash-delimited raw strings
     /// (`r#*"..."#*`, `br#*"..."#*`, `cr#*"..."#*`) with literal backslashes.
     pub raw_hash_strings: bool,
+    /// Whether the language uses Makefile syntax (targets, recipe lines,
+    /// `$(VAR)`, `$@`).
+    pub makefile: bool,
     /// Precomputed single-probe union of `keywords`, `literals`,
     /// `builtin_types`, and `operator_keywords` backing
     /// [`Self::is_non_salient`].

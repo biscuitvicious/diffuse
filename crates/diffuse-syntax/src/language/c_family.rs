@@ -275,6 +275,7 @@ pub fn c_profile() -> LangProfile {
             crate::profile::CharLiteralProfile::C_FAMILY,
         ),
         raw_hash_strings: false,
+        makefile: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()
@@ -333,6 +334,7 @@ pub fn cpp_profile() -> LangProfile {
             crate::profile::CharLiteralProfile::C_FAMILY,
         ),
         raw_hash_strings: false,
+        makefile: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()

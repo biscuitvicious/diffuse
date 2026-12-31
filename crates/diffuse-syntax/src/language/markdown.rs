@@ -44,6 +44,7 @@ pub fn profile() -> LangProfile {
         section_headers: false,
         single_quote: crate::profile::SingleQuoteKind::String,
         raw_hash_strings: false,
+        makefile: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()

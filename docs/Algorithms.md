@@ -434,7 +434,7 @@ Each entry details:
   Hand-rolled longest-prefix character-class lexical scanner; CommonMark / GitHub-Flavored Markdown via [`pulldown-cmark`](https://github.com/pulldown-cmark/pulldown-cmark).
 - **Location**:
   - Lexical scanner: [`crates/diffuse-syntax/src/registry/scanner.rs`](../crates/diffuse-syntax/src/registry/scanner.rs) (`for_each_syntax_token_span`, `syntax_token_spans`)
-  - Language profiles & registry: [`crates/diffuse-syntax/src/registry/map.rs`](../crates/diffuse-syntax/src/registry/map.rs) (11 profiles: Rust, Web TS/JS, Python/Starlark, Shell, C/Java, C++, Go, Markdown, TOML, YAML, JSON/JSONL)
+  - Language profiles & registry: [`crates/diffuse-syntax/src/registry/map.rs`](../crates/diffuse-syntax/src/registry/map.rs) (12 profiles: Rust, Web TS/JS, Python/Starlark, Shell, Makefile, C/Java, C++, Go, Markdown, TOML, YAML, JSON/JSONL)
   - Markdown parser: [`crates/diffuse-syntax/src/markdown.rs`](../crates/diffuse-syntax/src/markdown.rs)
   - Code-fence region tracking: [`crates/diffuse-syntax/src/fence.rs`](../crates/diffuse-syntax/src/fence.rs) (`fence_regions`, `region_at`)
 - **Why It Is Used**:

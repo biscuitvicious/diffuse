@@ -6,6 +6,7 @@
 //! (`markdown_tokens`, `md_inner_tokens`) handle doc-comment prose and the
 //! markdown default region.
 
+pub mod makefile;
 pub mod markdown;
 pub mod style;
 pub mod table;
