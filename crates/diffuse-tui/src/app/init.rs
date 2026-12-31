@@ -160,6 +160,7 @@ impl AppState {
             expand_lines: DEFAULT_EXPAND_LINES,
             scroll_pin: None,
             auto_scroll_on_load: None,
+            pending_file_jump: None,
             geo_cache: Default::default(),
             intrinsic_widths: None,
             last_modal_area: None,

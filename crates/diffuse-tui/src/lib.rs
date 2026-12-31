@@ -804,6 +804,9 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
         if state.poll_loading_indicator() {
             dirty = true;
         }
+        if state.poll_pending_file_jump() {
+            dirty = true;
+        }
         if state.poll_gap_expand() {
             dirty = true;
         }
@@ -983,6 +986,7 @@ fn run_session_inner<S: Session + ?Sized, C: Fn() -> Instant>(
 
         let has_active_timers = active_stream.is_some()
             || !state.loading_files.is_empty()
+            || state.has_pending_file_jump()
             || state.has_pending_gap_expand()
             || state.has_pending_search_work();
 

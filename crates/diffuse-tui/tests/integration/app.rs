@@ -7790,3 +7790,334 @@ fn test_file_finder_page_and_home_end_navigation_golden() {
         "▶"
     );
 }
+
+#[test]
+fn test_file_pane_and_finder_expand_collapsed_file_golden() {
+    use diffuse_tui::{
+        command::TuiCommand,
+        event::{
+            Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+            handle_event,
+        },
+        file_browser::{FileTreeRowKind, build_file_tree},
+    };
+
+    let Some(out) = load_scrollbar_grab_drag() else {
+        return;
+    };
+
+    let mouse_ev = |kind: MouseEventKind, col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let key_ev = |code: KeyCode| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    )
+    .with_side_by_side(false);
+    state.show_file_browser = Some(true);
+
+    // Pick a non-binary file after index 0 that produces diff rows when expanded.
+    let target_fi = (1..state.base_output.files.len())
+        .find(|&fi| {
+            let f = &state.base_output.files[fi];
+            !f.is_binary && f.hunks.iter().any(|h| !h.rows.is_empty())
+        })
+        .expect("golden must contain a non-binary file with diff rows after index 0");
+    let tree = build_file_tree(&state.base_output.files);
+    let target_tree_idx = tree
+        .iter()
+        .position(
+            |r| matches!(r.kind, FileTreeRowKind::File { file_idx, .. } if file_idx == target_fi),
+        )
+        .expect("target file must appear in file browser tree");
+
+    // 1. Clicking a collapsed file in the file browser expands it and jumps to its header.
+    state.toggle_file_collapse(target_fi);
+    assert!(state.collapsed_files.contains(&target_fi));
+    state.goto_file_idx(0);
+    let _ = state.render_to_buffer(120, 40);
+    assert!(state.last_file_browser_width > 0);
+    let header_offset = state.last_viewport_start;
+    let vh = state.viewport_height.max(1);
+    if target_tree_idx >= state.file_browser_scroll + vh {
+        state.file_browser_scroll = target_tree_idx;
+        let _ = state.render_to_buffer(120, 40);
+    }
+    let rel_row = target_tree_idx - state.file_browser_scroll;
+    handle_event(
+        &mut state,
+        mouse_ev(
+            MouseEventKind::Down(MouseButton::Left),
+            1,
+            (header_offset + rel_row) as u16,
+        ),
+    );
+    assert_eq!(state.current_file_idx(), target_fi);
+    assert!(
+        state.current_flat_row().is_some_and(|r| r.is_file_header()),
+        "clicking collapsed file in file browser must land on its header"
+    );
+    assert!(
+        !state.collapsed_files.contains(&target_fi),
+        "clicking collapsed file in file browser must expand it"
+    );
+    assert!(
+        state
+            .flat
+            .iter()
+            .any(|r| r.file_idx == target_fi && !r.is_file_header()),
+        "expanded file diff rows must appear in flat list after file browser click"
+    );
+
+    // 2. Clicking an already-expanded file in the file browser leaves it expanded.
+    handle_event(
+        &mut state,
+        mouse_ev(
+            MouseEventKind::Down(MouseButton::Left),
+            1,
+            (header_offset + rel_row) as u16,
+        ),
+    );
+    assert_eq!(state.current_file_idx(), target_fi);
+    assert!(!state.collapsed_files.contains(&target_fi));
+
+    // 3. Pressing Enter on a collapsed file in the file finder expands it and jumps.
+    state.toggle_file_collapse(target_fi);
+    assert!(state.collapsed_files.contains(&target_fi));
+    state.goto_file_idx(0);
+    state.execute(TuiCommand::OpenFileFinder);
+    {
+        let finder = state.file_finder.as_mut().expect("finder opened");
+        let pos = finder
+            .matches
+            .iter()
+            .position(|m| m.file_idx == target_fi)
+            .expect("target file must be in finder matches");
+        finder.selected_idx = pos;
+    }
+    handle_event(&mut state, key_ev(KeyCode::Enter));
+    assert!(state.file_finder.is_none());
+    assert_eq!(state.current_file_idx(), target_fi);
+    assert!(
+        !state.collapsed_files.contains(&target_fi),
+        "pressing Enter on a collapsed file in file finder must expand it"
+    );
+
+    // 4. Clicking a collapsed file in the file finder expands it and jumps.
+    state.toggle_file_collapse(target_fi);
+    assert!(state.collapsed_files.contains(&target_fi));
+    state.goto_file_idx(0);
+    state.execute(TuiCommand::OpenFileFinder);
+    let _ = state.render_to_buffer(120, 40);
+    {
+        let finder = state.file_finder.as_mut().expect("finder opened");
+        let pos = finder
+            .matches
+            .iter()
+            .position(|m| m.file_idx == target_fi)
+            .expect("target file must be in finder matches");
+        let max_vis = finder.hit_map.max_visible.max(1);
+        finder.scroll_offset = pos.saturating_sub(max_vis - 1);
+        finder.selected_idx = pos;
+    }
+    let _ = state.render_to_buffer(120, 40);
+    let (click_col, click_row) = {
+        let finder = state.file_finder.as_ref().expect("finder open");
+        let vis_pos = finder
+            .hit_map
+            .visible_items
+            .iter()
+            .position(|&idx| finder.matches[idx].file_idx == target_fi)
+            .expect("target file must be visible in finder");
+        (
+            finder.hit_map.modal_x + 4,
+            finder.hit_map.list_y + vis_pos as u16,
+        )
+    };
+    handle_event(
+        &mut state,
+        mouse_ev(
+            MouseEventKind::Down(MouseButton::Left),
+            click_col,
+            click_row,
+        ),
+    );
+    assert!(state.file_finder.is_none());
+    assert_eq!(state.current_file_idx(), target_fi);
+    assert!(
+        !state.collapsed_files.contains(&target_fi),
+        "clicking a collapsed file in file finder must expand it"
+    );
+}
+
+#[test]
+fn test_file_pane_unloaded_collapsed_file_grace_period_golden() {
+    use std::sync::Arc;
+
+    use diffuse_tui::{
+        core::wire::{FileLoadState, RawFileSource},
+        event::{
+            Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+            handle_event,
+        },
+        file_browser::{FileTreeRowKind, build_file_tree},
+    };
+
+    let Some(out) = load_scrollbar_grab_drag() else {
+        return;
+    };
+
+    let mouse_ev = |kind: MouseEventKind, col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let key_ev = |code: KeyCode| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        diffuse_tui::render::DiffuseTheme::dark(),
+    )
+    .with_side_by_side(false);
+    state.show_file_browser = Some(true);
+    state.enable_async_on_demand();
+
+    let target_fi = (1..state.base_output.files.len())
+        .find(|&fi| {
+            let f = &state.base_output.files[fi];
+            !f.is_binary && f.hunks.iter().any(|h| !h.rows.is_empty())
+        })
+        .expect("golden must contain a non-binary file with diff rows after index 0");
+    let rendered_target = state.base_output.files[target_fi].clone();
+    let target_path = rendered_target.path.clone();
+    let target_raw = RawFileSource::Raw {
+        path: target_path.clone(),
+        diff: Arc::new(String::new()),
+        new_content: None,
+        old_content: None,
+    };
+
+    let make_unloaded = |state: &mut AppState| {
+        if !state.collapsed_files.contains(&target_fi) {
+            state.toggle_file_collapse(target_fi);
+        }
+        let f = &mut state.base_output.files[target_fi];
+        f.load_state = FileLoadState::Unloaded;
+        f.raw_source = Some(target_raw.clone());
+        f.hunks.clear();
+    };
+
+    let tree = build_file_tree(&state.base_output.files);
+    let target_tree_idx = tree
+        .iter()
+        .position(
+            |r| matches!(r.kind, FileTreeRowKind::File { file_idx, .. } if file_idx == target_fi),
+        )
+        .expect("target file must appear in file browser tree");
+
+    let click_target = |state: &mut AppState| {
+        state.goto_file_idx(0);
+        let _ = state.render_to_buffer(120, 40);
+        let header_offset = state.last_viewport_start;
+        let vh = state.viewport_height.max(1);
+        if target_tree_idx >= state.file_browser_scroll + vh {
+            state.file_browser_scroll = target_tree_idx;
+            let _ = state.render_to_buffer(120, 40);
+        }
+        let rel_row = target_tree_idx - state.file_browser_scroll;
+        handle_event(
+            state,
+            mouse_ev(
+                MouseEventKind::Down(MouseButton::Left),
+                1,
+                (header_offset + rel_row) as u16,
+            ),
+        );
+    };
+
+    // 1. Fast path (< SETTLE_GRACE_DELAY): stays on file 0 & collapsed until load arrives.
+    make_unloaded(&mut state);
+    click_target(&mut state);
+    assert_eq!(
+        state.current_file_idx(),
+        0,
+        "clicking an unloaded collapsed file must wait for the settle grace period before jumping"
+    );
+    assert!(
+        state.collapsed_files.contains(&target_fi),
+        "target file must stay collapsed until its load finishes or grace expires"
+    );
+    state.finish_on_demand_expand(target_fi, rendered_target.clone());
+    assert_eq!(state.current_file_idx(), target_fi);
+    assert!(
+        state.current_flat_row().is_some_and(|r| r.is_file_header()),
+        "fast-loaded file must jump atomically to its header"
+    );
+    assert!(!state.collapsed_files.contains(&target_fi));
+    assert!(
+        state
+            .flat
+            .iter()
+            .any(|r| r.file_idx == target_fi && !r.is_file_header()),
+        "fast-loaded file must already display its diff rows when jumping"
+    );
+
+    // 2. Slow path (>= SETTLE_GRACE_DELAY): grace expiry jumps & expands, then arms auto_scroll_on_load.
+    make_unloaded(&mut state);
+    click_target(&mut state);
+    assert_eq!(state.current_file_idx(), 0);
+    assert!(state.has_pending_file_jump());
+    assert!(
+        !state.poll_pending_file_jump_at(std::time::Instant::now()),
+        "grace window must not expire immediately"
+    );
+    assert!(
+        state.poll_pending_file_jump_at(
+            std::time::Instant::now() + diffuse_tui::app::SETTLE_GRACE_DELAY
+        ),
+        "grace window expiry must complete the deferred jump"
+    );
+    assert!(!state.has_pending_file_jump());
+    assert_eq!(state.current_file_idx(), target_fi);
+    assert!(!state.collapsed_files.contains(&target_fi));
+    state.finish_on_demand_expand(target_fi, rendered_target.clone());
+    assert!(
+        state
+            .flat
+            .iter()
+            .any(|r| r.file_idx == target_fi && !r.is_file_header()),
+        "diff rows must appear when the slow-path load completes"
+    );
+
+    // 3. Cancel path: pressing Down before load arrives cancels the pending jump.
+    make_unloaded(&mut state);
+    click_target(&mut state);
+    assert_eq!(state.current_file_idx(), 0);
+    assert!(state.has_pending_file_jump());
+    handle_event(&mut state, key_ev(KeyCode::Down));
+    assert!(!state.has_pending_file_jump());
+    let row_after_down = state.row_idx;
+    state.finish_on_demand_expand(target_fi, rendered_target);
+    assert_eq!(
+        state.row_idx, row_after_down,
+        "arriving load after cancellation must not yank the cursor"
+    );
+    assert!(
+        state.collapsed_files.contains(&target_fi),
+        "cancelled pending jump must leave the file collapsed"
+    );
+}

@@ -1,7 +1,23 @@
-use std::{sync::mpsc, thread, time::Instant};
+use std::{path::PathBuf, sync::mpsc, thread, time::Instant};
 
 use super::{AppState, SettleGate, SettleTick};
 use crate::{core::wire::OutputFile, types::FlatRow};
+
+/// Deferred jump to an unloaded collapsed file requested from the file browser
+/// or file finder, held for up to [`super::SETTLE_GRACE_DELAY`] so fast loads
+/// paint expanded content atomically without flashing a collapsed header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PendingFileJumpWait {
+    pub(crate) from_file_browser: bool,
+    pub(crate) gate: SettleGate,
+}
+
+/// Deferred jump target and settle gate for an unloaded collapsed file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingFileJump {
+    pub(crate) path: PathBuf,
+    pub(crate) wait: PendingFileJumpWait,
+}
 
 impl AppState {
     pub fn current_file_idx(&self) -> usize {
@@ -72,7 +88,22 @@ impl AppState {
                 self.hunk_meta[live_fi] =
                     Self::build_file_hunk_meta(&self.active_output().files[live_fi]);
             }
-            if !self.collapsed_files.contains(&live_fi) {
+            let pending_jump = self
+                .pending_file_jump
+                .as_ref()
+                .is_some_and(|pj| pj.path == path)
+                .then(|| self.pending_file_jump.take())
+                .flatten();
+            if let Some(pj) = pending_jump {
+                self.collapsed_files.remove(&live_fi);
+                self.rebuild_flat_preserving_cursor(live_fi);
+                self.recalculate_line_num_width();
+                if pj.wait.from_file_browser {
+                    self.file_browser_last_synced_file = Some(live_fi);
+                }
+                self.goto_file_idx(live_fi);
+                self.auto_scroll_on_load = None;
+            } else if !self.collapsed_files.contains(&live_fi) {
                 self.rebuild_flat_preserving_cursor(live_fi);
                 self.recalculate_line_num_width();
                 if let Some((target_fi, expected_row, expected_scroll)) = self.auto_scroll_on_load
@@ -82,13 +113,22 @@ impl AppState {
                 {
                     self.adjust_scroll_for_expanded_file(live_fi);
                 }
+                self.auto_scroll_on_load = None;
+            } else {
+                self.auto_scroll_on_load = None;
             }
-            self.auto_scroll_on_load = None;
             self.on_file_loaded_for_search(live_fi);
         } else {
             // File dropped by the active projection after loading.
             if let Some(removed_fi) = prev_active_fi {
                 self.shift_file_indices_after_remove(removed_fi);
+            }
+            if self
+                .pending_file_jump
+                .as_ref()
+                .is_some_and(|pj| pj.path == path)
+            {
+                self.pending_file_jump = None;
             }
             self.auto_scroll_on_load = None;
             self.hunk_meta = Self::build_hunk_meta(self.active_output());
@@ -185,6 +225,45 @@ impl AppState {
             return true;
         }
         false
+    }
+
+    /// Whether a deferred file-jump grace window is currently active.
+    #[must_use]
+    pub fn has_pending_file_jump(&self) -> bool {
+        self.pending_file_jump.is_some()
+    }
+
+    /// Complete a deferred jump to an unloaded collapsed file once its
+    /// [`super::SETTLE_GRACE_DELAY`] window expires.
+    pub fn poll_pending_file_jump(&mut self) -> bool {
+        self.poll_pending_file_jump_at(Instant::now())
+    }
+
+    /// Deterministic timestamped variant of [`Self::poll_pending_file_jump`].
+    pub fn poll_pending_file_jump_at(&mut self, now: Instant) -> bool {
+        let Some(ref mut pj) = self.pending_file_jump else {
+            return false;
+        };
+        if pj.wait.gate.poll(now, false) != SettleTick::GraceExpired {
+            return false;
+        }
+        let Some(pj) = self.pending_file_jump.take() else {
+            return false;
+        };
+        let Some(fi) = self.active_file_idx_for_path(&pj.path) else {
+            return false;
+        };
+        if self.collapsed_files.contains(&fi) {
+            self.toggle_file_collapse(fi);
+        }
+        if pj.wait.from_file_browser {
+            self.file_browser_last_synced_file = Some(fi);
+        }
+        self.goto_file_idx(fi);
+        if !self.is_file_loaded(fi) {
+            self.auto_scroll_on_load = Some((fi, self.row_idx, self.scroll));
+        }
+        true
     }
 
     pub fn poll_on_demand(&mut self) -> bool {

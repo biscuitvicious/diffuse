@@ -26,7 +26,7 @@ impl AppState {
         if let Some(finder) = self.file_finder.take()
             && let Some(fi) = finder.selected_file_idx()
         {
-            self.goto_file_idx(fi);
+            self.goto_file_and_expand(fi, false);
         }
     }
 }

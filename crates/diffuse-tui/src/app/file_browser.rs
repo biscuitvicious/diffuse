@@ -222,7 +222,7 @@ impl AppState {
 
     /// Handle left-click on a content row in the file browser pane: jumps to
     /// the clicked file (or topmost descendant file when clicking a directory),
-    /// matching `@filename` / `n`/`p`.
+    /// expanding it automatically if it is collapsed.
     pub(crate) fn on_file_browser_click(&mut self, rel_row: usize) {
         let tree_idx = self.file_browser_scroll + rel_row;
         let tree = self.file_browser_tree();
@@ -233,8 +233,7 @@ impl AppState {
             }) = tree.get(target_idx)
         {
             let fi = *file_idx;
-            self.file_browser_last_synced_file = Some(fi);
-            self.goto_file_idx(fi);
+            self.goto_file_and_expand(fi, true);
         }
     }
 }

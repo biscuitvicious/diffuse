@@ -238,6 +238,10 @@ pub struct AppState {
     /// Preserved while streaming, invalidated if the user moves cursor or makes
     /// any UI state change.
     pub(crate) auto_scroll_on_load: Option<(usize, usize, usize)>,
+    /// Deferred jump from a file-browser click or file-finder confirmation on
+    /// an unloaded collapsed file, waiting up to [`SETTLE_GRACE_DELAY`] so fast
+    /// loads settle in one atomic paint without flashing a collapsed header.
+    pub(crate) pending_file_jump: Option<load::PendingFileJump>,
     /// Cached visual geometry (see geometry.rs); cleared by bump_content /
     /// bump_notes on any content or notes mutation.
     pub(crate) geo_cache: [Option<Arc<geometry::CachedGeometry>>; 2],

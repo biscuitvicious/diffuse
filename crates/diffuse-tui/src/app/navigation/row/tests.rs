@@ -992,3 +992,120 @@ fn test_jump_to_opposing_move_side() {
     state.send_char('%');
     assert_eq!(state.row_idx, src_pos, "% jumps to opposing move");
 }
+
+#[test]
+fn test_goto_file_and_expand_binary_and_async_unloaded_branches() {
+    use std::sync::Arc;
+
+    use crate::core::wire::{FileLoadState, OutputFile, RawFileSource};
+
+    let mut out = sample_output();
+    // File 1: binary file marked collapsed.
+    out.files.push(OutputFile {
+        path: PathBuf::from("image.png"),
+        is_binary: true,
+        ..Default::default()
+    });
+    // File 2: unloaded lazy-collapsed text file with a raw source.
+    out.files.push(OutputFile {
+        path: PathBuf::from("lazy.rs"),
+        load_state: FileLoadState::Unloaded,
+        raw_source: Some(RawFileSource::Raw {
+            path: PathBuf::from("lazy.rs"),
+            diff: Arc::new(String::from(
+                "diff --git a/lazy.rs b/lazy.rs\n--- a/lazy.rs\n+++ b/lazy.rs\n@@ -1 +1,2 @@\n a\n+b\n",
+            )),
+            new_content: None,
+            old_content: None,
+        }),
+        ..Default::default()
+    });
+
+    let mut state = AppState::new(
+        out,
+        "repo".into(),
+        temp_notes_path(),
+        crate::render::DiffuseTheme::dark(),
+    );
+    state.enable_async_on_demand();
+    state.collapsed_files.insert(1);
+    state.collapsed_files.insert(2);
+    state.rebuild_flat_preserving_cursor(0);
+
+    // Binary file stays collapsed while cursor jumps to its header.
+    state.goto_file_and_expand(1, false);
+    assert_eq!(state.current_file_idx(), 1);
+    assert!(
+        state.current_flat_row().is_some_and(|r| r.is_file_header()),
+        "goto_file_and_expand must land on binary file header"
+    );
+    assert!(
+        state.collapsed_files.contains(&1),
+        "binary file must remain collapsed"
+    );
+
+    // Unloaded collapsed file in async mode defers jumping, keeps the file
+    // collapsed, and reuses `loading_gate` on repeated clicks so the grace
+    // deadline cannot slide forward.
+    let earlier_gate = crate::app::SettleGate::start(
+        std::time::Instant::now() - std::time::Duration::from_millis(60),
+    );
+    state.goto_file_and_expand(2, true);
+    assert_eq!(
+        state.current_file_idx(),
+        1,
+        "unloaded collapsed file must wait for grace period before jumping"
+    );
+    assert!(state.collapsed_files.contains(&2));
+    assert!(state.has_pending_file_jump());
+    state.loading_gate = Some(earlier_gate);
+    state.goto_file_and_expand(2, true);
+    assert_eq!(
+        state.pending_file_jump.as_ref().map(|pj| pj.wait.gate),
+        Some(earlier_gate),
+        "repeated click on the same loading file must reuse loading_gate"
+    );
+
+    // Once the grace window expires, it jumps, expands, updates
+    // `file_browser_last_synced_file`, and arms `auto_scroll_on_load`.
+    assert!(
+        state.poll_pending_file_jump_at(std::time::Instant::now() + crate::app::SETTLE_GRACE_DELAY)
+    );
+    assert_eq!(state.current_file_idx(), 2);
+    assert_eq!(state.file_browser_last_synced_file, Some(2));
+    assert!(
+        state.current_flat_row().is_some_and(|r| r.is_file_header()),
+        "goto_file_and_expand must land on unloaded file header"
+    );
+    assert!(
+        !state.collapsed_files.contains(&2),
+        "unloaded file must be removed from collapsed_files"
+    );
+    assert_eq!(
+        state.auto_scroll_on_load,
+        Some((2, state.row_idx, state.scroll)),
+        "auto_scroll_on_load must track the post-jump row and scroll"
+    );
+
+    // Projection-dropped file clears `pending_file_jump` cleanly.
+    state.set_projection_mode(crate::types::ProjectionMode::Left);
+    state.pending_file_jump = Some(crate::app::load::PendingFileJump {
+        path: PathBuf::from("dropped.rs"),
+        wait: crate::app::load::PendingFileJumpWait {
+            from_file_browser: true,
+            gate: crate::app::SettleGate::start(std::time::Instant::now()),
+        },
+    });
+    state.finish_on_demand_expand(
+        99,
+        OutputFile {
+            path: PathBuf::from("dropped.rs"),
+            status: crate::core::wire::FileStatus::Added,
+            ..Default::default()
+        },
+    );
+    assert!(
+        !state.has_pending_file_jump(),
+        "pending_file_jump must be cleared when a loaded file is dropped by projection"
+    );
+}

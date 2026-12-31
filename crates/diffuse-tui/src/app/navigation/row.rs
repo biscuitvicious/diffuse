@@ -188,6 +188,51 @@ impl AppState {
         self.jump_to_row_top(first);
     }
 
+    /// Jump to file `fi`'s header row, automatically expanding `fi` first if
+    /// it is currently collapsed (no-op for binary or already-expanded files).
+    ///
+    /// When `fi` is collapsed, non-binary, unloaded (with a `raw_source`), and
+    /// async on-demand loading is enabled, the jump is deferred for up to
+    /// [`crate::app::SETTLE_GRACE_DELAY`] so fast loads paint expanded content
+    /// in a single frame without flashing a collapsed header.
+    pub(crate) fn goto_file_and_expand(&mut self, fi: usize, from_file_browser: bool) {
+        let defer = self.on_demand_tx.is_some()
+            && self.collapsed_files.contains(&fi)
+            && self
+                .active_output()
+                .files
+                .get(fi)
+                .is_some_and(|f| !f.is_binary && !f.is_loaded() && f.raw_source.is_some());
+        if defer && let Some(path) = self.active_output().files.get(fi).map(|f| f.path.clone()) {
+            let gate = if self.loading_files.contains(&fi) {
+                self.loading_gate
+                    .unwrap_or_else(|| crate::app::SettleGate::start(std::time::Instant::now()))
+            } else {
+                crate::app::SettleGate::start(std::time::Instant::now())
+            };
+            self.request_file_load(fi);
+            self.pending_file_jump = Some(crate::app::load::PendingFileJump {
+                path,
+                wait: crate::app::load::PendingFileJumpWait {
+                    from_file_browser,
+                    gate,
+                },
+            });
+            return;
+        }
+        self.pending_file_jump = None;
+        if self.collapsed_files.contains(&fi) {
+            self.toggle_file_collapse(fi);
+        }
+        if from_file_browser {
+            self.file_browser_last_synced_file = Some(fi);
+        }
+        self.goto_file_idx(fi);
+        if self.auto_scroll_on_load.is_some() {
+            self.auto_scroll_on_load = Some((fi, self.row_idx, self.scroll));
+        }
+    }
+
     /// Position cursor at `target_row` with its first visual line at the top
     /// of the viewport (no jump margin), clamped to the scrollable range.
     pub(crate) fn jump_to_row_top(&mut self, target_row: usize) {

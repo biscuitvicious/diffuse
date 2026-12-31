@@ -208,6 +208,7 @@ impl AppState {
         }
         self.loading_files.clear();
         self.loading_gate = None;
+        self.pending_file_jump = None;
         self.cancel_gap_expand();
         self.auto_scroll_on_load = None;
         self.file_browser_last_synced_file = None;
@@ -247,6 +248,7 @@ impl AppState {
 
         self.loading_files.clear();
         self.loading_gate = None;
+        self.pending_file_jump = None;
         self.cancel_gap_expand();
         self.auto_scroll_on_load = None;
         self.file_browser_last_synced_file = None;
@@ -398,6 +400,7 @@ impl AppState {
         self.collapsed_files.clear();
         self.loading_files.clear();
         self.loading_gate = None;
+        self.pending_file_jump = None;
         self.row_idx = 0;
         self.vis_line = 0;
         self.scroll = 0;

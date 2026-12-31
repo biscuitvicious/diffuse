@@ -85,6 +85,17 @@ impl AppState {
                 | TuiCommand::MouseClick { .. }
         ) {
             self.clear_pending_search_jump();
+            self.pending_file_jump = None;
+        }
+        if matches!(
+            cmd,
+            TuiCommand::Dismiss
+                | TuiCommand::ToggleCollapseFile(_)
+                | TuiCommand::ToggleProjectionLeft
+                | TuiCommand::ToggleProjectionRight
+                | TuiCommand::SetProjectionMode(_)
+        ) {
+            self.pending_file_jump = None;
         }
         // Shift-Up/Down creates a transient selection round: any command other
         // than continuing the Shift selection, acting on the selected range,
