@@ -1,23 +1,23 @@
 # diffuse — Wire Format Specification
 
-This document specifies the frozen JSON and JSON Lines (JSONL) wire format contracts implemented by the `diffuse` diff analysis engine. The wire format serves as the public serialized interface between the native Rust engine and consuming frontends, including the interactive terminal UI (`diffuse-tui`), the CLI `--json` and streaming output modes, and external tooling.
+This document specifies the JSON and JSON Lines (JSONL) wire format contracts implemented by the `diffuse` diff analysis engine. The wire format serves as the public serialized interface between the native Rust engine and consuming frontends, including the interactive terminal UI (`diffuse-tui`), the CLI `--json` and `--jsonl` output modes, and external tooling.
 
 ---
 
 ## 1. Design Principles & Architecture
 
-The wire format is optimized around three core architectural tenets:
+The wire format is organized around three core architectural tenets:
 
-1. **Zero Text Redundancy**: Traditional diff formats duplicate line text multiple times (pre-image text, post-image text, and intra-line subword slices). Diffuse serializes text strictly within token runs (`OutputRun`). Complete pre- and post-image line contents are projected on demand via monoidal reconstruction:
-   $$\text{new\_text}(R) = \sum_{r \in R, r.\text{kind} \neq \text{Del}} r.\text{text}, \quad \text{old\_text}(R) = \sum_{r \in R, r.\text{kind} \neq \text{Add}} r.\text{text}$$
-2. **Compact Positional Tuple Encoding**: In line-by-line diff streams, 98% or more of payload records represent line modifications within hunks. Repeating dictionary keys (`"kind"`, `"runs"`, `"newLine"`) incurs substantial serialization and parsing overhead. High-frequency elements—token runs (`OutputRun`) and line rows (`OutputRow`)—are encoded as positional JSON tuples (arrays).
-3. **Heterogeneous Protocol Framing**: Structural framing records (`FileHeader`, `HunkHeader`, `FileFooter`) are serialized as typed JSON objects with an explicit discriminator `"t"`. Row records are serialized strictly as JSON arrays, allowing line parsers to distinguish structural metadata from hunk content via single-byte prefix inspection (`{` vs. `[`).
+1. **Zero Text Redundancy**: Traditional diff formats duplicate line text multiple times (pre-image text, post-image text, and intra-line subword slices). *diffuse* serializes text strictly within token runs (`OutputRun`). Complete pre- and post-image line contents are projected on demand via monoidal reconstruction (`runs_new_text` and `runs_old_text`):
+   $$\text{new\_text}(R) = \sum_{r \in R,\; r.\text{kind} \notin \{\text{Del}, \text{MovedSrc}\}} r.\text{text}, \quad \text{old\_text}(R) = \sum_{r \in R,\; r.\text{kind} \notin \{\text{Add}, \text{MovedTgt}\}} r.\text{text}$$
+2. **Compact Positional Token Batches**: Within every row, contiguous token runs sharing a `RunKind` are grouped into positional arrays (`[sign, [text, color?, sgr?], ...]`), eliminating repeated dictionary keys across high-frequency sub-line tokens.
+3. **Uniform Object Record Framing**: All JSONL stream records (`file_header`, `hunk_header`, `row`, `file_footer`) are serialized as JSON objects discriminated by `"t"`. High-frequency `row` records use compact single-letter keys (`t`, `k`, `ol`, `nl`, `r`, `ms`, `ws`, `g`) and omit absent or default fields.
 
 ---
 
 ## 2. Streaming JSONL Protocol (`wire.jsonl`)
 
-The streaming protocol emits a line-delimited sequence of JSON records. Each line is an independent, valid JSON record terminated by a newline (`\n`).
+The streaming protocol emits a line-delimited sequence of JSON records. Each line is an independent, valid JSON object terminated by a newline (`\n`).
 
 ### 2.1 Stream Record Grammar
 
@@ -25,28 +25,26 @@ A valid JSONL stream conforms to the following state grammar per file diff:
 
 $$\text{Stream} \to (\text{FileHeader} \cdot (\text{HunkHeader} \cdot \text{Row}^*)^* \cdot \text{FileFooter})^*$$
 
-Records are uniformly framed as JSON Objects (`{ ... }`) containing a type discriminator tag field `"t"`:
+Every record contains a type discriminator field `"t"`:
 - `"file_header"`: File-level diff metadata header.
-- `"hunk_header"`: Hunk boundary coordinates.
-- `"row"`: Line-level token rows (`OutputRow`).
-- `"file_footer"`: File summary statistics and review notes.
+- `"hunk_header"`: Hunk boundary coordinates and row count.
+- `"row"`: Line-level token row (`OutputRow`).
+- `"file_footer"`: File summary counts, syntax fences, and review notes.
 
-```
-+----------------------------------------------------------------------------------------------------------------------+
-| {"t":"file_header", "path":"src/main.rs", ...}                                                                       | -> FileHeader
-|   {"t":"hunk_header", "oldStart":1, "newStart":1, ...}                                                               | -> HunkHeader
-|     {"t":"row", "k":"ctx", "ol":1, "nl":1, "r":[[" ", ["fn main() {"]]]}                                            | -> OutputRow (Line)
-|     {"t":"row", "k":"mod", "ol":2, "nl":2, "r":[["-", ["    old();"]], ["+", ["    new();", "kw"]]]}                | -> OutputRow (Line)
-|     {"t":"row", "k":"ctx", "ol":3, "nl":3, "r":[[" ", ["}"]]]}                                                      | -> OutputRow (Line)
-|   {"t":"file_footer", "path":"src/main.rs", ...}                                                                     | -> FileFooter
-+----------------------------------------------------------------------------------------------------------------------+
+```text
+{"t":"file_header","path":"src/main.rs","status":"modified","newLineCount":3,"oldLineCount":3,"hunkCount":1}
+{"t":"hunk_header","oldStart":1,"oldCount":3,"newStart":1,"newCount":3,"rowCount":3}
+{"t":"row","k":"ctx","ol":1,"nl":1,"r":[[" ",["fn ","kw"],["main","fn"],["() {","pnc"]]]}
+{"t":"row","k":"mod","ol":2,"nl":2,"r":[[" ",["    "]],["-",["old();"]],["+",["new","fn"],["();","pnc"]]]}
+{"t":"row","k":"ctx","ol":3,"nl":3,"r":[[" ",["}","pnc"]]]}
+{"t":"file_footer","path":"src/main.rs","counts":{"adds":0,"dels":0,"mods":1,"movs":0}}
 ```
 
 ---
 
 ## 3. Row Record Specification (`OutputRow`)
 
-Every line within a diff hunk is serialized as a single-letter keyed JSON dictionary record:
+Every line within a diff hunk is serialized as a single-letter keyed JSON object:
 
 $$\text{RowRecord} = \{\text{"t"}: \text{"row"}, \text{"k"}: \text{kind}, \dots\}$$
 
@@ -55,50 +53,50 @@ $$\text{RowRecord} = \{\text{"t"}: \text{"row"}, \text{"k"}: \text{kind}, \dots\
 | Key | Field | JSON Type | Description |
 | :---: | :--- | :--- | :--- |
 | **`t`** | `type` | `string` | Record discriminator, always `"row"`. |
-| **`k`** | `kind` | `string` | Canonical row classification: `"ctx"`, `"add"`, `"del"`, `"mod"`, `"mov"`, `"file"`, `"sep"`. |
-| **`ol`** | `old_line` *(optional)* | `integer` | 1-based coordinate in pre-image file. Omitted when not present (e.g. additions). |
-| **`nl`** | `new_line` *(optional)* | `integer` | 1-based coordinate in post-image file. Omitted when not present (e.g. deletions). |
-| **`r`** | `runs` *(optional)* | `array` | Sequence of batched diff runs (`[sign, ...syntax_runs]`). **Omitted for blank rows** where runs are empty. |
+| **`k`** | `kind` | `string` | Canonical emitted row classification: `"ctx"`, `"add"`, `"del"`, `"mod"`, `"mov"`, `"file"`. (`RowKind::Sep` is marked `skip_serializing` and is never emitted on the wire.) |
+| **`ol`** | `old_line` *(optional)* | `integer` | 1-based coordinate in pre-image file. Omitted when absent (e.g. additions). |
+| **`nl`** | `new_line` *(optional)* | `integer` | 1-based coordinate in post-image file. Omitted when absent (e.g. deletions). |
+| **`r`** | `runs` *(optional)* | `array` | Sequence of batched diff runs (`[sign, ...syntax_runs]`). **Omitted for blank rows** where `runs` is empty. |
 | **`ms`** | `mov_side` *(optional)* | `string` | Move side indicator: `"src"` (origin) or `"tgt"` (destination). Omitted when not a relocation row. |
-| **`ws`** | `wholesale` *(optional)* | `boolean` | `true` when subword alignment was bypassed due to low entropy/drastic rewrite. Omitted when `false`. |
-| **`g`** | `group` *(optional)* | `object` | Peer reflow group identity: `{"id": <u32>, "slot": <usize>, "n": <usize>, "m": <usize>}`. Omitted when not part of an N \u2192 M reflow group. |
+| **`ws`** | `wholesale` *(optional)* | `boolean` | `true` when subword alignment was bypassed due to a wholesale rewrite. Omitted when `false`. |
+| **`g`** | `group` *(optional)* | `object` | Peer reflow group identity: `{"id": <u32>, "slot": <usize>, "slots": <usize>, "n": <usize>, "m": <usize>}` (`"slots"` is omitted only when `0` in legacy snapshots). Omitted when not part of an N → M reflow group. |
 
 ### 3.2 Concrete Row Examples
 
 1. **Context Row**:
    ```json
-   {"t": "row", "k": "ctx", "ol": 42, "nl": 42, "r": [[" ", ["fn calculate() {"]]]}
+   {"t":"row","k":"ctx","ol":42,"nl":42,"r":[[" ",["fn ","kw"],["calculate","fn"],["() {","pnc"]]]}
    ```
 2. **Blank Context Row** *(omits `"r"`)*:
    ```json
-   {"t": "row", "k": "ctx", "ol": 43, "nl": 43}
+   {"t":"row","k":"ctx","ol":43,"nl":43}
    ```
 3. **Deletion Row**:
    ```json
-   {"t": "row", "k": "del", "ol": 10, "r": [["-", ["    let count = 0;"]]]}
+   {"t":"row","k":"del","ol":10,"r":[["-",["    let count = 0;"]]]}
    ```
 4. **Addition Row**:
    ```json
-   {"t": "row", "k": "add", "nl": 15, "r": [["+", ["    let mut count = 0;", "kw"]]]}
+   {"t":"row","k":"add","nl":15,"r":[["+",["    "],["let mut ","kw"],["count "],["= ","op"],["0","num"],[";","pnc"]]]}
    ```
 5. **Modified Row with Subword Highlighting**:
    ```json
-   {"t": "row", "k": "mod", "ol": 25, "nl": 27, "r": [[" ", ["    let "]], ["-", ["old_value"]], ["+", ["new_value", "ty"]], [" ", [" = 1;"]]]}
+   {"t":"row","k":"mod","ol":25,"nl":27,"r":[[" ",["    "],["let ","kw"]],["-",["old_value"]],["+",["new_value","ty"]],[" ",[" = ","op"],["1","num"],[";","pnc"]]]}
    ```
 6. **Relocated Block Destination**:
    ```json
-   {"t": "row", "k": "mov", "nl": 88, "ms": "tgt", "r": [["+", ["pub fn helper() {}", "fn"]]]}
+   {"t":"row","k":"mov","nl":88,"ms":"tgt","r":[["+",["pub fn ","kw"],["helper","fn"],["() {}","pnc"]]]}
    ```
 7. **Grouped Peer Row**:
    ```json
-   {"t": "row", "k": "add", "nl": 142, "r": [["+", ["    additional_field: true,"]]], "g": {"id": 7, "slot": 2, "n": 2, "m": 3}}
+   {"t":"row","k":"add","nl":142,"r":[["+",["    additional_field"],[" : ","pnc"],["true","lit"],[",","pnc"]]],"g":{"id":7,"slot":2,"slots":3,"n":2,"m":3}}
    ```
 
 ---
 
 ## 4. Batched Token Run Specification (`OutputRun` & `Batch`)
 
-Token runs are grouped into contiguous **batches** by diff classification (`RunKind`). Each batch is serialized as a variadic JSON array where the first element is the diff category sign, followed by zero or more syntax runs:
+Token runs are grouped into contiguous **batches** by diff classification (`RunKind`). Each batch is serialized as a variadic JSON array where the first element is the diff category sign, followed by one or more syntax runs:
 
 $$[\text{sign}, \text{syntax\_run}_1, \text{syntax\_run}_2, \dots]$$
 
@@ -111,8 +109,10 @@ The first element of every batch identifies the diff category for all contained 
 | `" "` | Context (`Ctx`) | Unchanged text present in both pre- and post-image. |
 | `"-"` | Deletion (`Del`) | Text deleted from pre-image. |
 | `"+"` | Addition (`Add`) | Text added in post-image. |
-| `"<"` | Moved Source (`MovedSrc`) | Reflow-moved source text that left this line. |
-| `">"` | Moved Target (`MovedTgt`) | Reflow-moved target text that entered this line. |
+| `"<"` | Moved Source (`MovedSrc`) | Reflow-moved source text that left this line (old-side only; `is_del_like()`). |
+| `">"` | Moved Target (`MovedTgt`) | Reflow-moved target text that entered this line (new-side only; `is_add_like()`). |
+
+When deserializing signs, `"_"` is also accepted as an alias for `" "` (`Ctx`).
 
 ### 4.2 Syntax Run Representations
 
@@ -128,23 +128,25 @@ Individual syntax runs inside a batch carry text, syntax coloring, and optional 
    $$[\text{"<text>"}, \text{"<color>"} \mid \text{null}, \text{sgr}]$$
    *Example*: `["# Architecture", "dlm", 1]` (heading with SGR 1 bold)
 
-### 4.3 Compression & Delimiter Whitespace Absorption
+### 4.3 Compression & Whitespace Absorption
 
-During serialization, contiguous runs within each batch are automatically optimized:
+During serialization, contiguous runs within each batch are automatically compacted:
+
 1. **Style Coalescing**: Adjacent runs with identical `(color, sgr)` combine into a single text slice.
-2. **Whitespace Absorption**: Trailing delimiter spaces fold directly into preceding tokens (e.g. `["let ", "kw"]`), and surrounding spaces fold into operators (e.g. `[" = ", "op"]`).
-3. **Zero Overhead for Blank Lines**: Lines containing no text serialize with an empty batches handle `[]`.
+2. **Whitespace Absorption**: Per `TokenColor`, trailing whitespace folds into `kw`, `op`, `pnc`, and `ty` (e.g. `["let ", "kw"]`), and leading whitespace folds into `op` and `pnc` (e.g. `[" = ", "op"]`).
+3. **Blank Rows**: Rows with no runs omit the `"r"` field entirely (`skip_serializing_if = "Option::is_none"`).
 
 ---
 
 ## 5. Canonical Semantic Color Abbreviations
 
-The engine uses canonical semantic color identifiers. Renderers map these identifiers to active terminal themes (`DiffuseTheme`).
+The engine emits compact semantic color codes defined in [`crates/diffuse-syntax/src/color.rs`](../crates/diffuse-syntax/src/color.rs). Renderers map these identifiers to active terminal themes (`DiffuseTheme`). `TokenColor::Default` serializes as `null` (or is omitted in 1-element syntax runs).
 
 | Code | Semantic Category | Typical Highlight Description |
 | :---: | :--- | :--- |
-| **`op`** | Syntax | Operators, punctuation, and structural symbols (`=`, `+`, `->`, `;`). |
-| **`kw`** | Syntax | Control flow and language keywords (`fn`, `pub`, `match`, `return`). |
+| **`op`** | Syntax | Operators (`=`, `+`, `->`, `&&`, `\|\|`). |
+| **`pnc`** | Syntax | Punctuation and structural delimiters (`;`, `,`, `::`, `()`, `{}`, `[]`). |
+| **`kw`** | Syntax | Control flow, language keywords, and preprocessor directives (`fn`, `pub`, `match`, `#include`). |
 | **`fn`** | Syntax | Function, method, and macro identifiers. |
 | **`ty`** | Syntax | Type names, structs, traits, and primitive types. |
 | **`str`** | Syntax | String literals. |
@@ -170,21 +172,17 @@ The engine uses canonical semantic color identifiers. Renderers map these identi
 
 ## 6. Structural Framing Records
 
-Structural framing records encapsulate file boundaries, metrics, and coordinate systems.
+Structural framing records encapsulate file boundaries, metrics, syntax fences, and review notes.
 
 ### 6.1 `FileHeader` (`t = "file_header"`)
 
-Emitted at the initiation of a file diff.
+Emitted at the start of each file diff:
 
 ```json
 {
   "t": "file_header",
   "path": "crates/diffuse-core/src/wire.rs",
-  "oldPath": null,
-  "oldMode": null,
-  "newMode": null,
   "status": "modified",
-  "isBinary": false,
   "oldBytes": 38619,
   "newBytes": 41205,
   "newLineCount": 1109,
@@ -194,13 +192,17 @@ Emitted at the initiation of a file diff.
 ```
 
 - `path`: Target file path in post-image.
-- `oldPath`: Source file path in pre-image (populated on renames/copies).
-- `status`: Change status: `"modified"`, `"added"`, `"deleted"`, `"renamed"`, `"copied"`, `"typechange"`.
-- `oldBytes` / `newBytes`: Byte sizes of old and new file snapshots.
+- `oldPath` *(optional)*: Source file path in pre-image; omitted when `None` (populated on renames).
+- `oldMode` / `newMode` *(optional)*: File mode strings; omitted when `None`.
+- `status`: Change status (`FileStatus`): `"added"`, `"deleted"`, `"modified"`, `"renamed"`, `"untracked"`, `"mode_changed"`, or `"unmodified"`.
+- `isBinary` *(optional)*: `true` for binary files; omitted when `false`.
+- `oldBytes` / `newBytes` *(optional)*: Byte sizes of old and new file snapshots; omitted when `None`.
+- `oldLineCount` / `newLineCount`: Total line counts of old and new snapshots.
+- `hunkCount`: Number of `hunk_header` records following for this file.
 
 ### 6.2 `HunkHeader` (`t = "hunk_header"`)
 
-Emitted before the rows of each unified diff hunk.
+Emitted before the rows of each unified diff hunk:
 
 ```json
 {
@@ -209,19 +211,18 @@ Emitted before the rows of each unified diff hunk.
   "oldCount": 25,
   "newStart": 715,
   "newCount": 90,
-  "rowCount": 95,
-  "section": "impl OutputRow"
+  "rowCount": 95
 }
 ```
 
 - `oldStart`, `oldCount`: Pre-image line coordinate range.
 - `newStart`, `newCount`: Post-image line coordinate range.
-- `rowCount`: Exact number of `OutputRow` lines that follow under this hunk.
-- `section`: Optional hunk header context banner string.
+- `rowCount`: Exact number of `"row"` records that follow under this hunk.
+- `section` *(optional, deserialization)*: Optional section context string; `emit_file_jsonl` omits it, and `HunkHeader` omits it when empty.
 
 ### 6.3 `FileFooter` (`t = "file_footer"`)
 
-Emitted upon completion of a file diff to provide verified metrics, syntax fences, and attached review notes.
+Emitted upon completion of a file diff with summary counts, optional syntax fences, and optional attached review notes:
 
 ```json
 {
@@ -233,15 +234,25 @@ Emitted upon completion of a file diff to provide verified metrics, syntax fence
     "mods": 5,
     "movs": 0,
     "notes": 2
-  },
-  "fences": [],
-  "notes": []
+  }
 }
 ```
 
-- `counts`: Aggregate diff metrics across the file.
-- `fences`: Identified fenced code blocks for syntax highlighting.
-- `notes`: Review notes attached to coordinates within this file.
+- `counts` (`FileCounts`): `adds`, `dels`, `mods`, `movs`, plus optional zero-omitted `notes`, `in_progress_notes`, and `resolved_notes` (snake_case).
+- `fences` *(optional)*: Array of `OutputFence` objects (`{"start": <u32>, "end": <u32>, "lang": <string>}`); omitted when empty.
+- `notes` *(optional)*: Array of `OutputNote` objects; omitted when empty. Each `OutputNote` contains:
+  - `id`: Unique note identifier.
+  - `file`: File path string.
+  - `location` (`NoteLocation`): Tagged object with `"kind"`:
+    - `{"kind": "file"}`
+    - `{"kind": "line", "coord": {"oldLineNum"?: <u32>, "newLineNum"?: <u32>}}`
+    - `{"kind": "range", "start": <DiffCoord>, "end": <DiffCoord>}`
+  - `text`: Raw note body text.
+  - `createdAt`: Creation timestamp (Unix epoch seconds).
+  - `runs`: Batched token runs for the classified Markdown note body.
+  - `contentHash` *(optional)*: Structural anchor hash (`LineHash`) for re-anchoring across reloads.
+  - `status` *(optional)*: Note status (`"inProgress"` or `"resolved"`); omitted when `"open"`.
+  - `originalSourceRows` *(optional)*: Captured `OutputRow` snapshots from note creation time; omitted when empty.
 
 ---
 
@@ -252,15 +263,10 @@ When invoked with `--json`, the engine emits the entire changeset as a single to
 ```json
 {
   "branch": "main",
-  "untrackedSkipped": [],
   "files": [
     {
       "path": "src/lib.rs",
-      "oldPath": null,
-      "oldMode": null,
-      "newMode": null,
       "status": "modified",
-      "isBinary": false,
       "oldBytes": 1200,
       "newBytes": 1350,
       "newLineCount": 45,
@@ -268,27 +274,26 @@ When invoked with `--json`, the engine emits the entire changeset as a single to
       "hunks": [
         {
           "oldStart": 1,
-          "oldCount": 10,
+          "oldCount": 2,
           "newStart": 1,
-          "newCount": 15,
+          "newCount": 3,
           "rows": [
-            ["ctx", 1, 1, ["_//! Crate docs"]],
-            ["add", null, 2, [["+pub mod wire;", "kwd"]]]
+            {"t": "row", "k": "ctx", "ol": 1, "nl": 1, "r": [[" ", ["//! Crate docs", "com"]]]},
+            {"t": "row", "k": "add", "nl": 2, "r": [["+", ["pub mod ", "kw"], ["wire"], [";", "pnc"]]]}
           ]
         }
       ],
       "counts": {
-        "adds": 5,
+        "adds": 1,
         "dels": 0,
         "mods": 0,
-        "movs": 0,
-        "notes": 0
-      },
-      "fences": [],
-      "notes": []
+        "movs": 0
+      }
     }
   ]
 }
 ```
 
-Notice that inside `OutputHunk.rows`, lines serialize using the exact same compact positional tuples (`["add", null, 2, [...]]`) as in the streaming protocol.
+- `branch` and `untrackedSkipped` are omitted when empty.
+- Optional `OutputFile` fields (`oldPath`, `oldMode`, `newMode`, `isBinary`, `oldBytes`, `newBytes`, `fences`, `notes`) are omitted when `None`, `false`, or empty.
+- Inside `OutputHunk.rows`, every row serializes using the exact same single-letter keyed object format (`{"t":"row","k":...}`) as in the streaming JSONL protocol.

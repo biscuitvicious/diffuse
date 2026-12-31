@@ -596,14 +596,12 @@ pub enum SubCommand {
     #[command(
         about = "Interactive terminal diff reviewer (default in git repository)",
         long_about = "Launch the interactive Ratatui-based terminal diff reviewer. Features include:\n\
-- Unified diff view with token-level syntax alignments\n\
+- Unified, side-by-side (\\ / | / b / F3), raw (R), and left/right projection (Ctrl+l / Ctrl+r) views with token-level syntax alignments\n\
 - Keyboard navigation (↑/↓ line, j/k hunk, n/p file, / and ? search, Ctrl+d/u, g/G)\n\
-- Inline review note drafting ('n') and viewing\n\
-- Note status cycling: 'x' (Open 💬 -> InProgress 🔄 -> Resolved ✅)\n\
-- Resolved notes toggle: 'z' (show/hide resolved notes)\n\
-- Original source lines toggle: 'S'\n\
-- File tree navigator and fuzzy jump ('o')\n\
-- Raw diff mode toggle ('R') and line wrapping toggle ('W')",
+- Inline review note drafting ('m'), status cycling ('x': Open 💬 -> InProgress 🔄 -> Resolved ✅), deletion ('d'), resolved notes toggle ('z'), and original source rows toggle ('S')\n\
+- File browser pane ('f'/F4), fuzzy file finder ('@'/F), and command palette (':'/Ctrl+p)\n\
+- Hunk Edit mode ('H') for staging ('s'), unstaging ('u'/'U'), discarding ('x'/'X'), and undoing (Ctrl+z)\n\
+- External editor launch ('o'), live staged/unstaged toggle ('t'), and theme toggle ('T'/Ctrl+t/F2)",
         after_help = "TYPICAL USAGE:
     diffuse review                  Review unstaged working tree changes
     diffuse review --staged         Review staged index changes
