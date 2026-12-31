@@ -14,9 +14,10 @@ git repository into frozen golden corpus directories conforming to tests/AGENTS.
 The recorded revision is resolved and pinned to short commit IDs or `<ref>^!`, ensuring \
 deterministic, byte-identical acceptance testing across engine changes.",
     after_help = "TYPICAL USAGE & EXAMPLES:
-    harvest HEAD~1..HEAD -o tests/golden/my-fixture
-    harvest WORKTREE -o tests/golden/my-worktree
-    harvest --exclude tests/golden -o tests/golden/my-fixture main..feature"
+    harvest HEAD~1..HEAD -o tests/golden/diffuse/my-fixture
+    harvest WORKTREE -o tests/golden/diffuse/my-worktree
+    harvest --repo tests/calcus -o tests/golden/calcus/c-4 <commit>^!
+    harvest --exclude tests/golden -o tests/golden/diffuse/my-fixture main..feature"
 )]
 pub struct Args {
     /// Git revision or range (e.g. HEAD~1..HEAD, main..feature, HEAD).
@@ -58,7 +59,7 @@ pub struct Args {
         value_name = "PATH",
         value_hint = clap::ValueHint::DirPath,
         help_heading = "Output",
-        help = "Output fixture directory path (e.g. tests/golden/<name>)"
+        help = "Output fixture directory path (e.g. tests/golden/<project>/<name>)"
     )]
     pub output: Option<PathBuf>,
 

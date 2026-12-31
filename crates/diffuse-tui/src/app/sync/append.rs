@@ -118,7 +118,7 @@ mod tests {
     fn test_streaming_append_file_multi_hunk_with_gap() {
         let wire_path = Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/golden/diffuse-2026-08/expect/wire.jsonl"
+            "/../../tests/golden/diffuse/pi-extension-rust-backend/expect/wire.jsonl"
         ));
         let Ok(jsonl_str) = fs::read_to_string(wire_path) else {
             return;

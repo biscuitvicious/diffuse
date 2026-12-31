@@ -496,7 +496,7 @@ fn dispatch_w_tape_pairs_reindented_blocks_with_true_sources() {
     } else {
         manifest.join("../../tests/golden")
     };
-    let corpus = dir.join("scrollbar-grab-drag/fixture");
+    let corpus = dir.join("diffuse/scrollbar-grab-drag/fixture");
     let Ok(old) =
         std::fs::read_to_string(corpus.join("old/crates/diffuse-tui/src/app/dispatch.rs"))
     else {

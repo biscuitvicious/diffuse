@@ -57,12 +57,13 @@ fn main() {
         });
 
     let mut exclude = args.exclude.clone();
-    if in_diffuse
-        && !exclude
-            .iter()
-            .any(|p| p == "tests/golden" || p == "tests/golden/")
-    {
-        exclude.push(OsString::from("tests/golden"));
+    if in_diffuse {
+        for dir in ["tests/golden", "tests/calcus"] {
+            let dir_slash = format!("{dir}/");
+            if !exclude.iter().any(|p| p == dir || p == dir_slash.as_str()) {
+                exclude.push(OsString::from(dir));
+            }
+        }
     }
 
     // `WORKTREE` diffs the (uncommitted) working tree against HEAD; any

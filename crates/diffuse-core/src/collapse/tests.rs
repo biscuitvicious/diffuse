@@ -1579,7 +1579,7 @@ fn test_multiline_to_single_line_collapse_reflow() {
 #[test]
 fn test_linenum_u32_lcs_collapse_walk_stepwise() {
     let patch_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/golden/linenum-u32/fixture/diff.patch");
+        .join("../../tests/golden/diffuse/linenum-u32/fixture/diff.patch");
     let Ok(patch) = std::fs::read_to_string(&patch_path) else {
         return;
     };
@@ -2446,21 +2446,21 @@ fn test_multiline_expansion_universal_unicode_delimiters_no_profile() {
 #[test]
 fn test_token_rs_line_722_not_wholesale_mod() {
     let Ok(old) = std::fs::read_to_string(
-        "../../tests/golden/container-compatibility/fixture/old/crates/diffuse-core/src/token.rs",
+        "../../tests/golden/diffuse/container-compatibility/fixture/old/crates/diffuse-core/src/token.rs",
     )
     .or_else(|_| {
         std::fs::read_to_string(
-            "tests/golden/container-compatibility/fixture/old/crates/diffuse-core/src/token.rs",
+            "tests/golden/diffuse/container-compatibility/fixture/old/crates/diffuse-core/src/token.rs",
         )
     }) else {
         return;
     };
     let Ok(new) = std::fs::read_to_string(
-        "../../tests/golden/container-compatibility/fixture/new/crates/diffuse-core/src/token.rs",
+        "../../tests/golden/diffuse/container-compatibility/fixture/new/crates/diffuse-core/src/token.rs",
     )
     .or_else(|_| {
         std::fs::read_to_string(
-            "tests/golden/container-compatibility/fixture/new/crates/diffuse-core/src/token.rs",
+            "tests/golden/diffuse/container-compatibility/fixture/new/crates/diffuse-core/src/token.rs",
         )
     }) else {
         return;

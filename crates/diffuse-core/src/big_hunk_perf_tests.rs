@@ -14,7 +14,7 @@ use crate::{PipelineOptions, pipeline::run_pipeline_full};
 fn load_render_txt() -> Option<Vec<String>> {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/golden/diffuse-2026-08/expect/pager.render.dark.txt"
+        "/../../tests/golden/diffuse/pi-extension-rust-backend/expect/pager.render.dark.txt"
     );
     Some(
         fs::read_to_string(path)

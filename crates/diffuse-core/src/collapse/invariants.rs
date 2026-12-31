@@ -266,7 +266,7 @@ mod tests {
     fn load_scrollbar_grab_drag_dispatch_hunk() -> Option<Hunk> {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let patch_path =
-            manifest_dir.join("../../tests/golden/scrollbar-grab-drag/fixture/diff.patch");
+            manifest_dir.join("../../tests/golden/diffuse/scrollbar-grab-drag/fixture/diff.patch");
         let patch = fs::read_to_string(&patch_path).ok()?;
         let files = crate::parse::parse_diff(&patch).unwrap();
         let dispatch = files

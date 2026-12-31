@@ -441,7 +441,7 @@ index 1111111..2222222 100644
 fn test_diffuse_golden_plan_md_hunk_divider() {
     let wire_path = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/golden/diffuse-2026-08/expect/wire.jsonl"
+        "/../../tests/golden/diffuse/pi-extension-rust-backend/expect/wire.jsonl"
     ));
     let Ok(jsonl_str) = fs::read_to_string(wire_path) else {
         return;

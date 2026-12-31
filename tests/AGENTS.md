@@ -27,28 +27,28 @@ discipline for any change in golden output.
 
 | corpus | rust walk | render golden | validation | notes |
 |---|---|---|---|---|
-| `expanded-diff-badge` | ✅ | ✅ | **100% validated** | Expanded-diff toggle, status bar badge, and multi-island subword evidence gate; hand-reviewed clean baseline |
-| `scrollbar-grab-drag` | ✅ | ✅ | **98% validated** | Scrollbar grab drag, 12% min size, touch velocity scaling, and dispatch extraction (minor residual niggles) |
-| `theme-scrollbar-palette` | ✅ | ✅ | 0% validated | Theme palette, scrollbar colors, and render extraction (unreviewed post-lattice rework) |
-| `theme-light-toggle` | ✅ | ✅ | 0% validated | Light theme, terminal luminance, and import alignment fixture |
-| `row-groups-contrast` | ✅ | ✅ | 0% validated | Row groups, dark theme context contrast, and goto buffer navigation |
-| `rust-lifetime-char` | ✅ | ✅ | 0% validated | Rust lifetimes distinction and language-specific char literal parsing |
-| `diffuse-2026-08` | ✅ | ✅ | 0% validated | The engine diffing its own repo |
-| `opt-1-cache-regex-window-slice` | ✅ | ✅ | 0% validated | Perf commit captured as fixture |
-| `opt-2-cache-markdown-regex` | ✅ | ✅ | 0% validated | Perf commit captured as fixture |
-| `opt-3-cache-lang-profile` | ✅ | ✅ | 0% validated | Perf commit captured as fixture |
-| `opt-4-manual-scanner-prefilter` | ✅ | ✅ | 0% validated | Reflow atomicity and delimiter alignment (unreviewed post-lattice rework) |
-| `diffuse-history-mid` | ✅ | ✅ | 0% validated | Pinned 100-commit window, absolute ids |
-| `untracked-files` | ✅ | ✅ | 0% validated | Untracked additions and status representation |
-| `review-notes` | ✅ | ✅ | 0% validated | Review notes anchoring, commit scoping isolation, and callouts |
-| `ansi-optimizer` | ✅ | ✅ | 0% validated | SGR transition collapsing and terminal escape sequence optimization |
-| `fn-return-tail` | ✅ | ✅ | 0% validated | Return type slot pairing and trailing delimiter boundary alignment |
-| `osc11-query-gate` | ✅ | ✅ | 0% validated | Terminal mode query gating and interactive reflow expansion |
-| `linenum-u32` | ✅ | ✅ | 0% validated | Primitive line numbers and non-zero constructor preconditions refactoring |
-| `viewport-scroll-boundaries` | ✅ | ✅ | 0% validated | Viewport scroll boundaries and reflow expansion |
-| `container-compatibility` | ✅ | ✅ | 0% validated | Container compatibility in Gotoh alignment and submodule commit pairing (unreviewed post-lattice rework) |
-| `diffcoord-anchoring` | ✅ | ✅ | 0% validated | Two-sided coordinate anchoring, multi-line ranges, rich markdown formatting, and unanchored source line preservation |
-| `os-native-paths` | ✅ | ✅ | 0% validated | OS-native `PathBuf`/`OsString` migration across 119 files, Windows/macOS path handling, and 6-target CI test matrix |
+| `diffuse/expanded-diff-badge` | ✅ | ✅ | **100% validated** | Expanded-diff toggle, status bar badge, and multi-island subword evidence gate; hand-reviewed clean baseline |
+| `diffuse/scrollbar-grab-drag` | ✅ | ✅ | **98% validated** | Scrollbar grab drag, 12% min size, touch velocity scaling, and dispatch extraction (minor residual niggles) |
+| `diffuse/theme-scrollbar-palette` | ✅ | ✅ | 0% validated | Theme palette, scrollbar colors, and render extraction (unreviewed post-lattice rework) |
+| `diffuse/theme-light-toggle` | ✅ | ✅ | 0% validated | Light theme, terminal luminance, and import alignment fixture |
+| `diffuse/row-groups-contrast` | ✅ | ✅ | 0% validated | Row groups, dark theme context contrast, and goto buffer navigation |
+| `diffuse/rust-lifetime-char` | ✅ | ✅ | 0% validated | Rust lifetimes distinction and language-specific char literal parsing |
+| `diffuse/pi-extension-rust-backend` | ✅ | ✅ | 0% validated | Pi review extension moved into workspace rendering from the Rust backend |
+| `diffuse/opt-1-cache-regex-window-slice` | ✅ | ✅ | 0% validated | Perf commit captured as fixture |
+| `diffuse/opt-2-cache-markdown-regex` | ✅ | ✅ | 0% validated | Perf commit captured as fixture |
+| `diffuse/opt-3-cache-lang-profile` | ✅ | ✅ | 0% validated | Perf commit captured as fixture |
+| `diffuse/opt-4-manual-scanner-prefilter` | ✅ | ✅ | 0% validated | Reflow atomicity and delimiter alignment (unreviewed post-lattice rework) |
+| `diffuse/diffuse-history-mid` | ✅ | ✅ | 0% validated | Pinned 100-commit window, absolute ids |
+| `synthetic/untracked-files` | ✅ | ✅ | 0% validated | Synthetic untracked additions and status representation |
+| `diffuse/review-notes` | ✅ | ✅ | 0% validated | Review notes anchoring, commit scoping isolation, and callouts |
+| `diffuse/ansi-optimizer` | ✅ | ✅ | 0% validated | SGR transition collapsing and terminal escape sequence optimization |
+| `diffuse/fn-return-tail` | ✅ | ✅ | 0% validated | Return type slot pairing and trailing delimiter boundary alignment |
+| `diffuse/osc11-query-gate` | ✅ | ✅ | 0% validated | Terminal mode query gating and interactive reflow expansion |
+| `diffuse/linenum-u32` | ✅ | ✅ | 0% validated | Primitive line numbers and non-zero constructor preconditions refactoring |
+| `diffuse/viewport-scroll-boundaries` | ✅ | ✅ | 0% validated | Viewport scroll boundaries and reflow expansion |
+| `diffuse/container-compatibility` | ✅ | ✅ | 0% validated | Container compatibility in Gotoh alignment and submodule commit pairing (unreviewed post-lattice rework) |
+| `diffuse/diffcoord-anchoring` | ✅ | ✅ | 0% validated | Two-sided coordinate anchoring, multi-line ranges, rich markdown formatting, and unanchored source line preservation |
+| `diffuse/os-native-paths` | ✅ | ✅ | 0% validated | OS-native `PathBuf`/`OsString` migration across 119 files, Windows/macOS path handling, and 6-target CI test matrix |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`,
@@ -59,8 +59,10 @@ interactive reviewer frames. `tests/golden/` is the single canonical copy.
 
 ## Fixture file structure per corpus
 
-All fixture files live under dedicated subdirectories `tests/golden/<corpus>/`
-as plain, uncompressed files for optimal git visual tracking and diffing.
+All fixture files live under dedicated subdirectories `tests/golden/<project>/<corpus>/`
+as plain, uncompressed files for optimal git visual tracking and diffing (for
+example, `tests/golden/diffuse/<corpus>/`, `tests/golden/synthetic/untracked-files/`,
+and `tests/golden/calcus/<lang>-<stage>/`).
 Frozen inputs live under `fixture/` as a sparse workspace-relative tree so the
 harness can pass them straight to `--old-dir`/`--new-dir`; expected outputs
 live under `expect/`:
@@ -94,7 +96,7 @@ single canonical copy of the Rust acceptance.
 
 ### 1. Pick the source repo and range
 
-- **Snapshot corpora** (`<repo>-<date>`, e.g. `diffuse-2026-08`): a small,
+- **Snapshot corpora** (`diffuse/<name>`, e.g. `diffuse/pi-extension-rust-backend`): a small,
   curated diff exercising the paths under development.
 - **History corpora** (`<repo>-history-mid`, e.g. `diffuse-history-mid`):
   a whole-evolution stress corpus — a fixed window of a repo's history
@@ -105,7 +107,7 @@ Always harvest with **absolute ranges** (`harvest` resolves any
 expression to short commit ids or `<ref>^!`, so the recorded revision can never
 re-resolve to a different window).
 When harvesting from the `diffuse` repository itself, `harvest` automatically
-excludes `tests/golden` from the diff and creates lightweight git tags (`<name>`
+excludes `tests/golden` and `tests/calcus` from the diff and creates lightweight git tags (`<name>`
 for single commits, or `<name>-beg` and `<name>-end` for multi-commit ranges)
 pointing to the harvested revisions. This provides direct reference parity and
 enables rendering the golden changeset via `diffuse <name>^!`.
@@ -113,7 +115,7 @@ enables rendering the golden changeset via `diffuse <name>^!`.
 ### 2. Harvest the corpus
 
 ```sh
-harvest -o tests/golden/<name> <base>..<head>
+harvest -o tests/golden/<project>/<name> <base>..<head>
 ```
 
 The harvester writes `fixture/diff.patch`, the old/new side snapshots as
@@ -139,7 +141,7 @@ signal.
 ### 4. Wire it in
 
 - [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) → `corpus_tests!`: add
-  `(<mod_name>, "<name>", <num_files>)` — asserts that the corpus parses into
+  `(<mod_name>, "<project>/<name>", <num_files>)` — asserts that the corpus parses into
   the exact expected number of files.
 
 ### 5. Generate the expected outputs

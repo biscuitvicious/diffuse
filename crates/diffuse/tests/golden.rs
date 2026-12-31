@@ -1,5 +1,5 @@
 //! The golden acceptance — TWO legs over the frozen corpus
-//! (`tests/golden/diffuse-2026-08/wire.json`), both walking the wire-contract
+//! (`tests/golden/diffuse/pi-extension-rust-backend/expect/wire.jsonl`), both walking the wire-contract
 //! output (PLAN.md §2) and asserting its invariants:
 //!
 //!   1. **lib leg** — embed the engine, run the full pipeline directly.
@@ -93,7 +93,9 @@ fn row_lang_profile(f: &OutputFile) -> Option<&'static LangProfile> {
 }
 
 fn is_golden_initialized_at(path: &Path) -> bool {
-    path.join("diffuse-2026-08").join("meta.json").is_file()
+    path.join("diffuse/pi-extension-rust-backend")
+        .join("meta.json")
+        .is_file()
 }
 
 fn is_golden_initialized() -> bool {
@@ -2543,17 +2545,17 @@ fn run_projection_idempotence(name: &str) {
 
 #[test]
 fn bin_smoke_untracked_files() {
-    run_binary_test_impl(is_golden_initialized(), "untracked-files");
+    run_binary_test_impl(is_golden_initialized(), "synthetic/untracked-files");
 }
 
 #[test]
 fn bin_smoke_expanded_diff_badge() {
-    run_binary_test_impl(is_golden_initialized(), "expanded-diff-badge");
+    run_binary_test_impl(is_golden_initialized(), "diffuse/expanded-diff-badge");
 }
 
 #[test]
 fn bin_smoke_review_notes() {
-    run_binary_test_impl(is_golden_initialized(), "review-notes");
+    run_binary_test_impl(is_golden_initialized(), "diffuse/review-notes");
 }
 
 macro_rules! corpus_tests {
@@ -2605,35 +2607,51 @@ macro_rules! corpus_tests {
     };
 }
 
-corpus_tests!(diffuse_2026_08, "diffuse-2026-08", 17);
-corpus_tests!(opt_1, "opt-1-cache-regex-window-slice", 5);
-corpus_tests!(opt_2, "opt-2-cache-markdown-regex", 2);
-corpus_tests!(opt_3, "opt-3-cache-lang-profile", 3);
-corpus_tests!(opt_4, "opt-4-manual-scanner-prefilter", 4);
-corpus_tests!(diffuse_history_mid, "diffuse-history-mid", 204);
-corpus_tests!(untracked_files, "untracked-files", 2);
-corpus_tests!(theme_scrollbar_palette, "theme-scrollbar-palette", 34);
-corpus_tests!(theme_light_toggle, "theme-light-toggle", 42);
-corpus_tests!(row_groups_contrast, "row-groups-contrast", 29);
-corpus_tests!(rust_lifetime_char, "rust-lifetime-char", 100);
-corpus_tests!(review_notes, "review-notes", 16);
-corpus_tests!(fn_return_tail, "fn-return-tail", 4);
-corpus_tests!(osc11_query_gate, "osc11-query-gate", 6);
-corpus_tests!(ansi_optimizer, "ansi-optimizer", 10);
-corpus_tests!(linenum_u32, "linenum-u32", 26);
-corpus_tests!(scrollbar_grab_drag, "scrollbar-grab-drag", 7);
-corpus_tests!(viewport_scroll_boundaries, "viewport-scroll-boundaries", 6);
-corpus_tests!(container_compatibility, "container-compatibility", 8);
-corpus_tests!(diffcoord_anchoring, "diffcoord-anchoring", 38);
-corpus_tests!(expanded_diff_badge, "expanded-diff-badge", 6);
-corpus_tests!(os_native_paths, "os-native-paths", 119);
+corpus_tests!(
+    pi_extension_rust_backend,
+    "diffuse/pi-extension-rust-backend",
+    17
+);
+corpus_tests!(opt_1, "diffuse/opt-1-cache-regex-window-slice", 5);
+corpus_tests!(opt_2, "diffuse/opt-2-cache-markdown-regex", 2);
+corpus_tests!(opt_3, "diffuse/opt-3-cache-lang-profile", 3);
+corpus_tests!(opt_4, "diffuse/opt-4-manual-scanner-prefilter", 4);
+corpus_tests!(diffuse_history_mid, "diffuse/diffuse-history-mid", 204);
+corpus_tests!(untracked_files, "synthetic/untracked-files", 2);
+corpus_tests!(
+    theme_scrollbar_palette,
+    "diffuse/theme-scrollbar-palette",
+    34
+);
+corpus_tests!(theme_light_toggle, "diffuse/theme-light-toggle", 42);
+corpus_tests!(row_groups_contrast, "diffuse/row-groups-contrast", 29);
+corpus_tests!(rust_lifetime_char, "diffuse/rust-lifetime-char", 100);
+corpus_tests!(review_notes, "diffuse/review-notes", 16);
+corpus_tests!(fn_return_tail, "diffuse/fn-return-tail", 4);
+corpus_tests!(osc11_query_gate, "diffuse/osc11-query-gate", 6);
+corpus_tests!(ansi_optimizer, "diffuse/ansi-optimizer", 10);
+corpus_tests!(linenum_u32, "diffuse/linenum-u32", 26);
+corpus_tests!(scrollbar_grab_drag, "diffuse/scrollbar-grab-drag", 7);
+corpus_tests!(
+    viewport_scroll_boundaries,
+    "diffuse/viewport-scroll-boundaries",
+    6
+);
+corpus_tests!(
+    container_compatibility,
+    "diffuse/container-compatibility",
+    8
+);
+corpus_tests!(diffcoord_anchoring, "diffuse/diffcoord-anchoring", 38);
+corpus_tests!(expanded_diff_badge, "diffuse/expanded-diff-badge", 6);
+corpus_tests!(os_native_paths, "diffuse/os-native-paths", 119);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
     if !is_golden_initialized() {
         return;
     }
-    let (fixture, output) = cached_pipeline_output("scrollbar-grab-drag");
+    let (fixture, output) = cached_pipeline_output("diffuse/scrollbar-grab-drag");
     let path = Path::new("crates/diffuse-tui/src/app/dispatch.rs");
     let old_str = fixture.old_content.get(path).expect("old content present");
     let old_vec: Vec<String> = old_str.split('\n').map(String::from).collect();
@@ -2730,7 +2748,7 @@ fn test_prose_relocation_hygiene_and_comment_code_parity_across_goldens() {
     // 1. Comment/code parity (`review-notes`): comment row 307/311 must not
     //    absorb deleted code line 308 (`let last_line_hash =
     //    hash_line_content...`).
-    let review_notes = run_corpus("review-notes");
+    let review_notes = run_corpus("diffuse/review-notes");
     let r307 = find_row(
         &review_notes,
         "crates/diffuse-tui/src/app/notes/tests.rs",
@@ -2744,23 +2762,23 @@ fn test_prose_relocation_hygiene_and_comment_code_parity_across_goldens() {
     );
 
     // 2. Bare punctuation in prose/comments must not relocate
-    //    (`diffuse-2026-08` `.`, `rust-lifetime-char` `).`,
+    //    (`pi-extension-rust-backend` `.`, `rust-lifetime-char` `).`,
     //    `theme-light-toggle` `).`).
-    let diffuse_2026 = run_corpus("diffuse-2026-08");
-    let r83 = find_row(&diffuse_2026, "AGENTS.md", Some(83), Some(106))
-        .expect("diffuse-2026-08 AGENTS.md 83/106");
+    let pi_ext = run_corpus("diffuse/pi-extension-rust-backend");
+    let r83 = find_row(&pi_ext, "AGENTS.md", Some(83), Some(106))
+        .expect("pi-extension-rust-backend AGENTS.md 83/106");
     assert!(
         r83.group.is_none(),
         "bare `.` must not form a peer group in AGENTS.md:83/106: {r83:?}"
     );
-    let r91 = find_row(&diffuse_2026, "README.md", Some(91), Some(97))
-        .expect("diffuse-2026-08 README.md 91/97");
+    let r91 = find_row(&pi_ext, "README.md", Some(91), Some(97))
+        .expect("pi-extension-rust-backend README.md 91/97");
     assert!(
         r91.group.is_none(),
         "lone mid-sentence `golden` must not form a peer group in README.md:91/97: {r91:?}"
     );
 
-    let rust_lt = run_corpus("rust-lifetime-char");
+    let rust_lt = run_corpus("diffuse/rust-lifetime-char");
     let r442 = find_row(
         &rust_lt,
         "crates/diffuse-core/src/cluster/render.rs",
@@ -2774,7 +2792,7 @@ fn test_prose_relocation_hygiene_and_comment_code_parity_across_goldens() {
         "bare `).` must not form a peer group in render.rs:442: {r442:?}"
     );
 
-    let theme_toggle = run_corpus("theme-light-toggle");
+    let theme_toggle = run_corpus("diffuse/theme-light-toggle");
     let r267 = find_row(
         &theme_toggle,
         "crates/diffuse-render/src/theme.rs",
@@ -2789,7 +2807,7 @@ fn test_prose_relocation_hygiene_and_comment_code_parity_across_goldens() {
 
     // 3. Lone mid-sentence noun (`scrollbar-grab-drag` `thumb` on deleted line
     //    291) must not relocate onto line 359.
-    let sb = run_corpus("scrollbar-grab-drag");
+    let sb = run_corpus("diffuse/scrollbar-grab-drag");
     let r291 = find_row(
         &sb,
         "crates/diffuse-tui/src/app/geometry.rs",
@@ -2809,7 +2827,7 @@ fn test_prose_relocation_hygiene_and_comment_code_parity_across_goldens() {
     //    and extension/pi/AGENTS.md:10) dissolve cleanly without peer groups,
     //    while genuine single-word boundary wrap (`diffcoord-anchoring`
     //    1405/1629 `them!)`) remains intact.
-    let hist = run_corpus("diffuse-history-mid");
+    let hist = run_corpus("diffuse/diffuse-history-mid");
     let r52 = find_row(&hist, "CODE_STYLE.md", Some(52), None)
         .expect("diffuse-history-mid CODE_STYLE.md old 52");
     assert_eq!(r52.kind, RowKind::Del);
@@ -2825,7 +2843,7 @@ fn test_prose_relocation_hygiene_and_comment_code_parity_across_goldens() {
         "stopword-only `and` must not form a peer group in extension/pi/AGENTS.md:10: {r10:?}"
     );
 
-    let diffcoord = run_corpus("diffcoord-anchoring");
+    let diffcoord = run_corpus("diffuse/diffcoord-anchoring");
     let r1405 = find_row(
         &diffcoord,
         "crates/diffuse-tui/src/app/notes/tests.rs",
@@ -2876,7 +2894,7 @@ fn test_prose_boundary_wrap_folding_and_comment_prefix_preservation() {
     // 1. `scrollbar-grab-drag` `geometry.rs:290-292` -> `359-360`: `. The
     //    thumb` moves cleanly from 292 to 359, deleted line 291 stays 100% pure
     //    Del, and `///` stays Ctx on 292/360.
-    let sb = run_corpus("scrollbar-grab-drag");
+    let sb = run_corpus("diffuse/scrollbar-grab-drag");
     let geo = "crates/diffuse-tui/src/app/geometry.rs";
     let r290 = find_row(&sb, geo, Some(290), Some(359)).expect("geometry.rs 290/359");
     let r291 = find_row(&sb, geo, Some(291), None).expect("geometry.rs 291");
@@ -2908,7 +2926,7 @@ fn test_prose_boundary_wrap_folding_and_comment_prefix_preservation() {
 
     // 2. `diffcoord-anchoring` `notes.rs:110-113` (2x3) and `727-730` (4x3):
     //    wrapped phrases move cleanly and every Mod row preserves `///` as Ctx.
-    let dc = run_corpus("diffcoord-anchoring");
+    let dc = run_corpus("diffuse/diffcoord-anchoring");
     let notes = "crates/diffuse-tui/src/app/notes.rs";
     let r110 = find_row(&dc, notes, Some(110), Some(111)).expect("notes.rs 110/111");
     let r111 = find_row(&dc, notes, Some(111), Some(112)).expect("notes.rs 111/112");
@@ -2945,8 +2963,8 @@ fn test_prose_boundary_wrap_folding_and_comment_prefix_preservation() {
         "chained doc-comment Mod rows 728/734 and 729/735 must keep `///` as Ctx"
     );
 
-    // 3. `diffuse-2026-08` `README.md:108-110` (3x3 Markdown wrap chain).
-    let d26 = run_corpus("diffuse-2026-08");
+    // 3. `pi-extension-rust-backend` `README.md:108-110` (3x3 Markdown wrap chain).
+    let d26 = run_corpus("diffuse/pi-extension-rust-backend");
     let r108 = find_row(&d26, "README.md", Some(108), Some(122)).expect("README.md 108/122");
     assert!(
         r108.runs
@@ -2958,7 +2976,7 @@ fn test_prose_boundary_wrap_folding_and_comment_prefix_preservation() {
 
     // 4. Negative guard (`linenum-u32`): skip-free code `fold_multi_pair`
     //    blocks must remain ungrouped plain Mod rows.
-    let ln = run_corpus("linenum-u32");
+    let ln = run_corpus("diffuse/linenum-u32");
     let r61 = find_row(
         &ln,
         "crates/diffuse-core/src/apply/tests.rs",
@@ -2977,7 +2995,7 @@ fn test_scrollbar_grab_drag_dispatch_hunk_1_has_no_groups() {
     if !is_golden_initialized() {
         return;
     }
-    let (_, output) = cached_pipeline_output("scrollbar-grab-drag");
+    let (_, output) = cached_pipeline_output("diffuse/scrollbar-grab-drag");
     let path = Path::new("crates/diffuse-tui/src/app/dispatch.rs");
     let file = output
         .files
@@ -3014,7 +3032,7 @@ fn test_theme_scrollbar_palette_agents_md_tight_formation_no_hull() {
     if !is_golden_initialized() {
         return;
     }
-    let (_, output) = cached_pipeline_output("theme-scrollbar-palette");
+    let (_, output) = cached_pipeline_output("diffuse/theme-scrollbar-palette");
     let file = output
         .files
         .iter()
@@ -3074,7 +3092,7 @@ fn test_scrollbar_grab_drag_reference_formations_and_pairings() {
     if !is_golden_initialized() {
         return;
     }
-    let (_, output) = cached_pipeline_output("scrollbar-grab-drag");
+    let (_, output) = cached_pipeline_output("diffuse/scrollbar-grab-drag");
 
     let file = |path: &str| {
         output
@@ -3285,7 +3303,7 @@ fn fixture_dirs_match_loaded_content() {
         eprintln!("tests/golden submodule is not initialized; skipping fixture dirs check");
         return;
     }
-    let name = "ansi-optimizer";
+    let name = "diffuse/ansi-optimizer";
     let fixture = load_fixture(name);
     assert!(!fixture.new_content.is_empty() || !fixture.old_content.is_empty());
     let old_dir = fixture_old_dir(name).expect("ansi-optimizer has fixture/old");
@@ -3332,7 +3350,7 @@ fn test_golden_initialized_detection() {
     assert!(!is_golden_initialized_at(tmp));
 
     // Directory with expected corpus fixture
-    let corpus = tmp.join("diffuse-2026-08");
+    let corpus = tmp.join("diffuse/pi-extension-rust-backend");
     fs::create_dir_all(&corpus).unwrap();
     fs::write(corpus.join("meta.json"), "{}").unwrap();
     assert!(is_golden_initialized_at(tmp));
@@ -3393,7 +3411,7 @@ fn bin_spawn_ignores_hostile_ambient_env() {
         }
         env::set_var("RUST_BACKTRACE", "1");
     }
-    let name = "untracked-files";
+    let name = "synthetic/untracked-files";
     let fixture = load_fixture(name);
     let old_dir = fixture_old_dir(name);
     let new_dir = fixture_new_dir(name);
@@ -3538,7 +3556,7 @@ fn test_whole_symbol_residual_and_stage1_locality_golden() {
     //    is_on_scrollbar;` line, Stage 1 refuses to evict `if` into `Del+Add`,
     //    and Stage 2 relocates `is_on_scrollbar` cleanly while preserving `if`
     //    and `{` as `Ctx`.
-    let sb = run_corpus("scrollbar-grab-drag");
+    let sb = run_corpus("diffuse/scrollbar-grab-drag");
     let r227 = find_row(
         &sb,
         "crates/diffuse-tui/src/app/dispatch.rs",
@@ -3581,7 +3599,7 @@ fn test_whole_symbol_residual_and_stage1_locality_golden() {
     // 2. `diffcoord-anchoring` `721` / `722/718`: clipped subword `coord`
     //    inside `flat_row_coord` must not falsely relocate to
     //    `format!(...{coord})`.
-    let dc = run_corpus("diffcoord-anchoring");
+    let dc = run_corpus("diffuse/diffcoord-anchoring");
     let r721 = find_row(&dc, "crates/diffuse-tui/src/app/render.rs", Some(721), None)
         .expect("diffcoord-anchoring app/render.rs 721");
     assert!(
@@ -3591,7 +3609,7 @@ fn test_whole_symbol_residual_and_stage1_locality_golden() {
 
     // 3. `diffuse-history-mid` `29/31`: Stage 1 locality fallback preserves `=>
     //    RowKind::Ctx,` as Ctx while relocating `RowKind::Sep ` from line 30.
-    let hist = run_corpus("diffuse-history-mid");
+    let hist = run_corpus("diffuse/diffuse-history-mid");
     let r29 = find_row(
         &hist,
         "crates/diffuse-core/src/parse/mod.rs",
@@ -3613,7 +3631,7 @@ fn test_whole_symbol_residual_and_stage1_locality_golden() {
 
     // 4. `container-compatibility` `675/709`: zero-move dissolved window emits
     //    clean canonical 1D runs (`Ctx(",")` instead of `Del(",") + Add(",")`).
-    let cc = run_corpus("container-compatibility");
+    let cc = run_corpus("diffuse/container-compatibility");
     let r675 = find_row(
         &cc,
         "crates/diffuse-core/src/token.rs",
@@ -3653,7 +3671,7 @@ fn test_subword_only_multi_island_pairs_dissolve_golden() {
     //    `ratatui.rs` (`self.expanded_mods.len()` vs `expanded_diff,`) dissolve
     //    into plain `Del` + `Add`, while equal-indent field renames with
     //    structural punctuation (`status.rs:19`) stay paired as `Mod`.
-    let edb = run_corpus("expanded-diff-badge");
+    let edb = run_corpus("diffuse/expanded-diff-badge");
     for (ol, nl) in [(178, 177), (317, 311)] {
         let del = find_row(
             &edb,
@@ -3691,7 +3709,7 @@ fn test_subword_only_multi_island_pairs_dissolve_golden() {
 
     // 2. `theme-scrollbar-palette`: cross-indent `y: area.y,` inside `Rect { …
     //    }` must not greedily pair with `main_area`.
-    let tsp = run_corpus("theme-scrollbar-palette");
+    let tsp = run_corpus("diffuse/theme-scrollbar-palette");
     let rect_y = find_row(
         &tsp,
         "crates/diffuse-tui/src/app/render.rs",
@@ -3711,7 +3729,7 @@ fn test_subword_only_multi_island_pairs_dissolve_golden() {
 
     // 3. `diffcoord-anchoring`: equal-indent bare-subword `if joined != *source
     //    {` must not pair across 55 lines with `.original_source_rows`.
-    let dc = run_corpus("diffcoord-anchoring");
+    let dc = run_corpus("diffuse/diffcoord-anchoring");
     let joined_if = find_row(
         &dc,
         "crates/diffuse-core/src/notes/anchor.rs",
@@ -3729,7 +3747,7 @@ fn test_subword_only_multi_island_pairs_dissolve_golden() {
 
     // 4. `diffuse-history-mid`: rejecting `.text()` vs `- add_text` lets `let
     //    leading = r` pair with `let leading = &add_text[..leading_len];`.
-    let hist = run_corpus("diffuse-history-mid");
+    let hist = run_corpus("diffuse/diffuse-history-mid");
     let leading_pair = hist
         .files
         .iter()
@@ -3747,7 +3765,7 @@ fn test_non_leading_whitespace_affix_peel_golden() {
         return;
     }
 
-    let (_, out) = cached_pipeline_output("diffuse-2026-08");
+    let (_, out) = cached_pipeline_output("diffuse/pi-extension-rust-backend");
 
     // ASCII diagram row 31: shared leading space after `theme` and shared 7
     // trailing padding spaces before `│` stay `Ctx` instead of being
@@ -3761,7 +3779,7 @@ fn test_non_leading_whitespace_affix_peel_golden() {
                 && r.new_line == Some(31)
                 && r.new_text().contains("later) — row assembly, theme")
         })
-        .expect("diffuse-2026-08 row 31");
+        .expect("pi-extension-rust-backend row 31");
     let rendered = row31.to_string();
     assert!(
         rendered.contains("theme [-application,][+   ]       │"),
@@ -3775,7 +3793,7 @@ fn test_peer_group_slots_and_display_closing_corner_golden() {
         return;
     }
 
-    let (_, out) = cached_pipeline_output("scrollbar-grab-drag");
+    let (_, out) = cached_pipeline_output("diffuse/scrollbar-grab-drag");
 
     let mut groups_checked = 0usize;
     for file in &out.files {
@@ -3851,7 +3869,7 @@ fn test_side_by_side_pager_paints_ctx_bg_on_blank_panes_and_divider_golden() {
         return;
     }
 
-    let (_, out) = cached_pipeline_output("expanded-diff-badge");
+    let (_, out) = cached_pipeline_output("diffuse/expanded-diff-badge");
 
     for (name, theme, expected_bg) in [
         (
@@ -3901,7 +3919,7 @@ fn test_mdl_dissolves_fragmented_agents_md_and_prevents_fallback_pair() {
         return;
     }
 
-    let (_, out) = cached_pipeline_output("theme-scrollbar-palette");
+    let (_, out) = cached_pipeline_output("diffuse/theme-scrollbar-palette");
     let file = out
         .files
         .iter()

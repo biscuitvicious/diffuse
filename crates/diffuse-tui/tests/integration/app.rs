@@ -853,7 +853,7 @@ fn load_golden_corpus(corpus: &str) -> Option<PipelineOutput> {
 }
 
 fn load_scrollbar_grab_drag() -> Option<PipelineOutput> {
-    load_golden_corpus("scrollbar-grab-drag")
+    load_golden_corpus("diffuse/scrollbar-grab-drag")
 }
 
 #[test]
@@ -2528,7 +2528,7 @@ fn test_tui_expanded_mod_row_continuation_box_glyphs() {
 
 #[test]
 fn test_theme_scrollbar_palette_agents_md_moved_tgt_renders_as_context() {
-    let Some(out) = load_golden_corpus("theme-scrollbar-palette") else {
+    let Some(out) = load_golden_corpus("diffuse/theme-scrollbar-palette") else {
         return;
     };
     let theme = diffuse_render::DiffuseTheme::dark();
@@ -2625,7 +2625,7 @@ fn test_split_mod_rows_use_del_add_gutter_number_styling() {
     };
     use ratatui::style::{Color as RColor, Modifier};
 
-    let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
+    let Some(out) = load_golden_corpus("diffuse/scrollbar-grab-drag") else {
         return;
     };
 
@@ -2777,7 +2777,7 @@ fn test_movsrc_and_movtgt_gutter_number_styling() {
     };
     use ratatui::style::{Color as RColor, Modifier};
 
-    let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
+    let Some(out) = load_golden_corpus("diffuse/scrollbar-grab-drag") else {
         return;
     };
 
@@ -2935,7 +2935,7 @@ fn test_indent_only_ctx_rows_anchor_in_hunk_and_highlight_indent_on_ctx_bg() {
     };
     use ratatui::style::Color as RColor;
 
-    let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
+    let Some(out) = load_golden_corpus("diffuse/scrollbar-grab-drag") else {
         return;
     };
 
@@ -3358,7 +3358,7 @@ fn test_expanded_mod_del_row_renders_common_runs_in_del_fg() {
     };
     use ratatui::style::{Color as RColor, Modifier};
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
 
@@ -3523,7 +3523,7 @@ fn test_expanded_mod_del_row_renders_common_runs_in_del_fg() {
 
 #[test]
 fn test_side_by_side_right_pane_expand_arrows_and_click_golden() {
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
     let theme = diffuse_render::DiffuseTheme::dark();
@@ -3723,7 +3723,7 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
     use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
     use ratatui::style::Color as RColor;
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
 
@@ -3977,7 +3977,7 @@ fn test_mouse_hover_highlights_row_hunk_gutter_and_headers_golden() {
     };
 
     for side_by_side in [false, true] {
-        let Some(out2) = load_golden_corpus("expanded-diff-badge") else {
+        let Some(out2) = load_golden_corpus("diffuse/expanded-diff-badge") else {
             return;
         };
         let (tw, th) = if side_by_side {
@@ -4086,7 +4086,7 @@ fn test_file_header_focus_does_not_highlight_hunk_and_active_header_fgs_brighten
     use diffuse_tui::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
     use ratatui::style::Color as RColor;
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
 
@@ -4188,7 +4188,7 @@ fn test_hunk_edit_mode_gates_mutations_and_shows_orange_badge_golden() {
     use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::style::{Color as RColor, Modifier};
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
 
@@ -4324,7 +4324,7 @@ fn test_split_mode_duplicates_file_and_hunk_headers_when_both_panes_fit_golden()
     use diffuse_tui::event::handle_event;
     use diffuse_tui::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
-    let Some(out) = load_golden_corpus("ansi-optimizer") else {
+    let Some(out) = load_golden_corpus("diffuse/ansi-optimizer") else {
         return;
     };
     let mut state = AppState::new(
@@ -4471,7 +4471,7 @@ fn test_split_mode_duplicates_file_and_hunk_headers_when_both_panes_fit_golden()
 
 #[test]
 fn test_gutter_box_left_of_numbers_and_mov_sign_icons() {
-    let Some(out) = load_golden_corpus("row-groups-contrast") else {
+    let Some(out) = load_golden_corpus("diffuse/row-groups-contrast") else {
         return;
     };
     let theme = diffuse_render::DiffuseTheme::dark();
@@ -4670,7 +4670,7 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
     };
     use diffuse_tui::handle_event;
 
-    let Some(out) = load_golden_corpus("row-groups-contrast") else {
+    let Some(out) = load_golden_corpus("diffuse/row-groups-contrast") else {
         return;
     };
     assert!(
@@ -5154,7 +5154,7 @@ fn test_file_browser_pane_tree_navigation_scrolling_and_toggles() {
 
 #[test]
 fn test_streaming_append_slots_files_in_files_first_tree_order() {
-    let Some(out) = load_golden_corpus("theme-scrollbar-palette") else {
+    let Some(out) = load_golden_corpus("diffuse/theme-scrollbar-palette") else {
         return;
     };
     let batch_state = AppState::new(
@@ -5236,7 +5236,7 @@ fn test_secondary_status_bar_hides_common_prefix_when_file_browser_visible() {
     use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_tui::handle_event;
 
-    let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
+    let Some(out) = load_golden_corpus("diffuse/scrollbar-grab-drag") else {
         return;
     };
     let mut state = AppState::new(
@@ -5333,7 +5333,7 @@ fn test_secondary_status_bar_hides_common_prefix_when_file_browser_visible() {
 
 #[test]
 fn test_file_browser_widens_for_long_filenames_and_clamps_to_auto_budget() {
-    let Some(out) = load_golden_corpus("theme-light-toggle") else {
+    let Some(out) = load_golden_corpus("diffuse/theme-light-toggle") else {
         return;
     };
     let mut state = AppState::new(
@@ -5422,7 +5422,7 @@ fn test_control_chars_in_diff_and_status_message_never_panic_buffer_diff() {
     use diffuse_core::{merge::RunKind, wire::OutputRun};
     use ratatui::buffer::Buffer;
 
-    let Some(mut out) = load_golden_corpus("scrollbar-grab-drag") else {
+    let Some(mut out) = load_golden_corpus("diffuse/scrollbar-grab-drag") else {
         return;
     };
     // Inject raw control characters (CR, LF, ESC, BEL, DEL, C1) into a visible
@@ -5473,7 +5473,7 @@ fn test_control_chars_in_diff_and_status_message_never_panic_buffer_diff() {
 
 #[test]
 fn test_auto_split_requires_file_pane_and_single_file_shows_file_pane() {
-    let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
+    let Some(out) = load_golden_corpus("diffuse/scrollbar-grab-drag") else {
         return;
     };
 
@@ -5578,7 +5578,7 @@ fn test_cargo_lock_renders_toml_syntax_highlighting_and_context_expansion() {
     use diffuse_render::{DiffuseTheme, ansi::Color as YColor};
     use ratatui::style::Color as RColor;
 
-    let Some(out) = load_golden_corpus("theme-light-toggle") else {
+    let Some(out) = load_golden_corpus("diffuse/theme-light-toggle") else {
         return;
     };
     let to_ratatui = |c: YColor| match c {
@@ -5666,7 +5666,7 @@ fn test_jk_hunk_navigation_arrows_line_move_and_shift_jk_removed_golden() {
     use diffuse_tui::event::handle_event;
     use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
     let mut state = AppState::new(
@@ -5801,7 +5801,7 @@ fn test_find_all_search_prompt_overlay_highlighting_and_help_relocation_golden()
     use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_tui::{event::handle_event, view::to_color};
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
     let theme = diffuse_tui::render::DiffuseTheme::dark();
@@ -6278,7 +6278,7 @@ fn test_shift_up_down_selection_and_v_toggle_clear_golden() {
     use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_tui::{event::handle_event, view::to_color};
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
     let theme = diffuse_tui::render::DiffuseTheme::dark();
@@ -6457,7 +6457,7 @@ fn test_search_finds_and_loads_unloaded_collapsed_files_golden() {
     use diffuse_tui::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use diffuse_tui::{event::handle_event, view::to_color};
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
     let theme = diffuse_tui::render::DiffuseTheme::dark();
@@ -6573,7 +6573,7 @@ fn test_search_finds_and_loads_unloaded_collapsed_files_golden() {
     // Also verify the async background-scan + deferred-load path
     // (`enable_async_on_demand`) against the same golden corpus.
     let mut async_state = AppState::new(
-        load_golden_corpus("expanded-diff-badge").unwrap(),
+        load_golden_corpus("diffuse/expanded-diff-badge").unwrap(),
         "diffuse".into(),
         temp_notes_path(),
         diffuse_tui::render::DiffuseTheme::dark(),
@@ -6699,7 +6699,7 @@ fn test_click_move_gutter_symbol_jumps_to_opposing_line_golden() {
         core::{parse::RowKind, wire::MovSide},
     };
 
-    let Some(out) = load_golden_corpus("scrollbar-grab-drag") else {
+    let Some(out) = load_golden_corpus("diffuse/scrollbar-grab-drag") else {
         return;
     };
 
@@ -6882,7 +6882,7 @@ fn test_mod_row_gutter_tilde_glyphs_in_expanded_and_split_modes_golden() {
     use diffuse_render::theme::{Cursor, DiffKind, DiffuseTheme};
     use diffuse_tui::{command::TuiCommand, core::parse::RowKind};
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
     let theme = DiffuseTheme::dark();
@@ -7017,7 +7017,7 @@ fn test_expanded_unified_badge_and_projection_suppression_golden() {
         types::ViewMode,
     };
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
 
@@ -7163,7 +7163,7 @@ fn test_file_finder_uppercase_f_alias_golden() {
         palette::COMMAND_CATALOG,
     };
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
 
@@ -7234,7 +7234,7 @@ fn test_file_finder_uppercase_f_alias_golden() {
 fn test_file_finder_modal_larger_geometry_on_semi_small_display_golden() {
     use diffuse_tui::command::TuiCommand;
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
 
@@ -7275,7 +7275,7 @@ fn test_modal_blocks_hover_and_closes_on_outside_click_golden() {
     };
     use ratatui::layout::Rect;
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
 
@@ -7492,7 +7492,7 @@ fn test_file_finder_mouse_hover_and_click_jumps_to_file_golden() {
         event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind, handle_event},
     };
 
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
 
@@ -7627,7 +7627,7 @@ fn test_file_finder_mouse_wheel_scrolls_file_list_golden() {
         event::{Event, KeyModifiers, MouseEvent, MouseEventKind, handle_event},
     };
 
-    let Some(out) = load_golden_corpus("ansi-optimizer") else {
+    let Some(out) = load_golden_corpus("diffuse/ansi-optimizer") else {
         return;
     };
 
@@ -7714,7 +7714,7 @@ fn test_file_finder_page_and_home_end_navigation_golden() {
         event::{KeyCode, KeyModifiers},
     };
 
-    let Some(out) = load_golden_corpus("ansi-optimizer") else {
+    let Some(out) = load_golden_corpus("diffuse/ansi-optimizer") else {
         return;
     };
 
@@ -8126,7 +8126,7 @@ fn test_file_pane_unloaded_collapsed_file_grace_period_golden() {
 fn test_file_header_shows_colored_status_marker_before_filename_golden() {
     use ratatui::style::Modifier;
 
-    let Some(out) = load_golden_corpus("untracked-files") else {
+    let Some(out) = load_golden_corpus("synthetic/untracked-files") else {
         return;
     };
     let mut state = AppState::new(

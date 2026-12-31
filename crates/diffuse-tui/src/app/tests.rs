@@ -50,7 +50,7 @@ index 1111111..2222222 100644
 pub(super) fn load_opt1_wire_output() -> Option<PipelineOutput> {
     let base_dir = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/golden/opt-1-cache-regex-window-slice"
+        "/../../tests/golden/diffuse/opt-1-cache-regex-window-slice"
     ));
     let wire_path = base_dir.join("expect/wire.jsonl");
     let jsonl_str = fs::read_to_string(wire_path).ok()?;

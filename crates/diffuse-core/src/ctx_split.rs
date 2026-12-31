@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn test_dispatch_blank_line_context_preserved() {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let base = manifest.join("../../tests/golden/scrollbar-grab-drag");
+        let base = manifest.join("../../tests/golden/diffuse/scrollbar-grab-drag");
         let Ok(patch) = std::fs::read_to_string(base.join("fixture").join("diff.patch")) else {
             return;
         };
@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn test_dispatch_reindent_block_pairs() {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let base = manifest.join("../../tests/golden/scrollbar-grab-drag");
+        let base = manifest.join("../../tests/golden/diffuse/scrollbar-grab-drag");
         let Ok(patch) = std::fs::read_to_string(base.join("fixture").join("diff.patch")) else {
             return;
         };

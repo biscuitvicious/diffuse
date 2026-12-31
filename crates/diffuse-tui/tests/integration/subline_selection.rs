@@ -213,7 +213,7 @@ fn screen_row_of(state: &mut AppState, flat_idx: usize, width: u16, height: u16)
 
 #[test]
 fn test_subline_selection_unified_drag_tab_flip_ctrl_and_escape_golden() {
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
     let mut state = AppState::new(
@@ -414,7 +414,7 @@ fn test_subline_selection_unified_drag_tab_flip_ctrl_and_escape_golden() {
 
 #[test]
 fn test_right_click_and_shift_click_extend_and_flip_subline_selection_golden() {
-    let Some(out) = load_golden_corpus("expanded-diff-badge") else {
+    let Some(out) = load_golden_corpus("diffuse/expanded-diff-badge") else {
         return;
     };
     let mut state = AppState::new(

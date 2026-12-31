@@ -2945,7 +2945,7 @@ diff --git a/a/expect/wire.jsonl b/a/expect/wire.jsonl
     //    exclude over `viewport-scroll-boundaries` fixture snapshots and patch
     //    (deterministic and fast regardless of submodule HEAD history).
     let golden_fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/golden/viewport-scroll-boundaries/fixture");
+        .join("../../tests/golden/diffuse/viewport-scroll-boundaries/fixture");
     if golden_fixture.join("diff.patch").exists() {
         let g_out = Command::new(env!("CARGO_BIN_EXE_diffuse"))
             .arg("--json")
@@ -4736,8 +4736,8 @@ fn structure_flag_empty_diff() {
 
 #[test]
 fn structure_flag_golden_corpus_parity() {
-    let corpus =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/diffuse-2026-08");
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/diffuse/pi-extension-rust-backend");
     let diff_path = corpus.join("fixture/diff.patch");
     let expected_path = corpus.join("expect/structure.txt");
     if !diff_path.exists() || !expected_path.exists() {
@@ -4768,7 +4768,7 @@ fn structure_flag_golden_corpus_parity() {
     assert_eq!(
         out.status.code(),
         Some(0),
-        "parse --structure failed on diffuse-2026-08: {}",
+        "parse --structure failed on pi-extension-rust-backend: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
