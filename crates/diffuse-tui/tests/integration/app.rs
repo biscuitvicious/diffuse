@@ -1065,7 +1065,7 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
     state.row_idx = 0;
     state.vis_line = 0;
 
-    // 3. Click at col 0 on the top arrow row: expands by 10 lines (default
+    // 3. Click at col 0 on the top arrow row: expands by 8 lines (default
     //    expand lines) and swallows click
     state.execute(TuiCommand::MouseClick {
         row: first_row_screen,
@@ -1076,8 +1076,8 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
     let gap_after_col0 = state.hunk_leading_gap(fi, hi);
     assert_eq!(
         gap_after_col0,
-        initial_gap.saturating_sub(10),
-        "clicking col 0 must expand 10 lines into the gap"
+        initial_gap.saturating_sub(8),
+        "clicking col 0 must expand 8 lines into the gap"
     );
     assert_eq!(
         state.row_idx, 0,
@@ -1095,8 +1095,8 @@ fn test_tui_gutter_expansion_arrows_from_golden() {
     let gap_after_col1 = state.hunk_leading_gap(fi, hi);
     assert_eq!(
         gap_after_col1,
-        gap_after_col0.saturating_sub(10),
-        "clicking col 1 must expand 10 lines into the gap"
+        gap_after_col0.saturating_sub(8),
+        "clicking col 1 must expand 8 lines into the gap"
     );
     assert_eq!(
         state.row_idx, 0,

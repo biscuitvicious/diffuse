@@ -190,14 +190,14 @@ hunk in the diff."
     pub context: usize,
 
     /// Number of context lines to expand when activating a hidden gap separator
-    /// (default: 6).
+    /// (default: 8).
     #[arg(
         long,
         value_name = "LINES",
         default_value_t = DEFAULT_EXPAND_LINES,
         global = true,
         help_heading = "Diff & Performance Tuning",
-        help = "Context lines to reveal when expanding a hidden gap (default: 6)",
+        help = "Context lines to reveal when expanding a hidden gap (default: 8)",
         long_help = "Number of additional context lines to expand upward or downward \
 when activating a hidden gap separator in the TUI reviewer."
     )]
