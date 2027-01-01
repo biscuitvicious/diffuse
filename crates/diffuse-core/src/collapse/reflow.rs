@@ -14,10 +14,12 @@
 //!   to non-brace expression wrappers); speculative extensions commit only when
 //!   the two sides converge.
 //! - **Unmatched salient evidence.** When a balanced correspondence does not
-//!   extend by delimiter balance, the immediately adjacent skip on each side
-//!   sharing unmatched salient content (tracked by token multiplicity) joins
-//!   the window independently, guarded against verbatim pairs and symmetric
-//!   block boundaries.
+//!   extend by delimiter balance, adjacent skips sharing unmatched whole-symbol
+//!   salient content (tracked by token multiplicity) join the window
+//!   independently, guarded against verbatim pairs, symmetric block openers,
+//!   and comment/code boundaries. Following deeper-indented skips drain
+//!   residual donor tokens across multiple balanced lines with bounded MDL gap
+//!   bridging and high-water-mark commitment.
 //!
 //! Everything else stays a plain deletion or addition. This is what prevents a
 //! hull: rows that took part in no correspondence never become members.
@@ -41,6 +43,11 @@ use crate::{
 };
 
 use super::lattice::ClusterPath;
+
+/// Maximum consecutive zero-match rows that multi-row residual draining may
+/// speculatively bridge while waiting for downstream conserved tokens to pay
+/// off the gap's non-whitespace cost.
+const MAX_RESIDUAL_GAP_ROWS: usize = 2;
 
 /// One position of a segmented cluster, in emission order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -303,6 +310,13 @@ impl<'a> PathSegmenter<'a> {
         }
     }
 
+    fn side_tokens(&self, side: Side) -> &[FxHashMap<&'a str, usize>] {
+        match side {
+            Side::Old => &self.old_tokens,
+            Side::New => &self.new_tokens,
+        }
+    }
+
     fn gap_side(&self, gap_idx: usize, side: Side) -> Range<usize> {
         match side {
             Side::Old => self.gaps[gap_idx].old.clone(),
@@ -310,13 +324,10 @@ impl<'a> PathSegmenter<'a> {
         }
     }
 
-    fn shares_unmatched_salient(&self, side: Side, skip: usize, ao: usize, an: usize) -> bool {
-        if trim_ascii_fast(self.old_rows[ao].text()) == trim_ascii_fast(self.new_rows[an].text()) {
-            return false;
-        }
-        // Comment/code parity: never absorb a code skip into a comment pair or
-        // a comment skip into a code pair (Markdown `#` headings are prose, not
-        // code-vs-comment transitions).
+    /// Comment/code parity: never absorb a code skip into a comment pair or a
+    /// comment skip into a code pair (Markdown `#` headings are prose, not
+    /// code-vs-comment transitions).
+    fn comment_parity_ok(&self, side: Side, skip: usize, ao: usize, an: usize) -> bool {
         if let Some(p) = self.profile
             && !p.markdown
         {
@@ -326,6 +337,16 @@ impl<'a> PathSegmenter<'a> {
             if head_old_comment == head_new_comment && skip_comment != head_old_comment {
                 return false;
             }
+        }
+        true
+    }
+
+    fn shares_unmatched_salient(&self, side: Side, skip: usize, ao: usize, an: usize) -> bool {
+        if trim_ascii_fast(self.old_rows[ao].text()) == trim_ascii_fast(self.new_rows[an].text()) {
+            return false;
+        }
+        if !self.comment_parity_ok(side, skip, ao, an) {
+            return false;
         }
         let (skip_tokens, donor_tokens, kept_tokens) = match side {
             Side::Old => (
@@ -361,6 +382,61 @@ impl<'a> PathSegmenter<'a> {
         )
     }
 
+    /// Whole salient donor-token multiplicities on the opposite side of
+    /// `(ao, an)` that remain completely inside unexplained edit runs of the
+    /// pair's 1D alignment.
+    fn unexplained_residual_counts(
+        &self,
+        side: Side,
+        ao: usize,
+        an: usize,
+    ) -> FxHashMap<&'a str, usize> {
+        let mut residual = FxHashMap::default();
+        if trim_ascii_fast(self.old_rows[ao].text()) == trim_ascii_fast(self.new_rows[an].text()) {
+            return residual;
+        }
+        let (donor_text, donor_tokens, kept_tokens) = match side {
+            Side::Old => (
+                self.new_rows[an].text(),
+                &self.new_tokens[an],
+                &self.old_tokens[ao],
+            ),
+            Side::New => (
+                self.old_rows[ao].text(),
+                &self.old_tokens[ao],
+                &self.new_tokens[an],
+            ),
+        };
+        let deficits: FxHashMap<&'a str, usize> = donor_tokens
+            .iter()
+            .filter_map(|(&w, &donor_count)| {
+                let kept_count = kept_tokens.get(w).copied().unwrap_or(0);
+                (donor_count > kept_count).then(|| (w, donor_count - kept_count))
+            })
+            .collect();
+        if deficits.is_empty() {
+            return residual;
+        }
+        let covered = donor_unexplained_mask(
+            side,
+            self.old_rows[ao].text(),
+            self.new_rows[an].text(),
+            self.profile,
+            self.token_product_cap,
+        );
+        for (start, end, word) in whole_identifier_spans(donor_text) {
+            if let Some(&deficit) = deficits.get(word)
+                && covered[start..end].iter().all(|&b| b)
+            {
+                let entry = residual.entry(word).or_insert(0);
+                if *entry < deficit {
+                    *entry += 1;
+                }
+            }
+        }
+        residual
+    }
+
     fn salient_preceding_skip(
         &self,
         side: Side,
@@ -379,15 +455,125 @@ impl<'a> PathSegmenter<'a> {
         .then_some(skip)
     }
 
-    fn salient_following_skip(&self, side: Side, p: usize, ao: usize, an: usize) -> Option<usize> {
+    /// Scans forward from `gaps[p + 1]` on `side`, draining unexplained whole
+    /// salient tokens from the opposite head row. Same-indent, dedented, and
+    /// prose heads keep the single-skip rule; deeper-indented code heads scan
+    /// across balanced lines, bridging up to `MAX_RESIDUAL_GAP_ROWS`
+    /// consecutive zero-match rows only when subsequent conserved tokens pay
+    /// off their non-whitespace cost, and commit strictly at the high-water
+    /// mark.
+    fn salient_following_end(&self, side: Side, p: usize, ao: usize, an: usize) -> Option<usize> {
         let gap = self.gap_side(p + 1, side);
         if gap.is_empty() {
             return None;
         }
-        let skip = gap.start;
-        (!is_blank(&self.side_rows(side)[skip])
-            && self.shares_unmatched_salient(side, skip, ao, an))
-        .then_some(skip)
+        let rows = self.side_rows(side);
+        let first_row = &rows[gap.start];
+        if is_blank(first_row) || !self.comment_parity_ok(side, gap.start, ao, an) {
+            return None;
+        }
+        let mut residual = self.unexplained_residual_counts(side, ao, an);
+        if residual.is_empty() {
+            return None;
+        }
+        let side_tokens = self.side_tokens(side);
+        let head_idx = match side {
+            Side::Old => ao,
+            Side::New => an,
+        };
+        let head_text = rows[head_idx].text();
+        let head_indent = indent_columns(head_text);
+        if indent_columns(first_row.text()) <= head_indent
+            || is_prose_or_comment_line(head_text, self.profile)
+        {
+            return (drain_row_tokens(&side_tokens[gap.start], &mut residual) > 0)
+                .then_some(gap.start + 1);
+        }
+
+        let delims = self.side_delims(side);
+        let mut remaining_tokens: usize = residual.values().sum();
+        let mut delim_stack: Vec<u8> = Vec::new();
+        let mut committed_end = gap.start;
+        let mut pending_gap_rows = 0usize;
+        let mut pending_gap_nws = 0usize;
+        let mut recovered_since_gap = 0usize;
+        let mut unit_rows = 0usize;
+        let mut unit_nws = 0usize;
+        let mut unit_recovered = 0usize;
+        let mut idx = gap.start;
+
+        while idx < gap.end {
+            let row = &rows[idx];
+            let text = row.text();
+            if is_blank(row) || !self.comment_parity_ok(side, idx, ao, an) {
+                break;
+            }
+            if delim_stack.is_empty() {
+                let indent = indent_columns(text);
+                if indent <= head_indent {
+                    if committed_end > gap.start
+                        && indent == head_indent
+                        && is_allman_block_opener(text, &delims[idx])
+                    {
+                        return None;
+                    }
+                    break;
+                }
+                if idx > gap.start && self.profile.is_some_and(|prof| prof.is_decl_break(text)) {
+                    break;
+                }
+            }
+            if !apply_delims_forward(&mut delim_stack, &delims[idx]) {
+                break;
+            }
+            let drained = drain_row_tokens(&side_tokens[idx], &mut residual);
+            if idx == gap.start
+                && delim_stack.is_empty()
+                && self.profile.is_some_and(|prof| prof.is_decl_break(text))
+            {
+                return (drained > 0).then_some(gap.start + 1);
+            }
+            if drained > 0 {
+                remaining_tokens = residual.values().sum();
+            }
+            unit_rows += 1;
+            unit_nws += non_ws_chars(text);
+            unit_recovered += drained;
+            idx += 1;
+
+            if delim_stack.is_empty() {
+                if unit_recovered > 0 {
+                    recovered_since_gap += unit_recovered;
+                    if pending_gap_nws == 0 || recovered_since_gap >= pending_gap_nws {
+                        committed_end = idx;
+                        pending_gap_rows = 0;
+                        pending_gap_nws = 0;
+                        recovered_since_gap = 0;
+                    }
+                } else {
+                    pending_gap_rows += unit_rows;
+                    pending_gap_nws += unit_nws;
+                    if pending_gap_rows > MAX_RESIDUAL_GAP_ROWS {
+                        break;
+                    }
+                }
+                unit_rows = 0;
+                unit_nws = 0;
+                unit_recovered = 0;
+                if remaining_tokens == 0 {
+                    if idx < gap.end
+                        && !is_blank(&rows[idx])
+                        && indent_columns(rows[idx].text()) == head_indent
+                        && is_allman_block_opener(rows[idx].text(), &delims[idx])
+                    {
+                        return None;
+                    }
+                    break;
+                }
+            }
+        }
+
+        (committed_end > gap.start).then_some(committed_end)
     }
 
     /// Computes the maximal window starting at correspondence `p`, bounded on
@@ -509,16 +695,20 @@ impl<'a> PathSegmenter<'a> {
         let (tail_o, tail_n) = self.diags[last_diag];
         let tail_sym_opener = !self.old_delims[tail_o].opens.is_empty()
             && self.old_delims[tail_o].opens == self.new_delims[tail_n].opens;
-        if !delim_extended && !tail_sym_opener {
-            if (prose_folded || val_old == ValenceOutcome::None)
-                && let Some(so) = self.salient_following_skip(Side::Old, last_diag, tail_o, tail_n)
+        let tail_sym_block_open = self.profile.is_some_and(|prof| {
+            prof.is_block_open(self.old_rows[tail_o].text())
+                && prof.is_block_open(self.new_rows[tail_n].text())
+        });
+        if !delim_extended && !tail_sym_opener && !tail_sym_block_open {
+            if (prose_folded || val_old != ValenceOutcome::Unbalanced)
+                && let Some(oe) = self.salient_following_end(Side::Old, last_diag, tail_o, tail_n)
             {
-                old_end = so + 1;
+                old_end = old_end.max(oe);
             }
-            if (prose_folded || val_new == ValenceOutcome::None)
-                && let Some(sn) = self.salient_following_skip(Side::New, last_diag, tail_o, tail_n)
+            if (prose_folded || val_new != ValenceOutcome::Unbalanced)
+                && let Some(ne) = self.salient_following_end(Side::New, last_diag, tail_o, tail_n)
             {
-                new_end = sn + 1;
+                new_end = new_end.max(ne);
             }
         }
 
@@ -627,14 +817,7 @@ impl<'a> PathSegmenter<'a> {
                     // rather than a standalone expression; roll back cleanly.
                     if committed_end > gap.start
                         && indent == head_indent
-                        && delims[idx].closes.is_empty()
-                        && !delims[idx].opens.is_empty()
-                        && text.trim_start().chars().next().is_some_and(|ch| {
-                            matches!(
-                                UniversalDelimiterClassifier.classify_char(ch),
-                                Some(DelimiterCategory::Open(_))
-                            )
-                        })
+                        && is_allman_block_opener(text, &delims[idx])
                     {
                         return ValenceOutcome::Unbalanced;
                     }
@@ -1104,18 +1287,15 @@ fn common_suffix_len(a: &[u8], b: &[u8]) -> usize {
         .count()
 }
 
-/// Returns `true` when at least one whole-identifier occurrence in `candidates`
-/// on the donor side of `(old_anchor, new_anchor)` lies completely inside
-/// unexplained edit runs (`Add` for `Side::Old`, `Del` for `Side::New`) of the
-/// pair's 1D alignment, ruling out partially-matched compound renames.
-fn has_unexplained_whole_identifier(
+/// Byte-indexed mask marking unexplained edit runs (`Add` for `Side::Old`,
+/// `Del` for `Side::New`) on the donor side of `(old_anchor, new_anchor)`.
+fn donor_unexplained_mask(
     side: Side,
     old_anchor: &str,
     new_anchor: &str,
-    candidates: &FxHashSet<&str>,
     profile: Option<&LangProfile>,
     token_product_cap: usize,
-) -> bool {
+) -> Vec<bool> {
     let (donor_text, target_kind, on_donor_side): (&str, RunKind, fn(RunKind) -> bool) = match side
     {
         Side::Old => (new_anchor, RunKind::Add, |k| !k.is_del_like()),
@@ -1141,9 +1321,66 @@ fn has_unexplained_whole_identifier(
             off += len;
         }
     }
+    covered
+}
+
+/// Returns `true` when at least one whole-identifier occurrence in `candidates`
+/// on the donor side of `(old_anchor, new_anchor)` lies completely inside
+/// unexplained edit runs (`Add` for `Side::Old`, `Del` for `Side::New`) of the
+/// pair's 1D alignment, ruling out partially-matched compound renames.
+fn has_unexplained_whole_identifier(
+    side: Side,
+    old_anchor: &str,
+    new_anchor: &str,
+    candidates: &FxHashSet<&str>,
+    profile: Option<&LangProfile>,
+    token_product_cap: usize,
+) -> bool {
+    let donor_text = match side {
+        Side::Old => new_anchor,
+        Side::New => old_anchor,
+    };
+    let covered = donor_unexplained_mask(side, old_anchor, new_anchor, profile, token_product_cap);
     whole_identifier_spans(donor_text).any(|(start, end, word)| {
         candidates.contains(word) && covered[start..end].iter().all(|&b| b)
     })
+}
+
+/// True when `text` starts a same-indent Allman block opener (e.g. `{`
+/// following a multi-line condition header) rather than a standalone
+/// expression continuation.
+fn is_allman_block_opener(text: &str, delims: &LineDelims) -> bool {
+    delims.closes.is_empty()
+        && !delims.opens.is_empty()
+        && text.trim_start().chars().next().is_some_and(|ch| {
+            matches!(
+                UniversalDelimiterClassifier.classify_char(ch),
+                Some(DelimiterCategory::Open(_))
+            )
+        })
+}
+
+fn non_ws_chars(text: &str) -> usize {
+    text.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+/// Decrements matching entries in `residual` by the multiplicities present in
+/// `row_tokens`, returning total recovered character count.
+fn drain_row_tokens(
+    row_tokens: &FxHashMap<&str, usize>,
+    residual: &mut FxHashMap<&str, usize>,
+) -> usize {
+    let mut recovered = 0usize;
+    for (&word, &count) in row_tokens {
+        if let Some(rem) = residual.get_mut(word)
+            && *rem > 0
+        {
+            let take = count.min(*rem);
+            *rem -= take;
+            recovered += take * word.chars().count();
+        }
+    }
+    recovered
 }
 
 /// Iterates maximal contiguous `[alphanumeric | '_']` whole-identifier byte
@@ -2277,6 +2514,302 @@ mod tests {
                 old: 0..2,
                 new: 0..1,
             }]
+        );
+    }
+
+    #[test]
+    fn residual_draining_expands_multiline_across_interior_insertion_without_profile() {
+        let old = ["export type Expr = NumberLit | IdentRef | UnaryOp | BinaryOp | CallExpr;"];
+        let new = [
+            "export type Expr =",
+            "  | NumberLit",
+            "  | ImagLit",
+            "  | IdentRef",
+            "  | UnaryOp",
+            "  | BinaryOp",
+            "  | CallExpr;",
+            "  | TrailingUnrelated",
+            "const after = 1;",
+        ];
+        let steps = [
+            PathStep::Diag,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+        ];
+        assert_eq!(
+            segment(&old, &new, &steps),
+            vec![
+                Segment::Window {
+                    old: 0..1,
+                    new: 0..7,
+                },
+                Segment::Add { new: 7 },
+                Segment::Add { new: 8 },
+            ]
+        );
+    }
+
+    #[test]
+    fn residual_draining_collapses_symmetrically_on_old_side() {
+        let old = [
+            "export type Expr =",
+            "  | NumberLit",
+            "  | LegacyLit",
+            "  | IdentRef",
+            "  | UnaryOp",
+            "  | BinaryOp",
+            "  | CallExpr;",
+            "  | TrailingUnrelated",
+        ];
+        let new = ["export type Expr = NumberLit | IdentRef | UnaryOp | BinaryOp | CallExpr;"];
+        let steps = [
+            PathStep::Diag,
+            PathStep::DropOld,
+            PathStep::DropOld,
+            PathStep::DropOld,
+            PathStep::DropOld,
+            PathStep::DropOld,
+            PathStep::DropOld,
+            PathStep::DropOld,
+        ];
+        assert_eq!(
+            segment(&old, &new, &steps),
+            vec![
+                Segment::Window {
+                    old: 0..7,
+                    new: 0..1,
+                },
+                Segment::Del { old: 7 },
+            ]
+        );
+    }
+
+    #[test]
+    fn residual_draining_respects_mdl_gap_cost_and_max_gap_rows() {
+        // (a) Long zero-match interior line exceeds the 5-char token recovery.
+        let old_long_gap = ["export type Expr = NumberLit | alpha;"];
+        let new_long_gap = [
+            "export type Expr =",
+            "  | NumberLit",
+            "  | very_long_completely_unrelated_expression_payload",
+            "  | alpha;",
+        ];
+        let steps_4 = [
+            PathStep::Diag,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+        ];
+        assert_eq!(
+            segment(&old_long_gap, &new_long_gap, &steps_4),
+            vec![
+                Segment::Window {
+                    old: 0..1,
+                    new: 0..2,
+                },
+                Segment::Add { new: 2 },
+                Segment::Add { new: 3 },
+            ]
+        );
+
+        // (b) Three consecutive short zero-match lines exceed MAX_RESIDUAL_GAP_ROWS (2).
+        let old_3gap = ["export type Expr = NumberLit | IdentRef | UnaryOp | BinaryOp;"];
+        let new_3gap = [
+            "export type Expr =",
+            "  | NumberLit",
+            "  | x1",
+            "  | x2",
+            "  | x3",
+            "  | IdentRef",
+            "  | UnaryOp",
+            "  | BinaryOp;",
+        ];
+        let steps_8 = [
+            PathStep::Diag,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+        ];
+        assert_eq!(
+            segment(&old_3gap, &new_3gap, &steps_8),
+            vec![
+                Segment::Window {
+                    old: 0..1,
+                    new: 0..2,
+                },
+                Segment::Add { new: 2 },
+                Segment::Add { new: 3 },
+                Segment::Add { new: 4 },
+                Segment::Add { new: 5 },
+                Segment::Add { new: 6 },
+                Segment::Add { new: 7 },
+            ]
+        );
+
+        // (c) Leading 1-row zero-match insertion is bridged once downstream
+        //     conserved tokens pay off its non-whitespace cost.
+        let old_lead = ["export type Expr = NumberLit | IdentRef;"];
+        let new_lead = [
+            "export type Expr =",
+            "  | FirstNew",
+            "  | NumberLit",
+            "  | IdentRef;",
+        ];
+        assert_eq!(
+            segment(&old_lead, &new_lead, &steps_4),
+            vec![Segment::Window {
+                old: 0..1,
+                new: 0..4,
+            }]
+        );
+    }
+
+    #[test]
+    fn residual_draining_guards_block_openers_decl_breaks_delimiters_and_multiplicity() {
+        let py = diffuse_syntax::registry::lang_profile("py");
+        let ts = diffuse_syntax::registry::lang_profile("ts");
+
+        // (a) Python symmetric block opener must not absorb indented body rows.
+        let py_old = ["def process(alpha, beta, gamma):"];
+        let py_new = [
+            "def process(alpha):",
+            "    beta = compute_beta()",
+            "    gamma = compute_gamma()",
+        ];
+        let steps_3 = [PathStep::Diag, PathStep::DropNew, PathStep::DropNew];
+        assert_eq!(
+            segment_with_profile(&py_old, &py_new, &steps_3, py),
+            vec![
+                Segment::Pair { old: 0, new: 0 },
+                Segment::Add { new: 1 },
+                Segment::Add { new: 2 },
+            ]
+        );
+
+        // (b) Declaration break stops multi-row scan, and a decl_break at
+        //     gap.start draining 0 tokens is not bridged.
+        let ts_old = ["export type Expr = NumberLit | IdentRef;"];
+        let ts_new_mid_decl = [
+            "export type Expr =",
+            "  | NumberLit",
+            "  let extra = IdentRef;",
+        ];
+        assert_eq!(
+            segment_with_profile(&ts_old, &ts_new_mid_decl, &steps_3, ts),
+            vec![
+                Segment::Window {
+                    old: 0..1,
+                    new: 0..2,
+                },
+                Segment::Add { new: 2 },
+            ]
+        );
+        let ts_new_lead_decl = [
+            "export type Expr =",
+            "  let unrelated = 1;",
+            "  | NumberLit",
+        ];
+        assert_eq!(
+            segment_with_profile(&ts_old, &ts_new_lead_decl, &steps_3, ts),
+            vec![
+                Segment::Pair { old: 0, new: 0 },
+                Segment::Add { new: 1 },
+                Segment::Add { new: 2 },
+            ]
+        );
+
+        // (c) Nested balanced delimiter block commits once closed; unclosed `{`
+        //     does not commit a half-open block.
+        let bal_old = ["export type Expr = NumberLit | IdentRef;"];
+        let bal_new = [
+            "export type Expr =",
+            "  | NumberLit",
+            "  | {",
+            "      kind: IdentRef;",
+            "    }",
+        ];
+        let steps_5 = [
+            PathStep::Diag,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+        ];
+        assert_eq!(
+            segment(&bal_old, &bal_new, &steps_5),
+            vec![Segment::Window {
+                old: 0..1,
+                new: 0..5,
+            }]
+        );
+        let unbal_new = [
+            "export type Expr =",
+            "  | NumberLit",
+            "  | {",
+            "      kind: IdentRef;",
+        ];
+        let steps_4 = [
+            PathStep::Diag,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+        ];
+        assert_eq!(
+            segment(&bal_old, &unbal_new, &steps_4),
+            vec![
+                Segment::Window {
+                    old: 0..1,
+                    new: 0..2,
+                },
+                Segment::Add { new: 2 },
+                Segment::Add { new: 3 },
+            ]
+        );
+
+        // (d) Allman `{` at head_indent immediately after deeper-indented rows
+        //     rolls back cleanly even without a language profile.
+        let allman_old = ["if condition_alpha && condition_beta"];
+        let allman_new = [
+            "if condition_alpha",
+            "  && condition_beta",
+            "{",
+            "  body();",
+            "}",
+        ];
+        assert_eq!(
+            segment(&allman_old, &allman_new, &steps_5),
+            vec![
+                Segment::Pair { old: 0, new: 0 },
+                Segment::Add { new: 1 },
+                Segment::Add { new: 2 },
+                Segment::Add { new: 3 },
+                Segment::Add { new: 4 },
+            ]
+        );
+
+        // (e) Token multiplicity exhaustion stops after consuming the sole
+        //     residual `alpha`.
+        let mult_old = ["let res = compute(alpha);"];
+        let mult_new = ["let res =", "    first(alpha),", "    second(alpha);"];
+        assert_eq!(
+            segment(&mult_old, &mult_new, &steps_3),
+            vec![
+                Segment::Window {
+                    old: 0..1,
+                    new: 0..2,
+                },
+                Segment::Add { new: 2 },
+            ]
         );
     }
 }

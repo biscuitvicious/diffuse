@@ -4247,3 +4247,117 @@ fn test_typescript_keywords_in_calcus_golden() {
         "expected `export interface` as Keyword in {iface_row:?}"
     );
 }
+
+#[test]
+fn test_calcus_typescript_expr_union_reflow() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let (_, out) = cached_pipeline_output("calcus/typescript-4");
+    let ts_file = out
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("typescript/calcus.ts"))
+        .expect("typescript/calcus.ts in calcus/typescript-4");
+
+    let (hunk, head) = ts_file
+        .hunks
+        .iter()
+        .find_map(|h| {
+            h.rows
+                .iter()
+                .find(|r| r.old_line == Some(208))
+                .map(|r| (h, r))
+        })
+        .expect("ol 208 in typescript/calcus.ts");
+    let all_rows: Vec<&OutputRow> = hunk.rows.iter().collect();
+    assert_eq!(head.new_line, Some(320));
+    let head_group = head
+        .group
+        .expect("ol 208 should anchor a 1×7 peer reflow group");
+    assert_eq!(head_group.slot, 0);
+    assert_eq!(head_group.slots, 7);
+    assert_eq!(head_group.n, 1);
+    assert_eq!(head_group.m, 7);
+
+    let group_rows: Vec<&OutputRow> = all_rows
+        .iter()
+        .copied()
+        .filter(|r| r.group.map(|g| g.id) == Some(head_group.id))
+        .collect();
+    assert_eq!(group_rows.len(), 7);
+    let new_lines: Vec<Option<u32>> = group_rows.iter().map(|r| r.new_line).collect();
+    assert_eq!(
+        new_lines,
+        vec![
+            Some(320),
+            Some(321),
+            Some(322),
+            Some(323),
+            Some(324),
+            Some(325),
+            Some(326),
+        ]
+    );
+
+    let moved_src_text: String = head
+        .runs
+        .iter()
+        .filter(|r| r.kind == RunKind::MovedSrc)
+        .map(|r| r.text.as_str())
+        .collect();
+    for tok in ["NumberLit", "IdentRef", "UnaryOp", "BinaryOp", "CallExpr"] {
+        assert!(
+            moved_src_text.contains(tok),
+            "expected MovedSrc on ol 208 to contain {tok:?}, got {moved_src_text:?}"
+        );
+    }
+
+    for (nl, tok) in [
+        (321u32, "NumberLit"),
+        (323, "IdentRef"),
+        (324, "UnaryOp"),
+        (325, "BinaryOp"),
+        (326, "CallExpr"),
+    ] {
+        let row = group_rows
+            .iter()
+            .copied()
+            .find(|r| r.new_line == Some(nl))
+            .unwrap();
+        let moved_tgt_text: String = row
+            .runs
+            .iter()
+            .filter(|r| r.kind == RunKind::MovedTgt)
+            .map(|r| r.text.as_str())
+            .collect();
+        assert!(
+            moved_tgt_text.contains(tok),
+            "expected MovedTgt on nl {nl} to contain {tok:?}, got {moved_tgt_text:?}"
+        );
+    }
+
+    let imag_row = group_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_line == Some(322))
+        .unwrap();
+    assert_eq!(imag_row.kind, RowKind::Add);
+    assert!(
+        imag_row.runs.iter().all(|r| r.kind != RunKind::MovedTgt),
+        "inserted ImagLit arm must stay pure Add runs inside the group: {imag_row:?}"
+    );
+
+    for ol in 209u32..=219 {
+        let row = all_rows
+            .iter()
+            .copied()
+            .find(|r| r.old_line == Some(ol))
+            .unwrap_or_else(|| panic!("expected deleted row ol {ol}"));
+        assert_eq!(
+            row.group, None,
+            "deleted helper row ol {ol} must stay ungrouped"
+        );
+    }
+}
