@@ -293,6 +293,16 @@ fn test_builtin_rules_and_custom_rule_overrides() {
         ("sub/Makefile.PL", "perl"),
         ("Build.PL", "perl"),
         ("cpanfile", "perl"),
+        ("index.html", "html"),
+        ("page.htm", "html"),
+        ("doc.xhtml", "html"),
+        ("feed.xml", "xml"),
+        ("assets/emblem.svg", "xml"),
+        ("schema.xsd", "xml"),
+        ("style.xsl", "xml"),
+        ("Info.plist", "xml"),
+        ("styles.css", "css"),
+        ("css/tokens.css", "css"),
     ] {
         assert_eq!(
             lang_profile_for_path(path).map(|p| p.name),
@@ -306,6 +316,20 @@ fn test_builtin_rules_and_custom_rule_overrides() {
         assert_eq!(
             lang_profile(alias).map(|p| p.name),
             Some("perl"),
+            "alias={alias}"
+        );
+    }
+    for (alias, expected) in [
+        ("html", "html"),
+        ("htm", "html"),
+        ("xhtml", "html"),
+        ("xml", "xml"),
+        ("svg", "xml"),
+        ("css", "css"),
+    ] {
+        assert_eq!(
+            lang_profile(alias).map(|p| p.name),
+            Some(expected),
             "alias={alias}"
         );
     }

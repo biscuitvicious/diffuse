@@ -2660,6 +2660,9 @@ corpus_tests!(calcus_javascript_4, "calcus/javascript-4", 4);
 corpus_tests!(calcus_perl_3, "calcus/perl-3", 4);
 corpus_tests!(calcus_perl_4, "calcus/perl-4", 4);
 corpus_tests!(calcus_perl_5, "calcus/perl-5", 11);
+corpus_tests!(web_meridian_3, "web/meridian-3", 7);
+corpus_tests!(web_meridian_4, "web/meridian-4", 8);
+corpus_tests!(web_meridian_5, "web/meridian-5", 12);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -5252,5 +5255,285 @@ fn test_generic_fn_and_angle_brackets_in_goldens() {
                 .any(|run| run.color == TokenColor::Function && run.text.trim() == "keep"),
         "expected `macro_rules!` as Keyword and `keep` as Function: {:?}",
         mr_row.runs
+    );
+}
+
+#[test]
+fn test_web_meridian_html_css_xml_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    // `web/meridian-3`: HTML comments + tables, Atom XML + CDATA, CSS @media + declarations.
+    let (_, m3) = cached_pipeline_output("web/meridian-3");
+    let archive3 = m3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/meridian/archive.html"))
+        .expect("archive.html in web/meridian-3");
+    let a3_rows: Vec<&OutputRow> = archive3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(
+        a3_rows
+            .iter()
+            .find(|r| r.new_text().contains("Transit timings are reported"))
+            .expect("multi-line comment row in archive.html")
+            .runs
+            .iter()
+            .all(|run| run.color == TokenColor::Comment),
+        "multi-line HTML comment must stay Comment"
+    );
+    let table_row = a3_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().contains("<table class=\"data-table\">"))
+        .expect("table tag row in archive.html");
+    assert!(
+        table_row
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Keyword && r.text.trim() == "table")
+            && table_row
+                .runs
+                .iter()
+                .any(|r| r.color == TokenColor::Attribute && r.text == "class")
+            && table_row
+                .runs
+                .iter()
+                .any(|r| r.color == TokenColor::String && r.text == "\"data-table\""),
+        "unexpected table tag runs: {:?}",
+        table_row.runs
+    );
+
+    let feed3 = m3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/meridian/feed.xml"))
+        .expect("feed.xml in web/meridian-3");
+    let f3_rows: Vec<&OutputRow> = feed3.hunks.iter().flat_map(|h| &h.rows).collect();
+    let pi_row = f3_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().starts_with("<?xml"))
+        .expect("<?xml declaration in feed.xml");
+    assert!(
+        pi_row
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Keyword && r.text.trim() == "xml")
+            && pi_row
+                .runs
+                .iter()
+                .any(|r| r.color == TokenColor::Attribute && r.text == "version"),
+        "unexpected <?xml runs: {:?}",
+        pi_row.runs
+    );
+    let cdata_row = f3_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().contains("<![CDATA["))
+        .expect("CDATA row in feed.xml");
+    assert!(
+        cdata_row
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Keyword && r.text == "CDATA")
+            && cdata_row
+                .runs
+                .iter()
+                .any(|r| r.color == TokenColor::String && r.text.contains("Sinus Iridum")),
+        "unexpected CDATA runs: {:?}",
+        cdata_row.runs
+    );
+
+    let css3 = m3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/meridian/styles.css"))
+        .expect("styles.css in web/meridian-3");
+    let c3_rows: Vec<&OutputRow> = css3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(
+        c3_rows.iter().any(|r| r
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Keyword && run.text.trim() == "@media")),
+        "expected @media Keyword in web/meridian-3 styles.css"
+    );
+    let bg_row = c3_rows
+        .iter()
+        .copied()
+        .find(|r| {
+            r.new_text()
+                .contains("background-color: var(--surface-card)")
+        })
+        .expect("background-color declaration in styles.css");
+    assert!(
+        bg_row
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Attribute && r.text == "background-color")
+            && bg_row
+                .runs
+                .iter()
+                .any(|r| r.color == TokenColor::Function && r.text == "var")
+            && bg_row
+                .runs
+                .iter()
+                .any(|r| r.color == TokenColor::Type && r.text == "--surface-card"),
+        "unexpected CSS declaration runs: {:?}",
+        bg_row.runs
+    );
+
+    // `web/meridian-4`: SVG emblem, @supports/@keyframes/:has(), aria-current & entities.
+    let (_, m4) = cached_pipeline_output("web/meridian-4");
+    let svg4 = m4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/meridian/assets/emblem.svg"))
+        .expect("emblem.svg in web/meridian-4");
+    let s4_rows: Vec<&OutputRow> = svg4.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(
+        s4_rows.iter().any(|r| r
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Keyword && run.text.trim() == "linearGradient")),
+        "expected <linearGradient Keyword in emblem.svg"
+    );
+    assert!(
+        s4_rows
+            .iter()
+            .find(|r| r.new_text().contains("<!--"))
+            .expect("XML comment in emblem.svg")
+            .runs
+            .iter()
+            .all(|r| r.color == TokenColor::Comment),
+        "expected XML comment in emblem.svg to be Comment"
+    );
+
+    let css4 = m4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/meridian/styles.css"))
+        .expect("styles.css in web/meridian-4");
+    let c4_rows: Vec<&OutputRow> = css4.hunks.iter().flat_map(|h| &h.rows).collect();
+    for kw in ["@supports", "@keyframes"] {
+        assert!(
+            c4_rows.iter().any(|r| r
+                .runs
+                .iter()
+                .any(|run| run.color == TokenColor::Keyword && run.text.trim() == kw)),
+            "expected {kw} Keyword in web/meridian-4 styles.css"
+        );
+    }
+    assert!(
+        c4_rows
+            .iter()
+            .find(|r| r.new_text().contains(":has("))
+            .expect(":has selector in web/meridian-4 styles.css")
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Attribute && r.text == "has"),
+        "expected `has` pseudo-class as Attribute"
+    );
+
+    let idx4 = m4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/meridian/index.html"))
+        .expect("index.html in web/meridian-4");
+    let i4_rows: Vec<&OutputRow> = idx4.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(
+        i4_rows
+            .iter()
+            .find(|r| r.new_text().contains("aria-current=\"page\""))
+            .expect("aria-current row in index.html")
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Attribute && r.text == "aria-current"),
+        "expected aria-current Attribute in index.html"
+    );
+    assert!(
+        i4_rows.iter().any(|r| r
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Literal && run.text == "&middot;")),
+        "expected &middot; entity Literal in index.html"
+    );
+
+    // `web/meridian-5`: @layer/@import, tokens hex literal, print !important, report.html form.
+    let (_, m5) = cached_pipeline_output("web/meridian-5");
+    let css5 = m5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/meridian/styles.css"))
+        .expect("styles.css in web/meridian-5");
+    let c5_rows: Vec<&OutputRow> = css5.hunks.iter().flat_map(|h| &h.rows).collect();
+    for kw in ["@layer", "@import"] {
+        assert!(
+            c5_rows.iter().any(|r| r
+                .runs
+                .iter()
+                .any(|run| run.color == TokenColor::Keyword && run.text.trim() == kw)),
+            "expected {kw} Keyword in web/meridian-5 styles.css"
+        );
+    }
+
+    let tokens5 = m5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/meridian/css/tokens.css"))
+        .expect("css/tokens.css in web/meridian-5");
+    let tok_row = tokens5
+        .hunks
+        .iter()
+        .flat_map(|h| &h.rows)
+        .find(|r| r.new_text().contains("--surface-canvas: #f6f4ee"))
+        .expect("--surface-canvas in tokens.css");
+    assert!(
+        tok_row
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Type && r.text == "--surface-canvas")
+            && tok_row
+                .runs
+                .iter()
+                .any(|r| r.color == TokenColor::Literal && r.text == "#f6f4ee"),
+        "unexpected tokens.css runs: {:?}",
+        tok_row.runs
+    );
+
+    let print5 = m5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/meridian/css/print.css"))
+        .expect("css/print.css in web/meridian-5");
+    assert!(
+        print5.hunks.iter().flat_map(|h| &h.rows).any(|r| r
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Keyword && run.text.trim() == "!important")),
+        "expected !important Keyword in css/print.css"
+    );
+
+    let report5 = m5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/meridian/report.html"))
+        .expect("report.html in web/meridian-5");
+    let r5_rows: Vec<&OutputRow> = report5.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(
+        r5_rows.iter().any(|r| r
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Keyword && run.text.trim() == "form")),
+        "expected <form Keyword in report.html"
+    );
+    assert!(
+        r5_rows.iter().any(|r| r
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Attribute && run.text.trim() == "required")),
+        "expected `required` Attribute in report.html"
     );
 }

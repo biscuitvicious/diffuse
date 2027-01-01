@@ -31,7 +31,7 @@ $$\text{diffuse-algo} + \text{diffuse-syntax} \longrightarrow \text{diffuse-core
 | **`diffuse-core`** | [`crates/diffuse-core/`](crates/diffuse-core/) | Core diff analysis pipeline: LCS dynamic programming ([`src/lcs.rs`](crates/diffuse-core/src/lcs.rs)), token classification & entropy ([`src/token.rs`](crates/diffuse-core/src/token.rs)), alignment tape ([`src/tape.rs`](crates/diffuse-core/src/tape.rs)), clustering, git access ([`src/repo.rs`](crates/diffuse-core/src/repo.rs)), and the public wire contract ([`src/wire.rs`](crates/diffuse-core/src/wire.rs)). |
 | **`diffuse-render`** | [`crates/diffuse-render/`](crates/diffuse-render/) | Terminal styling, color palettes, yansi rendering, Markdown diff emitters. |
 | **`diffuse-tui`** | [`crates/diffuse-tui/`](crates/diffuse-tui/) | Interactive terminal reviewer (`Ratatui`, `termina`). |
-| **`tests/golden`** | [`tests/golden/`](tests/golden/) | 37 frozen golden acceptance corpora guarding regression baselines. |
+| **`tests/golden`** | [`tests/golden/`](tests/golden/) | 40 frozen golden acceptance corpora guarding regression baselines. |
 
 ## Canonical reference and specification
 

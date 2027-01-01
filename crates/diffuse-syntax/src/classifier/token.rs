@@ -8,8 +8,10 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use super::{
+    css::for_each_css_token,
     makefile::MakefileState,
     markdown::{for_each_markdown_token_dyn_with_header, for_each_markdown_token_with_header},
+    markup::for_each_markup_token,
     table::is_line_alignment_row,
 };
 use crate::{
@@ -885,7 +887,10 @@ fn for_each_classified_token_dyn<'a>(
         });
         return;
     }
-    let text = if profile.name == "perl" {
+    let text = if matches!(profile.name, "html" | "xml") {
+        for_each_markup_token(text, block_comment_state.markup, f);
+        return;
+    } else if profile.name == "perl" {
         match block_comment_state.perl {
             PerlMultilineState::Pod => {
                 emit_perl_pod_line(text, f);
@@ -960,6 +965,10 @@ fn for_each_classified_token_dyn<'a>(
     } else {
         text
     };
+    if profile.name == "css" {
+        for_each_css_token(text, f);
+        return;
+    }
     let has_go_attr = profile.attribute_prefixes.contains(&"//go:");
     let has_rust_attr = profile.attribute_prefixes.contains(&"#[");
     let has_double_bracket_attr = profile.attribute_prefixes.contains(&"[[");

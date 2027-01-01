@@ -4,7 +4,9 @@
 use std::{ffi::OsStr, path::Path, sync::LazyLock};
 
 use crate::{
-    language::{c_family, config, go, makefile, markdown, perl, python, rust, shell, web},
+    language::{
+        c_family, config, css, go, makefile, markdown, markup, perl, python, rust, shell, web,
+    },
     profile::LangProfile,
 };
 
@@ -389,6 +391,9 @@ pub fn fence_lang_ext(tag: &str) -> &str {
             "json" | "jsonc" | "jsonl" => return "json",
             "makefile" | "make" | "mk" | "gnumake" => return "mk",
             "perl" | "pl" => return "pl",
+            "html" | "htm" | "xhtml" => return "html",
+            "xml" | "svg" => return "xml",
+            "css" => return "css",
             "ignore" | "no_run" | "should_panic" | "compile_fail" => rust_implied = true,
             "text" | "txt" | "plaintext" | "console" | "log" => return "",
             _ if p.starts_with("edition") || p.starts_with("ignore_") => rust_implied = true,
@@ -443,10 +448,20 @@ pub const REGISTERED_EXTENSIONS: &[&str] = &[
     "pl",
     "pm",
     "t",
+    "html",
+    "htm",
+    "xhtml",
+    "xml",
+    "svg",
+    "xsl",
+    "xslt",
+    "xsd",
+    "plist",
+    "css",
 ];
 
 /// Returns all distinct language profiles registered in the syntax system.
-pub fn all_registered_profiles() -> [&'static LangProfile; 13] {
+pub fn all_registered_profiles() -> [&'static LangProfile; 16] {
     static RS: LazyLock<LangProfile> = LazyLock::new(rust::profile);
     static WEB: LazyLock<LangProfile> = LazyLock::new(web::profile);
     static PY: LazyLock<LangProfile> = LazyLock::new(python::profile);
@@ -460,9 +475,13 @@ pub fn all_registered_profiles() -> [&'static LangProfile; 13] {
     static JSON: LazyLock<LangProfile> = LazyLock::new(config::json_profile);
     static MAKE: LazyLock<LangProfile> = LazyLock::new(makefile::profile);
     static PERL: LazyLock<LangProfile> = LazyLock::new(perl::profile);
+    static HTML: LazyLock<LangProfile> = LazyLock::new(markup::html_profile);
+    static XML: LazyLock<LangProfile> = LazyLock::new(markup::xml_profile);
+    static CSS: LazyLock<LangProfile> = LazyLock::new(css::profile);
 
     [
         &*RS, &*WEB, &*PY, &*SH, &*C, &*CPP, &*GO, &*MD, &*TOML, &*YAML, &*JSON, &*MAKE, &*PERL,
+        &*HTML, &*XML, &*CSS,
     ]
 }
 
@@ -481,6 +500,9 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
         json,
         make,
         perl,
+        html,
+        xml,
+        css,
     ] = all_registered_profiles();
 
     // Fence ids are LANGUAGE names (` ```rust `); the profiles are keyed by
@@ -501,6 +523,9 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
         "json" | "jsonc" | "jsonl" | "ndjson" | "ipynb" | "webmanifest" | "geojson" => Some(json),
         "mk" | "mak" | "make" => Some(make),
         "pl" | "pm" | "t" => Some(perl),
+        "html" | "htm" | "xhtml" => Some(html),
+        "xml" | "svg" | "xsl" | "xslt" | "xsd" | "plist" => Some(xml),
+        "css" => Some(css),
         _ => None,
     }
 }

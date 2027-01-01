@@ -10,9 +10,11 @@
 
 pub mod c_family;
 pub mod config;
+pub mod css;
 pub mod go;
 pub mod makefile;
 pub mod markdown;
+pub mod markup;
 pub mod perl;
 pub mod python;
 pub mod rust;

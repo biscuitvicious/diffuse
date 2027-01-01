@@ -64,6 +64,9 @@ discipline for any change in golden output.
 | `calcus/perl-3` | ✅ | ✅ | 0% validated | `calcus` Perl v5.40 stage 3: hashref AST, right-associative exponentiation, constants (`pi`, `e`, `tau`), and real math builtins |
 | `calcus/perl-4` | ✅ | ✅ | 0% validated | `calcus` Perl v5.40 stage 4: `Calcus::Complex` package with Smith's scaled division, imaginary literals, `conj`/`re`/`im`/`arg`, and complex formatting |
 | `calcus/perl-5` | ✅ | ✅ | 0% validated | `calcus` Perl v5.40 stage 5: trigonometry, CLI flags, RFC-8259 JSON formatting, and module split (`calcus.pl` split into `lib/Calcus/*.pm` and `t/calcus.t`) |
+| `web/meridian-3` | ✅ | ✅ | 0% validated | `web/meridian` stage 3: `archive.html` ephemeris table & disclosures, Atom 1.0 `feed.xml` with `<![CDATA[...]]>`, and responsive `@media` CSS |
+| `web/meridian-4` | ✅ | ✅ | 0% validated | `web/meridian` stage 4: dark/light theme (`prefers-color-scheme`, `[data-theme]`), `@supports (color: oklch(...))`, `@keyframes`, `:has()`, `currentColor` SVG emblem, and accessibility landmarks |
+| `web/meridian-5` | ✅ | ✅ | 0% validated | `web/meridian` stage 5: `@layer` + `@import` CSS split into `css/{reset,tokens,layout,components,print}.css`, print stylesheet, and validated HTML5 `report.html` form |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`,

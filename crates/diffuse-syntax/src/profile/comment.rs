@@ -45,13 +45,27 @@ pub enum PerlMultilineState {
     },
 }
 
+/// Multi-line lexical state tracked across lines for HTML/XML markup files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkupMultilineState {
+    #[default]
+    None,
+    /// Inside a `<!-- ... -->` comment block.
+    Comment,
+    /// Inside a `<![CDATA[...]]>` section.
+    Cdata,
+    /// Inside a multi-line opening `<tag ...` (or `<!DOCTYPE ...` / `<?...`).
+    Tag,
+}
+
 /// Incoming or outgoing nesting depth, doc-comment kind for `/* ... */`
-/// block comments, and Perl multi-line construct state.
+/// block comments, Perl multi-line construct state, and HTML/XML markup state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlockCommentState {
     pub depth: usize,
     pub is_doc: bool,
     pub perl: PerlMultilineState,
+    pub markup: MarkupMultilineState,
 }
 
 impl BlockCommentState {
@@ -62,6 +76,7 @@ impl BlockCommentState {
             depth,
             is_doc: false,
             perl: PerlMultilineState::None,
+            markup: MarkupMultilineState::None,
         }
     }
 
@@ -72,6 +87,7 @@ impl BlockCommentState {
             depth,
             is_doc: depth > 0,
             perl: PerlMultilineState::None,
+            markup: MarkupMultilineState::None,
         }
     }
 
@@ -82,6 +98,7 @@ impl BlockCommentState {
             depth: 0,
             is_doc: false,
             perl: PerlMultilineState::Pod,
+            markup: MarkupMultilineState::None,
         }
     }
 
@@ -96,6 +113,7 @@ impl BlockCommentState {
                 close_delim,
                 depth,
             },
+            markup: MarkupMultilineState::None,
         }
     }
 
@@ -116,7 +134,41 @@ impl BlockCommentState {
                 len: bytes.len() as u8,
                 indented,
             },
+            markup: MarkupMultilineState::None,
         })
+    }
+
+    /// HTML/XML `<!-- ... -->` comment state.
+    #[inline]
+    pub const fn markup_comment() -> Self {
+        Self {
+            depth: 0,
+            is_doc: false,
+            perl: PerlMultilineState::None,
+            markup: MarkupMultilineState::Comment,
+        }
+    }
+
+    /// HTML/XML `<![CDATA[...]]>` section state.
+    #[inline]
+    pub const fn markup_cdata() -> Self {
+        Self {
+            depth: 0,
+            is_doc: false,
+            perl: PerlMultilineState::None,
+            markup: MarkupMultilineState::Cdata,
+        }
+    }
+
+    /// HTML/XML multi-line opening tag state.
+    #[inline]
+    pub const fn markup_tag() -> Self {
+        Self {
+            depth: 0,
+            is_doc: false,
+            perl: PerlMultilineState::None,
+            markup: MarkupMultilineState::Tag,
+        }
     }
 }
 
@@ -618,6 +670,105 @@ pub(crate) struct LineCommentState {
     pub(crate) saw_unmatched_close: bool,
 }
 
+fn scan_markup_line_state(line: &str, state_in: BlockCommentState) -> LineCommentState {
+    let bytes = line.as_bytes();
+    let n = bytes.len();
+    let mut state = state_in.markup;
+    let mut saw_comment = state == MarkupMultilineState::Comment;
+    let mut has_content =
+        state == MarkupMultilineState::Cdata || state == MarkupMultilineState::Tag;
+    let mut saw_unmatched_comment_end = false;
+    let mut saw_unmatched_cdata_end = false;
+    let mut in_quote: Option<u8> = None;
+    let mut i = 0usize;
+
+    while i < n {
+        match state {
+            MarkupMultilineState::Comment => {
+                if bytes[i..].starts_with(b"-->") {
+                    state = MarkupMultilineState::None;
+                    i += 3;
+                } else {
+                    i += 1;
+                }
+            }
+            MarkupMultilineState::Cdata => {
+                if bytes[i..].starts_with(b"]]>") {
+                    state = MarkupMultilineState::None;
+                    i += 3;
+                } else {
+                    i += 1;
+                }
+            }
+            MarkupMultilineState::Tag => {
+                let b = bytes[i];
+                if let Some(q) = in_quote {
+                    if b == q {
+                        in_quote = None;
+                    }
+                    i += 1;
+                } else if b == b'"' || b == b'\'' {
+                    in_quote = Some(b);
+                    i += 1;
+                } else if b == b'>' {
+                    state = MarkupMultilineState::None;
+                    i += 1;
+                } else {
+                    i += 1;
+                }
+            }
+            MarkupMultilineState::None => {
+                if bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                } else if bytes[i..].starts_with(b"<!--") {
+                    saw_comment = true;
+                    state = MarkupMultilineState::Comment;
+                    i += 4;
+                } else if bytes[i..].starts_with(b"-->") {
+                    saw_comment = true;
+                    saw_unmatched_comment_end = true;
+                    i += 3;
+                } else if bytes[i..].starts_with(b"<![CDATA[") {
+                    has_content = true;
+                    state = MarkupMultilineState::Cdata;
+                    i += 9;
+                } else if bytes[i..].starts_with(b"]]>") {
+                    has_content = true;
+                    saw_unmatched_cdata_end = true;
+                    i += 3;
+                } else if bytes[i] == b'<'
+                    && bytes
+                        .get(i + 1)
+                        .is_some_and(|b| b.is_ascii_alphabetic() || matches!(b, b'/' | b'!' | b'?'))
+                {
+                    has_content = true;
+                    state = MarkupMultilineState::Tag;
+                    in_quote = None;
+                    i += 1;
+                } else {
+                    has_content = true;
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    let state_out = match state {
+        MarkupMultilineState::None => BlockCommentState::default(),
+        MarkupMultilineState::Comment => BlockCommentState::markup_comment(),
+        MarkupMultilineState::Cdata => BlockCommentState::markup_cdata(),
+        MarkupMultilineState::Tag => BlockCommentState::markup_tag(),
+    };
+    let is_comment_only = saw_comment && !has_content && !line.trim().is_empty();
+    let _ = saw_unmatched_cdata_end;
+    LineCommentState {
+        state_in,
+        state_out,
+        is_comment_only,
+        saw_unmatched_close: saw_unmatched_comment_end,
+    }
+}
+
 /// Scans one line's lexical comment state starting at `state_in`.
 pub(crate) fn scan_line_comment_state(
     profile: &LangProfile,
@@ -626,6 +777,9 @@ pub(crate) fn scan_line_comment_state(
 ) -> LineCommentState {
     if profile.name == "perl" {
         return scan_perl_line_state(line, state_in);
+    }
+    if matches!(profile.name, "html" | "xml") {
+        return scan_markup_line_state(line, state_in);
     }
     let bytes = line.as_bytes();
     let len = bytes.len();
@@ -765,6 +919,7 @@ pub(crate) fn scan_line_comment_state(
             depth,
             is_doc,
             perl: PerlMultilineState::None,
+            markup: MarkupMultilineState::None,
         },
         is_comment_only,
         saw_unmatched_close,
@@ -783,7 +938,8 @@ pub(crate) fn compute_line_comment_info(
         let state = scan_line_comment_state(profile, line, state_in);
         out.push(LineCommentInfo {
             in_block_comment: state.state_in.depth > 0
-                || state.state_in.perl == PerlMultilineState::Pod,
+                || state.state_in.perl == PerlMultilineState::Pod
+                || state.state_in.markup == MarkupMultilineState::Comment,
             is_comment_only: state.is_comment_only,
         });
         state_in = state.state_out;
@@ -833,7 +989,7 @@ fn scan_hunk_side_states<S: AsRef<str>>(
     profile: &LangProfile,
     lines: &[S],
 ) -> Vec<LineCommentState> {
-    if profile.name == "perl" {
+    if profile.name == "perl" || matches!(profile.name, "html" | "xml") {
         let scan = |init: BlockCommentState| {
             let mut out = Vec::with_capacity(lines.len());
             let mut cur_state = init;
@@ -846,9 +1002,14 @@ fn scan_hunk_side_states<S: AsRef<str>>(
             }
             (out, saw_unmatched_close)
         };
-        let (first, saw_cut) = scan(BlockCommentState::default());
-        if saw_cut {
-            return scan(BlockCommentState::perl_pod()).0;
+        let (first, saw_close) = scan(BlockCommentState::default());
+        if saw_close {
+            let retry_state = if profile.name == "perl" {
+                BlockCommentState::perl_pod()
+            } else {
+                BlockCommentState::markup_comment()
+            };
+            return scan(retry_state).0;
         }
         return first;
     }
@@ -892,7 +1053,8 @@ pub(crate) fn compute_hunk_side_comment_info(
         .into_iter()
         .map(|state| LineCommentInfo {
             in_block_comment: state.state_in.depth > 0
-                || state.state_in.perl == PerlMultilineState::Pod,
+                || state.state_in.perl == PerlMultilineState::Pod
+                || state.state_in.markup == MarkupMultilineState::Comment,
             is_comment_only: state.is_comment_only,
         })
         .collect()

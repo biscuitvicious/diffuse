@@ -42,8 +42,8 @@ pub mod prelude {
         fence::{FenceRegion, block_comment_states, fence_regions, region_at},
         profile::{
             BlockCommentState, BlockDelimStyle, CharLiteralProfile, CloseDelimiter, LangProfile,
-            PerlMultilineState, PropertySyntax, SGR_BOLD, SGR_BOLD_UNDERLINE, SGR_DIM, SGR_ITALIC,
-            SGR_STRIKE, SGR_UNDERLINE, SingleQuoteKind, UnicodeEscapeStyle,
+            MarkupMultilineState, PerlMultilineState, PropertySyntax, SGR_BOLD, SGR_BOLD_UNDERLINE,
+            SGR_DIM, SGR_ITALIC, SGR_STRIKE, SGR_UNDERLINE, SingleQuoteKind, UnicodeEscapeStyle,
             is_closing_delimiter_char, is_delimiter_char, is_delimiter_run,
             is_opening_delimiter_char,
         },

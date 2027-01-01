@@ -2659,3 +2659,354 @@ fn test_rust_macro_highlighting() {
         "{ts_toks:?}"
     );
 }
+
+#[test]
+fn test_html_and_xml_syntax_highlighting() {
+    let html = lang_profile("html").expect("html profile registered");
+    let xml = lang_profile("xml").expect("xml profile registered");
+    assert_eq!(html.name, "html");
+    assert_eq!(xml.name, "xml");
+
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let rebuilt: String = toks.iter().map(|t| t.1).collect();
+        assert_eq!(rebuilt, line, "text roundtrip mismatch: {toks:?}");
+    };
+
+    // <!DOCTYPE html>
+    let dt_line = "<!DOCTYPE html>";
+    let dt = colors_of(dt_line, Some(html));
+    assert_roundtrip(dt_line, &dt);
+    assert!(dt.contains(&(TokenColor::Punctuation, "<!")), "{dt:?}");
+    assert!(dt.contains(&(TokenColor::Keyword, "DOCTYPE")), "{dt:?}");
+    assert!(dt.contains(&(TokenColor::Type, "html")), "{dt:?}");
+    assert!(dt.contains(&(TokenColor::Punctuation, ">")), "{dt:?}");
+
+    // <?xml version="1.0" encoding="UTF-8"?>
+    let pi_line = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>";
+    let pi = colors_of(pi_line, Some(xml));
+    assert_roundtrip(pi_line, &pi);
+    assert!(pi.contains(&(TokenColor::Punctuation, "<?")), "{pi:?}");
+    assert!(pi.contains(&(TokenColor::Keyword, "xml")), "{pi:?}");
+    assert!(pi.contains(&(TokenColor::Attribute, "version")), "{pi:?}");
+    assert!(pi.contains(&(TokenColor::Attribute, "encoding")), "{pi:?}");
+    assert!(pi.contains(&(TokenColor::Operator, "=")), "{pi:?}");
+    assert!(pi.contains(&(TokenColor::String, "\"1.0\"")), "{pi:?}");
+    assert!(pi.contains(&(TokenColor::String, "\"UTF-8\"")), "{pi:?}");
+    assert!(pi.contains(&(TokenColor::Punctuation, "?>")), "{pi:?}");
+
+    // Opening, closing, self-closing, hyphenated, and boolean attrs.
+    let tag_line = "<header class=\"site-header\"></header>";
+    let tags = colors_of(tag_line, Some(html));
+    assert_roundtrip(tag_line, &tags);
+    assert!(tags.contains(&(TokenColor::Punctuation, "<")), "{tags:?}");
+    assert!(tags.contains(&(TokenColor::Keyword, "header")), "{tags:?}");
+    assert!(tags.contains(&(TokenColor::Attribute, "class")), "{tags:?}");
+    assert!(tags.contains(&(TokenColor::Operator, "=")), "{tags:?}");
+    assert!(
+        tags.contains(&(TokenColor::String, "\"site-header\"")),
+        "{tags:?}"
+    );
+    assert!(tags.contains(&(TokenColor::Punctuation, "</")), "{tags:?}");
+
+    let svg_line = "<path d=\"M16 44\" stroke-width=\"2\"/>";
+    let svg = colors_of(svg_line, Some(xml));
+    assert_roundtrip(svg_line, &svg);
+    assert!(svg.contains(&(TokenColor::Keyword, "path")), "{svg:?}");
+    assert!(
+        svg.contains(&(TokenColor::Attribute, "stroke-width")),
+        "{svg:?}"
+    );
+    assert!(svg.contains(&(TokenColor::Punctuation, "/>")), "{svg:?}");
+
+    let bool_line = "<input id=\"x\" required>";
+    let btoks = colors_of(bool_line, Some(html));
+    assert_roundtrip(bool_line, &btoks);
+    assert!(
+        btoks.contains(&(TokenColor::Attribute, "required")),
+        "{btoks:?}"
+    );
+
+    // Entities and plain text (plus bare `&`).
+    let ent_line = "47&deg;36&prime;N &amp; café &#x2014; &#169; A & B";
+    let ent = colors_of(ent_line, Some(html));
+    assert_roundtrip(ent_line, &ent);
+    for e in ["&deg;", "&prime;", "&amp;", "&#x2014;", "&#169;"] {
+        assert!(ent.contains(&(TokenColor::Literal, e)), "{e}: {ent:?}");
+    }
+    assert!(
+        ent.iter()
+            .any(|&(c, t)| c == TokenColor::Default && t.contains("A & B")),
+        "bare `&` should remain Default: {ent:?}"
+    );
+
+    // Single-line and multi-line comments + hunk-only back-marking.
+    let single_cmt = "<!-- Meridian Observatory -->";
+    assert_eq!(
+        colors_of(single_cmt, Some(html)),
+        vec![(TokenColor::Comment, single_cmt)]
+    );
+
+    let ml_cmt = ["<!--", "  line one", "  line two", "-->", "<main>"];
+    let cmt_sts = html.compute_block_comment_states(&ml_cmt);
+    for i in 0..4 {
+        let toks: Vec<_> = classify_line_with_state(ml_cmt[i], Some(html), None, cmt_sts[i])
+            .into_iter()
+            .map(|t| (t.color, t.text))
+            .collect();
+        assert_roundtrip(ml_cmt[i], &toks);
+        assert!(
+            toks.iter().all(|&(c, _)| c == TokenColor::Comment),
+            "comment line {i} must be all Comment: {toks:?}"
+        );
+    }
+    let after_cmt: Vec<_> = classify_line_with_state(ml_cmt[4], Some(html), None, cmt_sts[4])
+        .into_iter()
+        .map(|t| (t.color, t.text))
+        .collect();
+    assert!(
+        after_cmt.contains(&(TokenColor::Keyword, "main")),
+        "{after_cmt:?}"
+    );
+
+    let hunk_cmt = ["continued comment", "-->", "<footer>"];
+    let hunk_sts = html.compute_hunk_block_comment_states(&hunk_cmt);
+    let hk0: Vec<_> = classify_line_with_state(hunk_cmt[0], Some(html), None, hunk_sts[0])
+        .into_iter()
+        .map(|t| (t.color, t.text))
+        .collect();
+    assert!(
+        hk0.iter().all(|&(c, _)| c == TokenColor::Comment),
+        "unmatched `-->` must back-mark preceding line as Comment: {hk0:?}"
+    );
+
+    // CDATA single-line and multi-line.
+    let cdata_line = "<summary type=\"html\"><![CDATA[<p>Hi</p>]]></summary>";
+    let cd = colors_of(cdata_line, Some(xml));
+    assert_roundtrip(cdata_line, &cd);
+    assert!(cd.contains(&(TokenColor::Punctuation, "<![")), "{cd:?}");
+    assert!(cd.contains(&(TokenColor::Keyword, "CDATA")), "{cd:?}");
+    assert!(cd.contains(&(TokenColor::Punctuation, "[")), "{cd:?}");
+    assert!(cd.contains(&(TokenColor::String, "<p>Hi</p>")), "{cd:?}");
+    assert!(cd.contains(&(TokenColor::Punctuation, "]]>")), "{cd:?}");
+
+    // Multi-line opening tag.
+    let ml_tag = ["<input", "  id=\"obs-time\"", "  required", ">", "text"];
+    let tag_sts = html.compute_block_comment_states(&ml_tag);
+    let t1: Vec<_> = classify_line_with_state(ml_tag[1], Some(html), None, tag_sts[1])
+        .into_iter()
+        .map(|t| (t.color, t.text))
+        .collect();
+    assert_roundtrip(ml_tag[1], &t1);
+    assert!(t1.contains(&(TokenColor::Attribute, "id")), "{t1:?}");
+    assert!(t1.contains(&(TokenColor::Operator, "=")), "{t1:?}");
+    assert!(t1.contains(&(TokenColor::String, "\"obs-time\"")), "{t1:?}");
+    let t2: Vec<_> = classify_line_with_state(ml_tag[2], Some(html), None, tag_sts[2])
+        .into_iter()
+        .map(|t| (t.color, t.text))
+        .collect();
+    assert!(t2.contains(&(TokenColor::Attribute, "required")), "{t2:?}");
+    let t3: Vec<_> = classify_line_with_state(ml_tag[3], Some(html), None, tag_sts[3])
+        .into_iter()
+        .map(|t| (t.color, t.text))
+        .collect();
+    assert_eq!(t3, vec![(TokenColor::Punctuation, ">")]);
+}
+
+#[test]
+fn test_css_syntax_highlighting() {
+    let css = lang_profile("css").expect("css profile registered");
+    assert_eq!(css.name, "css");
+
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let rebuilt: String = toks.iter().map(|t| t.1).collect();
+        assert_eq!(rebuilt, line, "text roundtrip mismatch: {toks:?}");
+    };
+
+    // At-rules.
+    for (line, expected) in [
+        (
+            "@layer reset, tokens;",
+            vec![(TokenColor::Keyword, "@layer")],
+        ),
+        (
+            "@import url(\"css/reset.css\") layer(reset);",
+            vec![
+                (TokenColor::Keyword, "@import"),
+                (TokenColor::Function, "url"),
+                (TokenColor::String, "\"css/reset.css\""),
+                (TokenColor::Function, "layer"),
+            ],
+        ),
+        (
+            "@media (prefers-color-scheme: dark) {",
+            vec![
+                (TokenColor::Keyword, "@media"),
+                (TokenColor::Attribute, "prefers-color-scheme"),
+            ],
+        ),
+        (
+            "@supports (color: oklch(0% 0 0)) {",
+            vec![
+                (TokenColor::Keyword, "@supports"),
+                (TokenColor::Attribute, "color"),
+                (TokenColor::Function, "oklch"),
+                (TokenColor::Number, "0%"),
+            ],
+        ),
+        (
+            "@keyframes meridian-rise {",
+            vec![
+                (TokenColor::Keyword, "@keyframes"),
+                (TokenColor::Type, "meridian-rise"),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(css));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // Selectors.
+    for (line, expected) in [
+        ("body {", vec![(TokenColor::Keyword, "body")]),
+        (
+            "a:hover {",
+            vec![(TokenColor::Keyword, "a"), (TokenColor::Attribute, "hover")],
+        ),
+        (
+            ".log-card[data-featured=\"true\"] {",
+            vec![
+                (TokenColor::Type, "log-card"),
+                (TokenColor::Attribute, "data-featured"),
+                (TokenColor::Operator, "="),
+                (TokenColor::String, "\"true\""),
+            ],
+        ),
+        (
+            ":root:not([data-theme=\"light\"]) {",
+            vec![
+                (TokenColor::Attribute, "root"),
+                (TokenColor::Attribute, "not"),
+                (TokenColor::Attribute, "data-theme"),
+                (TokenColor::String, "\"light\""),
+            ],
+        ),
+        (
+            "a[href^=\"http\"]::after {",
+            vec![
+                (TokenColor::Keyword, "a"),
+                (TokenColor::Attribute, "href"),
+                (TokenColor::Operator, "^="),
+                (TokenColor::String, "\"http\""),
+                (TokenColor::Attribute, "after"),
+            ],
+        ),
+        (
+            ".card > h2 + p {",
+            vec![
+                (TokenColor::Type, "card"),
+                (TokenColor::Operator, ">"),
+                (TokenColor::Keyword, "h2"),
+                (TokenColor::Operator, "+"),
+                (TokenColor::Keyword, "p"),
+            ],
+        ),
+        ("from {", vec![(TokenColor::Keyword, "from")]),
+        ("to {", vec![(TokenColor::Keyword, "to")]),
+        ("50% {", vec![(TokenColor::Number, "50%")]),
+    ] {
+        let toks = colors_of(line, Some(css));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // Declarations (hex color must NEVER be treated as `#` comment).
+    for (line, expected) in [
+        (
+            "  --surface-canvas: #f6f4ee;",
+            vec![
+                (TokenColor::Type, "--surface-canvas"),
+                (TokenColor::Literal, "#f6f4ee"),
+            ],
+        ),
+        (
+            "  background-color: var(--surface-card);",
+            vec![
+                (TokenColor::Attribute, "background-color"),
+                (TokenColor::Function, "var"),
+                (TokenColor::Type, "--surface-card"),
+            ],
+        ),
+        (
+            "  padding: 0.75rem 1.25rem;",
+            vec![
+                (TokenColor::Attribute, "padding"),
+                (TokenColor::Number, "0.75rem"),
+                (TokenColor::Number, "1.25rem"),
+            ],
+        ),
+        (
+            "  font-family: Georgia, \"Times New Roman\", serif;",
+            vec![
+                (TokenColor::Attribute, "font-family"),
+                (TokenColor::String, "\"Times New Roman\""),
+            ],
+        ),
+        (
+            "  animation-duration: 0.01ms !important;",
+            vec![
+                (TokenColor::Attribute, "animation-duration"),
+                (TokenColor::Number, "0.01ms"),
+                (TokenColor::Keyword, "!important"),
+            ],
+        ),
+        (
+            "  left: -9999px;",
+            vec![
+                (TokenColor::Attribute, "left"),
+                (TokenColor::Number, "-9999px"),
+            ],
+        ),
+        (
+            "  margin: 0;",
+            vec![(TokenColor::Attribute, "margin"), (TokenColor::Number, "0")],
+        ),
+    ] {
+        let toks = colors_of(line, Some(css));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // Multi-line CSS block comment.
+    let ml_css = ["/* header", "   tokens */", "body {"];
+    let sts = css.compute_block_comment_states(&ml_css);
+    let c1: Vec<_> = classify_line_with_state(ml_css[1], Some(css), None, sts[1])
+        .into_iter()
+        .map(|t| (t.color, t.text))
+        .collect();
+    assert!(
+        c1.iter()
+            .all(|&(c, t)| c == TokenColor::Comment || t.trim().is_empty()),
+        "CSS continuation comment must be Comment: {c1:?}"
+    );
+    let c2: Vec<_> = classify_line_with_state(ml_css[2], Some(css), None, sts[2])
+        .into_iter()
+        .map(|t| (t.color, t.text))
+        .collect();
+    assert!(c2.contains(&(TokenColor::Keyword, "body")), "{c2:?}");
+}
