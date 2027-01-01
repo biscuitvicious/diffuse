@@ -128,6 +128,19 @@ enum FnDeclExpect {
     Name,
     GoReceiver { paren_depth: usize },
     GoMethodName,
+    RustMacroBang,
+    RustMacroRulesBang,
+}
+
+#[inline]
+fn is_rust_macro_invocation(text: &str, end: usize) -> bool {
+    let rest = &text[end..];
+    rest.starts_with('!')
+        && !rest.starts_with("!=")
+        && matches!(
+            skip_hws(&rest[1..]).as_bytes().first(),
+            Some(b'(' | b'[' | b'{')
+        )
 }
 
 #[inline]
@@ -1147,7 +1160,9 @@ fn for_each_classified_token_dyn<'a>(
                     && is_python_type_alias_keyword(text, start, end, profile))
             {
                 if !in_go_recv {
-                    fn_expect = if is_fn_decl_keyword(profile, tok) {
+                    fn_expect = if profile.name == "rust" && tok == "macro_rules" {
+                        FnDeclExpect::RustMacroRulesBang
+                    } else if is_fn_decl_keyword(profile, tok) {
                         FnDeclExpect::Name
                     } else {
                         FnDeclExpect::None
@@ -1159,6 +1174,11 @@ fn for_each_classified_token_dyn<'a>(
                     fn_expect = FnDeclExpect::None;
                 }
                 TokenColor::Literal
+            } else if profile.name == "rust" && is_rust_macro_invocation(text, end) {
+                if !in_go_recv {
+                    fn_expect = FnDeclExpect::RustMacroBang;
+                }
+                TokenColor::Function
             } else if profile.types_by_case && tok.chars().next().is_some_and(|c| c.is_uppercase())
             {
                 if !in_go_recv {
@@ -1183,6 +1203,12 @@ fn for_each_classified_token_dyn<'a>(
                 }
                 TokenColor::Default
             }
+        } else if fn_expect == FnDeclExpect::RustMacroBang && tok == "!" {
+            fn_expect = FnDeclExpect::None;
+            TokenColor::Function
+        } else if fn_expect == FnDeclExpect::RustMacroRulesBang && tok == "!" {
+            fn_expect = FnDeclExpect::Name;
+            TokenColor::Keyword
         } else {
             match fn_expect {
                 FnDeclExpect::Name => {
@@ -1210,7 +1236,10 @@ fn for_each_classified_token_dyn<'a>(
                         };
                     }
                 }
-                FnDeclExpect::GoMethodName | FnDeclExpect::None => {
+                FnDeclExpect::GoMethodName
+                | FnDeclExpect::RustMacroBang
+                | FnDeclExpect::RustMacroRulesBang
+                | FnDeclExpect::None => {
                     fn_expect = FnDeclExpect::None;
                 }
             }

@@ -5198,4 +5198,59 @@ fn test_generic_fn_and_angle_brackets_in_goldens() {
         "expected `Result<Complex>` angle brackets as Punctuation: {:?}",
         complex_row.runs
     );
+
+    // Rust macro invocations in `diffuse/os-native-paths`.
+    let fmt_row = os_paths
+        .files
+        .iter()
+        .flat_map(|f| &f.hunks)
+        .flat_map(|h| &h.rows)
+        .find(|r| r.new_text().contains("format!(\"Subproject commit"))
+        .expect("expected `format!(\"Subproject commit` in diffuse/os-native-paths");
+    assert!(
+        fmt_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Function && run.text.trim() == "format!"),
+        "expected `format!` as Function: {:?}",
+        fmt_row.runs
+    );
+
+    let vec_row = os_paths
+        .files
+        .iter()
+        .flat_map(|f| &f.hunks)
+        .flat_map(|h| &h.rows)
+        .find(|r| r.new_text().contains("vec![") && r.new_text().contains("absent.rs"))
+        .expect("expected `vec![` row in diffuse/os-native-paths");
+    assert!(
+        vec_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Function && run.text.trim() == "vec!"),
+        "expected `vec!` as Function: {:?}",
+        vec_row.runs
+    );
+
+    // `macro_rules! keep {` definition in `diffuse/ansi-optimizer`.
+    let (_, ansi_opt) = cached_pipeline_output("diffuse/ansi-optimizer");
+    let mr_row = ansi_opt
+        .files
+        .iter()
+        .flat_map(|f| &f.hunks)
+        .flat_map(|h| &h.rows)
+        .find(|r| r.new_text().contains("macro_rules! keep {"))
+        .expect("expected `macro_rules! keep {` in diffuse/ansi-optimizer");
+    assert!(
+        mr_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Keyword && run.text.trim() == "macro_rules!")
+            && mr_row
+                .runs
+                .iter()
+                .any(|run| run.color == TokenColor::Function && run.text.trim() == "keep"),
+        "expected `macro_rules!` as Keyword and `keep` as Function: {:?}",
+        mr_row.runs
+    );
 }

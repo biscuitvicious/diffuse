@@ -2599,3 +2599,63 @@ fn test_function_declarations_and_generic_brackets() {
         );
     }
 }
+
+#[test]
+fn test_rust_macro_highlighting() {
+    let rs = lang_profile("rs").unwrap();
+
+    for (line, name) in [
+        ("assert!(x == 1);", "assert"),
+        ("assert_eq!(a, b);", "assert_eq"),
+        ("let v = vec![1, 2, 3];", "vec"),
+        ("let s = format!(\"{x}\");", "format"),
+        ("serde_json::json! { \"a\": 1 }", "json"),
+        ("MyMacro!(1);", "MyMacro"),
+    ] {
+        let toks = colors_of(line, Some(rs));
+        assert!(
+            toks.contains(&(TokenColor::Function, name))
+                && toks.contains(&(TokenColor::Function, "!")),
+            "expected Rust macro {name}! as Function in {line:?}: {toks:?}"
+        );
+    }
+
+    let def = colors_of("macro_rules! corpus_tests {", Some(rs));
+    assert!(
+        def.contains(&(TokenColor::Keyword, "macro_rules"))
+            && def.contains(&(TokenColor::Keyword, "!"))
+            && def.contains(&(TokenColor::Function, "corpus_tests")),
+        "expected macro_rules! as Keyword and name as Function: {def:?}"
+    );
+
+    // Non-macro `!` stays Operator / Punctuation.
+    for line in ["if a != b {}", "if a!=b {}"] {
+        let toks = colors_of(line, Some(rs));
+        assert!(toks.contains(&(TokenColor::Default, "a")), "{toks:?}");
+        assert!(toks.contains(&(TokenColor::Operator, "!")), "{toks:?}");
+    }
+    let neg = colors_of("let ok = !flag;", Some(rs));
+    assert!(neg.contains(&(TokenColor::Operator, "!")), "{neg:?}");
+    assert!(neg.contains(&(TokenColor::Default, "flag")), "{neg:?}");
+
+    let never = colors_of("fn diverge() -> ! { loop {} }", Some(rs));
+    assert!(never.contains(&(TokenColor::Operator, "!")), "{never:?}");
+
+    let inner_attr = colors_of("#![allow(dead_code)]", Some(rs));
+    assert!(
+        inner_attr.contains(&(TokenColor::Punctuation, "!")),
+        "inner attribute `!` must stay Punctuation: {inner_attr:?}"
+    );
+
+    // Non-Rust languages must not highlight `foo!(...)` as a macro.
+    let ts = lang_profile("ts").unwrap();
+    let ts_toks = colors_of("foo!(bar);", Some(ts));
+    assert!(
+        ts_toks.contains(&(TokenColor::Default, "foo")),
+        "{ts_toks:?}"
+    );
+    assert!(
+        ts_toks.contains(&(TokenColor::Operator, "!")),
+        "{ts_toks:?}"
+    );
+}
