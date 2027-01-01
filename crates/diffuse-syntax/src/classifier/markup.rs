@@ -6,9 +6,71 @@
 //! attributes, quoted attribute values, and HTML/XML entities (`&mdash;`,
 //! `&#x2014;`, `&#169;`).
 
-use crate::{color::TokenColor, profile::MarkupMultilineState};
+use crate::{
+    color::TokenColor,
+    fence::{embedded_markup_lang, find_closing_markup_tag},
+    profile::MarkupMultilineState,
+    registry::lang_profile,
+};
 
-use super::token::ClassifiedToken;
+use super::{
+    css::{for_each_css_inline_declarations, for_each_css_token},
+    token::{ClassifiedToken, for_each_classified_token},
+};
+
+/// Sorted allowlist of standard HTML/SVG DOM event handler attributes whose
+/// quoted values contain inline JavaScript.
+const HTML_EVENT_HANDLERS: &[&str] = &[
+    "onabort",
+    "onblur",
+    "onchange",
+    "onclick",
+    "oncontextmenu",
+    "ondblclick",
+    "onerror",
+    "onfocus",
+    "oninput",
+    "oninvalid",
+    "onkeydown",
+    "onkeypress",
+    "onkeyup",
+    "onload",
+    "onmousedown",
+    "onmouseenter",
+    "onmouseleave",
+    "onmousemove",
+    "onmouseout",
+    "onmouseover",
+    "onmouseup",
+    "onreset",
+    "onresize",
+    "onscroll",
+    "onselect",
+    "onsubmit",
+    "ontoggle",
+    "onwheel",
+];
+
+fn is_html_event_handler_attr(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.len() < 6 || bytes.len() > 24 {
+        return false;
+    }
+    let mut buf = [0u8; 24];
+    for (dst, &src) in buf[..bytes.len()].iter_mut().zip(bytes) {
+        *dst = src.to_ascii_lowercase();
+    }
+    let Ok(lower) = std::str::from_utf8(&buf[..bytes.len()]) else {
+        return false;
+    };
+    HTML_EVENT_HANDLERS.binary_search(&lower).is_ok()
+}
+
+struct TagBodyEnd {
+    next: usize,
+    closed: bool,
+    self_closed: bool,
+}
 
 #[inline]
 fn emit<'a>(text: &'a str, color: TokenColor, f: &mut dyn FnMut(ClassifiedToken<'a>)) {
@@ -18,6 +80,18 @@ fn emit<'a>(text: &'a str, color: TokenColor, f: &mut dyn FnMut(ClassifiedToken<
             sgr: None,
             text,
         });
+    }
+}
+
+fn emit_embedded_code<'a>(
+    text: &'a str,
+    lang: Option<&'static str>,
+    mut f: &mut dyn FnMut(ClassifiedToken<'a>),
+) {
+    match lang {
+        Some("css") => for_each_css_token(text, f),
+        Some(name) => for_each_classified_token(text, lang_profile(name), &mut f),
+        None => emit(text, TokenColor::Default, f),
     }
 }
 
@@ -33,10 +107,13 @@ fn emit_tag_body<'a>(
     text: &'a str,
     mut i: usize,
     is_doctype: bool,
-    f: &mut dyn FnMut(ClassifiedToken<'a>),
-) -> usize {
+    mut f: &mut dyn FnMut(ClassifiedToken<'a>),
+) -> TagBodyEnd {
     let bytes = text.as_bytes();
     let n = bytes.len();
+    let mut last_attr: Option<&'a str> = None;
+    let mut after_eq = false;
+
     while i < n {
         let b = bytes[i];
         if b.is_ascii_whitespace() {
@@ -49,14 +126,23 @@ fn emit_tag_body<'a>(
         }
         if bytes[i..].starts_with(b"/>") || bytes[i..].starts_with(b"?>") {
             emit(&text[i..i + 2], TokenColor::Punctuation, f);
-            return i + 2;
+            return TagBodyEnd {
+                next: i + 2,
+                closed: true,
+                self_closed: true,
+            };
         }
         if b == b'>' {
             emit(&text[i..i + 1], TokenColor::Punctuation, f);
-            return i + 1;
+            return TagBodyEnd {
+                next: i + 1,
+                closed: true,
+                self_closed: false,
+            };
         }
         if b == b'=' {
             emit(&text[i..i + 1], TokenColor::Operator, f);
+            after_eq = last_attr.is_some();
             i += 1;
             continue;
         }
@@ -67,10 +153,37 @@ fn emit_tag_body<'a>(
             while i < n && bytes[i] != q {
                 i += 1;
             }
-            if i < n {
+            let has_close = i < n;
+            let inner = &text[start + 1..i];
+            if has_close {
                 i += 1;
             }
+            if !is_doctype
+                && after_eq
+                && has_close
+                && !inner.is_empty()
+                && let Some(attr) = last_attr
+            {
+                if attr.eq_ignore_ascii_case("style") {
+                    emit(&text[start..start + 1], TokenColor::String, f);
+                    for_each_css_inline_declarations(inner, f);
+                    emit(&text[i - 1..i], TokenColor::String, f);
+                    last_attr = None;
+                    after_eq = false;
+                    continue;
+                }
+                if is_html_event_handler_attr(attr) {
+                    emit(&text[start..start + 1], TokenColor::String, f);
+                    for_each_classified_token(inner, lang_profile("js"), &mut f);
+                    emit(&text[i - 1..i], TokenColor::String, f);
+                    last_attr = None;
+                    after_eq = false;
+                    continue;
+                }
+            }
             emit(&text[start..i], TokenColor::String, f);
+            last_attr = None;
+            after_eq = false;
             continue;
         }
         if b.is_ascii_alphabetic() || b == b'_' || b == b':' {
@@ -79,20 +192,31 @@ fn emit_tag_body<'a>(
             while i < n && is_name_byte(bytes[i]) {
                 i += 1;
             }
+            let name = &text[start..i];
             let color = if is_doctype {
+                last_attr = None;
+                after_eq = false;
                 TokenColor::Type
             } else {
+                last_attr = Some(name);
+                after_eq = false;
                 TokenColor::Attribute
             };
-            emit(&text[start..i], color, f);
+            emit(name, color, f);
             continue;
         }
         // Advance one UTF-8 character safely.
         let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
         emit(&text[i..i + ch_len], TokenColor::Punctuation, f);
+        last_attr = None;
+        after_eq = false;
         i += ch_len;
     }
-    n
+    TagBodyEnd {
+        next: n,
+        closed: false,
+        self_closed: false,
+    }
 }
 
 fn match_entity_len(bytes: &[u8]) -> Option<usize> {
@@ -171,7 +295,7 @@ pub(super) fn for_each_markup_token<'a>(
             }
         }
         MarkupMultilineState::Tag => {
-            i = emit_tag_body(text, 0, false, f);
+            i = emit_tag_body(text, 0, false, f).next;
         }
         MarkupMultilineState::None => {}
     }
@@ -213,7 +337,7 @@ pub(super) fn for_each_markup_token<'a>(
                 i += 1;
             }
             emit(&text[name_start..i], TokenColor::Keyword, f);
-            i = emit_tag_body(text, i, false, f);
+            i = emit_tag_body(text, i, false, f).next;
             plain_start = i;
             continue;
         }
@@ -228,7 +352,7 @@ pub(super) fn for_each_markup_token<'a>(
             let name = &text[name_start..i];
             emit(name, TokenColor::Keyword, f);
             let is_doctype = name.eq_ignore_ascii_case("DOCTYPE");
-            i = emit_tag_body(text, i, is_doctype, f);
+            i = emit_tag_body(text, i, is_doctype, f).next;
             plain_start = i;
             continue;
         }
@@ -243,7 +367,7 @@ pub(super) fn for_each_markup_token<'a>(
                 i += 1;
             }
             emit(&text[name_start..i], TokenColor::Keyword, f);
-            i = emit_tag_body(text, i, false, f);
+            i = emit_tag_body(text, i, false, f).next;
             plain_start = i;
             continue;
         }
@@ -259,9 +383,26 @@ pub(super) fn for_each_markup_token<'a>(
             while i < n && is_name_byte(bytes[i]) {
                 i += 1;
             }
-            emit(&text[name_start..i], TokenColor::Keyword, f);
-            i = emit_tag_body(text, i, false, f);
+            let tag_name = &text[name_start..i];
+            emit(tag_name, TokenColor::Keyword, f);
+            let attrs_start = i;
+            let end = emit_tag_body(text, i, false, f);
+            i = end.next;
             plain_start = i;
+            if end.closed
+                && !end.self_closed
+                && let Some(lang_opt) =
+                    embedded_markup_lang(tag_name, &text[attrs_start..end.next - 1])
+            {
+                if let Some((rel, _)) = find_closing_markup_tag(&text[i..], tag_name) {
+                    emit_embedded_code(&text[i..i + rel], lang_opt, f);
+                    i += rel;
+                    plain_start = i;
+                } else if !text[i..].trim().is_empty() {
+                    emit_embedded_code(&text[i..], lang_opt, f);
+                    return;
+                }
+            }
             continue;
         }
         if bytes[i] == b'&'

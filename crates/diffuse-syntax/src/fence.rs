@@ -31,6 +31,9 @@ pub fn fence_regions<S: AsRef<str>>(
     let Some(profile) = profile else {
         return Vec::new();
     };
+    if matches!(profile.name, "html" | "xml") {
+        return markup_fence_regions(lines);
+    }
     let Some(fence) = profile.fence.as_ref() else {
         return Vec::new();
     };
@@ -97,6 +100,388 @@ pub fn fence_regions<S: AsRef<str>>(
             });
         }
     }
+    regions
+}
+
+/// Determine whether an opening HTML/SVG tag embeds an inline language block.
+///
+/// Returns:
+/// - `None` if `tag_name` is not `<style>`/`<script>`, or if `<script>` has a
+///   `src` attribute (external script).
+/// - `Some(Some(lang))` for recognized embedded languages (`"css"`, `"js"`,
+///   `"json"`).
+/// - `Some(None)` for explicit unrecognized `type` values (plain unhighlighted
+///   region).
+pub(crate) fn embedded_markup_lang(tag_name: &str, attrs: &str) -> Option<Option<&'static str>> {
+    let is_style = tag_name.eq_ignore_ascii_case("style");
+    let is_script = tag_name.eq_ignore_ascii_case("script");
+    if !is_style && !is_script {
+        return None;
+    }
+
+    let mut has_src = false;
+    let mut type_val: Option<&str> = None;
+
+    let bytes = attrs.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+    while i < n {
+        while i < n && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= n {
+            break;
+        }
+        let name_start = i;
+        while i < n && !bytes[i].is_ascii_whitespace() && !matches!(bytes[i], b'=' | b'>' | b'/') {
+            i += 1;
+        }
+        let name = &attrs[name_start..i];
+        while i < n && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let val = if i < n && bytes[i] == b'=' {
+            i += 1;
+            while i < n && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < n && matches!(bytes[i], b'"' | b'\'') {
+                let q = bytes[i];
+                i += 1;
+                let vstart = i;
+                while i < n && bytes[i] != q {
+                    i += 1;
+                }
+                let vend = i;
+                if i < n {
+                    i += 1;
+                }
+                Some(&attrs[vstart..vend])
+            } else {
+                let vstart = i;
+                while i < n && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                    i += 1;
+                }
+                Some(&attrs[vstart..i])
+            }
+        } else {
+            if name.is_empty() {
+                i += 1;
+            }
+            None
+        };
+
+        if name.eq_ignore_ascii_case("src") {
+            has_src = true;
+        } else if name.eq_ignore_ascii_case("type") {
+            type_val = val;
+        }
+    }
+
+    if is_script {
+        if has_src {
+            return None;
+        }
+        let Some(raw) = type_val else {
+            return Some(Some("js"));
+        };
+        let mime = raw
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if mime.is_empty()
+            || matches!(
+                mime.as_str(),
+                "text/javascript"
+                    | "application/javascript"
+                    | "module"
+                    | "text/ecmascript"
+                    | "application/ecmascript"
+            )
+        {
+            Some(Some("js"))
+        } else if matches!(
+            mime.as_str(),
+            "application/json" | "application/ld+json" | "importmap" | "speculationrules"
+        ) || mime.ends_with("+json")
+        {
+            Some(Some("json"))
+        } else {
+            Some(None)
+        }
+    } else {
+        let Some(raw) = type_val else {
+            return Some(Some("css"));
+        };
+        let mime = raw
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if mime.is_empty() || mime == "text/css" {
+            Some(Some("css"))
+        } else {
+            Some(None)
+        }
+    }
+}
+
+/// Find the first ASCII case-insensitive closing tag `</<tag_name>...>` in
+/// `text`, returning `(start_of_close_tag, end_after_gt)`.
+pub(crate) fn find_closing_markup_tag(text: &str, tag_name: &str) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let tbytes = tag_name.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+    while i + 2 + tbytes.len() <= n {
+        if bytes[i] == b'<'
+            && bytes[i + 1] == b'/'
+            && bytes[i + 2..i + 2 + tbytes.len()].eq_ignore_ascii_case(tbytes)
+        {
+            let after = i + 2 + tbytes.len();
+            let valid_boundary = bytes
+                .get(after)
+                .is_none_or(|b| *b == b'>' || b.is_ascii_whitespace());
+            if valid_boundary {
+                let mut j = after;
+                while j < n && bytes[j] != b'>' {
+                    j += 1;
+                }
+                let end = if j < n { j + 1 } else { n };
+                return Some((i, end));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Find the end byte offset of an opening tag body (just after `>`), tracking
+/// whether the tag self-closed (`/>`). Returns `None` if `>` is not on this
+/// slice.
+fn scan_tag_close(text: &str, mut i: usize) -> Option<(usize, bool)> {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut last_non_ws: Option<u8> = None;
+    while i < n {
+        let b = bytes[i];
+        if b == b'"' || b == b'\'' {
+            let q = b;
+            i += 1;
+            while i < n && bytes[i] != q {
+                i += 1;
+            }
+            if i < n {
+                i += 1;
+            }
+            last_non_ws = Some(q);
+            continue;
+        }
+        if b == b'>' {
+            return Some((i + 1, last_non_ws == Some(b'/')));
+        }
+        if !b.is_ascii_whitespace() {
+            last_non_ws = Some(b);
+        }
+        i += 1;
+    }
+    None
+}
+
+struct ActiveMarkupRegion {
+    tag: &'static str,
+    start: u32,
+    lang: Option<String>,
+}
+
+struct PendingMarkupOpener {
+    tag: &'static str,
+    attrs: String,
+}
+
+/// Walk HTML or XML lines and detect multi-line `<style>` / `<script>` regions
+/// while respecting `<!-- ... -->` comments and `<![CDATA[...]]>` sections.
+fn markup_fence_regions<S: AsRef<str>>(lines: &[S]) -> Vec<FenceRegion> {
+    let mut regions: Vec<FenceRegion> = Vec::new();
+    let mut in_comment = false;
+    let mut in_cdata = false;
+    let mut active: Option<ActiveMarkupRegion> = None;
+    let mut pending: Option<PendingMarkupOpener> = None;
+
+    for (idx, line) in lines.iter().enumerate() {
+        let line = line.as_ref();
+        let line_num = (idx + 1) as u32;
+        let bytes = line.as_bytes();
+        let n = bytes.len();
+        let mut i = 0usize;
+
+        while i < n {
+            if let Some(ref act) = active {
+                if let Some((_rel, end_after_gt)) = find_closing_markup_tag(&line[i..], act.tag) {
+                    if act.start < line_num {
+                        regions.push(FenceRegion {
+                            start: act.start,
+                            end: line_num - 1,
+                            lang: act.lang.clone(),
+                        });
+                    }
+                    active = None;
+                    i += end_after_gt;
+                    continue;
+                }
+                break;
+            }
+
+            if in_comment {
+                if let Some(rel) = line[i..].find("-->") {
+                    in_comment = false;
+                    i += rel + 3;
+                    continue;
+                }
+                break;
+            }
+
+            if in_cdata {
+                if let Some(rel) = line[i..].find("]]>") {
+                    in_cdata = false;
+                    i += rel + 3;
+                    continue;
+                }
+                break;
+            }
+
+            if let Some(mut opener) = pending.take() {
+                if let Some((end_after_gt, self_closed)) = scan_tag_close(line, i) {
+                    let close_byte = end_after_gt - 1;
+                    let attrs_end = if self_closed {
+                        close_byte.saturating_sub(1)
+                    } else {
+                        close_byte
+                    };
+                    if !opener.attrs.is_empty() {
+                        opener.attrs.push(' ');
+                    }
+                    opener.attrs.push_str(&line[i..attrs_end]);
+                    i = end_after_gt;
+                    if !self_closed
+                        && let Some(lang_opt) = embedded_markup_lang(opener.tag, &opener.attrs)
+                    {
+                        if let Some((_rel, close_end)) =
+                            find_closing_markup_tag(&line[i..], opener.tag)
+                        {
+                            i += close_end;
+                        } else {
+                            active = Some(ActiveMarkupRegion {
+                                tag: opener.tag,
+                                start: line_num + 1,
+                                lang: lang_opt.map(String::from),
+                            });
+                        }
+                    }
+                    continue;
+                }
+                if !opener.attrs.is_empty() {
+                    opener.attrs.push(' ');
+                }
+                opener.attrs.push_str(&line[i..]);
+                pending = Some(opener);
+                break;
+            }
+
+            if bytes[i..].starts_with(b"<!--") {
+                if let Some(rel) = line[i + 4..].find("-->") {
+                    i += 4 + rel + 3;
+                } else {
+                    in_comment = true;
+                    break;
+                }
+                continue;
+            }
+
+            if bytes[i..].starts_with(b"<![CDATA[") {
+                if let Some(rel) = line[i + 9..].find("]]>") {
+                    i += 9 + rel + 3;
+                } else {
+                    in_cdata = true;
+                    break;
+                }
+                continue;
+            }
+
+            if bytes[i] == b'<' {
+                let rest = &bytes[i + 1..];
+                let tag = if rest.len() >= 5
+                    && rest[..5].eq_ignore_ascii_case(b"style")
+                    && rest
+                        .get(5)
+                        .is_none_or(|b| b.is_ascii_whitespace() || matches!(*b, b'>' | b'/'))
+                {
+                    Some("style")
+                } else if rest.len() >= 6
+                    && rest[..6].eq_ignore_ascii_case(b"script")
+                    && rest
+                        .get(6)
+                        .is_none_or(|b| b.is_ascii_whitespace() || matches!(*b, b'>' | b'/'))
+                {
+                    Some("script")
+                } else {
+                    None
+                };
+
+                if let Some(tag_name) = tag {
+                    let attrs_start = i + 1 + tag_name.len();
+                    if let Some((end_after_gt, self_closed)) = scan_tag_close(line, attrs_start) {
+                        let close_byte = end_after_gt - 1;
+                        let attrs_end = if self_closed {
+                            close_byte.saturating_sub(1)
+                        } else {
+                            close_byte
+                        };
+                        let attrs = &line[attrs_start..attrs_end];
+                        i = end_after_gt;
+                        if !self_closed
+                            && let Some(lang_opt) = embedded_markup_lang(tag_name, attrs)
+                        {
+                            if let Some((_rel, close_end)) =
+                                find_closing_markup_tag(&line[i..], tag_name)
+                            {
+                                i += close_end;
+                            } else {
+                                active = Some(ActiveMarkupRegion {
+                                    tag: tag_name,
+                                    start: line_num + 1,
+                                    lang: lang_opt.map(String::from),
+                                });
+                            }
+                        }
+                        continue;
+                    }
+                    pending = Some(PendingMarkupOpener {
+                        tag: tag_name,
+                        attrs: line[attrs_start..].to_string(),
+                    });
+                    break;
+                }
+            }
+
+            i += 1;
+        }
+    }
+
+    if let Some(act) = active {
+        let last = lines.len() as u32;
+        if act.start <= last {
+            regions.push(FenceRegion {
+                start: act.start,
+                end: last,
+                lang: act.lang,
+            });
+        }
+    }
+
     regions
 }
 
@@ -410,5 +795,164 @@ mod tests {
         assert!(block_comment_states(&py_doc, Some(py), &[]).is_empty());
         let plain_md = lines(&["# Title", "Body"]);
         assert!(block_comment_states(&plain_md, Some(md), &[]).is_empty());
+    }
+
+    #[test]
+    fn markup_fence_regions_for_html_and_xml() {
+        let html = lang_profile("html").unwrap();
+        let xml = lang_profile("xml").unwrap();
+
+        // `<style>` and `<script>` variants in HTML.
+        let doc = lines(&[
+            "<style>",
+            "  /* css",
+            "     comment */",
+            "  body { color: #fff; }",
+            "</style>",
+            "<style media=\"print\" type=\"text/css\">",
+            "  .nav { display: none; }",
+            "</style>",
+            "<script>",
+            "  /**",
+            "   * js doc",
+            "   */",
+            "  if (a < b) { run(); }",
+            "</script>",
+            "<script defer>",
+            "  init();",
+            "</script>",
+            "<script type=\"module\">",
+            "  import { x } from './m.js';",
+            "</script>",
+            "<script type=\"text/javascript; charset=utf-8\">",
+            "  var old = 1;",
+            "</script>",
+            "<script type=\"application/javascript\">",
+            "  const n = 2;",
+            "</script>",
+            "<script type=\"application/ld+json\">",
+            "  { \"@context\": \"https://schema.org\" }",
+            "</script>",
+            "<script type=\"application/json\">",
+            "  { \"ok\": true }",
+            "</script>",
+            "<script type=\"importmap\">",
+            "  { \"imports\": {} }",
+            "</script>",
+            "<script type=\"speculationrules\">",
+            "  { \"prerender\": [] }",
+            "</script>",
+            "<script type=\"application/geo+json\">",
+            "  { \"type\": \"FeatureCollection\" }",
+            "</script>",
+            "<script src=\"app.js\">",
+            "  ignored();",
+            "</script>",
+            "<script",
+            "  src=\"multi.js\"",
+            ">",
+            "  ignored2();",
+            "</script>",
+            "<script type=\"text/plain\">",
+            "  not javascript",
+            "</script>",
+            "<script type=\"text/template\">",
+            "  <div>raw</div>",
+            "</script>",
+            "<script",
+            "  type=\"application/ld+json\"",
+            ">",
+            "{",
+            "  \"a\": 1",
+            "}",
+            "</script>",
+            "<script />",
+            "<style />",
+            "<style>body { color: #fff; }</style>",
+            "<script>const x = 1;</script>",
+            "<!-- <style>",
+            "  body { color: red; }",
+            "</style> -->",
+            "<!--",
+            "<script>",
+            "  bad();",
+            "</script>",
+            "-->",
+            "<![CDATA[<style>",
+            "  raw",
+            "</style>]]>",
+            "<STYLE data-type=\"ignored\" data-src=\"ignored\">",
+            "  p { margin: 0; }",
+            "</Style>",
+            "<SCRIPT TYPE=\"MODULE\">",
+            "  export const ok = true;",
+            "</SCRIPT>",
+            "<script>const a = 1;</script><style>",
+            "  h1 { color: #000; }",
+            "</style>",
+            "<style>",
+            "  footer { padding: 1rem; }",
+        ]);
+
+        let regions = fence_regions(&doc, Some(html));
+        let summary: Vec<_> = regions
+            .iter()
+            .map(|r| (r.start, r.end, r.lang.as_deref()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (2, 4, Some("css")),
+                (7, 7, Some("css")),
+                (10, 13, Some("js")),
+                (16, 16, Some("js")),
+                (19, 19, Some("js")),
+                (22, 22, Some("js")),
+                (25, 25, Some("js")),
+                (28, 28, Some("json")),
+                (31, 31, Some("json")),
+                (34, 34, Some("json")),
+                (37, 37, Some("json")),
+                (40, 40, Some("json")),
+                (51, 51, None),
+                (54, 54, None),
+                (59, 61, Some("json")),
+                (79, 79, Some("css")),
+                (82, 82, Some("js")),
+                (85, 85, Some("css")),
+                (88, 88, Some("css")),
+            ],
+            "unexpected HTML fence regions: {summary:?}"
+        );
+
+        // `block_comment_states` tracks CSS `/* ... */` and JS `/** ... */`
+        // independently and resets across boundaries without leaking `<` inside JS.
+        let states = block_comment_states(&doc, Some(html), &regions);
+        assert_eq!(states.len(), doc.len());
+        assert_eq!(states[2], BlockCommentState::plain(1));
+        assert_eq!(states[3], BlockCommentState::default());
+        assert_eq!(states[10], BlockCommentState::doc(1));
+        assert_eq!(states[11], BlockCommentState::doc(1));
+        assert_eq!(states[12], BlockCommentState::default());
+        assert_eq!(states[13], BlockCommentState::default());
+        assert_eq!(states[14], BlockCommentState::default());
+
+        // `<style>` inside SVG (`xml` profile).
+        let svg = lines(&[
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">",
+            "  <style>",
+            "    .ring { fill: none; }",
+            "  </style>",
+            "</svg>",
+        ]);
+        let svg_regions = fence_regions(&svg, Some(xml));
+        assert_eq!(
+            svg_regions,
+            vec![FenceRegion {
+                start: 3,
+                end: 3,
+                lang: Some("css".to_string()),
+            }]
+        );
     }
 }

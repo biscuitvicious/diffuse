@@ -67,6 +67,9 @@ discipline for any change in golden output.
 | `web/meridian-3` | ✅ | ✅ | 0% validated | `web/meridian` stage 3: `archive.html` ephemeris table & disclosures, Atom 1.0 `feed.xml` with `<![CDATA[...]]>`, and responsive `@media` CSS |
 | `web/meridian-4` | ✅ | ✅ | 0% validated | `web/meridian` stage 4: dark/light theme (`prefers-color-scheme`, `[data-theme]`), `@supports (color: oklch(...))`, `@keyframes`, `:has()`, `currentColor` SVG emblem, and accessibility landmarks |
 | `web/meridian-5` | ✅ | ✅ | 0% validated | `web/meridian` stage 5: `@layer` + `@import` CSS split into `css/{reset,tokens,layout,components,print}.css`, print stylesheet, and validated HTML5 `report.html` form |
+| `web/solstice-2` | ✅ | ✅ | 0% validated | `web/solstice` stage 2: interactive solar math, inline DOM event handlers (`onchange`, `oninput`, `onclick`, `onsubmit`, `onkeydown`), inline SVG arc, JSDoc + regex in `<script>`, single-line `<script>`, and `compass.svg` |
+| `web/solstice-3` | ✅ | ✅ | 0% validated | `web/solstice` stage 3: dark/dusk themes, `@supports (color: oklch(...))`, JSON-LD, importmap, ES module, plain `text/plain` script, `currentColor` SVGs, and `twilight-band.svg` |
+| `web/solstice-4` | ✅ | ✅ | 0% validated | `web/solstice` stage 4: 6-station filterable catalog, JSON/CSV export handlers, `onfocus` keyboard handler, `@media print`, single-line `<style media="print">`, and SVG `<desc>` metadata |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`,

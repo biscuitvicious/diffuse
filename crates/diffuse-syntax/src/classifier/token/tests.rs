@@ -3010,3 +3010,327 @@ fn test_css_syntax_highlighting() {
         .collect();
     assert!(c2.contains(&(TokenColor::Keyword, "body")), "{c2:?}");
 }
+
+#[test]
+fn test_html_inline_embedded_languages_and_attributes() {
+    use crate::fence::{block_comment_states, fence_regions, region_at};
+
+    let html = lang_profile("html").expect("html profile registered");
+    let css = lang_profile("css").expect("css profile registered");
+
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let rebuilt: String = toks.iter().map(|t| t.1).collect();
+        assert_eq!(rebuilt, line, "text roundtrip mismatch: {toks:?}");
+    };
+
+    // End-to-end multi-line HTML with embedded `<style>`, `<script>`, and JSON-LD.
+    let doc = [
+        "<html>",
+        "<style>",
+        "  /* css",
+        "     banner */",
+        "  body { color: #f6f4ee; margin: 0; }",
+        "</style>",
+        "<script>",
+        "  /**",
+        "   * init app",
+        "   */",
+        "  const re = /abc/i;",
+        "  boot(re);",
+        "</script>",
+        "<script type=\"application/ld+json\">",
+        "  {\"@type\": \"Observatory\", \"active\": true}",
+        "</script>",
+        "</html>",
+    ];
+    let regions = fence_regions(&doc, Some(html));
+    let states = block_comment_states(&doc, Some(html), &regions);
+    let classify_doc_line = |idx: usize| -> Vec<(TokenColor, &str)> {
+        let line = doc[idx];
+        let rg = region_at(&regions, (idx + 1) as u32);
+        let mut out = Vec::new();
+        for_each_line_classified_token_with_context(
+            line,
+            doc.get(idx + 1).copied(),
+            Some(html),
+            rg,
+            states.get(idx).copied().unwrap_or_default(),
+            |t| out.push((t.color, t.text)),
+        );
+        assert_roundtrip(line, &out);
+        out
+    };
+
+    assert!(classify_doc_line(1).contains(&(TokenColor::Keyword, "style")));
+    assert!(
+        classify_doc_line(3)
+            .iter()
+            .all(|&(c, t)| c == TokenColor::Comment || t.trim().is_empty())
+    );
+    let css_line = classify_doc_line(4);
+    assert!(
+        css_line.contains(&(TokenColor::Keyword, "body")),
+        "{css_line:?}"
+    );
+    assert!(
+        css_line.contains(&(TokenColor::Attribute, "color")),
+        "{css_line:?}"
+    );
+    assert!(
+        css_line.contains(&(TokenColor::Literal, "#f6f4ee")),
+        "{css_line:?}"
+    );
+    assert!(
+        css_line.contains(&(TokenColor::Attribute, "margin")),
+        "{css_line:?}"
+    );
+    assert!(
+        css_line.contains(&(TokenColor::Number, "0")),
+        "{css_line:?}"
+    );
+    assert!(classify_doc_line(5).contains(&(TokenColor::Keyword, "style")));
+    assert!(classify_doc_line(6).contains(&(TokenColor::Keyword, "script")));
+    assert!(
+        classify_doc_line(8)
+            .iter()
+            .all(|&(c, t)| c == TokenColor::Comment || t.trim().is_empty())
+    );
+    let js_line = classify_doc_line(10);
+    assert!(
+        js_line.contains(&(TokenColor::Keyword, "const")),
+        "{js_line:?}"
+    );
+    assert!(
+        js_line.contains(&(TokenColor::Regex, "/abc/i")),
+        "{js_line:?}"
+    );
+    let js_call = classify_doc_line(11);
+    assert!(
+        js_call.contains(&(TokenColor::Function, "boot")),
+        "{js_call:?}"
+    );
+    let json_line = classify_doc_line(14);
+    assert!(
+        json_line.contains(&(TokenColor::String, "\"@type\"")),
+        "{json_line:?}"
+    );
+    assert!(
+        json_line.contains(&(TokenColor::Literal, "true")),
+        "{json_line:?}"
+    );
+    assert!(classify_doc_line(15).contains(&(TokenColor::Keyword, "script")));
+
+    // Single-line embedded `<style>` and `<script>` tags.
+    for (line, expected) in [
+        (
+            "<style>body { color: #f6f4ee; margin: 0; } a { color: #09f; }</style>",
+            vec![
+                (TokenColor::Keyword, "style"),
+                (TokenColor::Keyword, "body"),
+                (TokenColor::Attribute, "color"),
+                (TokenColor::Literal, "#f6f4ee"),
+                (TokenColor::Attribute, "margin"),
+                (TokenColor::Number, "0"),
+                (TokenColor::Keyword, "a"),
+                (TokenColor::Literal, "#09f"),
+            ],
+        ),
+        (
+            "<script>const x = 42;</script>",
+            vec![
+                (TokenColor::Keyword, "script"),
+                (TokenColor::Keyword, "const"),
+                (TokenColor::Number, "42"),
+            ],
+        ),
+        (
+            "<script type=\"application/json\">{\"ok\": true, \"n\": 3}</script>",
+            vec![
+                (TokenColor::String, "\"ok\""),
+                (TokenColor::Literal, "true"),
+                (TokenColor::Number, "3"),
+            ],
+        ),
+        (
+            "<style>body {",
+            vec![
+                (TokenColor::Keyword, "style"),
+                (TokenColor::Keyword, "body"),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(html));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // Non-JS `<script type="text/plain">` stays Default; external `src=` stays markup.
+    let plain_script = colors_of(
+        "<script type=\"text/plain\">const x = 1;</script>",
+        Some(html),
+    );
+    assert_roundtrip(
+        "<script type=\"text/plain\">const x = 1;</script>",
+        &plain_script,
+    );
+    assert!(
+        !plain_script
+            .iter()
+            .any(|&(c, t)| c == TokenColor::Keyword && t == "const"),
+        "text/plain script must not highlight JS: {plain_script:?}"
+    );
+    let ext_script = colors_of("<script src=\"app.js\"></script>", Some(html));
+    assert_roundtrip("<script src=\"app.js\"></script>", &ext_script);
+    assert!(ext_script.contains(&(TokenColor::String, "\"app.js\"")));
+
+    // Inline `style` attributes (double-quoted, single-quoted, spaces around `=`, SVG, empty, malformed).
+    for (line, expected) in [
+        (
+            "<div style=\"--bg: #0f172a; color: #f6f4ee; background-color: var(--bg); margin: 0 1rem !important; /* note */\"></div>",
+            vec![
+                (TokenColor::Attribute, "style"),
+                (TokenColor::String, "\""),
+                (TokenColor::Type, "--bg"),
+                (TokenColor::Literal, "#0f172a"),
+                (TokenColor::Attribute, "color"),
+                (TokenColor::Literal, "#f6f4ee"),
+                (TokenColor::Attribute, "background-color"),
+                (TokenColor::Function, "var"),
+                (TokenColor::Attribute, "margin"),
+                (TokenColor::Number, "0"),
+                (TokenColor::Number, "1rem"),
+                (TokenColor::Keyword, "!important"),
+                (TokenColor::Comment, "/* note */"),
+            ],
+        ),
+        (
+            "<p style = 'display: grid; font-family: \"Inter\", sans-serif'></p>",
+            vec![
+                (TokenColor::Attribute, "style"),
+                (TokenColor::String, "'"),
+                (TokenColor::Attribute, "display"),
+                (TokenColor::Attribute, "font-family"),
+                (TokenColor::String, "\"Inter\""),
+            ],
+        ),
+        (
+            "<rect style=\"fill: #fff; stroke-width: 2px\"/>",
+            vec![
+                (TokenColor::Attribute, "style"),
+                (TokenColor::Literal, "#fff"),
+                (TokenColor::Attribute, "stroke-width"),
+                (TokenColor::Number, "2px"),
+            ],
+        ),
+        (
+            "<span style=\"\"></span>",
+            vec![
+                (TokenColor::Attribute, "style"),
+                (TokenColor::String, "\"\""),
+            ],
+        ),
+        (
+            "<span style=\"calc(1px + 2px);\"></span>",
+            vec![(TokenColor::Function, "calc"), (TokenColor::Number, "1px")],
+        ),
+    ] {
+        let toks = colors_of(line, Some(html));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // Inline DOM event handlers vs non-handler `on*` attributes.
+    for (line, expected) in [
+        (
+            "<button onclick=\"toggleTheme(this)\">Theme</button>",
+            vec![
+                (TokenColor::Attribute, "onclick"),
+                (TokenColor::String, "\""),
+                (TokenColor::Function, "toggleTheme"),
+                (TokenColor::Keyword, "this"),
+            ],
+        ),
+        (
+            "<form onsubmit=\"return checkForm(event)\"></form>",
+            vec![
+                (TokenColor::Attribute, "onsubmit"),
+                (TokenColor::Keyword, "return"),
+                (TokenColor::Function, "checkForm"),
+            ],
+        ),
+        (
+            "<input ONCHANGE='setMode(\"dark\")'>",
+            vec![
+                (TokenColor::Attribute, "ONCHANGE"),
+                (TokenColor::String, "'"),
+                (TokenColor::Function, "setMode"),
+                (TokenColor::String, "\"dark\""),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(html));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    for (line, plain_val) in [
+        ("<div only=\"true\"></div>", "\"true\""),
+        ("<div once=\"1\"></div>", "\"1\""),
+        ("<div onboard=\"yes\"></div>", "\"yes\""),
+    ] {
+        let toks = colors_of(line, Some(html));
+        assert_roundtrip(line, &toks);
+        assert!(
+            toks.contains(&(TokenColor::String, plain_val)),
+            "non-handler attribute must stay plain String in {line:?}: {toks:?}"
+        );
+    }
+
+    // Single-line CSS rules in plain CSS profile.
+    for (line, expected) in [
+        (
+            "body { color: #f6f4ee; margin: 0; }",
+            vec![
+                (TokenColor::Keyword, "body"),
+                (TokenColor::Punctuation, "{"),
+                (TokenColor::Attribute, "color"),
+                (TokenColor::Literal, "#f6f4ee"),
+                (TokenColor::Attribute, "margin"),
+                (TokenColor::Number, "0"),
+                (TokenColor::Punctuation, "}"),
+            ],
+        ),
+        (
+            "body {}",
+            vec![
+                (TokenColor::Keyword, "body"),
+                (TokenColor::Punctuation, "{"),
+                (TokenColor::Punctuation, "}"),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(css));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+}

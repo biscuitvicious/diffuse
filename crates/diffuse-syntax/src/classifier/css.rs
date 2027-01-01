@@ -513,6 +513,161 @@ fn emit_at_rule<'a>(text: &'a str, f: &mut dyn FnMut(ClassifiedToken<'a>)) {
     }
 }
 
+/// Stream semantic tokens for `;`-separated inline CSS declarations (such as
+/// an HTML `style="..."` attribute body or the inside of a single-line rule).
+pub(super) fn for_each_css_inline_declarations<'a>(
+    text: &'a str,
+    f: &mut dyn FnMut(ClassifiedToken<'a>),
+) {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut seg_start = 0usize;
+    let mut i = 0usize;
+    let mut paren_depth = 0usize;
+
+    while i < n {
+        let b = bytes[i];
+        if bytes[i..].starts_with(b"/*") {
+            let end = text[i + 2..].find("*/").map_or(n, |rel| i + 2 + rel + 2);
+            i = end;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            let q = b;
+            i += 1;
+            while i < n {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(n);
+                } else if bytes[i] == q {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if b == b'(' {
+            paren_depth += 1;
+            i += 1;
+            continue;
+        }
+        if b == b')' {
+            paren_depth = paren_depth.saturating_sub(1);
+            i += 1;
+            continue;
+        }
+        if b == b';' && paren_depth == 0 {
+            emit_inline_declaration(&text[seg_start..i], f);
+            emit(&text[i..i + 1], TokenColor::Punctuation, f);
+            i += 1;
+            seg_start = i;
+            continue;
+        }
+        i += 1;
+    }
+
+    if seg_start < n {
+        emit_inline_declaration(&text[seg_start..n], f);
+    }
+}
+
+fn emit_inline_declaration<'a>(text: &'a str, f: &mut dyn FnMut(ClassifiedToken<'a>)) {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+
+    while i < n {
+        if bytes[i].is_ascii_whitespace() {
+            let start = i;
+            while i < n && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            emit(&text[start..i], TokenColor::Default, f);
+        } else if bytes[i..].starts_with(b"/*") {
+            i = scan_comment(text, i, f);
+        } else {
+            break;
+        }
+    }
+    if i >= n {
+        return;
+    }
+
+    if is_ident_start(bytes[i]) {
+        let name_start = i;
+        while i < n && is_ident_byte(bytes[i]) {
+            i += 1;
+        }
+        let name_end = i;
+        while i < n && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if bytes.get(i) == Some(&b':') && bytes.get(i + 1) != Some(&b':') {
+            let prop_name = &text[name_start..name_end];
+            let prop_color = if prop_name.starts_with("--") {
+                TokenColor::Type
+            } else {
+                TokenColor::Attribute
+            };
+            emit(prop_name, prop_color, f);
+            emit(&text[name_end..i], TokenColor::Default, f);
+            emit(&text[i..i + 1], TokenColor::Punctuation, f);
+            emit_values(text, i + 1, n, f);
+            return;
+        }
+        emit_values(text, name_start, n, f);
+        return;
+    }
+
+    emit_values(text, i, n, f);
+}
+
+/// If `text` contains a single-line flat rule (`<selector> { <decls> }`),
+/// return `(open_brace, close_brace)`. Returns `None` if braces are nested or
+/// unclosed on the line.
+fn find_single_line_rule_braces(text: &str) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+    let mut open = None;
+
+    while i < n {
+        let b = bytes[i];
+        if bytes[i..].starts_with(b"/*") {
+            i = text[i + 2..].find("*/").map_or(n, |rel| i + 2 + rel + 2);
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            let q = b;
+            i += 1;
+            while i < n {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(n);
+                } else if bytes[i] == q {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if b == b'{' {
+            if open.is_some() {
+                return None;
+            }
+            open = Some(i);
+        } else if b == b'}'
+            && let Some(open_idx) = open
+        {
+            return Some((open_idx, i));
+        }
+        i += 1;
+    }
+    None
+}
+
 /// Stream semantic tokens for a single CSS line (with multi-line `/* ... */`
 /// continuation already stripped by the caller).
 pub(super) fn for_each_css_token<'a>(text: &'a str, f: &mut dyn FnMut(ClassifiedToken<'a>)) {
@@ -532,6 +687,16 @@ pub(super) fn for_each_css_token<'a>(text: &'a str, f: &mut dyn FnMut(Classified
     }
     if trimmed.starts_with('@') {
         emit_at_rule(text, f);
+        return;
+    }
+    if let Some((open, close)) = find_single_line_rule_braces(text) {
+        emit_selector(&text[..open], 0, false, f);
+        emit(&text[open..open + 1], TokenColor::Punctuation, f);
+        for_each_css_inline_declarations(&text[open + 1..close], f);
+        emit(&text[close..close + 1], TokenColor::Punctuation, f);
+        if close + 1 < text.len() {
+            for_each_css_token(&text[close + 1..], f);
+        }
         return;
     }
     if let Some(colon) = find_declaration_colon(text) {

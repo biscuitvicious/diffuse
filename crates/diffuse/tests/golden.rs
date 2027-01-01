@@ -2663,6 +2663,9 @@ corpus_tests!(calcus_perl_5, "calcus/perl-5", 11);
 corpus_tests!(web_meridian_3, "web/meridian-3", 7);
 corpus_tests!(web_meridian_4, "web/meridian-4", 8);
 corpus_tests!(web_meridian_5, "web/meridian-5", 12);
+corpus_tests!(web_solstice_2, "web/solstice-2", 5);
+corpus_tests!(web_solstice_3, "web/solstice-3", 6);
+corpus_tests!(web_solstice_4, "web/solstice-4", 6);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -5536,4 +5539,145 @@ fn test_web_meridian_html_css_xml_highlighting() {
             .any(|run| run.color == TokenColor::Attribute && run.text.trim() == "required")),
         "expected `required` Attribute in report.html"
     );
+}
+
+#[test]
+fn test_web_solstice_inline_languages_and_svg_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let has_tok = |rows: &[&OutputRow], color: TokenColor, needle: &str| {
+        rows.iter().any(|r| {
+            r.runs
+                .iter()
+                .any(|run| run.color == color && run.text.trim() == needle)
+        })
+    };
+
+    // `web/solstice-2`: SVG `<style>`/`</style>` keep XML tag colors (never FenceBorder),
+    // inline DOM event handlers, JSDoc `@param`, regex literal, and single-line `<script>`.
+    let (_, s2) = cached_pipeline_output("web/solstice-2");
+    let compass2 = s2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/assets/compass.svg"))
+        .expect("compass.svg in web/solstice-2");
+    let c2_rows: Vec<&OutputRow> = compass2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(
+        !c2_rows.iter().any(|r| r
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::FenceBorder)),
+        "compass.svg must not dim <style>/</style> as FenceBorder"
+    );
+    assert!(has_tok(&c2_rows, TokenColor::Keyword, "style"));
+    assert!(has_tok(&c2_rows, TokenColor::Type, "rose-ring"));
+    assert!(has_tok(&c2_rows, TokenColor::Literal, "#dc2626"));
+
+    let idx2 = s2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/index.html"))
+        .expect("index.html in web/solstice-2");
+    let i2_rows: Vec<&OutputRow> = idx2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(
+        !i2_rows.iter().any(|r| r
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::FenceBorder)),
+        "index.html must not dim <style>/<script> boundaries as FenceBorder"
+    );
+    for attr in ["onchange", "oninput", "onclick", "onsubmit", "onkeydown"] {
+        assert!(
+            has_tok(&i2_rows, TokenColor::Attribute, attr),
+            "expected `{attr}` Attribute in web/solstice-2 index.html"
+        );
+    }
+    assert!(has_tok(&i2_rows, TokenColor::Attribute, "@param"));
+    assert!(has_tok(&i2_rows, TokenColor::Keyword, "return"));
+    assert!(
+        i2_rows
+            .iter()
+            .any(|r| r.runs.iter().any(|run| run.color == TokenColor::Regex))
+    );
+    assert!(has_tok(&i2_rows, TokenColor::Type, "--sun-gold"));
+
+    // `web/solstice-3`: `@supports`/`oklch`, JSON-LD, importmap, ES module, plain `text/plain` script,
+    // and twilight-band.svg with embedded `<style>` + inline stop styles.
+    let (_, s3) = cached_pipeline_output("web/solstice-3");
+    let idx3 = s3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/index.html"))
+        .expect("index.html in web/solstice-3");
+    let i3_rows: Vec<&OutputRow> = idx3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(
+        !i3_rows.iter().any(|r| r
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::FenceBorder)),
+        "web/solstice-3 index.html must not use FenceBorder on tag boundaries"
+    );
+    assert!(has_tok(&i3_rows, TokenColor::Keyword, "@supports"));
+    assert!(has_tok(&i3_rows, TokenColor::Function, "oklch"));
+    assert!(has_tok(&i3_rows, TokenColor::String, "\"@context\""));
+    assert!(has_tok(
+        &i3_rows,
+        TokenColor::String,
+        "\"solstice/telemetry\""
+    ));
+    assert!(has_tok(&i3_rows, TokenColor::Function, "setTheme"));
+    assert!(has_tok(&i3_rows, TokenColor::Function, "formatTelemetry"));
+    // Plain `type="text/plain"` note must stay Default (not highlighted as JS/CSS).
+    let plain_note = i3_rows
+        .iter()
+        .find(|r| r.text().contains("Civil twilight ends at -6 deg"))
+        .expect("ephemeris-note line in web/solstice-3");
+    assert!(
+        plain_note
+            .runs
+            .iter()
+            .all(|run| run.color == TokenColor::Default),
+        "text/plain script line must stay Default: {:?}",
+        plain_note.runs
+    );
+
+    let tw3 = s3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/assets/twilight-band.svg"))
+        .expect("twilight-band.svg in web/solstice-3");
+    let tw3_rows: Vec<&OutputRow> = tw3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(
+        !tw3_rows.iter().any(|r| r
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::FenceBorder)),
+        "twilight-band.svg must not dim <style>/</style> as FenceBorder"
+    );
+    assert!(has_tok(&tw3_rows, TokenColor::Attribute, "stop-color"));
+    assert!(has_tok(&tw3_rows, TokenColor::Literal, "#0f172a"));
+
+    // `web/solstice-4`: `@media print`, single-line `<style media="print">`, `onfocus`, `exportCatalog`.
+    let (_, s4) = cached_pipeline_output("web/solstice-4");
+    let idx4 = s4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/index.html"))
+        .expect("index.html in web/solstice-4");
+    let i4_rows: Vec<&OutputRow> = idx4.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(
+        !i4_rows.iter().any(|r| r
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::FenceBorder)),
+        "web/solstice-4 index.html must not use FenceBorder on tag boundaries"
+    );
+    assert!(has_tok(&i4_rows, TokenColor::Keyword, "@media print"));
+    assert!(has_tok(&i4_rows, TokenColor::Keyword, "!important"));
+    assert!(has_tok(&i4_rows, TokenColor::Attribute, "onfocus"));
+    assert!(has_tok(&i4_rows, TokenColor::Function, "exportCatalog"));
 }

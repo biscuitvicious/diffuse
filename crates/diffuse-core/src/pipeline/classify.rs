@@ -253,7 +253,7 @@ pub(crate) fn for_each_ctx_line_token<'a>(
     block_comment_state: BlockCommentState,
     mut f: impl FnMut(ClassifiedToken<'a>),
 ) {
-    let is_delimiter = if regions.is_empty() {
+    let is_delimiter = if regions.is_empty() || !profile.is_some_and(|p| p.fence.is_some()) {
         false
     } else if let Some(n) = new_line {
         let idx = regions.partition_point(|rg| rg.end + 1 < n);
@@ -471,6 +471,137 @@ mod tests {
         assert_eq!(tokens[0].text, "/// ");
         assert_eq!(tokens[1].color, TokenColor::FenceBorder, "fence is fbo");
         assert_eq!(tokens[1].text, "```ignore");
+    }
+
+    #[test]
+    fn test_markup_embedded_boundaries_keep_tag_highlighting() {
+        use diffuse_syntax::fence::fence_regions;
+
+        let xml = lang_profile("xml");
+        let svg_lines = [
+            "<svg>",
+            "  <style>",
+            "    .a { color: #fff; }",
+            "  </style>",
+            "</svg>",
+        ];
+        let svg_regions = fence_regions(&svg_lines, xml);
+        let style_open = classify_ctx_line(svg_lines[1], Some(2), xml, &svg_regions);
+        assert!(
+            !style_open
+                .iter()
+                .any(|t| t.color == TokenColor::FenceBorder),
+            "SVG <style> must not be dimmed as FenceBorder: {style_open:?}"
+        );
+        assert!(
+            style_open
+                .iter()
+                .any(|t| t.color == TokenColor::Keyword && t.text == "style"),
+            "SVG <style> tag name must be Keyword: {style_open:?}"
+        );
+        assert!(
+            style_open
+                .iter()
+                .any(|t| t.color == TokenColor::Punctuation && t.text == "<"),
+            "SVG <style> `<` must be Punctuation: {style_open:?}"
+        );
+        let css_line = classify_ctx_line(svg_lines[2], Some(3), xml, &svg_regions);
+        assert!(
+            css_line
+                .iter()
+                .any(|t| t.color == TokenColor::Type && t.text == "a"),
+            "CSS selector inside SVG <style> must be Type: {css_line:?}"
+        );
+        assert!(
+            css_line
+                .iter()
+                .any(|t| t.color == TokenColor::Attribute && t.text == "color"),
+            "CSS property inside SVG <style> must be Attribute: {css_line:?}"
+        );
+        assert!(
+            css_line
+                .iter()
+                .any(|t| t.color == TokenColor::Literal && t.text == "#fff"),
+            "CSS hex literal inside SVG <style> must be Literal: {css_line:?}"
+        );
+        let style_close = classify_ctx_line(svg_lines[3], Some(4), xml, &svg_regions);
+        assert!(
+            !style_close
+                .iter()
+                .any(|t| t.color == TokenColor::FenceBorder),
+            "SVG </style> must not be dimmed as FenceBorder: {style_close:?}"
+        );
+        assert!(
+            style_close
+                .iter()
+                .any(|t| t.color == TokenColor::Keyword && t.text == "style"),
+            "SVG </style> tag name must be Keyword: {style_close:?}"
+        );
+
+        let html = lang_profile("html");
+        let html_lines = [
+            "<script type=\"application/ld+json\">",
+            "  {\"ok\": true}",
+            "</script>",
+        ];
+        let html_regions = fence_regions(&html_lines, html);
+        let script_open = classify_ctx_line(html_lines[0], Some(1), html, &html_regions);
+        assert!(
+            !script_open
+                .iter()
+                .any(|t| t.color == TokenColor::FenceBorder),
+            "HTML <script> must not be dimmed as FenceBorder: {script_open:?}"
+        );
+        assert!(
+            script_open
+                .iter()
+                .any(|t| t.color == TokenColor::Keyword && t.text == "script"),
+            "{script_open:?}"
+        );
+        assert!(
+            script_open
+                .iter()
+                .any(|t| t.color == TokenColor::Attribute && t.text == "type"),
+            "{script_open:?}"
+        );
+        assert!(
+            script_open
+                .iter()
+                .any(|t| t.color == TokenColor::Operator && t.text == "="),
+            "{script_open:?}"
+        );
+        assert!(
+            script_open
+                .iter()
+                .any(|t| t.color == TokenColor::String && t.text == "\"application/ld+json\""),
+            "{script_open:?}"
+        );
+        let json_line = classify_ctx_line(html_lines[1], Some(2), html, &html_regions);
+        assert!(
+            json_line
+                .iter()
+                .any(|t| t.color == TokenColor::String && t.text == "\"ok\""),
+            "{json_line:?}"
+        );
+        assert!(
+            json_line
+                .iter()
+                .any(|t| t.color == TokenColor::Literal && t.text == "true"),
+            "{json_line:?}"
+        );
+        let script_close = classify_ctx_line(html_lines[2], Some(3), html, &html_regions);
+        assert!(
+            !script_close
+                .iter()
+                .any(|t| t.color == TokenColor::FenceBorder),
+            "{script_close:?}"
+        );
+        assert!(
+            script_close
+                .iter()
+                .any(|t| t.color == TokenColor::Keyword && t.text == "script"),
+            "{script_close:?}"
+        );
     }
 
     // Render unification: a row carrying cached merged runs must render those
