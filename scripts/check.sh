@@ -133,6 +133,13 @@ if [ "$fmt_mode" != "no" ]; then
 fi
 
 # 2. Clippy checking / auto-fixing
+# `cargo clippy --fix` can downgrade non-auto-fixable lints (e.g.
+# `too_many_arguments`) to warnings and cache the resulting artifacts, causing
+# a subsequent `-D warnings` check to replay the warning and still exit 0.
+clippy_has_diagnostics() {
+    printf '%s\n' "$1" | sed 's/\x1b\[[0-9;]*m//g' | grep -qE '^(warning|error)(\[|:)'
+}
+
 if [ "$clippy_mode" != "no" ]; then
     echo
     echo "-----{ CLIPPY: CHECK & FIX }-----"
@@ -145,11 +152,20 @@ if [ "$clippy_mode" != "no" ]; then
         fi
     fi
     CLIPPY_CMD=(cargo clippy "${TARGET_ARGS[@]}" "${CLIPPY_FEATURE_ARGS[@]}" --quiet --no-deps --workspace --all-targets -- -D warnings)
-    if ! clippy_out=$("${CLIPPY_CMD[@]}" 2>&1); then
+    clippy_status=0
+    clippy_out=$("${CLIPPY_CMD[@]}" 2>&1) || clippy_status=$?
+    if [ "$clippy_status" -ne 0 ] || clippy_has_diagnostics "$clippy_out"; then
         echo "-----{ CLIPPY: WARNINGS DETECTED, APPLYING FIXES }-----"
         cargo clippy --fix --allow-dirty --allow-staged --no-deps --all-targets --workspace "${TARGET_ARGS[@]}" "${CLIPPY_FEATURE_ARGS[@]}" -- -D warnings 2>&1 | grep -vE '^[[:space:]]*(Checking|Compiling|Finished)[[:space:]]' || true
         echo "-----{ CLIPPY: RE-CHECKING AFTER FIX }-----"
-        "${CLIPPY_CMD[@]}" 2>&1
+        recheck_status=0
+        recheck_out=$("${CLIPPY_CMD[@]}" 2>&1) || recheck_status=$?
+        if [ -n "$recheck_out" ]; then
+            printf '%s\n' "$recheck_out"
+        fi
+        if [ "$recheck_status" -ne 0 ] || clippy_has_diagnostics "$recheck_out"; then
+            exit 1
+        fi
     fi
     t_end=$(date +%s%N)
     echo "-----{ CLIPPY: ALL CLEAR ($(time_diff_sec "$t_start" "$t_end")s) }-----"

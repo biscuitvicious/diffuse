@@ -393,14 +393,17 @@ pub(crate) fn peer_reflow_pipeline_with_snapshots(
                                     new_range: new,
                                 };
                                 group_id_counter += 1;
+                                let emit_ctx = WindowEmitContext {
+                                    comments: &comments,
+                                    profile,
+                                    token_product_cap,
+                                };
                                 emit_window_segment(
                                     &formation,
                                     &old_rows,
                                     &new_rows,
                                     &pairs,
-                                    &comments,
-                                    profile,
-                                    token_product_cap,
+                                    &emit_ctx,
                                     &mut cluster_out,
                                 );
                             }
@@ -515,14 +518,18 @@ fn emit_plain_pair(
     });
 }
 
+struct WindowEmitContext<'a> {
+    comments: &'a HunkCommentTables<'a>,
+    profile: Option<&'a LangProfile>,
+    token_product_cap: usize,
+}
+
 fn emit_window_segment(
     formation: &Formation,
     old_rows: &[Row],
     new_rows: &[Row],
     pairs: &[(usize, usize)],
-    comments: &HunkCommentTables<'_>,
-    profile: Option<&LangProfile>,
-    token_product_cap: usize,
+    ctx: &WindowEmitContext<'_>,
     cluster_out: &mut Vec<Row>,
 ) {
     let old_slice = &old_rows[formation.old_range.clone()];
@@ -532,9 +539,9 @@ fn emit_window_segment(
         old_slice,
         new_slice,
         pairs,
-        comments,
-        profile,
-        token_product_cap,
+        ctx.comments,
+        ctx.profile,
+        ctx.token_product_cap,
     );
     group_rows.repair_unmatched_moves();
     group_rows.assert_token_conservation();
@@ -561,7 +568,13 @@ fn emit_window_segment(
                 (Some(u), Some(v)) => {
                     let u_row = Row::del(DelLine::new(u, slot.old_text.unwrap_or_default()));
                     let v_row = Row::add(AddLine::new(v, slot.new_text.unwrap_or_default()));
-                    emit_plain_pair(&u_row, &v_row, profile, token_product_cap, cluster_out);
+                    emit_plain_pair(
+                        &u_row,
+                        &v_row,
+                        ctx.profile,
+                        ctx.token_product_cap,
+                        cluster_out,
+                    );
                 }
                 (None, Some(v)) => {
                     cluster_out.push(Row::add(AddLine::new(v, slot.new_text.unwrap_or_default())));
@@ -592,7 +605,7 @@ fn emit_window_segment(
                 .iter()
                 .all(|(k, _)| *k != RunKind::MovedSrc && *k != RunKind::MovedTgt)
         });
-    let has_strong_link = has_mod || has_salient_moved_link(&group_rows, profile);
+    let has_strong_link = has_mod || has_salient_moved_link(&group_rows, ctx.profile);
 
     for slot in group_rows.slots {
         let group_meta = peer_group_meta(n, m, has_strong_link, is_all_1to1_mods, slot.group);

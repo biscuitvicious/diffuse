@@ -3579,10 +3579,15 @@ mod pty_tests {
             "TUI must emit the OSC 11 query before a late reply is sent, pty saw: {:?}",
             String::from_utf8_lossy(&seen)
         );
+        // `alt_screen_seen_at`, `dark_frame_seen_at`, and `answered_at` can be
+        // sampled in the same loop iteration (and thus the same 24 MHz
+        // `mach_absolute_time` tick on Apple Silicon), whereas any post-reply
+        // output arrives in a later iteration after `sleep(1ms)`, so `<=`
+        // handles clock granularity while still catching ordering regressions.
         assert!(
             alt_screen_seen_at
                 .zip(answered_at)
-                .is_some_and(|(alt, ans)| alt < ans),
+                .is_some_and(|(alt, ans)| alt <= ans),
             "TUI must enter alternate screen before the late OSC 11 reply is sent, alt_screen={:?}, answered={:?}",
             alt_screen_seen_at.map(|t| t.duration_since(started)),
             answered_at.map(|t| t.duration_since(started)),
@@ -3590,7 +3595,7 @@ mod pty_tests {
         assert!(
             dark_frame_seen_at
                 .zip(answered_at)
-                .is_some_and(|(dark, ans)| dark < ans),
+                .is_some_and(|(dark, ans)| dark <= ans),
             "TUI must render its dark fallback before the late OSC 11 reply is sent, dark={:?}, answered={:?}",
             dark_frame_seen_at.map(|t| t.duration_since(started)),
             answered_at.map(|t| t.duration_since(started)),
