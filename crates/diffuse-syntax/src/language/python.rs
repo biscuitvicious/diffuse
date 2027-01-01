@@ -61,7 +61,8 @@ pub fn profile() -> LangProfile {
         property_syntax: crate::profile::PropertySyntax::Colon,
         attribute_prefixes: &["@"],
         continuation_prefixes: &[
-            "and ", "or ", "in ", "not in ", "is ", ".", "\\", "|", "&", "^", "<<", "//", "%",
+            "and ", "or ", "in ", "not in ", "is ", ".", "\\", "|", "&", "^", "** ", "* ", "<<",
+            "//", "%",
         ],
         trailing_continuation_ops: &[
             "=", ":=", "+", "-", "*", "/", "//", "%", "**", "@", "&", "|", "^", "<<", ">>", "and",

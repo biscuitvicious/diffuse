@@ -116,13 +116,14 @@ impl<'a> PreparedRow<'a> {
     pub(crate) fn from_cluster_row(
         text: &'a str,
         opposite_trimmed: Option<&FxHashSet<&str>>,
+        is_comment: bool,
         profile: Option<&LangProfile>,
     ) -> Self {
         let trimmed = trim_ascii_fast(text);
         let has_rival = !trimmed.is_empty()
             && declaration_role(trimmed).is_some()
             && opposite_trimmed.is_some_and(|set| set.contains(trimmed));
-        Self::build(text, trimmed, has_rival, profile)
+        Self::build(text, trimmed, has_rival, is_comment, profile)
     }
 
     fn from_single_text(
@@ -134,13 +135,14 @@ impl<'a> PreparedRow<'a> {
         let has_rival = !trimmed.is_empty()
             && declaration_role(trimmed).is_some()
             && has_verbatim_rival(trimmed, opposite_content);
-        Self::build(text, trimmed, has_rival, profile)
+        Self::build(text, trimmed, has_rival, is_comment(text, profile), profile)
     }
 
     fn build(
         text: &'a str,
         trimmed: &'a str,
         has_rival: bool,
+        is_comment_line: bool,
         profile: Option<&LangProfile>,
     ) -> Self {
         if trimmed.is_empty() {
@@ -184,7 +186,7 @@ impl<'a> PreparedRow<'a> {
             trimmed,
             indent: indent_of(text),
             char_count: trimmed.chars().count(),
-            is_comment: is_comment(text, profile),
+            is_comment: is_comment_line,
             has_alnum: trimmed.chars().any(char::is_alphanumeric),
             has_salient: line_has_salient_token(text, profile),
             has_rival,
@@ -879,8 +881,10 @@ mod tests {
         ];
         for (u_text, v_text) in cases {
             let direct = pair_evidence(u_text, v_text, Some(&old_snap), Some(&new_snap), rs);
-            let u = PreparedRow::from_cluster_row(u_text, Some(&new_set), rs);
-            let v = PreparedRow::from_cluster_row(v_text, Some(&old_set), rs);
+            let u =
+                PreparedRow::from_cluster_row(u_text, Some(&new_set), is_comment(u_text, rs), rs);
+            let v =
+                PreparedRow::from_cluster_row(v_text, Some(&old_set), is_comment(v_text, rs), rs);
             let prepared = pair_evidence_prepared(&u, &v, rs, DEFAULT_TOKEN_PRODUCT_CAP);
             assert_eq!(
                 prepared, direct,

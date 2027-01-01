@@ -14,15 +14,17 @@ use crate::{
             check_context_old_line_monotonicity, check_del_add_topological_order,
             check_no_orphaned_continuation_dels,
         },
-        lattice::{SnapshotTrimSets, solve_cluster_path_with_snapshots},
+        lattice::{HunkCommentTables, SnapshotTrimSets, solve_cluster_path_with_comments},
         normalize::{pass_normalize_identical_mods, recalibrate_peer_groups},
-        reflow::{Segment, segment_path_with_cap},
-        slot::{PeerGroupRows, compute_slot_spans, has_salient_moved_link, type_window_with_cap},
+        reflow::{Segment, segment_path_with_comments},
+        slot::{
+            PeerGroupRows, compute_slot_spans, has_salient_moved_link, type_window_with_comments,
+        },
     },
     lcs::{DEFAULT_TOKEN_PRODUCT_CAP, owned_runs_for_texts_with_profile_and_cap},
     merge::{RunKind, is_wholesale_replacement},
     parse::{AddLine, DelLine, GroupId, Hunk, PeerGroup, Row, Spans},
-    shift::pass_shift_hunk,
+    shift::pass_shift_hunk_with_comments,
 };
 
 /// Validates mathematical invariants across peer groups in a collapsed row
@@ -272,7 +274,8 @@ pub(crate) fn peer_reflow_pipeline_with_snapshots(
         h.clone()
     };
 
-    let h_norm = pass_shift_hunk(&h_split, profile);
+    let comments = HunkCommentTables::for_hunk(&h_split, snapshots, profile);
+    let h_norm = pass_shift_hunk_with_comments(&h_split, profile, &comments);
     let h = &h_norm;
 
     let mut out: Vec<Row> = Vec::new();
@@ -315,18 +318,20 @@ pub(crate) fn peer_reflow_pipeline_with_snapshots(
                     out.extend(new_rows);
                 } else {
                     let mut cluster_out = Vec::new();
-                    let path = solve_cluster_path_with_snapshots(
+                    let path = solve_cluster_path_with_comments(
                         &old_rows,
                         &new_rows,
                         snapshots,
+                        &comments,
                         profile,
                         cluster_budget,
                         token_product_cap,
                     );
-                    let segments = segment_path_with_cap(
+                    let segments = segment_path_with_comments(
                         &path,
                         &old_rows,
                         &new_rows,
+                        &comments,
                         profile,
                         token_product_cap,
                     );
@@ -393,6 +398,7 @@ pub(crate) fn peer_reflow_pipeline_with_snapshots(
                                     &old_rows,
                                     &new_rows,
                                     &pairs,
+                                    &comments,
                                     profile,
                                     token_product_cap,
                                     &mut cluster_out,
@@ -514,17 +520,19 @@ fn emit_window_segment(
     old_rows: &[Row],
     new_rows: &[Row],
     pairs: &[(usize, usize)],
+    comments: &HunkCommentTables<'_>,
     profile: Option<&LangProfile>,
     token_product_cap: usize,
     cluster_out: &mut Vec<Row>,
 ) {
     let old_slice = &old_rows[formation.old_range.clone()];
     let new_slice = &new_rows[formation.new_range.clone()];
-    let mut group_rows = type_window_with_cap(
+    let mut group_rows = type_window_with_comments(
         formation.id,
         old_slice,
         new_slice,
         pairs,
+        comments,
         profile,
         token_product_cap,
     );

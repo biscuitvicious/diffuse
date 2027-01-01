@@ -159,6 +159,18 @@ pub fn align_lines_2d<'a>(
     profile: Option<&LangProfile>,
     config: &MultiLineConfig,
 ) -> Option<MultiLineAlignment<'a>> {
+    align_lines_2d_with_comments(old_lines, new_lines, slots, &[], &[], profile, config)
+}
+
+pub(crate) fn align_lines_2d_with_comments<'a>(
+    old_lines: &[&'a str],
+    new_lines: &[&'a str],
+    slots: WindowSlotMap<'_>,
+    old_in_block: &[bool],
+    new_in_block: &[bool],
+    profile: Option<&LangProfile>,
+    config: &MultiLineConfig,
+) -> Option<MultiLineAlignment<'a>> {
     crate::require!(
         slots.slot_of_old.len() == old_lines.len(),
         "slot_of_old length ({}) must match old_lines length ({})",
@@ -229,6 +241,7 @@ pub fn align_lines_2d<'a>(
         &old,
         &new,
         slots,
+        (old_in_block, new_in_block),
         (&c_old, &c_new),
         profile,
         unique_anchors,
@@ -288,6 +301,7 @@ fn merge_mod_comment_prefix_anchors(
     old: &MultiLineTokens<'_>,
     new: &MultiLineTokens<'_>,
     slots: WindowSlotMap<'_>,
+    in_block: (&[bool], &[bool]),
     containers: (&[u8], &[u8]),
     profile: Option<&LangProfile>,
     unique_anchors: Vec<(usize, usize)>,
@@ -295,6 +309,7 @@ fn merge_mod_comment_prefix_anchors(
     let Some(prof) = profile.filter(|p| !p.markdown) else {
         return unique_anchors;
     };
+    let (old_in_block, new_in_block) = in_block;
     let (c_old, c_new) = containers;
 
     let mut prefix_anchors: Vec<(usize, usize)> = Vec::new();
@@ -309,9 +324,11 @@ fn merge_mod_comment_prefix_anchors(
         }
         let nl = ni_line;
         let n_line = new_lines[nl];
+        let o_blk = old_in_block.get(ol).copied().unwrap_or(false);
+        let n_blk = new_in_block.get(nl).copied().unwrap_or(false);
         let (Some(om), Some(nm)) = (
-            prof.leading_comment_prefix(o_line),
-            prof.leading_comment_prefix(n_line),
+            prof.leading_comment_prefix_in_block(o_line, o_blk),
+            prof.leading_comment_prefix_in_block(n_line, n_blk),
         ) else {
             continue;
         };

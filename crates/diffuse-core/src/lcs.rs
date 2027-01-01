@@ -9,6 +9,7 @@ pub mod spans;
 pub mod tokenizer;
 
 pub use arena::{DEFAULT_TOKEN_PRODUCT_CAP, LcsScratchArena, Weights};
+pub(crate) use multiline::align_lines_2d_with_comments;
 pub use multiline::{
     DEFAULT_MAX_SLOT_DISTANCE, MultiLineAlignment, MultiLineConfig, MultiLineTokens,
     SAME_SLOT_ALNUM_BONUS, SAME_SLOT_PUNCT_BONUS, Token2D, WindowSlotMap, align_lines_2d,

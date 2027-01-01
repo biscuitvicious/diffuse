@@ -7,13 +7,14 @@
 //! 2. **Stage 2** ([`crate::collapse::relocate`]): non-monotone residual token
 //!    and stranded-frame relocation over leftover `Del` / `Add` runs.
 
-use diffuse_syntax::profile::LangProfile;
+use diffuse_syntax::profile::{LangProfile, LineCommentInfo};
 use rustc_hash::FxHashMap;
 
 use crate::{
     collapse::{
-        project::align_window_2d_tape,
-        relocate::{relocate_cross_slot_tokens, relocate_leftover_frames},
+        lattice::{HunkCommentTables, SnapshotTrimSets},
+        project::align_window_2d_tape_with_comments,
+        relocate::{relocate_cross_slot_tokens_with_comments, relocate_leftover_frames},
     },
     lcs::{
         DEFAULT_TOKEN_PRODUCT_CAP, line_has_salient_token,
@@ -157,6 +158,28 @@ pub(crate) fn type_window_with_cap(
     profile: Option<&LangProfile>,
     token_product_cap: usize,
 ) -> PeerGroupRows {
+    let snapshots = SnapshotTrimSets::new(None, None);
+    let comments = HunkCommentTables::for_cluster_rows(old_rows, new_rows, &snapshots, profile);
+    type_window_with_comments(
+        group_id,
+        old_rows,
+        new_rows,
+        pairs,
+        &comments,
+        profile,
+        token_product_cap,
+    )
+}
+
+pub(crate) fn type_window_with_comments(
+    group_id: GroupId,
+    old_rows: &[Row],
+    new_rows: &[Row],
+    pairs: &[(usize, usize)],
+    comments: &HunkCommentTables<'_>,
+    profile: Option<&LangProfile>,
+    token_product_cap: usize,
+) -> PeerGroupRows {
     let mut window_slots: Vec<WindowSlot<'_>> = Vec::with_capacity(old_rows.len() + new_rows.len());
     let (mut o, mut n) = (0usize, 0usize);
     let mut pi = 0usize;
@@ -193,6 +216,7 @@ pub(crate) fn type_window_with_cap(
         group_id,
         old_rows.len(),
         new_rows.len(),
+        comments,
         profile,
         token_product_cap,
     )
@@ -333,18 +357,37 @@ fn type_window_slots(
     group_id: GroupId,
     n: usize,
     m: usize,
+    comments: &HunkCommentTables<'_>,
     profile: Option<&LangProfile>,
     token_product_cap: usize,
 ) -> PeerGroupRows {
     let total_slots = window_slots.len();
     let is_moved_slot: Vec<bool> = window_slots.iter().map(|s| s.is_moved()).collect();
+    let slot_comments: Vec<(LineCommentInfo, LineCommentInfo)> = window_slots
+        .iter()
+        .map(|slot| {
+            let old_info = slot
+                .old_row()
+                .map(|r| comments.old.info_for(r.old_line(), r.text(), profile))
+                .unwrap_or_default();
+            let new_info = slot
+                .new_row()
+                .map(|r| comments.new.info_for(r.new_line(), r.text(), profile))
+                .unwrap_or_default();
+            (old_info, new_info)
+        })
+        .collect();
 
     // 1. Stage 1: unified 2D coordinate-aware multi-line tape for multi-slot
     //    windows (`1 × m`, `n × 1`, and general `n × m`), falling back cleanly
     //    to per-slot alignment on cap overflow or wholesale `Mod` slots.
     let mut slot_runs: Vec<Runs> = if total_slots > 1
-        && let Some(runs_2d) = align_window_2d_tape(&window_slots, profile, token_product_cap)
-    {
+        && let Some(runs_2d) = align_window_2d_tape_with_comments(
+            &window_slots,
+            &slot_comments,
+            profile,
+            token_product_cap,
+        ) {
         runs_2d
     } else {
         let mut fallback = Vec::with_capacity(total_slots);
@@ -380,10 +423,11 @@ fn type_window_slots(
     //    moves over leftover `Del` and `Add` runs (when `total_slots > 1`).
     if total_slots > 1 {
         let is_pure_add: Vec<bool> = window_slots.iter().map(|s| s.is_pure_add()).collect();
-        relocate_cross_slot_tokens(
+        relocate_cross_slot_tokens_with_comments(
             &mut slot_runs,
             &is_moved_slot,
             &is_pure_add,
+            &slot_comments,
             profile,
             token_product_cap,
         );

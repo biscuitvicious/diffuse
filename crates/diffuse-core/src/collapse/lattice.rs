@@ -20,8 +20,8 @@
 use std::{mem, sync::OnceLock};
 
 use diffuse_algo::landmarks::find_unique_anchors;
-use diffuse_syntax::profile::LangProfile;
-use rustc_hash::FxHashSet;
+use diffuse_syntax::profile::{LangProfile, LineCommentInfo};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
     cluster::dp::{
@@ -29,18 +29,20 @@ use crate::{
         with_tls_arena,
     },
     lcs::DEFAULT_TOKEN_PRODUCT_CAP,
-    parse::Row,
+    parse::{Hunk, Row},
     text::trim_ascii_fast,
 };
 
-/// Lazily initialized trimmed-line lookup sets over a file's pre- and
-/// post-image snapshots, shared across all hunks and clusters of a file so
-/// each snapshot is hashed at most once.
+/// Lazily initialized trimmed-line lookup sets and syntactic block-comment
+/// tables over a file's pre- and post-image snapshots, shared across all hunks
+/// and clusters of a file so each snapshot is scanned at most once.
 pub(crate) struct SnapshotTrimSets<'a> {
     old_lines: Option<&'a [&'a str]>,
     new_lines: Option<&'a [&'a str]>,
     old_trimmed: OnceLock<FxHashSet<&'a str>>,
     new_trimmed: OnceLock<FxHashSet<&'a str>>,
+    old_comments: OnceLock<Vec<LineCommentInfo>>,
+    new_comments: OnceLock<Vec<LineCommentInfo>>,
 }
 
 impl<'a> SnapshotTrimSets<'a> {
@@ -51,6 +53,8 @@ impl<'a> SnapshotTrimSets<'a> {
             new_lines,
             old_trimmed: OnceLock::new(),
             new_trimmed: OnceLock::new(),
+            old_comments: OnceLock::new(),
+            new_comments: OnceLock::new(),
         }
     }
 
@@ -72,6 +76,152 @@ impl<'a> SnapshotTrimSets<'a> {
             set.extend(lines.iter().map(|l| trim_ascii_fast(l)));
             set
         }))
+    }
+
+    #[inline]
+    pub(crate) fn old_comments(&self, profile: &LangProfile) -> Option<&[LineCommentInfo]> {
+        if !profile.block_comment {
+            return None;
+        }
+        let lines = self.old_lines?;
+        Some(
+            self.old_comments
+                .get_or_init(|| profile.compute_line_comment_info(lines)),
+        )
+    }
+
+    #[inline]
+    pub(crate) fn new_comments(&self, profile: &LangProfile) -> Option<&[LineCommentInfo]> {
+        if !profile.block_comment {
+            return None;
+        }
+        let lines = self.new_lines?;
+        Some(
+            self.new_comments
+                .get_or_init(|| profile.compute_line_comment_info(lines)),
+        )
+    }
+}
+
+/// Per-side syntactic comment lookup backed by a full-file snapshot, a
+/// hunk-only back-marked scan, or stateless single-line scanning.
+#[derive(Debug)]
+pub(crate) enum SideCommentTable<'a> {
+    Stateless,
+    File(&'a [LineCommentInfo]),
+    Hunk(FxHashMap<u32, LineCommentInfo>),
+}
+
+impl SideCommentTable<'_> {
+    pub(crate) fn info_for(
+        &self,
+        line_num: Option<u32>,
+        text: &str,
+        profile: Option<&LangProfile>,
+    ) -> LineCommentInfo {
+        let found = match self {
+            Self::Stateless => None,
+            Self::File(slice) => line_num
+                .and_then(|ln| ln.checked_sub(1))
+                .and_then(|idx| slice.get(idx as usize))
+                .copied(),
+            Self::Hunk(map) => line_num.and_then(|ln| map.get(&ln)).copied(),
+        };
+        found.unwrap_or_else(|| LineCommentInfo {
+            in_block_comment: false,
+            is_comment_only: profile.is_some_and(|p| p.is_comment_line(text)),
+        })
+    }
+}
+
+/// Paired old/new syntactic comment lookup tables for one hunk or cluster.
+#[derive(Debug)]
+pub(crate) struct HunkCommentTables<'a> {
+    pub(crate) old: SideCommentTable<'a>,
+    pub(crate) new: SideCommentTable<'a>,
+}
+
+impl<'a> HunkCommentTables<'a> {
+    pub(crate) fn stateless() -> Self {
+        Self {
+            old: SideCommentTable::Stateless,
+            new: SideCommentTable::Stateless,
+        }
+    }
+
+    pub(crate) fn for_hunk(
+        h: &Hunk,
+        snapshots: &'a SnapshotTrimSets<'_>,
+        profile: Option<&LangProfile>,
+    ) -> Self {
+        let Some(p) = profile.filter(|p| p.block_comment) else {
+            return Self::stateless();
+        };
+        let old = if let Some(slice) = snapshots.old_comments(p) {
+            SideCommentTable::File(slice)
+        } else {
+            let mut texts = Vec::new();
+            let mut nums = Vec::new();
+            for r in &h.rows {
+                if let Some(ln) = r.old_line() {
+                    nums.push(ln);
+                    texts.push(r.text());
+                }
+            }
+            let infos = p.compute_hunk_side_comment_info(&texts);
+            SideCommentTable::Hunk(nums.into_iter().zip(infos).collect())
+        };
+        let new = if let Some(slice) = snapshots.new_comments(p) {
+            SideCommentTable::File(slice)
+        } else {
+            let mut texts = Vec::new();
+            let mut nums = Vec::new();
+            for r in &h.rows {
+                if let Some(ln) = r.new_line() {
+                    nums.push(ln);
+                    texts.push(r.text());
+                }
+            }
+            let infos = p.compute_hunk_side_comment_info(&texts);
+            SideCommentTable::Hunk(nums.into_iter().zip(infos).collect())
+        };
+        Self { old, new }
+    }
+
+    pub(crate) fn for_cluster_rows(
+        old_rows: &[Row],
+        new_rows: &[Row],
+        snapshots: &'a SnapshotTrimSets<'_>,
+        profile: Option<&LangProfile>,
+    ) -> Self {
+        let Some(p) = profile.filter(|p| p.block_comment) else {
+            return Self::stateless();
+        };
+        let old = if let Some(slice) = snapshots.old_comments(p) {
+            SideCommentTable::File(slice)
+        } else {
+            let texts: Vec<&str> = old_rows.iter().map(Row::text).collect();
+            let infos = p.compute_hunk_side_comment_info(&texts);
+            let map = old_rows
+                .iter()
+                .zip(infos)
+                .filter_map(|(r, info)| r.old_line().map(|ln| (ln, info)))
+                .collect();
+            SideCommentTable::Hunk(map)
+        };
+        let new = if let Some(slice) = snapshots.new_comments(p) {
+            SideCommentTable::File(slice)
+        } else {
+            let texts: Vec<&str> = new_rows.iter().map(Row::text).collect();
+            let infos = p.compute_hunk_side_comment_info(&texts);
+            let map = new_rows
+                .iter()
+                .zip(infos)
+                .filter_map(|(r, info)| r.new_line().map(|ln| (ln, info)))
+                .collect();
+            SideCommentTable::Hunk(map)
+        };
+        Self { old, new }
     }
 }
 
@@ -166,6 +316,27 @@ pub(crate) fn solve_cluster_path_with_snapshots(
     cluster_budget: usize,
     token_product_cap: usize,
 ) -> ClusterPath {
+    let comments = HunkCommentTables::for_cluster_rows(old_rows, new_rows, snapshots, profile);
+    solve_cluster_path_with_comments(
+        old_rows,
+        new_rows,
+        snapshots,
+        &comments,
+        profile,
+        cluster_budget,
+        token_product_cap,
+    )
+}
+
+pub(crate) fn solve_cluster_path_with_comments(
+    old_rows: &[Row],
+    new_rows: &[Row],
+    snapshots: &SnapshotTrimSets<'_>,
+    comments: &HunkCommentTables<'_>,
+    profile: Option<&LangProfile>,
+    cluster_budget: usize,
+    token_product_cap: usize,
+) -> ClusterPath {
     let n = old_rows.len();
     let m = new_rows.len();
 
@@ -214,11 +385,23 @@ pub(crate) fn solve_cluster_path_with_snapshots(
 
     let old_prepared: Vec<PreparedRow<'_>> = old_rows
         .iter()
-        .map(|row| PreparedRow::from_cluster_row(row.text(), new_trimmed_set, profile))
+        .map(|row| {
+            let is_comment = comments
+                .old
+                .info_for(row.old_line(), row.text(), profile)
+                .is_comment_only;
+            PreparedRow::from_cluster_row(row.text(), new_trimmed_set, is_comment, profile)
+        })
         .collect();
     let new_prepared: Vec<PreparedRow<'_>> = new_rows
         .iter()
-        .map(|row| PreparedRow::from_cluster_row(row.text(), old_trimmed_set, profile))
+        .map(|row| {
+            let is_comment = comments
+                .new
+                .info_for(row.new_line(), row.text(), profile)
+                .is_comment_only;
+            PreparedRow::from_cluster_row(row.text(), old_trimmed_set, is_comment, profile)
+        })
         .collect();
 
     solve_in_corridor(

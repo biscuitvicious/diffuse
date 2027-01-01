@@ -10,12 +10,14 @@ use crate::text::trim_ascii_fast;
 use std::cmp::{Ordering, Reverse};
 
 use diffuse_algo::dyck::{DelimiterCategory, DelimiterClassifier, UniversalDelimiterClassifier};
-use diffuse_syntax::profile::LangProfile;
+use diffuse_syntax::profile::{LangProfile, LineCommentInfo};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
     collapse::{
-        prose::{LineSpan, count_salient_words, is_prose_window, prose_move_allowed},
+        prose::{
+            LineSpan, count_salient_words, is_prose_window_with_info, prose_move_allowed_in_block,
+        },
         slot::Runs,
         tokens::is_salient_word_match,
     },
@@ -31,10 +33,29 @@ use crate::{
 /// [`DEFAULT_MAX_SLOT_DISTANCE`], enforcing contextual affinity, salient-link
 /// gating for bare punctuation, single-donor discipline, and an anti-scavenging
 /// coverage floor on pure `Add` rows.
+#[cfg(test)]
 pub(crate) fn relocate_cross_slot_tokens(
     slot_runs: &mut [Runs],
     is_moved_slot: &[bool],
     is_pure_add: &[bool],
+    profile: Option<&LangProfile>,
+    token_product_cap: usize,
+) {
+    relocate_cross_slot_tokens_with_comments(
+        slot_runs,
+        is_moved_slot,
+        is_pure_add,
+        &[],
+        profile,
+        token_product_cap,
+    );
+}
+
+pub(crate) fn relocate_cross_slot_tokens_with_comments(
+    slot_runs: &mut [Runs],
+    is_moved_slot: &[bool],
+    is_pure_add: &[bool],
+    slot_comments: &[(LineCommentInfo, LineCommentInfo)],
     profile: Option<&LangProfile>,
     token_product_cap: usize,
 ) {
@@ -140,7 +161,7 @@ pub(crate) fn relocate_cross_slot_tokens(
     let mut linked: Vec<(usize, usize)> = Vec::new();
     let mut donors_for_tgt = vec![Vec::<usize>::new(); num_slots];
     let mut exchanges = Vec::<(usize, usize, String)>::new();
-    let prose_win = is_prose_slot_runs(slot_runs, profile);
+    let prose_win = is_prose_slot_runs(slot_runs, slot_comments, profile);
     let (old_word_freq, new_word_freq) = count_slot_window_words(slot_runs);
 
     for token in &salient {
@@ -148,6 +169,7 @@ pub(crate) fn relocate_cross_slot_tokens(
             slot_runs,
             is_moved_slot,
             is_pure_add,
+            slot_comments,
             &mut donors_for_tgt,
             &mut exchanges,
             token,
@@ -165,6 +187,7 @@ pub(crate) fn relocate_cross_slot_tokens(
                 slot_runs,
                 is_moved_slot,
                 is_pure_add,
+                slot_comments,
                 &mut donors_for_tgt,
                 &mut exchanges,
                 token,
@@ -937,6 +960,7 @@ fn apply_relocation_candidate(
     slot_runs: &mut [Runs],
     is_moved_slot: &[bool],
     is_pure_add: &[bool],
+    slot_comments: &[(LineCommentInfo, LineCommentInfo)],
     donors_for_tgt: &mut [Vec<usize>],
     exchanges: &mut Vec<(usize, usize, String)>,
     token: &str,
@@ -1071,6 +1095,10 @@ fn apply_relocation_candidate(
                         &matched_text,
                         (&slot_runs[src], d_run_idx, start_d, src),
                         (&slot_runs[tgt], a_run_idx, start_a, tgt),
+                        (
+                            slot_comments.get(src).is_some_and(|c| c.0.in_block_comment),
+                            slot_comments.get(tgt).is_some_and(|c| c.1.in_block_comment),
+                        ),
                         exchanges,
                         profile,
                     )
@@ -1230,22 +1258,41 @@ fn replace_span_in_run(
     runs.splice(run_idx..=run_idx, new_pieces);
 }
 
-fn is_prose_slot_runs(slot_runs: &[Runs], profile: Option<&LangProfile>) -> bool {
+fn is_prose_slot_runs(
+    slot_runs: &[Runs],
+    slot_comments: &[(LineCommentInfo, LineCommentInfo)],
+    profile: Option<&LangProfile>,
+) -> bool {
     let Some(p) = profile else {
         return false;
     };
-    let mut lines: Vec<String> = Vec::with_capacity(slot_runs.len() * 2);
-    for runs in slot_runs {
-        lines.push(slot_old_text(runs));
-        lines.push(slot_new_text(runs));
+    let mut lines: Vec<(String, LineCommentInfo)> = Vec::with_capacity(slot_runs.len() * 2);
+    for (idx, runs) in slot_runs.iter().enumerate() {
+        let old_text = slot_old_text(runs);
+        let new_text = slot_new_text(runs);
+        let (old_info, new_info) = slot_comments.get(idx).copied().unwrap_or_else(|| {
+            (
+                LineCommentInfo {
+                    in_block_comment: false,
+                    is_comment_only: p.is_comment_line(&old_text),
+                },
+                LineCommentInfo {
+                    in_block_comment: false,
+                    is_comment_only: p.is_comment_line(&new_text),
+                },
+            )
+        });
+        lines.push((old_text, old_info));
+        lines.push((new_text, new_info));
     }
-    is_prose_window(lines.iter().map(String::as_str), Some(p))
+    is_prose_window_with_info(lines.iter().map(|(s, info)| (s.as_str(), *info)), Some(p))
 }
 
 fn prose_stage2_match_allowed(
     matched_text: &str,
     src_pos: (&[(RunKind, String)], usize, usize, usize),
     tgt_pos: (&[(RunKind, String)], usize, usize, usize),
+    in_block: (bool, bool),
     exchanges: &[(usize, usize, String)],
     profile: Option<&LangProfile>,
 ) -> bool {
@@ -1273,7 +1320,7 @@ fn prose_stage2_match_allowed(
         .sum();
     let pair_sal = prior_sal + count_salient_words(trimmed, profile);
 
-    prose_move_allowed(
+    prose_move_allowed_in_block(
         trimmed,
         LineSpan {
             line: &old_line,
@@ -1287,6 +1334,8 @@ fn prose_stage2_match_allowed(
             start: n_off + start_a + trim_lead,
             end: n_off + start_a + trim_end,
         },
+        in_block.0,
+        in_block.1,
         pair_sal,
         profile,
     )

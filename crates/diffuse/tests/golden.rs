@@ -4361,3 +4361,38 @@ fn test_calcus_typescript_expr_union_reflow() {
         );
     }
 }
+
+#[test]
+fn test_linenum_u32_star_deref_pairs_as_code() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let (_, out) = cached_pipeline_output("diffuse/linenum-u32");
+    let pipeline_file = out
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("crates/diffuse-core/src/pipeline.rs"))
+        .expect("crates/diffuse-core/src/pipeline.rs in diffuse/linenum-u32");
+    let all_rows: Vec<&OutputRow> = pipeline_file.hunks.iter().flat_map(|h| &h.rows).collect();
+
+    for (ol, nl, expected_old, expected_new) in [
+        (518u32, 515u32, "new_line.spans = spans;", "*spans = s;"),
+        (
+            519u32,
+            516u32,
+            "new_line.cached_runs = runs;",
+            "*cached_runs = runs;",
+        ),
+    ] {
+        let row = all_rows
+            .iter()
+            .copied()
+            .find(|r| r.old_line == Some(ol))
+            .unwrap_or_else(|| panic!("expected row ol {ol}"));
+        assert_eq!(row.kind, RowKind::Mod, "ol {ol} should pair as Mod");
+        assert_eq!(row.new_line, Some(nl));
+        assert_eq!(row.old_text().trim(), expected_old);
+        assert_eq!(row.new_text().trim(), expected_new);
+    }
+}

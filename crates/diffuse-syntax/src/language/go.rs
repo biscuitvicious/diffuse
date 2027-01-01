@@ -116,7 +116,7 @@ pub fn profile() -> LangProfile {
         trailing_delimiters: BlockDelimStyle::Braces.default_trailing_delimiters(),
         property_syntax: crate::profile::PropertySyntax::Colon,
         attribute_prefixes: &["//go:"],
-        continuation_prefixes: &["&&", "||", "|", "&^", "<<", "%", "."],
+        continuation_prefixes: &["&&", "||", "|", "&^", "* ", "<<", "%", "."],
         trailing_continuation_ops: &[
             "=", ":=", "<-", "&&", "||", "+", "-", "*", "/", "%", "&", "|", "^", "&^", ".", "<<",
             ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "&^=", "<<=", ">>=",

@@ -138,7 +138,7 @@ pub fn profile() -> LangProfile {
         trailing_delimiters: &['{', '}', ';', ',', ')', ']'],
         property_syntax: crate::profile::PropertySyntax::Colon,
         attribute_prefixes: &["#[", "#!"],
-        continuation_prefixes: &["&&", "||", "| ", "^", "<<", "%", ".", "as "],
+        continuation_prefixes: &["&&", "||", "| ", "^", "* ", "<<", "%", ".", "as "],
         trailing_continuation_ops: &[
             "=", "=>", "->", "&&", "||", "+", "-", "*", "/", "%", "&", "|", "^", ".", ":", "+=",
             "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "<<", ">>",

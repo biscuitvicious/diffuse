@@ -15,16 +15,18 @@ use crate::text::trim_ascii_fast;
 
 use std::ops::Range;
 
-use diffuse_syntax::profile::LangProfile;
+use diffuse_syntax::profile::{LangProfile, LineCommentInfo};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
     collapse::{
-        prose::{LineSpan, count_salient_words, is_prose_window, prose_move_allowed},
+        prose::{
+            LineSpan, count_salient_words, is_prose_window_with_info, prose_move_allowed_in_block,
+        },
         slot::{Runs, WindowSlot},
     },
     lcs::{
-        MultiLineAlignment, MultiLineConfig, Token2D, WindowSlotMap, align_lines_2d,
+        MultiLineAlignment, MultiLineConfig, Token2D, WindowSlotMap, align_lines_2d_with_comments,
         line_has_salient_token, token_is_ws,
     },
     merge::RunKind,
@@ -38,12 +40,42 @@ use crate::{
 /// Returns `None` when the window has no non-moved lines on both sides, exceeds
 /// `token_product_cap`, or when any `Mod` slot would degrade into a wholesale
 /// replacement (allowing the caller to fall back to per-slot alignment).
+#[cfg(test)]
 pub(crate) fn align_window_2d_tape(
     window_slots: &[WindowSlot<'_>],
     profile: Option<&LangProfile>,
     token_product_cap: usize,
 ) -> Option<Vec<Runs>> {
-    let window = extract_window_lines(window_slots)?;
+    let slot_comments: Vec<(LineCommentInfo, LineCommentInfo)> = window_slots
+        .iter()
+        .map(|slot| {
+            let old_info = slot
+                .old_row()
+                .map(|r| LineCommentInfo {
+                    in_block_comment: false,
+                    is_comment_only: profile.is_some_and(|p| p.is_comment_line(r.text())),
+                })
+                .unwrap_or_default();
+            let new_info = slot
+                .new_row()
+                .map(|r| LineCommentInfo {
+                    in_block_comment: false,
+                    is_comment_only: profile.is_some_and(|p| p.is_comment_line(r.text())),
+                })
+                .unwrap_or_default();
+            (old_info, new_info)
+        })
+        .collect();
+    align_window_2d_tape_with_comments(window_slots, &slot_comments, profile, token_product_cap)
+}
+
+pub(crate) fn align_window_2d_tape_with_comments(
+    window_slots: &[WindowSlot<'_>],
+    slot_comments: &[(LineCommentInfo, LineCommentInfo)],
+    profile: Option<&LangProfile>,
+    token_product_cap: usize,
+) -> Option<Vec<Runs>> {
+    let window = extract_window_lines(window_slots, slot_comments)?;
 
     // In `1 × m` expansions and `n × 1` collapses, every row belongs to the
     // single opposite-side construct (bounded by `reflow.rs`), so cross-slot
@@ -58,13 +90,25 @@ pub(crate) fn align_window_2d_tape(
     };
     config.token_product_cap = token_product_cap;
 
-    let aln = align_lines_2d(
+    let old_in_block: Vec<bool> = window
+        .old_comments
+        .iter()
+        .map(|c| c.in_block_comment)
+        .collect();
+    let new_in_block: Vec<bool> = window
+        .new_comments
+        .iter()
+        .map(|c| c.in_block_comment)
+        .collect();
+    let aln = align_lines_2d_with_comments(
         &window.old_lines,
         &window.new_lines,
         WindowSlotMap {
             slot_of_old: &window.slot_of_old,
             slot_of_new: &window.slot_of_new,
         },
+        &old_in_block,
+        &new_in_block,
         profile,
         &config,
     )?;
@@ -231,6 +275,8 @@ fn mod_slot_evicts_same_slot_ctx(
 struct WindowLines<'a> {
     old_lines: Vec<&'a str>,
     new_lines: Vec<&'a str>,
+    old_comments: Vec<LineCommentInfo>,
+    new_comments: Vec<LineCommentInfo>,
     slot_of_old: Vec<usize>,
     slot_of_new: Vec<usize>,
     old_line_of_slot: Vec<Option<usize>>,
@@ -262,33 +308,43 @@ enum ExtendDir {
     Forward,
 }
 
-fn extract_window_lines<'a>(window_slots: &[WindowSlot<'a>]) -> Option<WindowLines<'a>> {
+fn extract_window_lines<'a>(
+    window_slots: &[WindowSlot<'a>],
+    slot_comments: &[(LineCommentInfo, LineCommentInfo)],
+) -> Option<WindowLines<'a>> {
     let total_slots = window_slots.len();
     let mut old_lines: Vec<&'a str> = Vec::new();
     let mut new_lines: Vec<&'a str> = Vec::new();
+    let mut old_comments: Vec<LineCommentInfo> = Vec::new();
+    let mut new_comments: Vec<LineCommentInfo> = Vec::new();
     let mut slot_of_old: Vec<usize> = Vec::new();
     let mut slot_of_new: Vec<usize> = Vec::new();
     let mut old_line_of_slot: Vec<Option<usize>> = vec![None; total_slots];
     let mut new_line_of_slot: Vec<Option<usize>> = vec![None; total_slots];
 
     for (slot_idx, &slot) in window_slots.iter().enumerate() {
+        let (old_info, new_info) = slot_comments.get(slot_idx).copied().unwrap_or_default();
         match slot {
             WindowSlot::Mod(u, v) => {
                 old_line_of_slot[slot_idx] = Some(old_lines.len());
                 old_lines.push(u.text());
+                old_comments.push(old_info);
                 slot_of_old.push(slot_idx);
                 new_line_of_slot[slot_idx] = Some(new_lines.len());
                 new_lines.push(v.text());
+                new_comments.push(new_info);
                 slot_of_new.push(slot_idx);
             }
             WindowSlot::Del(u) => {
                 old_line_of_slot[slot_idx] = Some(old_lines.len());
                 old_lines.push(u.text());
+                old_comments.push(old_info);
                 slot_of_old.push(slot_idx);
             }
             WindowSlot::Add(v) => {
                 new_line_of_slot[slot_idx] = Some(new_lines.len());
                 new_lines.push(v.text());
+                new_comments.push(new_info);
                 slot_of_new.push(slot_idx);
             }
             WindowSlot::MovSrc(_) | WindowSlot::MovTgt(_) => {}
@@ -302,6 +358,8 @@ fn extract_window_lines<'a>(window_slots: &[WindowSlot<'a>]) -> Option<WindowLin
     Some(WindowLines {
         old_lines,
         new_lines,
+        old_comments,
+        new_comments,
         slot_of_old,
         slot_of_new,
         old_line_of_slot,
@@ -790,9 +848,16 @@ fn filter_weak_prose_cross_slot_phrases(
     let all_lines = window
         .old_lines
         .iter()
-        .chain(window.new_lines.iter())
-        .copied();
-    if !is_prose_window(all_lines, profile) {
+        .copied()
+        .zip(window.old_comments.iter().copied())
+        .chain(
+            window
+                .new_lines
+                .iter()
+                .copied()
+                .zip(window.new_comments.iter().copied()),
+        );
+    if !is_prose_window_with_info(all_lines, profile) {
         return pairs;
     }
 
@@ -863,7 +928,15 @@ fn filter_weak_prose_cross_slot_phrases(
             start: first_n.byte_start,
             end: last_n.byte_end,
         };
-        if prose_move_allowed(&phrase, old_span, new_span, pair_sal, profile) {
+        if prose_move_allowed_in_block(
+            &phrase,
+            old_span,
+            new_span,
+            window.old_comments[ol].in_block_comment,
+            window.new_comments[nl].in_block_comment,
+            pair_sal,
+            profile,
+        ) {
             out.extend_from_slice(run);
         }
     }

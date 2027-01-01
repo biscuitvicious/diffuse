@@ -62,7 +62,7 @@ pub fn classify_syntax_section(line: &str, profile: Option<&LangProfile>) -> Syn
     if (p.line_comment && t.starts_with("//")) || (p.hash_comment && t.starts_with('#')) {
         return SyntaxSectionKind::LineComment;
     }
-    if p.block_comment && (t.starts_with("/*") || t.starts_with('*')) {
+    if p.block_comment && t.starts_with("/*") && p.is_comment_line(t) {
         return SyntaxSectionKind::BlockComment;
     }
     if p.is_attribute_line(t) {

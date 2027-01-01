@@ -6,6 +6,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     block::{BlockDelimStyle, CloseDelimiter, PropertySyntax},
+    comment::{self, LineCommentInfo},
     delimiters::{
         is_closing_delimiter_char, is_opening_delimiter_char, is_statement_terminator_char,
     },
@@ -538,83 +539,18 @@ impl LangProfile {
         })
     }
 
-    /// Whether the final code token on `line` (ignoring trailing comments and
-    /// string literals) is one of this language's `trailing_continuation_ops`.
+    /// Whether the final code token on `line` (ignoring trailing line or
+    /// block comments and string literals) is one of this language's
+    /// `trailing_continuation_ops`.
     pub fn has_open_trailing_operator(&self, line: &str) -> bool {
         if self.trailing_continuation_ops.is_empty() || self.is_comment_line(line) {
             return false;
         }
-        let code = self.strip_trailing_line_comment(line).trim_end();
+        let code = comment::strip_trailing_comments(self, line).trim_end();
         let Some(tail_tok) = trailing_operator_or_word(code) else {
             return false;
         };
         self.trailing_continuation_ops.contains(&tail_tok)
-    }
-
-    /// Strips a trailing single-line comment (`//` or `#`, per this language's
-    /// comment flags) while ignoring comment markers inside string or char
-    /// literals.
-    fn strip_trailing_line_comment<'a>(&self, line: &'a str) -> &'a str {
-        if !self.line_comment && !self.hash_comment {
-            return line;
-        }
-        let bytes = line.as_bytes();
-        let len = bytes.len();
-        let mut in_str = false;
-        let mut str_char = b'"';
-        let mut escaped = false;
-        let mut i = 0;
-
-        while i < len {
-            let b = bytes[i];
-            if escaped {
-                escaped = false;
-                i += 1;
-                continue;
-            }
-            if in_str {
-                if b == b'\\' {
-                    escaped = true;
-                } else if b == str_char {
-                    in_str = false;
-                }
-                i += 1;
-                continue;
-            }
-            if b == b'"' || b == b'`' {
-                in_str = true;
-                str_char = b;
-                i += 1;
-                continue;
-            }
-            if b == b'\'' {
-                match self.single_quote {
-                    SingleQuoteKind::String => {
-                        in_str = true;
-                        str_char = b'\'';
-                    }
-                    SingleQuoteKind::Char(_) => {
-                        let is_char_lit = (i + 2 < len && bytes[i + 2] == b'\'')
-                            || (i + 3 < len && bytes[i + 1] == b'\\' && bytes[i + 3] == b'\'');
-                        if is_char_lit {
-                            in_str = true;
-                            str_char = b'\'';
-                        }
-                    }
-                    SingleQuoteKind::None => {}
-                }
-                i += 1;
-                continue;
-            }
-            if self.line_comment && b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-                return &line[..i];
-            }
-            if self.hash_comment && b == b'#' {
-                return &line[..i];
-            }
-            i += 1;
-        }
-        line
     }
 
     /// Whether a line is an import/use statement that can reflow multi-line
@@ -627,11 +563,44 @@ impl LangProfile {
         self.import_prefixes.iter().any(|&pf| t.starts_with(pf))
     }
 
-    /// Returns the leading comment marker (`///`, `//!`, `//`, `/*`, `*`, `#`)
-    /// for `line` when recognized by this language profile, or `None`
-    /// otherwise.
+    /// Computes syntactic block-comment and comment-only status for every line
+    /// of a complete file snapshot, starting at depth `0`.
+    pub fn compute_line_comment_info(&self, lines: &[&str]) -> Vec<LineCommentInfo> {
+        comment::compute_line_comment_info(self, lines)
+    }
+
+    /// Computes syntactic comment status for one side of a diff hunk without a
+    /// full file snapshot, back-marking lines before unmatched closing `*/`.
+    pub fn compute_hunk_side_comment_info(&self, lines: &[&str]) -> Vec<LineCommentInfo> {
+        comment::compute_hunk_side_comment_info(self, lines)
+    }
+
+    /// Returns the leading comment marker (`///`, `//!`, `//`, `/*`, `*/`, `*`,
+    /// `#`) for `line` given whether it starts inside an open `/* ... */` block
+    /// comment. Never classifies standalone `*` outside a block comment.
+    pub fn leading_comment_prefix_in_block(
+        &self,
+        line: &str,
+        in_block_comment: bool,
+    ) -> Option<&'static str> {
+        let t = line.trim_start();
+        if in_block_comment && self.block_comment {
+            for marker in ["*/", "*"] {
+                if t.starts_with(marker) {
+                    return Some(marker);
+                }
+            }
+            return None;
+        }
+        self.leading_comment_prefix(line)
+    }
+
+    /// Returns the leading comment marker (`///`, `//!`, `//`, `/*`, `#`) for a
+    /// comment-only line when recognized by this language profile, or `None`
+    /// otherwise. Standalone `*` lines outside an open block comment are never
+    /// classified as comments.
     ///
-    /// Canonical single source of truth for comment-line detection shared by
+    /// Canonical stateless source of truth for comment-line detection shared by
     /// [`Self::is_comment_line`] and prose/comment reflow hygiene.
     pub fn leading_comment_prefix(&self, line: &str) -> Option<&'static str> {
         let t = line.trim_start();
@@ -642,12 +611,8 @@ impl LangProfile {
                 }
             }
         }
-        if self.block_comment {
-            for marker in ["/*", "*"] {
-                if t.starts_with(marker) {
-                    return Some(marker);
-                }
-            }
+        if self.block_comment && t.starts_with("/*") && self.is_comment_line(line) {
+            return Some("/*");
         }
         if self.hash_comment && t.starts_with('#') {
             return Some("#");
@@ -655,9 +620,10 @@ impl LangProfile {
         None
     }
 
-    /// Whether a line starts a comment in this language.
+    /// Whether a line consists exclusively of comment content in this language
+    /// (stateless single-line scan at block-comment depth `0`).
     pub fn is_comment_line(&self, line: &str) -> bool {
-        self.leading_comment_prefix(line).is_some()
+        comment::scan_line_comment_state(self, line, 0).is_comment_only
     }
 
     /// Whether a line is a doc comment line (`///` or `//!` in Rust).

@@ -438,6 +438,24 @@ pub fn calculate_needed_shift_down(
     split_idx: usize,
     profile: Option<&diffuse_syntax::profile::LangProfile>,
 ) -> usize {
+    calculate_needed_shift_down_with_comments(
+        hunk,
+        start_idx,
+        end_idx,
+        split_idx,
+        profile,
+        &crate::collapse::lattice::HunkCommentTables::stateless(),
+    )
+}
+
+fn calculate_needed_shift_down_with_comments(
+    hunk: &Hunk,
+    start_idx: usize,
+    end_idx: usize,
+    split_idx: usize,
+    profile: Option<&diffuse_syntax::profile::LangProfile>,
+    comments: &crate::collapse::lattice::HunkCommentTables<'_>,
+) -> usize {
     let Some(p) = profile else {
         return 0;
     };
@@ -457,9 +475,17 @@ pub fn calculate_needed_shift_down(
     let add_count = end_idx - start_idx;
     let k = split_idx - start_idx;
 
-    let is_boundary = |s: &str| {
-        let t = s.trim();
-        p.is_comment_line(t)
+    let is_boundary = |row: &Row| {
+        let t = row.text().trim();
+        let is_comment = if let Some(ln) = row.new_line() {
+            comments.new.info_for(Some(ln), t, Some(p)).is_comment_only
+        } else {
+            comments
+                .old
+                .info_for(row.old_line(), t, Some(p))
+                .is_comment_only
+        };
+        is_comment
             || p.is_attribute_line(t)
             || p.is_expression_open(t)
             || p.is_block_open(t)
@@ -469,11 +495,11 @@ pub fn calculate_needed_shift_down(
     };
 
     // Check if what follows split_idx is a declaration / doc comment boundary
-    if k + 1 < add_count && is_boundary(hunk.rows[split_idx + 1].text()) {
+    if k + 1 < add_count && is_boundary(&hunk.rows[split_idx + 1]) {
         1 // Closing delimiter only
     } else if k + 2 < add_count
         && hunk.rows[split_idx + 1].text().trim().is_empty()
-        && is_boundary(hunk.rows[split_idx + 2].text())
+        && is_boundary(&hunk.rows[split_idx + 2])
     {
         2 // Closing delimiter + trailing blank line
     } else {
@@ -540,6 +566,18 @@ pub fn apply_shift_down_identity(hunk: &mut Hunk, split_idx: usize, end_idx: usi
 /// declarations, checks the available identity-shift capacity against the
 /// carried context, and executes the shift.
 pub fn pass_shift_hunk(h: &Hunk, profile: Option<&diffuse_syntax::profile::LangProfile>) -> Hunk {
+    pass_shift_hunk_with_comments(
+        h,
+        profile,
+        &crate::collapse::lattice::HunkCommentTables::stateless(),
+    )
+}
+
+pub(crate) fn pass_shift_hunk_with_comments(
+    h: &Hunk,
+    profile: Option<&diffuse_syntax::profile::LangProfile>,
+    comments: &crate::collapse::lattice::HunkCommentTables<'_>,
+) -> Hunk {
     let mut new_hunk = h.clone();
     let mut i = 0;
     while i < new_hunk.rows.len() {
@@ -561,7 +599,9 @@ pub fn pass_shift_hunk(h: &Hunk, profile: Option<&diffuse_syntax::profile::LangP
         // additions that precedes a declaration
         for k in 0..add_count {
             let row_idx = start + k;
-            let needed = calculate_needed_shift_down(&new_hunk, start, end, row_idx, profile);
+            let needed = calculate_needed_shift_down_with_comments(
+                &new_hunk, start, end, row_idx, profile, comments,
+            );
             if needed > 0 {
                 let possible = max_shift_down_rows(&new_hunk, row_idx, end);
                 if possible >= needed {

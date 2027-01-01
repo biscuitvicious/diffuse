@@ -1,6 +1,9 @@
 //! Unit tests for `LangProfile` syntactic predicates and line-shape helpers.
 
-use crate::{profile::CloseDelimiter, registry::lang_profile};
+use crate::{
+    profile::{CloseDelimiter, LineCommentInfo},
+    registry::lang_profile,
+};
 
 /// A return-slot tail line ends in the block opener, holds `->`, and the
 /// arrow's return type must exist (`-> T`) — its spelling is never
@@ -443,7 +446,9 @@ fn per_language_operator_valence_and_leading_continuation() {
 
     // Niche leading and trailing continuation operators across all profiles.
     assert!(ts.has_leading_continuation_operator("  ^ mask"));
-    assert!(!ts.has_leading_continuation_operator("  ** exp"));
+    assert!(ts.has_leading_continuation_operator("  ** exp"));
+    assert!(ts.has_leading_continuation_operator("  * factor"));
+    assert!(!ts.has_leading_continuation_operator("  *gen() {}"));
     assert!(ts.has_leading_continuation_operator("  << shift"));
     assert!(ts.has_leading_continuation_operator("  % mod"));
     assert!(ts.has_leading_continuation_operator("  instanceof MyClass"));
@@ -468,6 +473,8 @@ fn per_language_operator_valence_and_leading_continuation() {
     assert!(py.has_leading_continuation_operator("    not in items"));
     assert!(py.has_leading_continuation_operator("    is None"));
     assert!(!py.has_leading_continuation_operator("    @decorator"));
+    assert!(py.has_leading_continuation_operator("    * factor"));
+    assert!(py.has_leading_continuation_operator("    ** exp"));
     assert!(!py.has_leading_continuation_operator("    *args"));
     assert!(!py.has_leading_continuation_operator("    **kwargs"));
     assert!(py.has_open_trailing_operator("    res = mat_a @"));
@@ -504,4 +511,176 @@ fn per_language_operator_valence_and_leading_continuation() {
     assert!(rs.has_leading_continuation_operator("    % mod"));
 
     assert!(sh.has_open_trailing_operator("    cmd |&"));
+
+    // Star multiplication continuations vs dereference pointers.
+    assert!(rs.has_leading_continuation_operator("    * factor"));
+    assert!(!rs.has_leading_continuation_operator("    *ptr = 1;"));
+    assert!(go.has_leading_continuation_operator("    * factor"));
+    assert!(!go.has_leading_continuation_operator("    *ptr = 1;"));
+    assert!(c.has_leading_continuation_operator("    * factor"));
+    assert!(!c.has_leading_continuation_operator("    *ptr = 1;"));
+    assert!(cpp.has_leading_continuation_operator("    * factor"));
+    assert!(!cpp.has_leading_continuation_operator("    *ptr = 1;"));
+}
+
+#[test]
+fn syntactic_block_comment_tracking_and_inline_comments() {
+    let rs = lang_profile("rs").unwrap();
+    let ts = lang_profile("ts").unwrap();
+    let go = lang_profile("go").unwrap();
+    let c = lang_profile("c").unwrap();
+
+    // Standalone `*` lines outside `/* ... */` are NOT comments.
+    assert!(!rs.is_comment_line("*ptr = 1;"));
+    assert!(!rs.is_comment_line("* standalone"));
+    assert!(!ts.is_comment_line("  ** exp"));
+    assert!(!c.is_comment_line("  * factor"));
+
+    // Inline block comments on code lines are NOT comment-only.
+    assert!(!ts.is_comment_line("let x = 17; /* warning: don't change */"));
+    assert!(!ts.is_comment_line("/* prefix */ let x = 17;"));
+    assert!(ts.is_comment_line("/* full line */"));
+    assert!(ts.is_comment_line("/* a */ /* b */"));
+
+    // Trailing block comments stripped in `has_open_trailing_operator`.
+    assert!(ts.has_open_trailing_operator("let x = /* note */"));
+    assert!(!ts.has_open_trailing_operator("let x = 17; /* warning: don't change */"));
+
+    // Full-file multi-line snapshot scan.
+    let lines = [
+        "let x = 17; /* opens",
+        "   unstarred continuation",
+        "   * starred continuation",
+        "   ",
+        "   ends */",
+        "/* second block",
+        "   ends */ let y = 2;",
+        "*ptr = 1;",
+    ];
+    let info = ts.compute_line_comment_info(&lines);
+    assert_eq!(
+        info,
+        vec![
+            LineCommentInfo {
+                in_block_comment: false,
+                is_comment_only: false
+            },
+            LineCommentInfo {
+                in_block_comment: true,
+                is_comment_only: true
+            },
+            LineCommentInfo {
+                in_block_comment: true,
+                is_comment_only: true
+            },
+            LineCommentInfo {
+                in_block_comment: true,
+                is_comment_only: false
+            },
+            LineCommentInfo {
+                in_block_comment: true,
+                is_comment_only: true
+            },
+            LineCommentInfo {
+                in_block_comment: false,
+                is_comment_only: true
+            },
+            LineCommentInfo {
+                in_block_comment: true,
+                is_comment_only: false
+            },
+            LineCommentInfo {
+                in_block_comment: false,
+                is_comment_only: false
+            },
+        ]
+    );
+
+    // Rust nested `/* /* */ */` vs non-nesting C/TS/Go.
+    let nested = ["/* outer", "/* inner */", "still outer", "*/", "after();"];
+    let rs_nested = rs.compute_line_comment_info(&nested);
+    assert!(rs_nested[2].in_block_comment && rs_nested[2].is_comment_only);
+    assert!(rs_nested[3].in_block_comment && rs_nested[3].is_comment_only);
+    assert!(!rs_nested[4].in_block_comment);
+
+    let ts_nested = ts.compute_line_comment_info(&nested);
+    assert!(ts_nested[1].in_block_comment);
+    assert!(!ts_nested[2].in_block_comment && !ts_nested[2].is_comment_only);
+
+    // String, char, and raw-string literals containing `/*` or `*/` never open/close comments.
+    let rs_lit = ["let s = r#\"/* */\"#;", "let t = \"/*\";", "next();"];
+    let rs_lit_info = rs.compute_line_comment_info(&rs_lit);
+    assert!(
+        rs_lit_info
+            .iter()
+            .all(|i| !i.in_block_comment && !i.is_comment_only)
+    );
+
+    let go_lit = ["s := `/*`", "next()"];
+    let go_lit_info = go.compute_line_comment_info(&go_lit);
+    assert!(
+        go_lit_info
+            .iter()
+            .all(|i| !i.in_block_comment && !i.is_comment_only)
+    );
+
+    // Hunk-only fallback: unmatched `*/` back-marks preceding unstarred lines.
+    let hunk_mid = [
+        "unstarred line 1",
+        "  * starred line 2",
+        "   ",
+        "closing */ let y = 2;",
+        "after();",
+    ];
+    let hunk_info = ts.compute_hunk_side_comment_info(&hunk_mid);
+    assert_eq!(
+        hunk_info,
+        vec![
+            LineCommentInfo {
+                in_block_comment: true,
+                is_comment_only: true
+            },
+            LineCommentInfo {
+                in_block_comment: true,
+                is_comment_only: true
+            },
+            LineCommentInfo {
+                in_block_comment: true,
+                is_comment_only: false
+            },
+            LineCommentInfo {
+                in_block_comment: true,
+                is_comment_only: false
+            },
+            LineCommentInfo {
+                in_block_comment: false,
+                is_comment_only: false
+            },
+        ]
+    );
+
+    // Hunk with `"*/"` inside a string literal does NOT back-mark earlier lines.
+    let hunk_str = ["let a = 1;", "let s = \"*/\";"];
+    let hunk_str_info = ts.compute_hunk_side_comment_info(&hunk_str);
+    assert!(
+        hunk_str_info
+            .iter()
+            .all(|i| !i.in_block_comment && !i.is_comment_only)
+    );
+
+    // Block-aware `leading_comment_prefix_in_block`.
+    assert_eq!(rs.leading_comment_prefix_in_block("*ptr = 1;", false), None);
+    assert_eq!(
+        rs.leading_comment_prefix_in_block(" * text", true),
+        Some("*")
+    );
+    assert_eq!(rs.leading_comment_prefix_in_block(" */", true), Some("*/"));
+    assert_eq!(
+        rs.leading_comment_prefix_in_block("/* text", false),
+        Some("/*")
+    );
+    assert_eq!(
+        rs.leading_comment_prefix_in_block("let x = 1; /* note */", false),
+        None
+    );
 }

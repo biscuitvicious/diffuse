@@ -288,7 +288,8 @@ mod tests {
         assert!(rs.is_comment_line("// a comment"));
         assert!(rs.is_comment_line("/// doc"));
         assert!(rs.is_comment_line("/* block"));
-        assert!(rs.is_comment_line("* continuation"));
+        assert!(!rs.is_comment_line("*ptr = 1;"));
+        assert!(!rs.is_comment_line("* standalone"));
         assert!(py.is_comment_line("# derive"), "py hash comment");
         assert!(!rs.is_comment_line("#[derive]"), "rust # is not a comment");
         assert!(!rs.is_comment_line("let x = 1;"));

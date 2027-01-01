@@ -264,7 +264,7 @@ pub fn c_profile() -> LangProfile {
         trailing_delimiters: BlockDelimStyle::Braces.default_trailing_delimiters(),
         property_syntax: crate::profile::PropertySyntax::None,
         attribute_prefixes: &["[[", "__attribute__", "@"],
-        continuation_prefixes: &["&&", "||", "|", "^", "<<", "%", ".", "->"],
+        continuation_prefixes: &["&&", "||", "|", "^", "* ", "<<", "%", ".", "->"],
         trailing_continuation_ops: &[
             "=", "->", "&&", "||", "+", "-", "*", "/", "%", "&", "|", "^", ".", "?", "<<", ">>",
             "\\", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
@@ -325,7 +325,7 @@ pub fn cpp_profile() -> LangProfile {
         property_syntax: crate::profile::PropertySyntax::None,
         attribute_prefixes: &["[[", "__attribute__"],
         continuation_prefixes: &[
-            "&&", "||", "|", "^", "<<", "%", ".", ".*", "->", "->*", "and ", "or ",
+            "&&", "||", "|", "^", "* ", "<<", "%", ".", ".*", "->", "->*", "and ", "or ",
         ],
         trailing_continuation_ops: &[
             "=", "->", "->*", ".*", "&&", "||", "and", "or", "+", "-", "*", "/", "%", "&", "|",

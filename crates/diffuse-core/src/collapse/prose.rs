@@ -8,7 +8,7 @@
 
 use crate::text::trim_ascii_fast;
 
-use diffuse_syntax::profile::LangProfile;
+use diffuse_syntax::profile::{LangProfile, LineCommentInfo};
 
 use crate::lcs::line_has_salient_token;
 
@@ -23,7 +23,24 @@ pub(crate) struct LineSpan<'a> {
 
 /// Whether `line` is a non-blank prose or comment line eligible for prose
 /// boundary-wrap folding under `profile`.
+#[cfg(test)]
 pub(crate) fn is_prose_or_comment_line(line: &str, profile: Option<&LangProfile>) -> bool {
+    is_prose_or_comment_line_with_info(
+        line,
+        profile,
+        LineCommentInfo {
+            in_block_comment: false,
+            is_comment_only: profile.is_some_and(|p| p.is_comment_line(line)),
+        },
+    )
+}
+
+/// Block-comment-aware variant of [`is_prose_or_comment_line`].
+pub(crate) fn is_prose_or_comment_line_with_info(
+    line: &str,
+    profile: Option<&LangProfile>,
+    info: LineCommentInfo,
+) -> bool {
     if trim_ascii_fast(line).is_empty() {
         return false;
     }
@@ -33,15 +50,25 @@ pub(crate) fn is_prose_or_comment_line(line: &str, profile: Option<&LangProfile>
     if p.markdown {
         return !looks_like_markdown_code_line(line, p);
     }
-    p.is_comment_line(line)
+    info.is_comment_only
 }
 
 /// Returns `(leading_indent, active_marker)` identifying a prose/comment line's
 /// gutter signature so boundary-wrap folding only chains lines inside the same
 /// comment or blockquote paragraph.
+#[cfg(test)]
 pub(crate) fn prose_prefix_sig<'a>(
     line: &'a str,
     profile: Option<&LangProfile>,
+) -> (&'a str, &'a str) {
+    prose_prefix_sig_in_block(line, profile, false)
+}
+
+/// Block-comment-aware variant of [`prose_prefix_sig`].
+pub(crate) fn prose_prefix_sig_in_block<'a>(
+    line: &'a str,
+    profile: Option<&LangProfile>,
+    in_block_comment: bool,
 ) -> (&'a str, &'a str) {
     let lead_len = line.len() - line.trim_start().len();
     let indent = &line[..lead_len];
@@ -53,7 +80,7 @@ pub(crate) fn prose_prefix_sig<'a>(
             }
             return (indent, "");
         }
-        if let Some(marker) = p.leading_comment_prefix(line) {
+        if let Some(marker) = p.leading_comment_prefix_in_block(line, in_block_comment) {
             return (indent, marker);
         }
     }
@@ -64,11 +91,7 @@ pub(crate) fn prose_prefix_sig<'a>(
 /// `(next_old, next_new)` exhibit a directional line-boundary wrap — either an
 /// unmatched tail of `prev_old` wrapping onto the head of `next_new`, or an
 /// unmatched tail of `prev_new` unwrapping from the head of `next_old`.
-///
-/// Admits a multi-word salient phrase (`>= 2` words, `>= 6` chars, allowing up
-/// to one leading sentence-closing word at `off == 1` on the target head, such
-/// as `snaps. The thumb`), or a single exact boundary salient word (`>= 4` core
-/// chars at `off == 0`).
+#[cfg(test)]
 pub(crate) fn is_prose_boundary_wrap(
     prev_old: &str,
     prev_new: &str,
@@ -76,14 +99,31 @@ pub(crate) fn is_prose_boundary_wrap(
     next_new: &str,
     profile: Option<&LangProfile>,
 ) -> bool {
-    let (po_s, po_e) = line_body_span(prev_old, profile);
-    let (pn_s, pn_e) = line_body_span(prev_new, profile);
-    let (no_s, no_e) = line_body_span(next_old, profile);
-    let (nn_s, nn_e) = line_body_span(next_new, profile);
-    let po = &prev_old[po_s..po_e];
-    let pn = &prev_new[pn_s..pn_e];
-    let no = &next_old[no_s..no_e];
-    let nn = &next_new[nn_s..nn_e];
+    is_prose_boundary_wrap_in_block(
+        (prev_old, false),
+        (prev_new, false),
+        (next_old, false),
+        (next_new, false),
+        profile,
+    )
+}
+
+/// Block-comment-aware variant of [`is_prose_boundary_wrap`].
+pub(crate) fn is_prose_boundary_wrap_in_block(
+    prev_old: (&str, bool),
+    prev_new: (&str, bool),
+    next_old: (&str, bool),
+    next_new: (&str, bool),
+    profile: Option<&LangProfile>,
+) -> bool {
+    let (po_s, po_e) = line_body_span_in_block(prev_old.0, profile, prev_old.1);
+    let (pn_s, pn_e) = line_body_span_in_block(prev_new.0, profile, prev_new.1);
+    let (no_s, no_e) = line_body_span_in_block(next_old.0, profile, next_old.1);
+    let (nn_s, nn_e) = line_body_span_in_block(next_new.0, profile, next_new.1);
+    let po = &prev_old.0[po_s..po_e];
+    let pn = &prev_new.0[pn_s..pn_e];
+    let no = &next_old.0[no_s..no_e];
+    let nn = &next_new.0[nn_s..nn_e];
 
     has_directional_boundary_wrap(po, pn, nn, no, profile)
         || has_directional_boundary_wrap(pn, po, no, nn, profile)
@@ -91,12 +131,7 @@ pub(crate) fn is_prose_boundary_wrap(
 
 /// Whether a window's lines consist exclusively of prose or comments under
 /// `profile`.
-///
-/// For Markdown profiles (`profile.markdown`), fenced or code-syntax lines
-/// (`fn `, `let `, `pub `, `{`, `}`, `;`, fence delimiters) are excluded so
-/// embedded code examples retain full code-reflow semantics. For code
-/// languages, every non-blank line must satisfy
-/// [`LangProfile::is_comment_line`].
+#[cfg(test)]
 pub(crate) fn is_prose_window<'a>(
     mut lines: impl Iterator<Item = &'a str>,
     profile: Option<&LangProfile>,
@@ -110,10 +145,34 @@ pub(crate) fn is_prose_window<'a>(
     lines.all(|line| trim_ascii_fast(line).is_empty() || p.is_comment_line(line))
 }
 
+/// Block-comment-aware variant of [`is_prose_window`].
+pub(crate) fn is_prose_window_with_info<'a>(
+    mut lines: impl Iterator<Item = (&'a str, LineCommentInfo)>,
+    profile: Option<&LangProfile>,
+) -> bool {
+    let Some(p) = profile else {
+        return false;
+    };
+    if p.markdown {
+        return !lines.any(|(line, _)| looks_like_markdown_code_line(line, p));
+    }
+    lines.all(|(line, info)| trim_ascii_fast(line).is_empty() || info.is_comment_only)
+}
+
 /// Returns the `(body_start, body_end)` byte offsets of `line` after stripping
 /// leading whitespace, any active language comment prefix (or Markdown
 /// blockquote `>`), and trailing whitespace.
+#[cfg(test)]
 pub(crate) fn line_body_span(line: &str, profile: Option<&LangProfile>) -> (usize, usize) {
+    line_body_span_in_block(line, profile, false)
+}
+
+/// Block-comment-aware variant of [`line_body_span`].
+pub(crate) fn line_body_span_in_block(
+    line: &str,
+    profile: Option<&LangProfile>,
+    in_block_comment: bool,
+) -> (usize, usize) {
     let trim_start = line.len() - line.trim_start().len();
     let rest = &line[trim_start..];
     let mut body_start = trim_start;
@@ -123,7 +182,7 @@ pub(crate) fn line_body_span(line: &str, profile: Option<&LangProfile>) -> (usiz
             if let Some(after) = rest.strip_prefix('>') {
                 body_start += 1 + (after.len() - after.trim_start().len());
             }
-        } else if let Some(marker) = p.leading_comment_prefix(line) {
+        } else if let Some(marker) = p.leading_comment_prefix_in_block(line, in_block_comment) {
             body_start += marker.len();
             let after = &line[body_start..];
             body_start += after.len() - after.trim_start().len();
@@ -159,10 +218,31 @@ pub(crate) fn count_salient_words(text: &str, profile: Option<&LangProfile>) -> 
 ///   `(old_span.slot, new_span.slot)` pair), or
 /// - exact whole-word line-boundary wrap (end of earlier line to start/end of
 ///   later line, or start of later line to end of earlier line).
+#[cfg(test)]
 pub(crate) fn prose_move_allowed(
     phrase: &str,
     old_span: LineSpan<'_>,
     new_span: LineSpan<'_>,
+    pair_salient_words: usize,
+    profile: Option<&LangProfile>,
+) -> bool {
+    prose_move_allowed_in_block(
+        phrase,
+        old_span,
+        new_span,
+        false,
+        false,
+        pair_salient_words,
+        profile,
+    )
+}
+
+pub(crate) fn prose_move_allowed_in_block(
+    phrase: &str,
+    old_span: LineSpan<'_>,
+    new_span: LineSpan<'_>,
+    old_in_block: bool,
+    new_in_block: bool,
     pair_salient_words: usize,
     profile: Option<&LangProfile>,
 ) -> bool {
@@ -172,7 +252,7 @@ pub(crate) fn prose_move_allowed(
     if count_alphabetic_words(phrase) >= 2 || pair_salient_words >= 2 {
         return true;
     }
-    is_single_word_boundary_wrap(old_span, new_span, profile)
+    is_single_word_boundary_wrap(old_span, new_span, old_in_block, new_in_block, profile)
 }
 
 /// Whether a single-word match between `old_span` and `new_span` is a
@@ -180,6 +260,8 @@ pub(crate) fn prose_move_allowed(
 fn is_single_word_boundary_wrap(
     old_span: LineSpan<'_>,
     new_span: LineSpan<'_>,
+    old_in_block: bool,
+    new_in_block: bool,
     profile: Option<&LangProfile>,
 ) -> bool {
     if !is_whole_word_span(old_span.line, old_span.start, old_span.end)
@@ -188,8 +270,8 @@ fn is_single_word_boundary_wrap(
         return false;
     }
 
-    let (ob_s, ob_e) = line_body_span(old_span.line, profile);
-    let (nb_s, nb_e) = line_body_span(new_span.line, profile);
+    let (ob_s, ob_e) = line_body_span_in_block(old_span.line, profile, old_in_block);
+    let (nb_s, nb_e) = line_body_span_in_block(new_span.line, profile, new_in_block);
 
     let o_at_start = old_span.start <= ob_s;
     let o_at_end = old_span.end >= ob_e
@@ -330,8 +412,12 @@ mod tests {
         assert_eq!(&line_doc[s..e], "hello world");
 
         let line_block = " * block line";
-        let (s, e) = line_body_span(line_block, rs);
+        let (s, e) = line_body_span_in_block(line_block, rs, true);
         assert_eq!(&line_block[s..e], "block line");
+
+        let ptr_line = "*ptr = 1;";
+        let (s, e) = line_body_span_in_block(ptr_line, rs, false);
+        assert_eq!(&ptr_line[s..e], "*ptr = 1;");
 
         let line_py = "  # py note";
         let (s, e) = line_body_span(line_py, py);

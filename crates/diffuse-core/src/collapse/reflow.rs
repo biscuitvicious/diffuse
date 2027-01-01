@@ -29,11 +29,17 @@ use crate::text::trim_ascii_fast;
 use std::ops::Range;
 
 use diffuse_algo::{DelimiterCategory, UniversalDelimiterClassifier};
-use diffuse_syntax::{prelude::first_word, profile::LangProfile};
+use diffuse_syntax::{
+    prelude::first_word,
+    profile::{LangProfile, LineCommentInfo},
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-    collapse::prose::{is_prose_boundary_wrap, is_prose_or_comment_line, prose_prefix_sig},
+    collapse::prose::{
+        is_prose_boundary_wrap_in_block, is_prose_or_comment_line_with_info,
+        prose_prefix_sig_in_block,
+    },
     lcs::{
         DEFAULT_TOKEN_PRODUCT_CAP, merged_runs_for_evidence_with_profile_and_cap, token_is_salient,
         tokenize_line, tokenizer::is_common_keyword,
@@ -42,7 +48,7 @@ use crate::{
     parse::Row,
 };
 
-use super::lattice::ClusterPath;
+use super::lattice::{ClusterPath, HunkCommentTables, SnapshotTrimSets};
 
 /// Maximum consecutive zero-match rows that multi-row residual draining may
 /// speculatively bridge while waiting for downstream conserved tokens to pay
@@ -82,7 +88,35 @@ pub(crate) fn segment_path_with_cap(
     profile: Option<&LangProfile>,
     token_product_cap: usize,
 ) -> Vec<Segment> {
-    PathSegmenter::new(path, old_rows, new_rows, profile, token_product_cap).segment()
+    let snapshots = SnapshotTrimSets::new(None, None);
+    let comments = HunkCommentTables::for_cluster_rows(old_rows, new_rows, &snapshots, profile);
+    segment_path_with_comments(
+        path,
+        old_rows,
+        new_rows,
+        &comments,
+        profile,
+        token_product_cap,
+    )
+}
+
+pub(crate) fn segment_path_with_comments(
+    path: &ClusterPath,
+    old_rows: &[Row],
+    new_rows: &[Row],
+    comments: &HunkCommentTables<'_>,
+    profile: Option<&LangProfile>,
+    token_product_cap: usize,
+) -> Vec<Segment> {
+    PathSegmenter::new(
+        path,
+        old_rows,
+        new_rows,
+        comments,
+        profile,
+        token_product_cap,
+    )
+    .segment()
 }
 
 /// Two independent ordered skip queues between consecutive `Diag` anchors.
@@ -225,6 +259,8 @@ struct PathSegmenter<'a> {
     new_tokens: Vec<FxHashMap<&'a str, usize>>,
     old_delims: Vec<LineDelims>,
     new_delims: Vec<LineDelims>,
+    old_comments: Vec<LineCommentInfo>,
+    new_comments: Vec<LineCommentInfo>,
 }
 
 /// Result of attempting to extend one side forward via operator valence and
@@ -246,10 +282,19 @@ impl<'a> PathSegmenter<'a> {
         path: &ClusterPath,
         old_rows: &'a [Row],
         new_rows: &'a [Row],
+        comments: &HunkCommentTables<'_>,
         profile: Option<&'a LangProfile>,
         token_product_cap: usize,
     ) -> Self {
         let (diags, gaps) = decompose_path(path, old_rows.len(), new_rows.len());
+        let old_comments = old_rows
+            .iter()
+            .map(|r| comments.old.info_for(r.old_line(), r.text(), profile))
+            .collect();
+        let new_comments = new_rows
+            .iter()
+            .map(|r| comments.new.info_for(r.new_line(), r.text(), profile))
+            .collect();
         Self {
             diags,
             gaps,
@@ -261,6 +306,8 @@ impl<'a> PathSegmenter<'a> {
             new_tokens: whole_salient_tokens(new_rows, profile),
             old_delims: old_rows.iter().map(LineDelims::of).collect(),
             new_delims: new_rows.iter().map(LineDelims::of).collect(),
+            old_comments,
+            new_comments,
         }
     }
 
@@ -324,6 +371,13 @@ impl<'a> PathSegmenter<'a> {
         }
     }
 
+    fn side_comments(&self, side: Side) -> &[LineCommentInfo] {
+        match side {
+            Side::Old => &self.old_comments,
+            Side::New => &self.new_comments,
+        }
+    }
+
     /// Comment/code parity: never absorb a code skip into a comment pair or a
     /// comment skip into a code pair (Markdown `#` headings are prose, not
     /// code-vs-comment transitions).
@@ -331,9 +385,9 @@ impl<'a> PathSegmenter<'a> {
         if let Some(p) = self.profile
             && !p.markdown
         {
-            let head_old_comment = p.is_comment_line(self.old_rows[ao].text());
-            let head_new_comment = p.is_comment_line(self.new_rows[an].text());
-            let skip_comment = p.is_comment_line(self.side_rows(side)[skip].text());
+            let head_old_comment = self.old_comments[ao].is_comment_only;
+            let head_new_comment = self.new_comments[an].is_comment_only;
+            let skip_comment = self.side_comments(side)[skip].is_comment_only;
             if head_old_comment == head_new_comment && skip_comment != head_old_comment {
                 return false;
             }
@@ -482,9 +536,10 @@ impl<'a> PathSegmenter<'a> {
             Side::New => an,
         };
         let head_text = rows[head_idx].text();
+        let head_info = self.side_comments(side)[head_idx];
         let head_indent = indent_columns(head_text);
         if indent_columns(first_row.text()) <= head_indent
-            || is_prose_or_comment_line(head_text, self.profile)
+            || is_prose_or_comment_line_with_info(head_text, self.profile, head_info)
         {
             return (drain_row_tokens(&side_tokens[gap.start], &mut residual) > 0)
                 .then_some(gap.start + 1);
@@ -649,8 +704,8 @@ impl<'a> PathSegmenter<'a> {
             && trim_ascii_fast(self.old_rows[ao].text())
                 != trim_ascii_fast(self.new_rows[an].text())
             && let Some(prof) = self.profile
-            && !prof.is_comment_line(self.old_rows[ao].text())
-            && !prof.is_comment_line(self.new_rows[an].text())
+            && !self.old_comments[ao].is_comment_only
+            && !self.new_comments[an].is_comment_only
         {
             val_old = self.scan_valence_forward(Side::Old, p, ao, ao, an, prof);
             val_new = self.scan_valence_forward(Side::New, p, an, ao, an, prof);
@@ -736,10 +791,14 @@ impl<'a> PathSegmenter<'a> {
             let cn_text = self.new_rows[cn].text();
             let no_text = self.old_rows[no].text();
             let nn_text = self.new_rows[nn].text();
-            if !is_prose_or_comment_line(co_text, self.profile)
-                || !is_prose_or_comment_line(cn_text, self.profile)
-                || !is_prose_or_comment_line(no_text, self.profile)
-                || !is_prose_or_comment_line(nn_text, self.profile)
+            let co_info = self.old_comments[co];
+            let cn_info = self.new_comments[cn];
+            let no_info = self.old_comments[no];
+            let nn_info = self.new_comments[nn];
+            if !is_prose_or_comment_line_with_info(co_text, self.profile, co_info)
+                || !is_prose_or_comment_line_with_info(cn_text, self.profile, cn_info)
+                || !is_prose_or_comment_line_with_info(no_text, self.profile, no_info)
+                || !is_prose_or_comment_line_with_info(nn_text, self.profile, nn_info)
             {
                 break;
             }
@@ -747,24 +806,36 @@ impl<'a> PathSegmenter<'a> {
             if gap.old.len() > 2 || gap.new.len() > 2 {
                 break;
             }
-            let gap_is_prose = gap
-                .old
-                .clone()
-                .all(|i| is_prose_or_comment_line(self.old_rows[i].text(), self.profile))
-                && gap
-                    .new
-                    .clone()
-                    .all(|i| is_prose_or_comment_line(self.new_rows[i].text(), self.profile));
+            let gap_is_prose = gap.old.clone().all(|i| {
+                is_prose_or_comment_line_with_info(
+                    self.old_rows[i].text(),
+                    self.profile,
+                    self.old_comments[i],
+                )
+            }) && gap.new.clone().all(|i| {
+                is_prose_or_comment_line_with_info(
+                    self.new_rows[i].text(),
+                    self.profile,
+                    self.new_comments[i],
+                )
+            });
             if !gap_is_prose {
                 break;
             }
-            if prose_prefix_sig(co_text, self.profile) != prose_prefix_sig(no_text, self.profile)
-                || prose_prefix_sig(cn_text, self.profile)
-                    != prose_prefix_sig(nn_text, self.profile)
+            if prose_prefix_sig_in_block(co_text, self.profile, co_info.in_block_comment)
+                != prose_prefix_sig_in_block(no_text, self.profile, no_info.in_block_comment)
+                || prose_prefix_sig_in_block(cn_text, self.profile, cn_info.in_block_comment)
+                    != prose_prefix_sig_in_block(nn_text, self.profile, nn_info.in_block_comment)
             {
                 break;
             }
-            if !is_prose_boundary_wrap(co_text, cn_text, no_text, nn_text, self.profile) {
+            if !is_prose_boundary_wrap_in_block(
+                (co_text, co_info.in_block_comment),
+                (cn_text, cn_info.in_block_comment),
+                (no_text, no_info.in_block_comment),
+                (nn_text, nn_info.in_block_comment),
+                self.profile,
+            ) {
                 break;
             }
             cur_q += 1;
@@ -805,7 +876,7 @@ impl<'a> PathSegmenter<'a> {
         while idx < gap.end {
             let row = &rows[idx];
             let text = row.text();
-            if is_blank(row) || profile.is_comment_line(text) {
+            if is_blank(row) || self.side_comments(side)[idx].is_comment_only {
                 break;
             }
             if delim_stack.is_empty() {
@@ -2945,6 +3016,97 @@ mod tests {
                 },
                 Segment::Add { new: 2 },
             ]
+        );
+    }
+
+    #[test]
+    fn syntactic_block_comment_tracking_distinguishes_code_stars_and_unstarred_blocks() {
+        let ts = diffuse_syntax::registry::lang_profile("ts");
+        let rs = diffuse_syntax::registry::lang_profile("rs");
+
+        // (a) TypeScript `**` leading continuation works end-to-end when not
+        //     inside an open `/*` block comment.
+        let exp_old = ["const x = base ** exp1 ** exp2;"];
+        let exp_new = ["const x = base", "  ** exp1", "  ** exp2", "  ** exp3;"];
+        let steps_4 = [
+            PathStep::Diag,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+        ];
+        assert_eq!(
+            segment_with_profile(&exp_old, &exp_new, &steps_4, ts),
+            vec![Segment::Window {
+                old: 0..1,
+                new: 0..4,
+            }]
+        );
+
+        // (b) Code head opening `/*` must not absorb an unstarred continuation
+        //     comment line even when it mentions an unmatched token `alpha`.
+        let blk_old = ["let x = alpha;"];
+        let blk_new = ["let x = 17; /* note", "   still comment about alpha", "*/"];
+        let steps_3 = [PathStep::Diag, PathStep::DropNew, PathStep::DropNew];
+        assert_eq!(
+            segment_with_profile(&blk_old, &blk_new, &steps_3, ts),
+            vec![
+                Segment::Pair { old: 0, new: 0 },
+                Segment::Add { new: 1 },
+                Segment::Add { new: 2 },
+            ]
+        );
+
+        // (c) Hunk-only fallback back-marks lines before unmatched `*/` as
+        //     comments (so `solve_cluster_path` refuses to pair them with
+        //     code), while standalone `*ptr = alpha;` outside any block
+        //     comment attaches normally as code.
+        let close_old_rows = [del_row(1, "let x = alpha;")];
+        let close_new_rows = [
+            add_row(1, "let x = 17;"),
+            add_row(2, "  mentions alpha"),
+            add_row(3, "*/"),
+        ];
+        let close_path = super::super::lattice::solve_cluster_path(
+            &close_old_rows,
+            &close_new_rows,
+            None,
+            None,
+            ts,
+        );
+        assert_eq!(close_path.pairs(), 0);
+
+        let ptr_old = ["let x = alpha;"];
+        let ptr_new = ["let x = 17;", "*ptr = alpha;"];
+        let steps_2 = [PathStep::Diag, PathStep::DropNew];
+        assert_eq!(
+            segment_with_profile(&ptr_old, &ptr_new, &steps_2, rs),
+            vec![Segment::Window {
+                old: 0..1,
+                new: 0..2,
+            }]
+        );
+
+        // (d) Inline `/* ... */` on a code line is classified as code in
+        //     `pair_evidence`.
+        assert!(
+            crate::collapse::evidence::pair_evidence(
+                "let x = 17; /* warning: don't change */",
+                "let x = 18; /* warning: don't change */",
+                None,
+                None,
+                ts,
+            )
+            .is_some()
+        );
+        assert!(
+            crate::collapse::evidence::pair_evidence(
+                "let x = 17; /* warning: don't change */",
+                "let x = 18;",
+                None,
+                None,
+                ts,
+            )
+            .is_some()
         );
     }
 }
