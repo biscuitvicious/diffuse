@@ -1260,3 +1260,59 @@ fn test_python_match_case_and_prefixed_strings() {
         );
     }
 }
+
+#[test]
+fn test_typescript_keywords_classification() {
+    let ts = lang_profile("ts").expect("typescript profile");
+
+    for (line, expected_kws) in [
+        (
+            r#"export type TokenKind = "number" | "eof";"#,
+            &["export", "type"][..],
+        ),
+        (
+            r#"import type { Expr } from "./ast.ts";"#,
+            &["import", "type", "from"],
+        ),
+        ("readonly re: number;", &["readonly"]),
+        (
+            "function f(argv: readonly string[]): void",
+            &["function", "readonly"],
+        ),
+        (
+            "abstract class Base implements Foo { protected override run(): void {} }",
+            &["abstract", "class", "implements", "protected", "override"],
+        ),
+        (
+            "class Derived { private x = 1; public y = 2; }",
+            &["class", "private", "public"],
+        ),
+        (
+            "declare namespace Ns { type Keys<T> = keyof T; type Unwrap<T> = T extends Array<infer U> ? U : T; }",
+            &["declare", "namespace", "type", "keyof", "extends", "infer"],
+        ),
+        (
+            "const m = {} satisfies Record<string, number>;",
+            &["const", "satisfies"],
+        ),
+    ] {
+        let toks = colors_of(line, Some(ts));
+        for &kw in expected_kws {
+            assert!(
+                toks.contains(&(TokenColor::Keyword, kw)),
+                "expected keyword {kw:?} in {line:?}: {toks:?}"
+            );
+        }
+    }
+
+    for kw in ["keyof", "satisfies"] {
+        assert!(
+            ts.is_operator_keyword(kw),
+            "expected {kw:?} in web::OPERATOR_KEYWORDS"
+        );
+    }
+    assert!(
+        ts.is_declaration_keyword("namespace"),
+        "expected `namespace` in web::DECLARATIONS"
+    );
+}

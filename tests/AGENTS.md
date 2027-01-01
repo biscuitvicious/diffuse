@@ -57,6 +57,8 @@ discipline for any change in golden output.
 | `calcus/go-5` | ✅ | ✅ | 0% validated | `calcus` Go stage 5: trigonometry, CLI flags, RFC-8259 JSON formatting, and module split (`main.go` split into `cmd/calcus/` and `internal/calc/`) |
 | `calcus/python-4` | ✅ | ✅ | 0% validated | `calcus` Python 3.12 stage 4: `Complex` frozen dataclass, imaginary literals, `conj`/`re`/`im`/`arg`, `-0.0` branch-cut normalization, and complex formatting |
 | `calcus/python-5` | ✅ | ✅ | 0% validated | `calcus` Python 3.12 stage 5: trigonometry, CLI flags, RFC-8259 JSON formatting, and module split (`calcus.py` split into `calcus/` package and `tests/`) |
+| `calcus/typescript-3` | ✅ | ✅ | 0% validated | `calcus` TypeScript stage 3 (Node 22): discriminated-union AST, right-associative exponentiation, constants (`pi`, `e`, `tau`), and real math builtins |
+| `calcus/typescript-4` | ✅ | ✅ | 0% validated | `calcus` TypeScript stage 4 (Node 22): `Complex` class with Smith's scaled division, imaginary literals, `conj`/`re`/`im`/`arg`, and complex formatting |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`,

@@ -2653,6 +2653,8 @@ corpus_tests!(calcus_go_4, "calcus/go-4", 4);
 corpus_tests!(calcus_go_5, "calcus/go-5", 12);
 corpus_tests!(calcus_python_4, "calcus/python-4", 4);
 corpus_tests!(calcus_python_5, "calcus/python-5", 16);
+corpus_tests!(calcus_typescript_3, "calcus/typescript-3", 4);
+corpus_tests!(calcus_typescript_4, "calcus/typescript-4", 4);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -4184,5 +4186,64 @@ fn test_python_highlighting_in_calcus_golden() {
             .iter()
             .any(|r| r.color == TokenColor::Keyword && r.text.trim() == "type"),
         "expected `type` alias keyword in {builtin_alias:?}"
+    );
+}
+
+#[test]
+fn test_typescript_keywords_in_calcus_golden() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    use diffuse::syntax::color::TokenColor;
+
+    let (_, out) = cached_pipeline_output("calcus/typescript-4");
+    let ts_file = out
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("typescript/calcus.ts"))
+        .expect("typescript/calcus.ts in calcus/typescript-4");
+
+    fn find_row<'a>(file: &'a OutputFile, needle: &str) -> &'a OutputRow {
+        file.hunks
+            .iter()
+            .flat_map(|h| &h.rows)
+            .find(|r| r.new_text().contains(needle))
+            .unwrap_or_else(|| panic!("row containing {needle:?} in {}", file.path.display()))
+    }
+
+    let type_row = find_row(ts_file, "export type TokenKind =");
+    assert!(
+        type_row.runs.iter().any(|r| {
+            !matches!(r.kind, RunKind::Del | RunKind::MovedSrc)
+                && r.color == TokenColor::Keyword
+                && r.text.trim() == "export type"
+        }),
+        "expected `export type` as Keyword in {type_row:?}"
+    );
+
+    let ro_row = find_row(ts_file, "readonly re: number;");
+    assert!(
+        ro_row
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Keyword && r.text.trim() == "readonly"),
+        "expected `readonly` as Keyword in {ro_row:?}"
+    );
+    assert!(
+        ro_row
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Type && r.text.trim() == "number"),
+        "expected `number` as Type in {ro_row:?}"
+    );
+
+    let iface_row = find_row(ts_file, "export interface ImagLit {");
+    assert!(
+        iface_row
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Keyword && r.text.trim() == "export interface"),
+        "expected `export interface` as Keyword in {iface_row:?}"
     );
 }

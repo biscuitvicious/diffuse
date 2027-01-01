@@ -5,6 +5,7 @@ use regex::Regex;
 use crate::profile::{BlockDelimStyle, LangProfile};
 
 pub const KEYWORDS: &[&str] = &[
+    "abstract",
     "as",
     "async",
     "await",
@@ -15,6 +16,7 @@ pub const KEYWORDS: &[&str] = &[
     "const",
     "continue",
     "debugger",
+    "declare",
     "default",
     "delete",
     "do",
@@ -28,14 +30,24 @@ pub const KEYWORDS: &[&str] = &[
     "function",
     "get",
     "if",
+    "implements",
     "import",
     "in",
+    "infer",
     "instanceof",
     "interface",
+    "keyof",
     "let",
+    "namespace",
     "new",
     "of",
+    "override",
+    "private",
+    "protected",
+    "public",
+    "readonly",
     "return",
+    "satisfies",
     "set",
     "static",
     "super",
@@ -43,6 +55,7 @@ pub const KEYWORDS: &[&str] = &[
     "this",
     "throw",
     "try",
+    "type",
     "typeof",
     "var",
     "void",
@@ -71,6 +84,7 @@ pub const DECLARATIONS: &[&str] = &[
     "function",
     "interface",
     "let",
+    "namespace",
     "type",
     "var",
 ];
@@ -89,7 +103,15 @@ pub const BUILTIN_TYPES: &[&str] = &[
     "void",
 ];
 
-pub const OPERATOR_KEYWORDS: &[&str] = &["as", "in", "instanceof", "of", "typeof"];
+pub const OPERATOR_KEYWORDS: &[&str] = &[
+    "as",
+    "in",
+    "instanceof",
+    "keyof",
+    "of",
+    "satisfies",
+    "typeof",
+];
 
 pub fn profile() -> LangProfile {
     LangProfile {
