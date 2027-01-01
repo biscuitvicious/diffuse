@@ -14,7 +14,7 @@ pub use block::{
     INDENT_COLON_TRAILING_DELIMITERS, KEYWORDS_EXACT_DELIMITERS, KEYWORDS_TAIL_DELIMITERS,
     KEYWORDS_TRAILING_DELIMITERS, PropertySyntax, default_is_continuation_phrase,
 };
-pub use comment::LineCommentInfo;
+pub use comment::{BlockCommentState, LineCommentInfo};
 pub use delimiters::{
     is_closing_delimiter_char, is_delimiter_char, is_delimiter_run, is_opening_delimiter_char,
     is_statement_terminator_char,

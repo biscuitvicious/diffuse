@@ -18,7 +18,7 @@ pub use markdown::{
 };
 pub use table::is_line_alignment_row;
 pub use token::{
-    ClassifiedToken, classify_line, classify_line_with_depth, classify_line_with_next,
+    ClassifiedToken, classify_line, classify_line_with_next, classify_line_with_state,
     classify_tokens, for_each_classified_token, for_each_classified_token_with_header,
     for_each_line_classified_token, for_each_line_classified_token_with_context,
     for_each_line_classified_token_with_next,

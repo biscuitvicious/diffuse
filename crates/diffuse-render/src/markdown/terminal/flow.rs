@@ -145,7 +145,7 @@ impl Renderer {
                     self.flush_blank(indent, bars, out, pending_blank);
                     let profile = lang.as_deref().and_then(lang_profile);
                     let avail = self.avail(indent, bars);
-                    let mut block_depth = 0usize;
+                    let mut block_state = crate::syntax::profile::BlockCommentState::default();
                     for code_line in lines {
                         let mut runs = Vec::new();
                         for_each_line_classified_token_with_context(
@@ -153,7 +153,7 @@ impl Renderer {
                             None,
                             profile,
                             None,
-                            block_depth,
+                            block_state,
                             |t| {
                                 runs.push(Run {
                                     color: t.color,
@@ -166,7 +166,7 @@ impl Renderer {
                             },
                         );
                         if let Some(p) = profile {
-                            block_depth = p.advance_block_comment_depth(code_line, block_depth);
+                            block_state = p.advance_block_comment_state(code_line, block_state);
                         }
                         if runs.is_empty() {
                             out.push(VisualLine {

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use diffuse_syntax::{
-    fence::{block_comment_depths, fence_regions},
+    fence::{block_comment_states, fence_regions},
     profile::LangProfile,
 };
 
@@ -15,7 +15,7 @@ use crate::{
 };
 
 use super::{
-    PipelineOptions, classify::build_hunk_output_row_with_depth, file::process_single_diff_file,
+    PipelineOptions, classify::build_hunk_output_row_with_state, file::process_single_diff_file,
 };
 
 /// Synthesizes context hunks around review notes that fall into gaps between
@@ -326,14 +326,14 @@ pub fn render_plain_common_context(
 ) -> Vec<OutputRow> {
     let hunk = synthesize_plain_common_context_hunk(lines);
     let regions = fence_regions(lines, profile);
-    let depths = block_comment_depths(lines, profile, &regions);
+    let states = block_comment_states(lines, profile, &regions);
     hunk.rows
         .iter()
         .enumerate()
         .map(|(i, r)| {
             let next_line = hunk.rows.get(i + 1).map(|nr| nr.text());
-            let depth = depths.get(i).copied().unwrap_or(0);
-            build_hunk_output_row_with_depth(r, next_line, profile, &regions, depth)
+            let state = states.get(i).copied().unwrap_or_default();
+            build_hunk_output_row_with_state(r, next_line, profile, &regions, state)
         })
         .collect()
 }

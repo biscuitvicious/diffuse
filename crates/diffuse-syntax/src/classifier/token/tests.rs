@@ -1333,8 +1333,13 @@ fn multiline_block_comment_opening_continuation_and_nesting() {
         vec![(TokenColor::Comment, "/* café — note")]
     );
 
-    // Continuation line at depth 1: leading whitespace Default, body Comment.
-    let cont = classify_line_with_depth(" * @param {number} x", Some(js), None, 1);
+    // Continuation line at plain depth 1: leading whitespace Default, body Comment.
+    let cont = classify_line_with_state(
+        " * @param {number} x",
+        Some(js),
+        None,
+        BlockCommentState::plain(1),
+    );
     assert_eq!(
         cont.iter().map(|t| (t.color, t.text)).collect::<Vec<_>>(),
         vec![
@@ -1344,14 +1349,19 @@ fn multiline_block_comment_opening_continuation_and_nesting() {
     );
 
     // Whitespace-only continuation line stays Default.
-    let blank = classify_line_with_depth("   ", Some(js), None, 1);
+    let blank = classify_line_with_state("   ", Some(js), None, BlockCommentState::plain(1));
     assert_eq!(
         blank.iter().map(|t| (t.color, t.text)).collect::<Vec<_>>(),
         vec![(TokenColor::Default, "   ")]
     );
 
     // Inline backtick code inside a continuation line keeps accent delimiters + inner code.
-    let bt = classify_line_with_depth(" * Uses `const` here", Some(js), None, 1);
+    let bt = classify_line_with_state(
+        " * Uses `const` here",
+        Some(js),
+        None,
+        BlockCommentState::plain(1),
+    );
     let bt_pairs: Vec<_> = bt.iter().map(|t| (t.color, t.text)).collect();
     assert!(bt_pairs.contains(&(TokenColor::Default, " ")));
     assert!(bt_pairs.contains(&(TokenColor::Comment, "* Uses ")));
@@ -1360,7 +1370,12 @@ fn multiline_block_comment_opening_continuation_and_nesting() {
     assert!(bt_pairs.contains(&(TokenColor::Comment, " here")));
 
     // Mid-line close followed by code.
-    let close_code = classify_line_with_depth(" */ const x = 1;", Some(js), None, 1);
+    let close_code = classify_line_with_state(
+        " */ const x = 1;",
+        Some(js),
+        None,
+        BlockCommentState::plain(1),
+    );
     let cc_pairs: Vec<_> = close_code.iter().map(|t| (t.color, t.text)).collect();
     assert_eq!(cc_pairs[0], (TokenColor::Default, " "));
     assert_eq!(cc_pairs[1], (TokenColor::Comment, "*/"));
@@ -1368,7 +1383,12 @@ fn multiline_block_comment_opening_continuation_and_nesting() {
     assert!(cc_pairs.contains(&(TokenColor::Number, "1")));
 
     // Mid-line close followed by code and another unclosed `/*`.
-    let close_reopen = classify_line_with_depth(" */ const x = 1; /* next", Some(js), None, 1);
+    let close_reopen = classify_line_with_state(
+        " */ const x = 1; /* next",
+        Some(js),
+        None,
+        BlockCommentState::plain(1),
+    );
     let cr_pairs: Vec<_> = close_reopen.iter().map(|t| (t.color, t.text)).collect();
     assert_eq!(cr_pairs[1], (TokenColor::Comment, "*/"));
     assert!(cr_pairs.contains(&(TokenColor::Keyword, "const")));
@@ -1385,13 +1405,19 @@ fn multiline_block_comment_opening_continuation_and_nesting() {
     );
     assert!(rs_single.contains(&(TokenColor::Keyword, "let")));
 
-    let rs_d2 = classify_line_with_depth("still inner */ still outer", Some(rs), None, 2);
+    let rs_d2 = classify_line_with_state(
+        "still inner */ still outer",
+        Some(rs),
+        None,
+        BlockCommentState::plain(2),
+    );
     assert_eq!(
         rs_d2.iter().map(|t| (t.color, t.text)).collect::<Vec<_>>(),
         vec![(TokenColor::Comment, "still inner */ still outer")]
     );
 
-    let rs_d1 = classify_line_with_depth("*/ let x = 1;", Some(rs), None, 1);
+    let rs_d1 =
+        classify_line_with_state("*/ let x = 1;", Some(rs), None, BlockCommentState::plain(1));
     let rs_d1_pairs: Vec<_> = rs_d1.iter().map(|t| (t.color, t.text)).collect();
     assert_eq!(rs_d1_pairs[0], (TokenColor::Comment, "*/"));
     assert!(rs_d1_pairs.contains(&(TokenColor::Keyword, "let")));
@@ -1404,10 +1430,368 @@ fn multiline_block_comment_opening_continuation_and_nesting() {
     );
     assert!(js_non_nested.contains(&(TokenColor::Keyword, "const")));
 
-    // Non-block-comment language ignores `block_comment_depth > 0`.
-    let py_toks = classify_line_with_depth("def foo():", Some(py), None, 1);
+    // Non-block-comment language ignores `block_comment_state.depth > 0`.
+    let py_toks =
+        classify_line_with_state("def foo():", Some(py), None, BlockCommentState::plain(1));
     assert_eq!(
         (py_toks[0].color, py_toks[0].text),
         (TokenColor::Keyword, "def")
+    );
+}
+
+#[test]
+fn doc_block_comment_at_tag_highlighting() {
+    let js = lang_profile("js").unwrap();
+    let pairs_with_state = |line: &'static str, state: BlockCommentState| {
+        classify_line_with_state(line, Some(js), None, state)
+            .into_iter()
+            .map(|t| (t.color, t.text))
+            .collect::<Vec<_>>()
+    };
+
+    // Single-line doc blocks.
+    assert_eq!(
+        colors_of("/** @type {number} */", Some(js)),
+        vec![
+            (TokenColor::Comment, "/**"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Attribute, "@type"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Punctuation, "{"),
+            (TokenColor::Type, "number"),
+            (TokenColor::Punctuation, "}"),
+            (TokenColor::Comment, " */"),
+        ]
+    );
+    assert_eq!(
+        colors_of("/** @param {A} a @returns {B} */", Some(js)),
+        vec![
+            (TokenColor::Comment, "/**"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Attribute, "@param"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Punctuation, "{"),
+            (TokenColor::Type, "A"),
+            (TokenColor::Punctuation, "}"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Default, "a"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Attribute, "@returns"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Punctuation, "{"),
+            (TokenColor::Type, "B"),
+            (TokenColor::Punctuation, "}"),
+            (TokenColor::Comment, " */"),
+        ]
+    );
+    assert_eq!(
+        colors_of("/**@deprecated*/", Some(js)),
+        vec![
+            (TokenColor::Comment, "/**"),
+            (TokenColor::Attribute, "@deprecated"),
+            (TokenColor::Comment, "*/"),
+        ]
+    );
+
+    // Nested braces and quotes inside `{Type}`, plus unclosed `{` fallback.
+    let nested_ty = colors_of("/** @type {ReadonlyArray<{ kind: string }>} */", Some(js));
+    assert!(nested_ty.contains(&(TokenColor::Type, "ReadonlyArray")));
+    assert!(nested_ty.contains(&(TokenColor::Type, "string")));
+    assert_eq!(
+        nested_ty.last().copied(),
+        Some((TokenColor::Comment, " */"))
+    );
+
+    let import_ty = pairs_with_state(
+        " * @param {import(\"./v.js\").Complex} value",
+        BlockCommentState::doc(1),
+    );
+    assert!(import_ty.contains(&(TokenColor::String, "\"./v.js\"")));
+    assert!(import_ty.contains(&(TokenColor::Type, "Complex")));
+    assert!(import_ty.contains(&(TokenColor::Default, "value")));
+
+    assert_eq!(
+        pairs_with_state(" * @param {unclosed", BlockCommentState::doc(1)),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* "),
+            (TokenColor::Attribute, "@param"),
+            (TokenColor::Comment, " {unclosed"),
+        ]
+    );
+
+    // Optional `[name]` and `[name=default]` parameters.
+    assert_eq!(
+        pairs_with_state(
+            " * @param {number | null} [col=null]",
+            BlockCommentState::doc(1)
+        ),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* "),
+            (TokenColor::Attribute, "@param"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Punctuation, "{"),
+            (TokenColor::Type, "number"),
+            (TokenColor::Default, " "),
+            (TokenColor::Operator, "|"),
+            (TokenColor::Default, " "),
+            (TokenColor::Literal, "null"),
+            (TokenColor::Punctuation, "}"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Punctuation, "["),
+            (TokenColor::Default, "col"),
+            (TokenColor::Operator, "="),
+            (TokenColor::Literal, "null"),
+            (TokenColor::Punctuation, "]"),
+        ]
+    );
+    assert_eq!(
+        pairs_with_state(
+            " * @param {number} [im=0] Imaginary component.",
+            BlockCommentState::doc(1),
+        ),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* "),
+            (TokenColor::Attribute, "@param"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Punctuation, "{"),
+            (TokenColor::Type, "number"),
+            (TokenColor::Punctuation, "}"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Punctuation, "["),
+            (TokenColor::Default, "im"),
+            (TokenColor::Operator, "="),
+            (TokenColor::Number, "0"),
+            (TokenColor::Punctuation, "]"),
+            (TokenColor::Comment, " Imaginary component."),
+        ]
+    );
+    let opt_name = pairs_with_state(" * @param {string} [name]", BlockCommentState::doc(1));
+    assert!(opt_name.contains(&(TokenColor::Punctuation, "[")));
+    assert!(opt_name.contains(&(TokenColor::Default, "name")));
+    assert!(opt_name.contains(&(TokenColor::Punctuation, "]")));
+
+    let opt_kw = pairs_with_state(
+        " * @param {string} [type=\"text\"]",
+        BlockCommentState::doc(1),
+    );
+    assert!(
+        opt_kw.contains(&(TokenColor::Default, "type")),
+        "keyword-named optional param must stay Default: {opt_kw:?}"
+    );
+    assert!(opt_kw.contains(&(TokenColor::String, "\"text\"")));
+
+    let opt_call = pairs_with_state(
+        " * @param {string[]} [argv=process.argv.slice(2)]",
+        BlockCommentState::doc(1),
+    );
+    assert!(opt_call.contains(&(TokenColor::Default, "argv")));
+    assert!(opt_call.contains(&(TokenColor::Function, "slice")));
+    assert!(opt_call.contains(&(TokenColor::Number, "2")));
+
+    let opt_obj = pairs_with_state(
+        " * @param {{ deg?: boolean }} [options={}]",
+        BlockCommentState::doc(1),
+    );
+    assert!(opt_obj.contains(&(TokenColor::Type, "boolean")));
+    assert!(opt_obj.contains(&(TokenColor::Default, "options")));
+    assert!(opt_obj.contains(&(TokenColor::Operator, "=")));
+
+    // Prose brackets are not treated as optional parameters.
+    assert_eq!(
+        pairs_with_state(" * @param [see docs]", BlockCommentState::doc(1)),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* "),
+            (TokenColor::Attribute, "@param"),
+            (TokenColor::Comment, " [see docs]"),
+        ]
+    );
+
+    // Bare params: keyword-named, dotted, rest, and untyped JavaDoc.
+    let kw_param = pairs_with_state(" * @param {string} from desc", BlockCommentState::doc(1));
+    assert!(kw_param.contains(&(TokenColor::Default, "from")));
+    assert_eq!(
+        kw_param.last().copied(),
+        Some((TokenColor::Comment, " desc"))
+    );
+
+    let dotted = pairs_with_state(
+        " * @param {number} opts.deg desc",
+        BlockCommentState::doc(1),
+    );
+    assert!(dotted.contains(&(TokenColor::Default, "opts")));
+    assert!(dotted.contains(&(TokenColor::Punctuation, ".")));
+    assert!(dotted.contains(&(TokenColor::Default, "deg")));
+    assert_eq!(dotted.last().copied(), Some((TokenColor::Comment, " desc")));
+
+    let rest = pairs_with_state(" * @param {number} ...args", BlockCommentState::doc(1));
+    assert!(rest.contains(&(TokenColor::Operator, "...")));
+    assert!(rest.contains(&(TokenColor::Default, "args")));
+
+    assert_eq!(
+        pairs_with_state(" * @param x desc", BlockCommentState::doc(1)),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* "),
+            (TokenColor::Attribute, "@param"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Default, "x"),
+            (TokenColor::Comment, " desc"),
+        ]
+    );
+
+    // Type-only and plain tags keep trailing prose as Comment.
+    assert_eq!(
+        pairs_with_state(
+            " * @returns {number} Exit status code",
+            BlockCommentState::doc(1)
+        ),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* "),
+            (TokenColor::Attribute, "@returns"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Punctuation, "{"),
+            (TokenColor::Type, "number"),
+            (TokenColor::Punctuation, "}"),
+            (TokenColor::Comment, " Exit status code"),
+        ]
+    );
+    assert_eq!(
+        pairs_with_state(
+            " * @file calcus — CLI calculator",
+            BlockCommentState::doc(1)
+        ),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* "),
+            (TokenColor::Attribute, "@file"),
+            (TokenColor::Comment, " calcus — CLI calculator"),
+        ]
+    );
+
+    // Symbol-taking tags: `@extends` and `@typedef`.
+    assert_eq!(
+        pairs_with_state(" * @extends Error", BlockCommentState::doc(1)),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* "),
+            (TokenColor::Attribute, "@extends"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Type, "Error"),
+        ]
+    );
+    assert_eq!(
+        pairs_with_state(" * @extends {Error}", BlockCommentState::doc(1)),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* "),
+            (TokenColor::Attribute, "@extends"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Punctuation, "{"),
+            (TokenColor::Type, "Error"),
+            (TokenColor::Punctuation, "}"),
+        ]
+    );
+    assert_eq!(
+        pairs_with_state(" * @typedef {object} Expr", BlockCommentState::doc(1)),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* "),
+            (TokenColor::Attribute, "@typedef"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Punctuation, "{"),
+            (TokenColor::Type, "object"),
+            (TokenColor::Punctuation, "}"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Type, "Expr"),
+        ]
+    );
+
+    // Multi-line continuation inside a doc block.
+    assert_eq!(
+        pairs_with_state(" * @param {number} x", BlockCommentState::doc(1)),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* "),
+            (TokenColor::Attribute, "@param"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Punctuation, "{"),
+            (TokenColor::Type, "number"),
+            (TokenColor::Punctuation, "}"),
+            (TokenColor::Comment, " "),
+            (TokenColor::Default, "x"),
+        ]
+    );
+    assert_eq!(
+        pairs_with_state(
+            " * See {@link Foo} and {@inheritdoc}",
+            BlockCommentState::doc(1),
+        ),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* See {"),
+            (TokenColor::Attribute, "@link"),
+            (TokenColor::Comment, " Foo} and {"),
+            (TokenColor::Attribute, "@inheritdoc"),
+            (TokenColor::Comment, "}"),
+        ]
+    );
+
+    // Inline backtick spans take precedence over `@tag` highlighting.
+    let bt_tag = pairs_with_state(" * Uses `@param` in backticks", BlockCommentState::doc(1));
+    assert!(
+        !bt_tag
+            .iter()
+            .any(|(c, t)| *c == TokenColor::Attribute && *t == "@param"),
+        "`@param` inside backticks must not be tagged as doc Attribute: {bt_tag:?}"
+    );
+    let after_bt = pairs_with_state(" * `foo`@param bar", BlockCommentState::doc(1));
+    assert!(
+        !after_bt.iter().any(|(c, _)| *c == TokenColor::Attribute),
+        "`@param` immediately after backtick without boundary must stay Comment: {after_bt:?}"
+    );
+
+    // Non-matches inside `/** ... */`: emails, `<btn>@x,y`, scoped packages, digits.
+    for non_match in [
+        " * Contact user@example.com for help",
+        " * Shows \"mouse <btn>@x,y\" when active",
+        " * Pulls @earendil-works/pi-tui and @scope/pkg",
+        " * Version @123",
+    ] {
+        let toks = pairs_with_state(non_match, BlockCommentState::doc(1));
+        assert!(
+            !toks.iter().any(|(c, _)| *c == TokenColor::Attribute),
+            "must not highlight `@...` as Attribute in {non_match:?}: {toks:?}"
+        );
+    }
+
+    // Plain block comments, banners, empty `/**/`, and line comments never trigger doc tags.
+    assert!(
+        !colors_of("/* @param {number} x */", Some(js))
+            .iter()
+            .any(|(c, _)| *c == TokenColor::Attribute)
+    );
+    assert!(
+        !pairs_with_state(" * @param {number} x", BlockCommentState::plain(1))
+            .iter()
+            .any(|(c, _)| *c == TokenColor::Attribute)
+    );
+    assert!(
+        !colors_of("/*** @param ***/", Some(js))
+            .iter()
+            .any(|(c, _)| *c == TokenColor::Attribute)
+    );
+    assert_eq!(
+        colors_of("/**/", Some(js)),
+        vec![(TokenColor::Comment, "/**/")]
+    );
+    assert!(
+        !colors_of("// @param x", Some(js))
+            .iter()
+            .any(|(c, _)| *c == TokenColor::Attribute)
     );
 }

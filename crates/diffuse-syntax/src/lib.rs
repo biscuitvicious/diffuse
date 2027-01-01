@@ -32,19 +32,19 @@ pub mod registry;
 pub mod prelude {
     pub use super::{
         classifier::{
-            ClassifiedToken, classify_line, classify_line_with_depth, classify_line_with_next,
+            ClassifiedToken, classify_line, classify_line_with_next, classify_line_with_state,
             classify_tokens, for_each_classified_token,
             for_each_line_classified_token_with_context, for_each_line_classified_token_with_next,
             for_each_markdown_token, for_each_markdown_token_with_header, is_line_alignment_row,
             markdown_document_tokens, markdown_tokens,
         },
         color::*,
-        fence::{FenceRegion, block_comment_depths, fence_regions, region_at},
+        fence::{FenceRegion, block_comment_states, fence_regions, region_at},
         profile::{
-            BlockDelimStyle, CharLiteralProfile, CloseDelimiter, LangProfile, PropertySyntax,
-            SGR_BOLD, SGR_BOLD_UNDERLINE, SGR_DIM, SGR_ITALIC, SGR_STRIKE, SGR_UNDERLINE,
-            SingleQuoteKind, UnicodeEscapeStyle, is_closing_delimiter_char, is_delimiter_char,
-            is_delimiter_run, is_opening_delimiter_char,
+            BlockCommentState, BlockDelimStyle, CharLiteralProfile, CloseDelimiter, LangProfile,
+            PropertySyntax, SGR_BOLD, SGR_BOLD_UNDERLINE, SGR_DIM, SGR_ITALIC, SGR_STRIKE,
+            SGR_UNDERLINE, SingleQuoteKind, UnicodeEscapeStyle, is_closing_delimiter_char,
+            is_delimiter_char, is_delimiter_run, is_opening_delimiter_char,
         },
         registry::{
             FILE_PATTERN_RULES, FilePattern, FilePatternRule, REGISTERED_EXTENSIONS,

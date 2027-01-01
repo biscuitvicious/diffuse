@@ -11,7 +11,8 @@ use std::{
 };
 
 use diffuse_syntax::{
-    fence::{block_comment_depths, fence_regions},
+    fence::{block_comment_states, fence_regions},
+    profile::BlockCommentState,
     registry::{fence_lang_ext, lang_profile, lang_profile_for_path},
 };
 
@@ -34,7 +35,7 @@ use crate::{
 
 use super::{
     PipelineOptions,
-    classify::build_hunk_output_row_with_depth,
+    classify::build_hunk_output_row_with_state,
     context::{
         note_runs, render_plain_common_context, synthesize_note_context_hunks_with_lines,
         synthesize_plain_common_context_hunk,
@@ -470,8 +471,8 @@ pub fn process_single_diff_file(
     let mut counts = file_counts(&f);
     let regions = fence_regions(&new_lines, profile);
     let has_new_snapshot = new_content.is_some_and(|c| !c.is_empty());
-    let file_block_depths = if has_new_snapshot || !profile.is_some_and(|p| p.block_comment) {
-        block_comment_depths(&new_lines, profile, &regions)
+    let file_block_states = if has_new_snapshot || !profile.is_some_and(|p| p.block_comment) {
+        block_comment_states(&new_lines, profile, &regions)
     } else {
         Vec::new()
     };
@@ -494,7 +495,7 @@ pub fn process_single_diff_file(
     } else {
         let map_hunk = |h: &crate::parse::Hunk| {
             let next_new_texts = precompute_next_new_texts(&h.rows);
-            let hunk_block_depths =
+            let hunk_block_states =
                 if !has_new_snapshot && let Some(p) = profile.filter(|p| p.block_comment) {
                     let mut row_indices = Vec::new();
                     let mut texts = Vec::new();
@@ -504,23 +505,23 @@ pub fn process_single_diff_file(
                             texts.push(r.text());
                         }
                     }
-                    let depths = p.compute_hunk_block_comment_depths(&texts);
-                    let mut by_row = vec![0usize; h.rows.len()];
-                    for (row_idx, depth) in row_indices.into_iter().zip(depths) {
-                        by_row[row_idx] = depth;
+                    let states = p.compute_hunk_block_comment_states(&texts);
+                    let mut by_row = vec![BlockCommentState::default(); h.rows.len()];
+                    for (row_idx, state) in row_indices.into_iter().zip(states) {
+                        by_row[row_idx] = state;
                     }
                     by_row
                 } else {
                     Vec::new()
                 };
-            let resolve_block_depth = |i: usize, r: &Row| -> usize {
-                if !hunk_block_depths.is_empty() {
-                    hunk_block_depths.get(i).copied().unwrap_or(0)
+            let resolve_block_state = |i: usize, r: &Row| -> BlockCommentState {
+                if !hunk_block_states.is_empty() {
+                    hunk_block_states.get(i).copied().unwrap_or_default()
                 } else {
                     r.new_line()
                         .and_then(|nl| nl.checked_sub(1))
-                        .and_then(|idx| file_block_depths.get(idx as usize).copied())
-                        .unwrap_or(0)
+                        .and_then(|idx| file_block_states.get(idx as usize).copied())
+                        .unwrap_or_default()
                 }
             };
             let resolve_next_line = |i: usize, r: &Row| {
@@ -541,8 +542,8 @@ pub fn process_single_diff_file(
                     .enumerate()
                     .map(|(i, r)| {
                         let next_line = resolve_next_line(i, r);
-                        let depth = resolve_block_depth(i, r);
-                        build_hunk_output_row_with_depth(r, next_line, profile, &regions, depth)
+                        let state = resolve_block_state(i, r);
+                        build_hunk_output_row_with_state(r, next_line, profile, &regions, state)
                     })
                     .collect()
             } else {
@@ -551,8 +552,8 @@ pub fn process_single_diff_file(
                     .enumerate()
                     .map(|(i, r)| {
                         let next_line = resolve_next_line(i, r);
-                        let depth = resolve_block_depth(i, r);
-                        build_hunk_output_row_with_depth(r, next_line, profile, &regions, depth)
+                        let state = resolve_block_state(i, r);
+                        build_hunk_output_row_with_state(r, next_line, profile, &regions, state)
                     })
                     .collect()
             };

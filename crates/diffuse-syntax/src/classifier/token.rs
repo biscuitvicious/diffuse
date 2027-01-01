@@ -15,7 +15,7 @@ use super::{
 use crate::{
     color::TokenColor,
     fence::FenceRegion,
-    profile::{LangProfile, SingleQuoteKind},
+    profile::{BlockCommentState, LangProfile, SingleQuoteKind, comment::is_doc_block_opener},
     registry::{for_each_syntax_token_span, lang_profile},
 };
 
@@ -63,7 +63,13 @@ pub fn for_each_classified_token_with_header<'a>(
     is_header: bool,
     mut f: impl FnMut(ClassifiedToken<'a>),
 ) {
-    for_each_classified_token_dyn(text, profile, HeaderHint::Known(is_header), 0, &mut f);
+    for_each_classified_token_dyn(
+        text,
+        profile,
+        HeaderHint::Known(is_header),
+        BlockCommentState::default(),
+        &mut f,
+    );
 }
 
 #[inline]
@@ -364,7 +370,7 @@ fn for_each_classified_token_dyn<'a>(
     text: &'a str,
     profile: Option<&LangProfile>,
     mut header_hint: HeaderHint<'_>,
-    block_comment_depth: usize,
+    block_comment_state: BlockCommentState,
     f: &mut dyn FnMut(ClassifiedToken<'a>),
 ) {
     let Some(profile) = profile else {
@@ -383,9 +389,10 @@ fn for_each_classified_token_dyn<'a>(
         });
         return;
     }
-    let text = if block_comment_depth > 0 && profile.block_comment {
+    let text = if block_comment_state.depth > 0 && profile.block_comment {
         let nested = profile.name == "rust";
-        let comment_end = scan_block_comment_continuation_end(text, block_comment_depth, nested);
+        let comment_end =
+            scan_block_comment_continuation_end(text, block_comment_state.depth, nested);
         let comment_slice = &text[..comment_end];
         let body = comment_slice.trim_start_matches([' ', '\t']);
         let ws_len = comment_slice.len() - body.len();
@@ -398,7 +405,13 @@ fn for_each_classified_token_dyn<'a>(
         }
         if !body.is_empty() {
             let is_header = header_hint.resolve();
-            for_each_comment_with_backticks(body, profile, is_header, f);
+            for_each_comment_with_backticks(
+                body,
+                profile,
+                is_header,
+                block_comment_state.is_doc,
+                f,
+            );
         }
         if comment_end >= text.len() {
             return;
@@ -453,7 +466,10 @@ fn for_each_classified_token_dyn<'a>(
                 return;
             }
             let is_header = header_hint.resolve();
-            for_each_comment_with_backticks(tok, profile, is_header, f);
+            let is_doc_block = profile.block_comment
+                && tok.starts_with("/*")
+                && is_doc_block_opener(tok.as_bytes(), 0);
+            for_each_comment_with_backticks(tok, profile, is_header, is_doc_block, f);
             last = end;
             return;
         }
@@ -613,25 +629,27 @@ fn for_each_comment_with_backticks<'a>(
     tok: &'a str,
     profile: &LangProfile,
     is_header: bool,
+    is_doc_block: bool,
     f: &mut dyn FnMut(ClassifiedToken<'a>),
 ) {
     // Doc comments (`///`, `//!`) are MARKDOWN — rustdoc processes them, so
     // `**bold**`, `*italic*`, `~~strike~~`, `[link](url)`, and `` `code` ``
     // all render. Plain comments (`//`, `/*`, `#`) are NOT markdown; the
-    // convention (rust-analyzer, GitHub) is a uniform comment color. The one
-    // exception: inline `` `code` `` spans in a plain comment still render as
-    // Rust (accent backticks + classified inner) — they read as code refs,
-    // not prose. No markdown emphasis/link/strike on plain comments.
-    let is_doc = tok.starts_with("///") || tok.starts_with("//!");
-    // Doc: any markdown trigger opens the splitter. Plain: only a backtick.
-    let has_markdown = is_doc
+    // convention (rust-analyzer, GitHub) is a uniform comment color. The
+    // exceptions are inline `` `code` `` spans in any comment and `@tag`
+    // directives (e.g. `@param`, `@returns`, `{@link}`) inside `/** ... */`
+    // doc blocks.
+    let is_line_doc = !is_doc_block && (tok.starts_with("///") || tok.starts_with("//!"));
+    // Doc: any markdown trigger opens the splitter. Plain: backticks (and `@` in doc blocks).
+    let has_markdown = is_line_doc
         && (tok.contains('`')
             || tok.contains("**")
             || tok.contains("~~")
             || tok.contains('[')
             || tok.contains('|'));
     let has_backtick = tok.contains('`');
-    if !has_markdown && !has_backtick {
+    let has_doc_tag = is_doc_block && tok.contains('@');
+    if !has_markdown && !has_backtick && !has_doc_tag {
         f(ClassifiedToken {
             color: TokenColor::Comment,
             sgr: None,
@@ -641,7 +659,7 @@ fn for_each_comment_with_backticks<'a>(
     }
 
     let inner_prof = profile;
-    let prefix_len = if is_doc {
+    let prefix_len = if is_line_doc || (is_doc_block && tok.starts_with("/**")) {
         3
     } else if tok.starts_with("//") || tok.starts_with("/*") {
         2
@@ -660,7 +678,7 @@ fn for_each_comment_with_backticks<'a>(
     }
 
     let body = &tok[prefix_len..];
-    if is_doc {
+    if is_line_doc {
         // Doc comments: full markdown (emphasis, links, code) — the text
         // gaps between markdown spans are comment-colored.
         for_each_markdown_token_dyn_with_header(body, is_header, &mut |mut t| {
@@ -672,7 +690,7 @@ fn for_each_comment_with_backticks<'a>(
                     t.text,
                     Some(inner_prof),
                     HeaderHint::Known(false),
-                    0,
+                    BlockCommentState::default(),
                     &mut |mut it| {
                         if it.sgr.is_none() {
                             it.sgr = parent_sgr;
@@ -685,27 +703,443 @@ fn for_each_comment_with_backticks<'a>(
             f(t);
         });
     } else {
-        // Plain comments: backtick-only. Everything outside `` `code` `` is
-        // comment-color; inside, the language's classification.
-        for_each_backtick_token_dyn(body, inner_prof, f);
+        // Plain comments: backtick-only (plus `@tag` in `/** ... */` doc blocks).
+        for_each_backtick_token_dyn(body, inner_prof, is_doc_block, f);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DocTagKind {
+    Plain,
+    TypeOnly,
+    TypeOrSymbol { allow_after_type: bool },
+    TypeAndParam,
+}
+
+fn doc_tag_kind(tag: &str) -> DocTagKind {
+    match tag {
+        "@returns" | "@return" | "@type" | "@throws" | "@exception" | "@yields" | "@yield"
+        | "@satisfies" | "@this" | "@enum" | "@default" | "@lends" => DocTagKind::TypeOnly,
+        "@extends" | "@augments" | "@implements" => DocTagKind::TypeOrSymbol {
+            allow_after_type: false,
+        },
+        "@typedef" | "@callback" | "@template" => DocTagKind::TypeOrSymbol {
+            allow_after_type: true,
+        },
+        "@param" | "@arg" | "@argument" | "@property" | "@prop" | "@tparam" => {
+            DocTagKind::TypeAndParam
+        }
+        _ => DocTagKind::Plain,
+    }
+}
+
+#[inline]
+fn skip_hws_bytes(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    i
+}
+
+#[inline]
+fn is_doc_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || matches!(b, b'_' | b'$')
+}
+
+#[inline]
+fn is_doc_ident_cont(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$')
+}
+
+#[inline]
+fn is_doc_token_end(bytes: &[u8], end: usize) -> bool {
+    end == bytes.len()
+        || matches!(bytes[end], b' ' | b'\t')
+        || (bytes[end] == b'*' && end + 1 < bytes.len() && bytes[end + 1] == b'/')
+}
+
+/// Scans a balanced `open`..`close` delimiter span starting at `start`,
+/// skipping `'...'` and `"..."` string literals with backslash escapes.
+/// Returns the byte index immediately after the matching `close`.
+fn find_balanced_delim(bytes: &[u8], start: usize, open: u8, close: u8) -> Option<usize> {
+    if bytes.get(start) != Some(&open) {
+        return None;
+    }
+    let len = bytes.len();
+    let mut depth = 1usize;
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut i = start + 1;
+    while i < len {
+        let b = bytes[i];
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                in_quote = None;
+            }
+        } else if b == b'\'' || b == b'"' {
+            in_quote = Some(b);
+        } else if b == open {
+            depth += 1;
+        } else if b == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i + 1);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Scans a dotted identifier path `[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)*`.
+fn scan_doc_ident_path(bytes: &[u8], start: usize) -> Option<usize> {
+    let len = bytes.len();
+    if start >= len || !is_doc_ident_start(bytes[start]) {
+        return None;
+    }
+    let mut i = start + 1;
+    while i < len {
+        while i < len && is_doc_ident_cont(bytes[i]) {
+            i += 1;
+        }
+        if i + 1 < len && bytes[i] == b'.' && is_doc_ident_start(bytes[i + 1]) {
+            i += 2;
+        } else {
+            break;
+        }
+    }
+    Some(i)
+}
+
+/// Emits a dotted doc identifier path with identifier segments as `Default`
+/// (preventing keyword-named params like `from`/`type` from coloring as
+/// keywords) and `.` separators as `Punctuation`.
+fn emit_doc_ident_path<'a>(text: &'a str, f: &mut dyn FnMut(ClassifiedToken<'a>)) {
+    let bytes = text.as_bytes();
+    let mut last = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'.' {
+            if i > last {
+                f(ClassifiedToken {
+                    color: TokenColor::Default,
+                    sgr: None,
+                    text: &text[last..i],
+                });
+            }
+            f(ClassifiedToken {
+                color: TokenColor::Punctuation,
+                sgr: None,
+                text: ".",
+            });
+            last = i + 1;
+        }
+    }
+    if last < text.len() {
+        f(ClassifiedToken {
+            color: TokenColor::Default,
+            sgr: None,
+            text: &text[last..],
+        });
+    }
+}
+
+enum DocParamSpec {
+    Optional {
+        start: usize,
+        name_start: usize,
+        name_end: usize,
+        eq_pos: Option<usize>,
+        end: usize,
+    },
+    Bare {
+        has_rest: bool,
+        name_start: usize,
+        end: usize,
+    },
+}
+
+impl DocParamSpec {
+    fn end(&self) -> usize {
+        match *self {
+            Self::Optional { end, .. } | Self::Bare { end, .. } => end,
+        }
+    }
+}
+
+fn parse_doc_param_spec(bytes: &[u8], start: usize) -> Option<DocParamSpec> {
+    if bytes.get(start) == Some(&b'[') {
+        let end = find_balanced_delim(bytes, start, b'[', b']')?;
+        let close_pos = end - 1;
+        let name_start = skip_hws_bytes(bytes, start + 1);
+        let name_end = scan_doc_ident_path(bytes, name_start)?;
+        let after_name = skip_hws_bytes(bytes, name_end);
+        let eq_pos = if after_name == close_pos {
+            None
+        } else if bytes.get(after_name) == Some(&b'=') {
+            Some(after_name)
+        } else {
+            return None;
+        };
+        return Some(DocParamSpec::Optional {
+            start,
+            name_start,
+            name_end,
+            eq_pos,
+            end,
+        });
+    }
+
+    let has_rest = bytes.get(start..start + 3) == Some(b"...");
+    let name_start = if has_rest { start + 3 } else { start };
+    let end = scan_doc_ident_path(bytes, name_start)?;
+    if !is_doc_token_end(bytes, end) {
+        return None;
+    }
+    Some(DocParamSpec::Bare {
+        has_rest,
+        name_start,
+        end,
+    })
+}
+
+fn emit_doc_param_spec<'a>(
+    text: &'a str,
+    spec: DocParamSpec,
+    profile: &LangProfile,
+    f: &mut dyn FnMut(ClassifiedToken<'a>),
+) {
+    match spec {
+        DocParamSpec::Optional {
+            start,
+            name_start,
+            name_end,
+            eq_pos,
+            end,
+        } => {
+            let close_pos = end - 1;
+            f(ClassifiedToken {
+                color: TokenColor::Punctuation,
+                sgr: None,
+                text: "[",
+            });
+            if name_start > start + 1 {
+                f(ClassifiedToken {
+                    color: TokenColor::Default,
+                    sgr: None,
+                    text: &text[start + 1..name_start],
+                });
+            }
+            emit_doc_ident_path(&text[name_start..name_end], f);
+            if let Some(eq) = eq_pos {
+                if eq > name_end {
+                    f(ClassifiedToken {
+                        color: TokenColor::Default,
+                        sgr: None,
+                        text: &text[name_end..eq],
+                    });
+                }
+                f(ClassifiedToken {
+                    color: TokenColor::Operator,
+                    sgr: None,
+                    text: "=",
+                });
+                let default_expr = &text[eq + 1..close_pos];
+                if !default_expr.is_empty() {
+                    for_each_classified_token_dyn(
+                        default_expr,
+                        Some(profile),
+                        HeaderHint::Known(false),
+                        BlockCommentState::default(),
+                        f,
+                    );
+                }
+            } else if close_pos > name_end {
+                f(ClassifiedToken {
+                    color: TokenColor::Default,
+                    sgr: None,
+                    text: &text[name_end..close_pos],
+                });
+            }
+            f(ClassifiedToken {
+                color: TokenColor::Punctuation,
+                sgr: None,
+                text: "]",
+            });
+        }
+        DocParamSpec::Bare {
+            has_rest,
+            name_start,
+            end,
+        } => {
+            if has_rest {
+                f(ClassifiedToken {
+                    color: TokenColor::Operator,
+                    sgr: None,
+                    text: "...",
+                });
+            }
+            emit_doc_ident_path(&text[name_start..end], f);
+        }
+    }
+}
+
+/// Highlights JSDoc / JavaDoc / Doxygen `@tag` directives (`@[A-Za-z][A-Za-z0-9_]*`),
+/// optional `{Type}` expressions, parameter names (including `[name=default]`),
+/// and type-symbol targets inside `/** ... */` doc-block prose. Leaves emails
+/// (`user@example.com`), `<btn>@x,y`, scoped package names (`@scope/pkg`), and
+/// trailing prose descriptions as plain `Comment`.
+fn for_each_doc_tag_token_dyn<'a>(
+    text: &'a str,
+    start_at_boundary: bool,
+    profile: &LangProfile,
+    f: &mut dyn FnMut(ClassifiedToken<'a>),
+) {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut last = 0usize;
+    let mut i = 0usize;
+
+    while i < len {
+        if bytes[i] == b'@' {
+            let left_ok = if i == 0 {
+                start_at_boundary
+            } else {
+                matches!(bytes[i - 1], b' ' | b'\t' | b'{')
+            };
+            if left_ok && i + 1 < len && bytes[i + 1].is_ascii_alphabetic() {
+                let mut end = i + 2;
+                while end < len && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+                    end += 1;
+                }
+                let right_ok = end == len
+                    || matches!(bytes[end], b' ' | b'\t' | b'}')
+                    || (bytes[end] == b'*' && end + 1 < len && bytes[end + 1] == b'/');
+                if right_ok {
+                    if i > last {
+                        f(ClassifiedToken {
+                            color: TokenColor::Comment,
+                            sgr: None,
+                            text: &text[last..i],
+                        });
+                    }
+                    let tag = &text[i..end];
+                    f(ClassifiedToken {
+                        color: TokenColor::Attribute,
+                        sgr: None,
+                        text: tag,
+                    });
+                    let mut cursor = end;
+                    let kind = doc_tag_kind(tag);
+                    if kind != DocTagKind::Plain {
+                        let mut has_type = false;
+                        let ws_end = skip_hws_bytes(bytes, cursor);
+                        if ws_end > cursor
+                            && bytes.get(ws_end) == Some(&b'{')
+                            && let Some(type_end) = find_balanced_delim(bytes, ws_end, b'{', b'}')
+                        {
+                            f(ClassifiedToken {
+                                color: TokenColor::Comment,
+                                sgr: None,
+                                text: &text[cursor..ws_end],
+                            });
+                            for_each_classified_token_dyn(
+                                &text[ws_end..type_end],
+                                Some(profile),
+                                HeaderHint::Known(false),
+                                BlockCommentState::default(),
+                                f,
+                            );
+                            cursor = type_end;
+                            has_type = true;
+                        }
+                        match kind {
+                            DocTagKind::TypeAndParam => {
+                                let p_start = skip_hws_bytes(bytes, cursor);
+                                if p_start > cursor
+                                    && let Some(spec) = parse_doc_param_spec(bytes, p_start)
+                                {
+                                    let p_end = spec.end();
+                                    f(ClassifiedToken {
+                                        color: TokenColor::Comment,
+                                        sgr: None,
+                                        text: &text[cursor..p_start],
+                                    });
+                                    emit_doc_param_spec(text, spec, profile, f);
+                                    cursor = p_end;
+                                }
+                            }
+                            DocTagKind::TypeOrSymbol { allow_after_type }
+                                if allow_after_type || !has_type =>
+                            {
+                                let s_start = skip_hws_bytes(bytes, cursor);
+                                if s_start > cursor
+                                    && let Some(s_end) = scan_doc_ident_path(bytes, s_start)
+                                    && is_doc_token_end(bytes, s_end)
+                                {
+                                    f(ClassifiedToken {
+                                        color: TokenColor::Comment,
+                                        sgr: None,
+                                        text: &text[cursor..s_start],
+                                    });
+                                    for_each_classified_token_dyn(
+                                        &text[s_start..s_end],
+                                        Some(profile),
+                                        HeaderHint::Known(false),
+                                        BlockCommentState::default(),
+                                        f,
+                                    );
+                                    cursor = s_end;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    last = cursor;
+                    i = cursor;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    if last < len {
+        f(ClassifiedToken {
+            color: TokenColor::Comment,
+            sgr: None,
+            text: &text[last..],
+        });
     }
 }
 
 fn for_each_backtick_token_dyn<'a>(
     body: &'a str,
     profile: &LangProfile,
+    is_doc_block: bool,
     f: &mut dyn FnMut(ClassifiedToken<'a>),
 ) {
     static BACKTICK: OnceLock<Regex> = OnceLock::new();
     let re = BACKTICK.get_or_init(|| Regex::new(r"`[^`\n]+`").expect("the comment backtick"));
+    let emit_prose =
+        |slice: &'a str, start_at_boundary: bool, f: &mut dyn FnMut(ClassifiedToken<'a>)| {
+            if is_doc_block && slice.contains('@') {
+                for_each_doc_tag_token_dyn(slice, start_at_boundary, profile, f);
+            } else {
+                f(ClassifiedToken {
+                    color: TokenColor::Comment,
+                    sgr: None,
+                    text: slice,
+                });
+            }
+        };
     let mut last = 0usize;
     for m in re.find_iter(body) {
         if m.start() > last {
-            f(ClassifiedToken {
-                color: TokenColor::Comment,
-                sgr: None,
-                text: &body[last..m.start()],
-            });
+            emit_prose(&body[last..m.start()], last == 0, f);
         }
         f(ClassifiedToken {
             color: TokenColor::Delimiter,
@@ -713,7 +1147,13 @@ fn for_each_backtick_token_dyn<'a>(
             text: "`",
         });
         let inner = &m.as_str()[1..m.as_str().len() - 1];
-        for_each_classified_token_dyn(inner, Some(profile), HeaderHint::Known(false), 0, f);
+        for_each_classified_token_dyn(
+            inner,
+            Some(profile),
+            HeaderHint::Known(false),
+            BlockCommentState::default(),
+            f,
+        );
         f(ClassifiedToken {
             color: TokenColor::Delimiter,
             sgr: None,
@@ -722,11 +1162,7 @@ fn for_each_backtick_token_dyn<'a>(
         last = m.end();
     }
     if last < body.len() {
-        f(ClassifiedToken {
-            color: TokenColor::Comment,
-            sgr: None,
-            text: &body[last..],
-        });
+        emit_prose(&body[last..], last == 0, f);
     }
 }
 
@@ -746,7 +1182,14 @@ pub fn for_each_line_classified_token_with_next<'a>(
     region: Option<&FenceRegion>,
     f: impl FnMut(ClassifiedToken<'a>),
 ) {
-    for_each_line_classified_token_with_context(text, next_line, file_profile, region, 0, f);
+    for_each_line_classified_token_with_context(
+        text,
+        next_line,
+        file_profile,
+        region,
+        BlockCommentState::default(),
+        f,
+    );
 }
 
 pub fn for_each_line_classified_token_with_context<'a>(
@@ -754,7 +1197,7 @@ pub fn for_each_line_classified_token_with_context<'a>(
     next_line: Option<&str>,
     file_profile: Option<&LangProfile>,
     region: Option<&FenceRegion>,
-    block_comment_depth: usize,
+    block_comment_state: BlockCommentState,
     mut f: impl FnMut(ClassifiedToken<'a>),
 ) {
     let hint = HeaderHint::Lazy(next_line);
@@ -779,15 +1222,15 @@ pub fn for_each_line_classified_token_with_context<'a>(
                             &text[m.end()..],
                             Some(p),
                             hint,
-                            block_comment_depth,
+                            block_comment_state,
                             &mut f,
                         );
                         return;
                     }
-                    for_each_classified_token_dyn(text, Some(p), hint, block_comment_depth, &mut f);
+                    for_each_classified_token_dyn(text, Some(p), hint, block_comment_state, &mut f);
                 }
                 _ => {
-                    for_each_classified_token_dyn(text, profile, hint, block_comment_depth, &mut f)
+                    for_each_classified_token_dyn(text, profile, hint, block_comment_state, &mut f)
                 }
             }
         }
@@ -800,7 +1243,7 @@ pub fn for_each_line_classified_token_with_context<'a>(
                     text,
                     file_profile,
                     hint,
-                    block_comment_depth,
+                    block_comment_state,
                     &mut f,
                 );
             }
@@ -816,11 +1259,11 @@ pub fn classify_line<'a>(
     classify_line_with_next(text, None, file_profile, region)
 }
 
-pub fn classify_line_with_depth<'a>(
+pub fn classify_line_with_state<'a>(
     text: &'a str,
     file_profile: Option<&LangProfile>,
     region: Option<&FenceRegion>,
-    block_comment_depth: usize,
+    block_comment_state: BlockCommentState,
 ) -> Vec<ClassifiedToken<'a>> {
     let mut out = Vec::new();
     for_each_line_classified_token_with_context(
@@ -828,7 +1271,7 @@ pub fn classify_line_with_depth<'a>(
         None,
         file_profile,
         region,
-        block_comment_depth,
+        block_comment_state,
         |t| out.push(t),
     );
     out

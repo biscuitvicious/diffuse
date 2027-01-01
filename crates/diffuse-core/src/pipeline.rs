@@ -37,9 +37,9 @@ mod tests;
 #[cfg(test)]
 pub(crate) use crate::{notes::ReviewNote, wire::MovSide};
 pub use classify::{
-    build_hunk_output_row, build_hunk_output_row_with_depth, colored_runs,
+    build_hunk_output_row, build_hunk_output_row_with_state, colored_runs,
     colored_runs_with_context, colored_runs_with_next, context_line_runs,
-    context_line_runs_with_depth, token_cow,
+    context_line_runs_with_state, token_cow,
 };
 pub use context::{
     markdown_file_rows, note_runs, render_plain_common_context, synthesize_note_context_hunks,

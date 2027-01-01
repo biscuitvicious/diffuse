@@ -66,7 +66,7 @@ pub fn render_markdown_lines_with_width(
     let mut out = Vec::with_capacity(lines.len());
     let md_profile = crate::syntax::registry::lang_profile("md");
     let mut active_fence_profile: Option<&crate::syntax::profile::LangProfile> = None;
-    let mut fence_block_depth = 0usize;
+    let mut fence_block_state = crate::syntax::profile::BlockCommentState::default();
     let prefix_w = crate::width::display_width(prefix);
 
     for (i, line) in lines.iter().enumerate() {
@@ -75,7 +75,7 @@ pub fn render_markdown_lines_with_width(
         let is_fence_line = trimmed.starts_with("```") || trimmed.starts_with("~~~");
         let (row_profile, close_fence_after, in_fence) = if is_fence_line {
             let tag = trimmed.trim_start_matches(['`', '~']).trim();
-            fence_block_depth = 0;
+            fence_block_state = crate::syntax::profile::BlockCommentState::default();
             if !tag.is_empty() {
                 active_fence_profile = crate::syntax::registry::lang_profile(tag);
                 (md_profile, false, false)
@@ -92,17 +92,21 @@ pub fn render_markdown_lines_with_width(
         };
 
         let mut tokens = Vec::new();
-        let line_depth = if in_fence { fence_block_depth } else { 0 };
+        let line_state = if in_fence {
+            fence_block_state
+        } else {
+            crate::syntax::profile::BlockCommentState::default()
+        };
         crate::syntax::classifier::for_each_line_classified_token_with_context(
             line,
             next_line,
             row_profile,
             None,
-            line_depth,
+            line_state,
             |t| tokens.push(t),
         );
         if in_fence && let Some(fence_prof) = active_fence_profile {
-            fence_block_depth = fence_prof.advance_block_comment_depth(line, fence_block_depth);
+            fence_block_state = fence_prof.advance_block_comment_state(line, fence_block_state);
         }
         let runs: Vec<crate::core::wire::OutputRun> = tokens
             .into_iter()
@@ -324,14 +328,19 @@ mod tests {
 
     #[test]
     fn test_render_markdown_lines_fenced_js_multiline_block_comment() {
-        let md = "```js\n/**\n * doc body\n */\nconst x = 1;\n```";
+        let md = "```js\n/**\n * doc body\n * @param {number} x\n */\nconst x = 1;\n```";
         let theme = DiffuseTheme::dark();
         let lines = render_markdown_lines(md, &theme, true, "");
-        assert_eq!(lines.len(), 6);
+        assert_eq!(lines.len(), 7);
 
         let com_ansi = theme.palette[Cursor::Rest][DiffKind::Ctx]
             .syntax
             .token_color(TokenColor::Comment)
+            .unwrap()
+            .fg_code();
+        let att_ansi = theme.palette[Cursor::Rest][DiffKind::Ctx]
+            .syntax
+            .token_color(TokenColor::Attribute)
             .unwrap()
             .fg_code();
         let kw_ansi = theme.palette[Cursor::Rest][DiffKind::Ctx]
@@ -340,7 +349,7 @@ mod tests {
             .unwrap()
             .fg_code();
 
-        for idx in [1, 2, 3] {
+        for idx in [1, 2, 3, 4] {
             assert!(
                 lines[idx].contains(&com_ansi),
                 "fenced JS block-comment line {idx} must be colored as Comment: {:?}",
@@ -348,9 +357,14 @@ mod tests {
             );
         }
         assert!(
-            lines[4].contains(&kw_ansi),
+            lines[3].contains(&att_ansi),
+            "fenced JS JSDoc `@param` must be colored as Attribute: {:?}",
+            lines[3]
+        );
+        assert!(
+            lines[5].contains(&kw_ansi),
             "code after JS block comment must be colored as Keyword: {:?}",
-            lines[4]
+            lines[5]
         );
     }
 }

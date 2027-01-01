@@ -19,7 +19,7 @@ use crate::{
     core::{
         DEFAULT_CONTEXT_LINES,
         parse::RowKind,
-        pipeline::context_line_runs_with_depth,
+        pipeline::context_line_runs_with_state,
         wire::{OutputFile, OutputHunk, OutputRow, OutputRun},
     },
     types::{FlatRowKind, HunkMeta, ProjectionMode},
@@ -37,7 +37,7 @@ struct GapLineSpec {
     new_num: Option<u32>,
     text: String,
     precomputed_runs: Option<Vec<OutputRun>>,
-    block_comment_depth: usize,
+    block_comment_state: diffuse_syntax::profile::BlockCommentState,
 }
 
 struct FileGapJob {
@@ -174,7 +174,7 @@ fn gap_line_spec(
     mode: ProjectionMode,
     old_line: Option<u32>,
     new_line: Option<u32>,
-    block_depths: &[usize],
+    block_states: &[diffuse_syntax::profile::BlockCommentState],
 ) -> GapLineSpec {
     let text = match mode {
         ProjectionMode::Left => old_line
@@ -204,10 +204,10 @@ fn gap_line_spec(
         .get(line_for_runs.saturating_sub(1) as usize)
         .filter(|runs| !runs.is_empty())
         .cloned();
-    let block_comment_depth = block_depths
+    let block_comment_state = block_states
         .get(line_for_runs.saturating_sub(1) as usize)
         .copied()
-        .unwrap_or(0);
+        .unwrap_or_default();
     GapLineSpec {
         old_num: (mode != ProjectionMode::Right)
             .then_some(old_line)
@@ -215,7 +215,7 @@ fn gap_line_spec(
         new_num: (mode != ProjectionMode::Left).then_some(new_line).flatten(),
         text,
         precomputed_runs,
-        block_comment_depth,
+        block_comment_state,
     }
 }
 
@@ -228,12 +228,12 @@ fn build_file_gap_job(
     let ext = diffuse_syntax::registry::lang_ext_for_path(&f.path)
         .unwrap_or("")
         .to_string();
-    let block_depths = diffuse_syntax::registry::lang_profile(&ext)
+    let block_states = diffuse_syntax::registry::lang_profile(&ext)
         .filter(|p| p.block_comment)
         .map(|p| match mode {
-            ProjectionMode::Left => p.compute_block_comment_depths(&src.old_content),
+            ProjectionMode::Left => p.compute_block_comment_states(&src.old_content),
             ProjectionMode::Right | ProjectionMode::Unified => {
-                p.compute_block_comment_depths(&src.new_content)
+                p.compute_block_comment_states(&src.new_content)
             }
         })
         .unwrap_or_default();
@@ -243,7 +243,7 @@ fn build_file_gap_job(
     for k in 0..bounds.lead_count {
         let old_num = (mode != ProjectionMode::Right).then_some(bounds.merged_old_start + k as u32);
         let new_num = (mode != ProjectionMode::Left).then_some(bounds.merged_new_start + k as u32);
-        lead.push(gap_line_spec(src, mode, old_num, new_num, &block_depths));
+        lead.push(gap_line_spec(src, mode, old_num, new_num, &block_states));
     }
     gaps.push(lead);
 
@@ -252,7 +252,7 @@ fn build_file_gap_job(
         for k in 0..gap_count {
             let old_num = (mode != ProjectionMode::Right).then_some(old_start + k as u32);
             let new_num = (mode != ProjectionMode::Left).then_some(new_start + k as u32);
-            inter.push(gap_line_spec(src, mode, old_num, new_num, &block_depths));
+            inter.push(gap_line_spec(src, mode, old_num, new_num, &block_states));
         }
         gaps.push(inter);
     }
@@ -261,7 +261,7 @@ fn build_file_gap_job(
     for k in 0..bounds.trail_count {
         let old_num = (mode != ProjectionMode::Right).then_some(bounds.last_old + 1 + k as u32);
         let new_num = (mode != ProjectionMode::Left).then_some(bounds.last_new + 1 + k as u32);
-        trail.push(gap_line_spec(src, mode, old_num, new_num, &block_depths));
+        trail.push(gap_line_spec(src, mode, old_num, new_num, &block_states));
     }
     gaps.push(trail);
 
@@ -333,11 +333,11 @@ fn run_gap_expand_worker(
                     Some(runs) => runs,
                     None => {
                         let line_num = line.new_num.or(line.old_num).unwrap_or(1);
-                        context_line_runs_with_depth(
+                        context_line_runs_with_state(
                             &line.text,
                             Some(line_num),
                             &job.ext,
-                            line.block_comment_depth,
+                            line.block_comment_state,
                         )
                     }
                 };

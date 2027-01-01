@@ -6,7 +6,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     block::{BlockDelimStyle, CloseDelimiter, PropertySyntax},
-    comment::{self, LineCommentInfo},
+    comment::{self, BlockCommentState, LineCommentInfo},
     delimiters::{
         is_closing_delimiter_char, is_opening_delimiter_char, is_statement_terminator_char,
     },
@@ -575,22 +575,32 @@ impl LangProfile {
         comment::compute_hunk_side_comment_info(self, lines)
     }
 
-    /// Advances the incoming `/* ... */` block-comment depth across `line`.
-    pub fn advance_block_comment_depth(&self, line: &str, depth_in: usize) -> usize {
-        comment::advance_block_comment_depth(self, line, depth_in)
+    /// Advances the incoming `/* ... */` block-comment state across `line`.
+    pub fn advance_block_comment_state(
+        &self,
+        line: &str,
+        state_in: BlockCommentState,
+    ) -> BlockCommentState {
+        comment::advance_block_comment_state(self, line, state_in)
     }
 
-    /// Computes incoming `/* ... */` block-comment depth for every line of a
+    /// Computes incoming `/* ... */` block-comment state for every line of a
     /// complete file snapshot. Returns an empty `Vec` when `!self.block_comment`.
-    pub fn compute_block_comment_depths<S: AsRef<str>>(&self, lines: &[S]) -> Vec<usize> {
-        comment::compute_block_comment_depths(self, lines)
+    pub fn compute_block_comment_states<S: AsRef<str>>(
+        &self,
+        lines: &[S],
+    ) -> Vec<BlockCommentState> {
+        comment::compute_block_comment_states(self, lines)
     }
 
-    /// Computes incoming `/* ... */` block-comment depths for one side of a
+    /// Computes incoming `/* ... */` block-comment states for one side of a
     /// diff hunk without a full file snapshot, back-marking lines before
     /// unmatched closing `*/`. Returns an empty `Vec` when `!self.block_comment`.
-    pub fn compute_hunk_block_comment_depths<S: AsRef<str>>(&self, lines: &[S]) -> Vec<usize> {
-        comment::compute_hunk_block_comment_depths(self, lines)
+    pub fn compute_hunk_block_comment_states<S: AsRef<str>>(
+        &self,
+        lines: &[S],
+    ) -> Vec<BlockCommentState> {
+        comment::compute_hunk_block_comment_states(self, lines)
     }
 
     /// Returns the leading comment marker (`///`, `//!`, `//`, `/*`, `*/`, `*`,
@@ -641,7 +651,7 @@ impl LangProfile {
     /// Whether a line consists exclusively of comment content in this language
     /// (stateless single-line scan at block-comment depth `0`).
     pub fn is_comment_line(&self, line: &str) -> bool {
-        comment::scan_line_comment_state(self, line, 0).is_comment_only
+        comment::scan_line_comment_state(self, line, BlockCommentState::default()).is_comment_only
     }
 
     /// Whether a line is a doc comment line (`///` or `//!` in Rust).

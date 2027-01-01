@@ -21,26 +21,62 @@ pub struct LineCommentInfo {
     pub is_comment_only: bool,
 }
 
-/// Detailed result of scanning one line under an incoming block-comment depth.
+/// Incoming or outgoing nesting depth and doc-comment kind for `/* ... */`
+/// block comments.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlockCommentState {
+    pub depth: usize,
+    pub is_doc: bool,
+}
+
+impl BlockCommentState {
+    /// Non-doc block comment at `depth`.
+    #[inline]
+    pub const fn plain(depth: usize) -> Self {
+        Self {
+            depth,
+            is_doc: false,
+        }
+    }
+
+    /// Doc block comment (`/** ... */`) at `depth`.
+    #[inline]
+    pub const fn doc(depth: usize) -> Self {
+        Self {
+            depth,
+            is_doc: depth > 0,
+        }
+    }
+}
+
+/// Returns `true` when `bytes[i..]` opens a JSDoc / JavaDoc / Doxygen `/**`
+/// block comment (excluding `/***` banners and empty `/**/`).
+#[inline]
+pub(crate) fn is_doc_block_opener(bytes: &[u8], i: usize) -> bool {
+    bytes.get(i..i + 3) == Some(b"/**") && !matches!(bytes.get(i + 3), Some(b'*' | b'/'))
+}
+
+/// Detailed result of scanning one line under an incoming block-comment state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LineCommentState {
-    pub(crate) depth_in: usize,
-    pub(crate) depth_out: usize,
+    pub(crate) state_in: BlockCommentState,
+    pub(crate) state_out: BlockCommentState,
     pub(crate) is_comment_only: bool,
     pub(crate) saw_unmatched_close: bool,
 }
 
-/// Scans one line's lexical comment state starting at `depth_in`.
+/// Scans one line's lexical comment state starting at `state_in`.
 pub(crate) fn scan_line_comment_state(
     profile: &LangProfile,
     line: &str,
-    depth_in: usize,
+    state_in: BlockCommentState,
 ) -> LineCommentState {
     let bytes = line.as_bytes();
     let len = bytes.len();
     let nested = profile.name == "rust";
-    let mut depth = depth_in;
-    let mut saw_comment = depth_in > 0;
+    let mut depth = state_in.depth;
+    let mut is_doc = if depth > 0 { state_in.is_doc } else { false };
+    let mut saw_comment = state_in.depth > 0;
     let mut has_code = false;
     let mut saw_unmatched_close = false;
     let mut in_str = false;
@@ -60,6 +96,9 @@ pub(crate) fn scan_line_comment_state(
             }
             if profile.block_comment && b == b'*' && i + 1 < len && bytes[i + 1] == b'/' {
                 depth -= 1;
+                if depth == 0 {
+                    is_doc = false;
+                }
                 i += 2;
                 continue;
             }
@@ -111,6 +150,7 @@ pub(crate) fn scan_line_comment_state(
         if profile.block_comment && b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
             saw_comment = true;
             depth = 1;
+            is_doc = is_doc_block_opener(bytes, i);
             i += 2;
             continue;
         }
@@ -164,8 +204,8 @@ pub(crate) fn scan_line_comment_state(
 
     let is_comment_only = saw_comment && !has_code && !line.trim().is_empty();
     LineCommentState {
-        depth_in,
-        depth_out: depth,
+        state_in,
+        state_out: BlockCommentState { depth, is_doc },
         is_comment_only,
         saw_unmatched_close,
     }
@@ -178,56 +218,56 @@ pub(crate) fn compute_line_comment_info(
     lines: &[&str],
 ) -> Vec<LineCommentInfo> {
     let mut out = Vec::with_capacity(lines.len());
-    let mut depth = 0usize;
+    let mut state_in = BlockCommentState::default();
     for &line in lines {
-        let state = scan_line_comment_state(profile, line, depth);
+        let state = scan_line_comment_state(profile, line, state_in);
         out.push(LineCommentInfo {
-            in_block_comment: state.depth_in > 0,
+            in_block_comment: state.state_in.depth > 0,
             is_comment_only: state.is_comment_only,
         });
-        depth = state.depth_out;
+        state_in = state.state_out;
     }
     out
 }
 
-/// Advances `depth_in` across a single source line for languages with
-/// `/* ... */` block comments. Returns `0` immediately when the language does
-/// not support block comments.
-pub(crate) fn advance_block_comment_depth(
+/// Advances `state_in` across a single source line for languages with
+/// `/* ... */` block comments. Returns `BlockCommentState::default()`
+/// immediately when the language does not support block comments.
+pub(crate) fn advance_block_comment_state(
     profile: &LangProfile,
     line: &str,
-    depth_in: usize,
-) -> usize {
+    state_in: BlockCommentState,
+) -> BlockCommentState {
     if !profile.block_comment {
-        return 0;
+        return BlockCommentState::default();
     }
-    scan_line_comment_state(profile, line, depth_in).depth_out
+    scan_line_comment_state(profile, line, state_in).state_out
 }
 
-/// Computes incoming block-comment nesting depth for every line of a complete
-/// file snapshot, starting at depth `0`. Returns an empty `Vec` when the
-/// language does not support block comments.
-pub(crate) fn compute_block_comment_depths<S: AsRef<str>>(
+/// Computes incoming block-comment state for every line of a complete file
+/// snapshot, starting at `BlockCommentState::default()`. Returns an empty `Vec`
+/// when the language does not support block comments.
+pub(crate) fn compute_block_comment_states<S: AsRef<str>>(
     profile: &LangProfile,
     lines: &[S],
-) -> Vec<usize> {
+) -> Vec<BlockCommentState> {
     if !profile.block_comment {
         return Vec::new();
     }
     let mut out = Vec::with_capacity(lines.len());
-    let mut depth = 0usize;
+    let mut state_in = BlockCommentState::default();
     for line in lines {
-        out.push(depth);
-        depth = scan_line_comment_state(profile, line.as_ref(), depth).depth_out;
+        out.push(state_in);
+        state_in = scan_line_comment_state(profile, line.as_ref(), state_in).state_out;
     }
     out
 }
 
 /// Computes per-line comment states for one side of a diff hunk without a full
 /// file snapshot. When an unmatched closing `*/` appears outside strings and
-/// line comments, retries with incremented initial block-comment depth so all
-/// lines from hunk start until the matching `*/` are marked as comments
-/// regardless of leading `*`.
+/// line comments, retries with incremented initial plain block-comment depth so
+/// all lines from hunk start until the matching `*/` are marked as comments
+/// regardless of leading `*`, without risking false-positive doc tags.
 fn scan_hunk_side_states<S: AsRef<str>>(
     profile: &LangProfile,
     lines: &[S],
@@ -243,13 +283,13 @@ fn scan_hunk_side_states<S: AsRef<str>>(
     let mut init_depth = 0usize;
     loop {
         let mut out = Vec::with_capacity(lines.len());
-        let mut depth = init_depth;
+        let mut cur_state = BlockCommentState::plain(init_depth);
         let mut saw_unmatched_close = false;
         for line in lines {
-            let state = scan_line_comment_state(profile, line.as_ref(), depth);
+            let state = scan_line_comment_state(profile, line.as_ref(), cur_state);
             saw_unmatched_close |= state.saw_unmatched_close;
             out.push(state);
-            depth = state.depth_out;
+            cur_state = state.state_out;
         }
         if !saw_unmatched_close || init_depth >= max_depth {
             return out;
@@ -270,26 +310,25 @@ pub(crate) fn compute_hunk_side_comment_info(
     scan_hunk_side_states(profile, lines)
         .into_iter()
         .map(|state| LineCommentInfo {
-            in_block_comment: state.depth_in > 0,
+            in_block_comment: state.state_in.depth > 0,
             is_comment_only: state.is_comment_only,
         })
         .collect()
 }
 
-/// Computes incoming block-comment nesting depths for one side of a diff hunk
-/// without a full file snapshot, back-marking lines before unmatched closing
-/// `*/`. Returns an empty `Vec` when the language does not support block
-/// comments.
-pub(crate) fn compute_hunk_block_comment_depths<S: AsRef<str>>(
+/// Computes incoming block-comment states for one side of a diff hunk without a
+/// full file snapshot, back-marking lines before unmatched closing `*/`.
+/// Returns an empty `Vec` when the language does not support block comments.
+pub(crate) fn compute_hunk_block_comment_states<S: AsRef<str>>(
     profile: &LangProfile,
     lines: &[S],
-) -> Vec<usize> {
+) -> Vec<BlockCommentState> {
     if !profile.block_comment {
         return Vec::new();
     }
     scan_hunk_side_states(profile, lines)
         .into_iter()
-        .map(|state| state.depth_in)
+        .map(|state| state.state_in)
         .collect()
 }
 

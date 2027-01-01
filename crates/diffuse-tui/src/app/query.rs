@@ -3,7 +3,7 @@
 use crate::{
     core::{
         parse::RowKind,
-        pipeline::context_line_runs_with_depth,
+        pipeline::context_line_runs_with_state,
         wire::{OutputFile, OutputRow, OutputRun, PipelineOutput},
     },
     types::{FlatRow, FlatRowKind, ModRowKey},
@@ -112,16 +112,16 @@ impl AppState {
             return runs.clone();
         }
         let ext = diffuse_syntax::registry::lang_ext_for_path(&f.path).unwrap_or("");
-        let depth = diffuse_syntax::registry::lang_profile(ext)
+        let state = diffuse_syntax::registry::lang_profile(ext)
             .filter(|p| p.block_comment)
             .map(|p| {
-                f.new_content
-                    .iter()
-                    .take(line_idx)
-                    .fold(0usize, |d, l| p.advance_block_comment_depth(l, d))
+                f.new_content.iter().take(line_idx).fold(
+                    diffuse_syntax::profile::BlockCommentState::default(),
+                    |s, l| p.advance_block_comment_state(l, s),
+                )
             })
-            .unwrap_or(0);
-        context_line_runs_with_depth(line_text, Some(line_num), ext, depth)
+            .unwrap_or_default();
+        context_line_runs_with_state(line_text, Some(line_num), ext, state)
     }
 
     pub(crate) fn flat_pos_of_coord(

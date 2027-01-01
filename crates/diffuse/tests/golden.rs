@@ -4431,8 +4431,8 @@ fn test_calcus_javascript_multiline_jsdoc_comment_highlighting() {
         open.runs
     );
 
-    // Continuation lines with prose, blank `*`, and `@param`/`@returns` tags.
-    for nl in [74u32, 75, 76, 77, 78] {
+    // Continuation lines with prose, blank `*`, and closing `*/`.
+    for nl in [74u32, 75, 78] {
         let row = row_at_new(nl);
         let mut saw_comment = false;
         let mut in_backtick = false;
@@ -4464,6 +4464,168 @@ fn test_calcus_javascript_multiline_jsdoc_comment_highlighting() {
             saw_comment,
             "JSDoc line {nl} must contain a Comment run: {:?}",
             row.runs
+        );
+    }
+
+    // JSDoc `@param` / `@returns` / `@type` tags highlight as Attribute along
+    // with `{Type}` expressions, param names, and optional `[name=default]`
+    // specs, while trailing prose descriptions stay Comment.
+    let line76 = row_at_new(76);
+    assert!(
+        line76
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Attribute && r.text == "@param"),
+        "JSDoc line 76 must highlight `@param` as Attribute: {:?}",
+        line76.runs
+    );
+    assert!(
+        line76
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Punctuation && r.text == "{"),
+        "JSDoc line 76 must highlight `{{` as Punctuation: {:?}",
+        line76.runs
+    );
+    assert!(
+        line76
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Type && r.text == "number"),
+        "JSDoc line 76 must highlight `number` as Type: {:?}",
+        line76.runs
+    );
+    assert!(
+        line76
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Default && r.text == "x"),
+        "JSDoc line 76 must highlight param `x` as Default: {:?}",
+        line76.runs
+    );
+
+    let line77 = row_at_new(77);
+    assert!(
+        line77
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Attribute && r.text == "@returns"),
+        "JSDoc line 77 must highlight `@returns` as Attribute: {:?}",
+        line77.runs
+    );
+    assert!(
+        line77
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Type && r.text == "number"),
+        "JSDoc line 77 must highlight `number` as Type: {:?}",
+        line77.runs
+    );
+
+    let line87 = row_at_new(87);
+    for (color, needle) in [
+        (TokenColor::Attribute, "@param"),
+        (TokenColor::Type, "number"),
+        (TokenColor::Operator, "|"),
+        (TokenColor::Literal, "null"),
+        (TokenColor::Default, "col"),
+        (TokenColor::Operator, "="),
+        (TokenColor::Punctuation, "]"),
+    ] {
+        assert!(
+            line87
+                .runs
+                .iter()
+                .any(|r| r.color == color && r.text.trim() == needle),
+            "JSDoc line 87 must contain ({color:?}, {needle:?}): {:?}",
+            line87.runs
+        );
+    }
+
+    let line111 = row_at_new(111);
+    assert!(
+        line111
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Attribute && r.text == "@type"),
+        "single-line JSDoc line 111 must highlight `@type` as Attribute: {:?}",
+        line111.runs
+    );
+    assert!(
+        line111
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Comment && r.text == "/** "),
+        "single-line JSDoc line 111 must keep `/** ` as Comment: {:?}",
+        line111.runs
+    );
+    assert!(
+        line111
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Type && r.text == "number"),
+        "single-line JSDoc line 111 must highlight `number` as Type: {:?}",
+        line111.runs
+    );
+    assert!(
+        line111
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Comment && r.text == " */"),
+        "single-line JSDoc line 111 must keep ` */` as Comment: {:?}",
+        line111.runs
+    );
+
+    let line118 = row_at_new(118);
+    assert!(
+        line118
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Default && r.text == "im"),
+        "JSDoc line 118 must highlight `im` as Default: {:?}",
+        line118.runs
+    );
+    assert!(
+        line118
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Number && r.text == "0"),
+        "JSDoc line 118 must highlight `0` as Number: {:?}",
+        line118.runs
+    );
+    assert!(
+        line118
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Comment && r.text == " Imaginary component."),
+        "JSDoc line 118 must keep trailing description as Comment: {:?}",
+        line118.runs
+    );
+
+    let line183 = row_at_new(183);
+    let param_count = line183
+        .runs
+        .iter()
+        .filter(|r| r.color == TokenColor::Attribute && r.text == "@param")
+        .count();
+    assert_eq!(
+        param_count, 2,
+        "single-line JSDoc line 183 must highlight both `@param` tags as Attribute: {:?}",
+        line183.runs
+    );
+    for (color, needle) in [
+        (TokenColor::Type, "Complex"),
+        (TokenColor::Default, "rhs"),
+        (TokenColor::Default, "col"),
+        (TokenColor::Literal, "null"),
+    ] {
+        assert!(
+            line183
+                .runs
+                .iter()
+                .any(|r| r.color == color && r.text.trim() == needle),
+            "JSDoc line 183 must contain ({color:?}, {needle:?}): {:?}",
+            line183.runs
         );
     }
 
