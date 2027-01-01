@@ -441,7 +441,7 @@ fn for_each_classified_token_dyn<'a>(
         let tok = &text[start..end];
         let next = text[end..].chars().next();
         let is_comment = (profile.hash_comment && tok.starts_with('#'))
-            || tok.starts_with("//")
+            || (profile.line_comment && tok.starts_with("//"))
             || (profile.block_comment && tok.starts_with("/*"));
         if is_comment {
             expect_pp_directive = false;
@@ -566,7 +566,12 @@ fn for_each_classified_token_dyn<'a>(
         {
             TokenColor::Number
         } else if is_ident_token(tok) {
-            if profile.is_builtin_type(tok) {
+            if profile.name == "perl"
+                && start > 0
+                && matches!(text.as_bytes()[start - 1], b'$' | b'@' | b'%')
+            {
+                TokenColor::Default
+            } else if profile.is_builtin_type(tok) {
                 TokenColor::Type
             } else if profile.is_keyword(tok)
                 || profile.is_operator_keyword(tok)

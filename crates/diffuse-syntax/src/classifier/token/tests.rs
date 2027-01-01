@@ -1876,3 +1876,155 @@ fn slash_regex_literal_and_division_disambiguation() {
         }
     }
 }
+
+#[test]
+fn test_perl_syntax_highlighting() {
+    let pl = lang_profile("pl").expect("perl profile registered");
+    assert_eq!(pl.name, "perl");
+
+    // Keywords.
+    for kw in [
+        "use", "my", "sub", "return", "elsif", "unless", "try", "catch", "package", "bless", "die",
+    ] {
+        let line = format!("{kw} ");
+        let toks = colors_of(&line, Some(pl));
+        assert_eq!(
+            toks.first().copied(),
+            Some((TokenColor::Keyword, kw)),
+            "expected keyword {kw:?}, got {toks:?}"
+        );
+    }
+
+    // Operator keywords.
+    for op in [
+        "and", "cmp", "eq", "ge", "gt", "le", "lt", "ne", "not", "or", "x", "xor",
+    ] {
+        let line = format!("$a {op} $b");
+        let toks = colors_of(&line, Some(pl));
+        assert!(
+            toks.contains(&(TokenColor::Keyword, op)),
+            "expected operator keyword {op:?}, got {toks:?}"
+        );
+    }
+
+    // Literals.
+    for lit in ["true", "false", "undef"] {
+        let line = format!("return {lit};");
+        let toks = colors_of(&line, Some(pl));
+        assert!(
+            toks.contains(&(TokenColor::Literal, lit)),
+            "expected literal {lit:?}, got {toks:?}"
+        );
+    }
+
+    // Sigil variables matching keywords/operator-keywords/uppercase stay Default.
+    for (line, ident) in [
+        ("sub foo ($class, $x, $state, $sub) {}", "class"),
+        ("sub foo ($class, $x, $state, $sub) {}", "x"),
+        ("sub foo ($class, $x, $state, $sub) {}", "state"),
+        ("sub foo ($class, $x, $state, $sub) {}", "sub"),
+        ("my @args = @ARGV;", "ARGV"),
+        ("my $home = $ENV{HOME};", "ENV"),
+    ] {
+        let toks = colors_of(line, Some(pl));
+        assert!(
+            toks.contains(&(TokenColor::Default, ident)),
+            "expected sigil variable {ident:?} in {line:?} to stay Default, got {toks:?}"
+        );
+    }
+
+    // PascalCase / ALL_CAPS bare identifiers highlight as Type.
+    for (line, ty) in [
+        ("package Calcus::Error;", "Calcus"),
+        ("package Calcus::Error;", "Error"),
+        ("return abs($x) < ZERO_SNAP;", "ZERO_SNAP"),
+    ] {
+        let toks = colors_of(line, Some(pl));
+        assert!(
+            toks.contains(&(TokenColor::Type, ty)),
+            "expected Type {ty:?} in {line:?}, got {toks:?}"
+        );
+    }
+
+    // Function calls.
+    for (line, func) in [
+        ("my $r = sqrt($x);", "sqrt"),
+        ("my $s = sprintf(\"%.2f\", $x);", "sprintf"),
+    ] {
+        let toks = colors_of(line, Some(pl));
+        assert!(
+            toks.contains(&(TokenColor::Function, func)),
+            "expected Function {func:?} in {line:?}, got {toks:?}"
+        );
+    }
+
+    // `#` comments and shebang (never Regex).
+    for cmt in ["#!/usr/bin/env perl", "# comment here"] {
+        let toks = colors_of(cmt, Some(pl));
+        assert_eq!(toks, vec![(TokenColor::Comment, cmt)]);
+    }
+
+    // Defined-or `//` is Operator, never Comment and never Regex.
+    for line in ["my $v = $a // $b / 2;", "$a // 0", "// $fallback / 2"] {
+        let toks = colors_of(line, Some(pl));
+        assert!(
+            !toks.iter().any(|&(c, _)| c == TokenColor::Comment),
+            "defined-or `//` must not be Comment in {line:?}: {toks:?}"
+        );
+        assert!(
+            !toks.iter().any(|&(c, _)| c == TokenColor::Regex),
+            "defined-or `//` must not start Regex in {line:?}: {toks:?}"
+        );
+        assert!(
+            toks.iter()
+                .filter(|&&(c, t)| c == TokenColor::Operator && t == "/")
+                .count()
+                >= 2,
+            "expected `/` operators for `//` in {line:?}: {toks:?}"
+        );
+    }
+    let fallback_re = colors_of("$a // /fallback/", Some(pl));
+    assert!(
+        fallback_re.contains(&(TokenColor::Regex, "/fallback/")),
+        "expected `/fallback/` as Regex after `//`, got {fallback_re:?}"
+    );
+
+    // Regex literals after `=~`, `!~`, `(`, `,` (including Unicode).
+    for (line, expected) in [
+        ("$s =~ /\\G[ \\t\\n\\r]+/gc", "/\\G[ \\t\\n\\r]+/gc"),
+        ("$s !~ /foo/i", "/foo/i"),
+        ("my @parts = split(/e/i, $s, 2);", "/e/i"),
+        ("$s =~ /café+/u", "/café+/u"),
+    ] {
+        let toks = colors_of(line, Some(pl));
+        assert!(
+            toks.contains(&(TokenColor::Regex, expected)),
+            "expected Regex {expected:?} in {line:?}, got {toks:?}"
+        );
+    }
+
+    // Division stays Operator, never Regex.
+    for div_line in ["my $z = $a / $b;", "my $z = ($a + $b) / 2;"] {
+        let toks = colors_of(div_line, Some(pl));
+        assert!(
+            !toks.iter().any(|&(c, _)| c == TokenColor::Regex),
+            "division must not produce Regex in {div_line:?}: {toks:?}"
+        );
+        assert!(
+            toks.contains(&(TokenColor::Operator, "/")),
+            "division `/` must be Operator in {div_line:?}: {toks:?}"
+        );
+    }
+
+    // Single-quoted and double-quoted strings.
+    let str_toks = colors_of("my $a = 'hello'; my $b = \"world\";", Some(pl));
+    assert!(str_toks.contains(&(TokenColor::String, "'hello'")));
+    assert!(str_toks.contains(&(TokenColor::String, "\"world\"")));
+
+    // Array sigil at line start is NOT an Attribute.
+    let arr_toks = colors_of("@tokens = ();", Some(pl));
+    assert!(
+        !arr_toks.iter().any(|&(c, _)| c == TokenColor::Attribute),
+        "array sigil `@tokens` must not be Attribute: {arr_toks:?}"
+    );
+}

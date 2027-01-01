@@ -61,6 +61,9 @@ discipline for any change in golden output.
 | `calcus/typescript-4` | ✅ | ✅ | 0% validated | `calcus` TypeScript stage 4 (Node 22): `Complex` class with Smith's scaled division, imaginary literals, `conj`/`re`/`im`/`arg`, and complex formatting |
 | `calcus/javascript-3` | ✅ | ✅ | 0% validated | `calcus` JavaScript stage 3 (Node 22 ESM): frozen AST factories, sticky-regex generator lexer, right-associative exponentiation, `Map`-backed constants and builtins |
 | `calcus/javascript-4` | ✅ | ✅ | 0% validated | `calcus` JavaScript stage 4 (Node 22 ESM): `Complex` class with ES2022 private `#re`/`#im` fields, imaginary literals, `conj`/`re`/`im`/`arg`, and complex formatting |
+| `calcus/perl-3` | ✅ | ✅ | 0% validated | `calcus` Perl v5.40 stage 3: hashref AST, right-associative exponentiation, constants (`pi`, `e`, `tau`), and real math builtins |
+| `calcus/perl-4` | ✅ | ✅ | 0% validated | `calcus` Perl v5.40 stage 4: `Calcus::Complex` package with Smith's scaled division, imaginary literals, `conj`/`re`/`im`/`arg`, and complex formatting |
+| `calcus/perl-5` | ✅ | ✅ | 0% validated | `calcus` Perl v5.40 stage 5: trigonometry, CLI flags, RFC-8259 JSON formatting, and module split (`calcus.pl` split into `lib/Calcus/*.pm` and `t/calcus.t`) |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`,

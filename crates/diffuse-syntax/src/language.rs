@@ -13,6 +13,7 @@ pub mod config;
 pub mod go;
 pub mod makefile;
 pub mod markdown;
+pub mod perl;
 pub mod python;
 pub mod rust;
 pub mod shell;

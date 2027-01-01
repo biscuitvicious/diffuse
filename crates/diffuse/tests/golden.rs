@@ -2657,6 +2657,9 @@ corpus_tests!(calcus_typescript_3, "calcus/typescript-3", 4);
 corpus_tests!(calcus_typescript_4, "calcus/typescript-4", 4);
 corpus_tests!(calcus_javascript_3, "calcus/javascript-3", 4);
 corpus_tests!(calcus_javascript_4, "calcus/javascript-4", 4);
+corpus_tests!(calcus_perl_3, "calcus/perl-3", 4);
+corpus_tests!(calcus_perl_4, "calcus/perl-4", 4);
+corpus_tests!(calcus_perl_5, "calcus/perl-5", 11);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -4759,4 +4762,173 @@ fn test_calcus_javascript_regex_literal_highlighting() {
             );
         }
     }
+}
+
+#[test]
+fn test_calcus_perl_syntax_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let (_, pl3) = cached_pipeline_output("calcus/perl-3");
+    let pl3_file = pl3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("perl/calcus.pl"))
+        .expect("perl/calcus.pl in calcus/perl-3");
+    let pl3_rows: Vec<&OutputRow> = pl3_file.hunks.iter().flat_map(|h| &h.rows).collect();
+
+    // `.pl` shebang must never highlight as Regex.
+    let shebang = pl3_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_line == Some(1))
+        .expect("line 1 shebang in perl-3");
+    assert!(
+        shebang.runs.iter().all(|r| r.color != TokenColor::Regex),
+        "shebang must never highlight as Regex: {:?}",
+        shebang.runs
+    );
+    assert!(
+        shebang.runs.iter().any(|r| r.color == TokenColor::Comment),
+        "shebang should highlight as Comment: {:?}",
+        shebang.runs
+    );
+
+    // Core Perl keywords and operator keywords appear in perl/calcus.pl.
+    assert!(
+        pl3_rows.iter().any(|r| {
+            r.runs.iter().any(|run| {
+                run.color == TokenColor::Keyword
+                    && matches!(
+                        run.text.trim(),
+                        "sub" | "my" | "use" | "elsif" | "unless" | "try" | "catch"
+                    )
+            })
+        }),
+        "expected Perl keywords in perl/calcus.pl"
+    );
+    assert!(
+        pl3_rows.iter().any(|r| {
+            r.runs.iter().any(|run| {
+                run.color == TokenColor::Keyword
+                    && matches!(run.text.trim(), "eq" | "ne" | "and" | "or" | "not")
+            })
+        }),
+        "expected Perl operator keywords in perl/calcus.pl"
+    );
+
+    // `=~ /\G.../gc` or `=~ /.../` regexes highlight as Regex.
+    let regex_row = pl3_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().contains("=~ /"))
+        .expect("expected `=~ /.../` row in calcus/perl-3");
+    assert!(
+        regex_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Regex),
+        "expected Regex token on `=~ /.../` row {:?}: {:?}",
+        regex_row.new_text(),
+        regex_row.runs
+    );
+
+    // Division lines stay Operator, never Regex; defined-or `//` stays Operator, never Comment/Regex.
+    for row in &pl3_rows {
+        let txt = row.new_text();
+        if txt.contains(" // ") && !txt.contains("// /") {
+            assert!(
+                row.runs
+                    .iter()
+                    .all(|r| r.color != TokenColor::Comment && r.color != TokenColor::Regex),
+                "defined-or `//` must not highlight as Comment/Regex: {txt:?} -> {:?}",
+                row.runs
+            );
+        }
+        if txt.contains(" / ") && !txt.trim_start().starts_with('#') {
+            assert!(
+                row.runs.iter().all(|r| r.color != TokenColor::Regex),
+                "division line must not contain Regex runs: {txt:?} -> {:?}",
+                row.runs
+            );
+            assert!(
+                row.runs
+                    .iter()
+                    .any(|r| r.color == TokenColor::Operator && r.text.trim() == "/"),
+                "division `/` must remain Operator: {txt:?} -> {:?}",
+                row.runs
+            );
+        }
+    }
+
+    // `calcus/perl-4`: `$class` variable must not highlight as Keyword; `package` must.
+    let (_, pl4) = cached_pipeline_output("calcus/perl-4");
+    let pl4_file = pl4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("perl/calcus.pl"))
+        .expect("perl/calcus.pl in calcus/perl-4");
+    let pl4_rows: Vec<&OutputRow> = pl4_file.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(
+        pl4_rows.iter().any(|r| {
+            r.runs
+                .iter()
+                .any(|run| run.color == TokenColor::Keyword && run.text.trim() == "package")
+        }),
+        "expected `package` keyword in calcus/perl-4"
+    );
+    let class_var_row = pl4_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().contains("$class"))
+        .expect("expected `$class` row in calcus/perl-4");
+    assert!(
+        class_var_row
+            .runs
+            .iter()
+            .filter(|run| !run.kind.is_del_like() && run.text.trim() == "class")
+            .all(|run| run.color == TokenColor::Default),
+        "`$class` identifier must stay Default: {:?} -> {:?}",
+        class_var_row.new_text(),
+        class_var_row.runs
+    );
+
+    // `calcus/perl-5`: `.pm` and `.t` files receive Perl highlighting (including `split(/e/i, ...)`).
+    let (_, pl5) = cached_pipeline_output("calcus/perl-5");
+    let pm_file = pl5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("perl/lib/Calcus/Format.pm"))
+        .expect("perl/lib/Calcus/Format.pm in calcus/perl-5");
+    let pm_rows: Vec<&OutputRow> = pm_file.hunks.iter().flat_map(|h| &h.rows).collect();
+    let split_row = pm_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().contains("split(/e/i"))
+        .expect("expected split(/e/i, ...) in Format.pm");
+    assert!(
+        split_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Regex && run.text == "/e/i"),
+        "expected `/e/i` Regex run in Format.pm: {:?}",
+        split_row.runs
+    );
+
+    let test_file = pl5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("perl/t/calcus.t"))
+        .expect("perl/t/calcus.t in calcus/perl-5");
+    assert!(
+        test_file.hunks.iter().flat_map(|h| &h.rows).any(|r| {
+            r.runs.iter().any(|run| {
+                run.color == TokenColor::Keyword && matches!(run.text.trim(), "sub" | "my" | "use")
+            })
+        }),
+        "expected Perl keyword highlighting in perl/t/calcus.t"
+    );
 }

@@ -4,7 +4,7 @@
 use std::{ffi::OsStr, path::Path, sync::LazyLock};
 
 use crate::{
-    language::{c_family, config, go, makefile, markdown, python, rust, shell, web},
+    language::{c_family, config, go, makefile, markdown, perl, python, rust, shell, web},
     profile::LangProfile,
 };
 
@@ -239,6 +239,19 @@ pub const FILE_PATTERN_RULES: &[FilePatternRule] = &[
         pattern: FilePattern::Basename("wscript"),
         ext: "py",
     },
+    // Perl (before `Makefile.*` so `Makefile.PL` resolves to Perl)
+    FilePatternRule {
+        pattern: FilePattern::Basename("Makefile.PL"),
+        ext: "pl",
+    },
+    FilePatternRule {
+        pattern: FilePattern::Basename("Build.PL"),
+        ext: "pl",
+    },
+    FilePatternRule {
+        pattern: FilePattern::Basename("cpanfile"),
+        ext: "pl",
+    },
     // Makefiles
     FilePatternRule {
         pattern: FilePattern::Basename("Makefile"),
@@ -375,6 +388,7 @@ pub fn fence_lang_ext(tag: &str) -> &str {
             "markdown" | "md" => return "md",
             "json" | "jsonc" | "jsonl" => return "json",
             "makefile" | "make" | "mk" | "gnumake" => return "mk",
+            "perl" | "pl" => return "pl",
             "ignore" | "no_run" | "should_panic" | "compile_fail" => rust_implied = true,
             "text" | "txt" | "plaintext" | "console" | "log" => return "",
             _ if p.starts_with("edition") || p.starts_with("ignore_") => rust_implied = true,
@@ -426,10 +440,13 @@ pub const REGISTERED_EXTENSIONS: &[&str] = &[
     "mk",
     "mak",
     "make",
+    "pl",
+    "pm",
+    "t",
 ];
 
 /// Returns all distinct language profiles registered in the syntax system.
-pub fn all_registered_profiles() -> [&'static LangProfile; 12] {
+pub fn all_registered_profiles() -> [&'static LangProfile; 13] {
     static RS: LazyLock<LangProfile> = LazyLock::new(rust::profile);
     static WEB: LazyLock<LangProfile> = LazyLock::new(web::profile);
     static PY: LazyLock<LangProfile> = LazyLock::new(python::profile);
@@ -442,14 +459,29 @@ pub fn all_registered_profiles() -> [&'static LangProfile; 12] {
     static YAML: LazyLock<LangProfile> = LazyLock::new(config::yaml_profile);
     static JSON: LazyLock<LangProfile> = LazyLock::new(config::json_profile);
     static MAKE: LazyLock<LangProfile> = LazyLock::new(makefile::profile);
+    static PERL: LazyLock<LangProfile> = LazyLock::new(perl::profile);
 
     [
-        &*RS, &*WEB, &*PY, &*SH, &*C, &*CPP, &*GO, &*MD, &*TOML, &*YAML, &*JSON, &*MAKE,
+        &*RS, &*WEB, &*PY, &*SH, &*C, &*CPP, &*GO, &*MD, &*TOML, &*YAML, &*JSON, &*MAKE, &*PERL,
     ]
 }
 
 pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
-    let [rs, web, py, sh, c, cpp, go, md, toml, yaml, json, make] = all_registered_profiles();
+    let [
+        rs,
+        web,
+        py,
+        sh,
+        c,
+        cpp,
+        go,
+        md,
+        toml,
+        yaml,
+        json,
+        make,
+        perl,
+    ] = all_registered_profiles();
 
     // Fence ids are LANGUAGE names (` ```rust `); the profiles are keyed by
     // the file EXTENSIONS (`rs`). Map the common aliases — and the rust
@@ -468,6 +500,7 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
         "yaml" | "yml" => Some(yaml),
         "json" | "jsonc" | "jsonl" | "ndjson" | "ipynb" | "webmanifest" | "geojson" => Some(json),
         "mk" | "mak" | "make" => Some(make),
+        "pl" | "pm" | "t" => Some(perl),
         _ => None,
     }
 }

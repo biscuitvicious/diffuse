@@ -286,6 +286,13 @@ fn test_builtin_rules_and_custom_rule_overrides() {
         ("sub/common.mk", "makefile"),
         ("build.mak", "makefile"),
         ("tasks.make", "makefile"),
+        ("calcus.pl", "perl"),
+        ("lib/Calcus/Complex.pm", "perl"),
+        ("t/calcus.t", "perl"),
+        ("Makefile.PL", "perl"),
+        ("sub/Makefile.PL", "perl"),
+        ("Build.PL", "perl"),
+        ("cpanfile", "perl"),
     ] {
         assert_eq!(
             lang_profile_for_path(path).map(|p| p.name),
@@ -295,6 +302,13 @@ fn test_builtin_rules_and_custom_rule_overrides() {
     }
 
     assert_eq!(lang_profile("c++").map(|p| p.name), Some("cpp"));
+    for alias in ["perl", "pl"] {
+        assert_eq!(
+            lang_profile(alias).map(|p| p.name),
+            Some("perl"),
+            "alias={alias}"
+        );
+    }
     for alias in ["makefile", "make", "mk", "gnumake"] {
         assert_eq!(
             lang_profile(alias).map(|p| p.name),

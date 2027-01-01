@@ -41,6 +41,8 @@ fn allows_regex_after_punct(bytes: &[u8], start_off: usize) -> bool {
         b'!' => !(start_off == 1 && bytes[0] == b'#'),
         // Avoid postfix `x++ / 2` and `x-- / 2`.
         b'+' | b'-' => !(start_off > 0 && bytes[start_off - 1] == b),
+        // Allow Perl `=~ /.../` and `!~ /.../` while rejecting JS `~/foo/bar`.
+        b'~' => start_off > 0 && matches!(bytes[start_off - 1], b'=' | b'!'),
         _ => false,
     }
 }
@@ -79,7 +81,7 @@ pub fn for_each_syntax_token_span(
             } else if profile.slash_regex
                 && allow_regex
                 && b == b'/'
-                && !(start_off > 0 && bytes[start_off - 1] == b'<')
+                && !(start_off > 0 && matches!(bytes[start_off - 1], b'<' | b'/'))
                 && let Some(end) = scan_slash_regex_bytes(bytes, i)
             {
                 next_allow_regex = false;
@@ -176,7 +178,7 @@ pub fn for_each_syntax_token_span(
             } else if profile.slash_regex
                 && allow_regex
                 && c == '/'
-                && !(start_off > 0 && raw_bytes[start_off - 1] == b'<')
+                && !(start_off > 0 && matches!(raw_bytes[start_off - 1], b'<' | b'/'))
                 && let Some(end) = scan_slash_regex(&chars, i)
             {
                 next_allow_regex = false;
