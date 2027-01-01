@@ -113,6 +113,73 @@ pub fn region_profile(region: &FenceRegion) -> Option<&'static LangProfile> {
     region.lang.as_deref().and_then(lang_profile)
 }
 
+/// Computes incoming `/* ... */` block-comment nesting depth for every line
+/// (0-indexed corresponding to `lines`), tracking `file_profile` outside fence
+/// regions and resetting to `0` at each fence region boundary.
+///
+/// Returns an empty `Vec` when neither `file_profile` nor any region profile
+/// supports block comments.
+pub fn block_comment_depths<S: AsRef<str>>(
+    lines: &[S],
+    file_profile: Option<&LangProfile>,
+    regions: &[FenceRegion],
+) -> Vec<usize> {
+    let any_block = file_profile.is_some_and(|p| p.block_comment)
+        || regions
+            .iter()
+            .any(|rg| region_profile(rg).is_some_and(|p| p.block_comment));
+    if !any_block {
+        return Vec::new();
+    }
+
+    let fence_strip = file_profile.and_then(|p| p.fence_strip.as_ref());
+    let mut out = Vec::with_capacity(lines.len());
+    let mut file_depth = 0usize;
+    let mut region_depth = 0usize;
+    let mut active_region_start: Option<u32> = None;
+
+    for (i, line) in lines.iter().enumerate() {
+        let line = line.as_ref();
+        let line_num = (i + 1) as u32;
+        if let Some(rg) = region_at(regions, line_num) {
+            if active_region_start != Some(rg.start) {
+                active_region_start = Some(rg.start);
+                region_depth = 0;
+            }
+            let effective = if let Some(strip) = fence_strip
+                && let Some(m) = strip.find(line)
+                && m.start() == 0
+                && m.end() > 0
+            {
+                &line[m.end()..]
+            } else {
+                line
+            };
+            if let Some(rp) = region_profile(rg)
+                && rp.block_comment
+            {
+                out.push(region_depth);
+                region_depth = rp.advance_block_comment_depth(effective, region_depth);
+            } else {
+                out.push(0);
+            }
+        } else {
+            active_region_start = None;
+            region_depth = 0;
+            if let Some(fp) = file_profile
+                && fp.block_comment
+            {
+                out.push(file_depth);
+                file_depth = fp.advance_block_comment_depth(line, file_depth);
+            } else {
+                out.push(0);
+            }
+        }
+    }
+
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::{ptr::addr_eq, string::ToString};
@@ -227,5 +294,71 @@ mod tests {
             line6_region.is_none(),
             "line 6 prose comment is NOT inside a code fence region"
         );
+    }
+
+    #[test]
+    fn block_comment_depths_tracks_files_and_fences() {
+        let js = lang_profile("js").unwrap();
+        let rs = lang_profile("rs").unwrap();
+        let md = lang_profile("md").unwrap();
+        let py = lang_profile("py").unwrap();
+
+        // Plain JS file.
+        let js_doc = lines(&["/**", " * body", " */", "const x = 1;"]);
+        assert_eq!(
+            block_comment_depths(&js_doc, Some(js), &[]),
+            vec![0, 1, 1, 0]
+        );
+
+        // Plain Rust file with nested `/* /* */ */`.
+        let rs_doc = lines(&[
+            "/* outer",
+            "/* inner",
+            "inner end */",
+            "outer end */",
+            "let x = 1;",
+        ]);
+        assert_eq!(
+            block_comment_depths(&rs_doc, Some(rs), &[]),
+            vec![0, 1, 2, 1, 0]
+        );
+
+        // Markdown file with fenced `js` multi-line block comment.
+        let md_doc = lines(&[
+            "# Title",
+            "```js",
+            "/**",
+            " * note",
+            " */",
+            "const a = 1;",
+            "```",
+            "after",
+        ]);
+        let md_regions = fence_regions(&md_doc, Some(md));
+        assert_eq!(
+            block_comment_depths(&md_doc, Some(md), &md_regions),
+            vec![0, 0, 0, 1, 1, 0, 0, 0]
+        );
+
+        // Rust `///` doc-comment fence containing a multi-line `/* ... */` block comment.
+        let doc_fence = lines(&[
+            "/// ```rust",
+            "/// /* open",
+            "/// inner",
+            "/// */",
+            "/// let x = 1;",
+            "/// ```",
+        ]);
+        let doc_regions = fence_regions(&doc_fence, Some(rs));
+        assert_eq!(
+            block_comment_depths(&doc_fence, Some(rs), &doc_regions),
+            vec![0, 0, 1, 1, 0, 0]
+        );
+
+        // Languages without block comments and plain markdown return empty vec.
+        let py_doc = lines(&["x = 1", "y = 2"]);
+        assert!(block_comment_depths(&py_doc, Some(py), &[]).is_empty());
+        let plain_md = lines(&["# Title", "Body"]);
+        assert!(block_comment_depths(&plain_md, Some(md), &[]).is_empty());
     }
 }

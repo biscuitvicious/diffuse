@@ -3,7 +3,7 @@
 use crate::{
     core::{
         parse::RowKind,
-        pipeline::context_line_runs,
+        pipeline::context_line_runs_with_depth,
         wire::{OutputFile, OutputRow, OutputRun, PipelineOutput},
     },
     types::{FlatRow, FlatRowKind, ModRowKey},
@@ -112,7 +112,16 @@ impl AppState {
             return runs.clone();
         }
         let ext = diffuse_syntax::registry::lang_ext_for_path(&f.path).unwrap_or("");
-        context_line_runs(line_text, Some(line_num), ext)
+        let depth = diffuse_syntax::registry::lang_profile(ext)
+            .filter(|p| p.block_comment)
+            .map(|p| {
+                f.new_content
+                    .iter()
+                    .take(line_idx)
+                    .fold(0usize, |d, l| p.advance_block_comment_depth(l, d))
+            })
+            .unwrap_or(0);
+        context_line_runs_with_depth(line_text, Some(line_num), ext, depth)
     }
 
     pub(crate) fn flat_pos_of_coord(
@@ -213,5 +222,43 @@ mod tests {
         );
         assert_eq!(AppState::flat_coord(&output, false, &fr_del), Some(1));
         assert_eq!(AppState::flat_coord(&output, false, &fr_add), Some(1));
+    }
+
+    #[test]
+    fn test_get_line_runs_tracks_multiline_block_comment() {
+        use std::path::PathBuf;
+
+        use diffuse_core::wire::OutputFile;
+        use diffuse_syntax::color::TokenColor;
+
+        let new_content = vec![
+            "/**".to_string(),
+            " * doc line".to_string(),
+            " */".to_string(),
+            "const x = 1;".to_string(),
+        ];
+        let file = OutputFile {
+            path: PathBuf::from("a.js"),
+            new_line_count: new_content.len(),
+            new_content,
+            load_state: diffuse_core::wire::FileLoadState::Loaded,
+            ..Default::default()
+        };
+
+        let line2 = AppState::get_line_runs(&file, 2, " * doc line");
+        assert!(
+            line2
+                .iter()
+                .any(|r| r.color == TokenColor::Comment && r.text == "* doc line"),
+            "expanded context line inside JS block comment must be Comment: {line2:?}"
+        );
+
+        let line4 = AppState::get_line_runs(&file, 4, "const x = 1;");
+        assert!(
+            line4
+                .iter()
+                .any(|r| r.color == TokenColor::Keyword && r.text.trim() == "const"),
+            "code line after JS block comment must highlight normally: {line4:?}"
+        );
     }
 }

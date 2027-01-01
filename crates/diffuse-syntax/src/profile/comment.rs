@@ -190,15 +190,48 @@ pub(crate) fn compute_line_comment_info(
     out
 }
 
-/// Computes syntactic comment status for one side of a diff hunk without a full
+/// Advances `depth_in` across a single source line for languages with
+/// `/* ... */` block comments. Returns `0` immediately when the language does
+/// not support block comments.
+pub(crate) fn advance_block_comment_depth(
+    profile: &LangProfile,
+    line: &str,
+    depth_in: usize,
+) -> usize {
+    if !profile.block_comment {
+        return 0;
+    }
+    scan_line_comment_state(profile, line, depth_in).depth_out
+}
+
+/// Computes incoming block-comment nesting depth for every line of a complete
+/// file snapshot, starting at depth `0`. Returns an empty `Vec` when the
+/// language does not support block comments.
+pub(crate) fn compute_block_comment_depths<S: AsRef<str>>(
+    profile: &LangProfile,
+    lines: &[S],
+) -> Vec<usize> {
+    if !profile.block_comment {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(lines.len());
+    let mut depth = 0usize;
+    for line in lines {
+        out.push(depth);
+        depth = scan_line_comment_state(profile, line.as_ref(), depth).depth_out;
+    }
+    out
+}
+
+/// Computes per-line comment states for one side of a diff hunk without a full
 /// file snapshot. When an unmatched closing `*/` appears outside strings and
 /// line comments, retries with incremented initial block-comment depth so all
 /// lines from hunk start until the matching `*/` are marked as comments
 /// regardless of leading `*`.
-pub(crate) fn compute_hunk_side_comment_info(
+fn scan_hunk_side_states<S: AsRef<str>>(
     profile: &LangProfile,
-    lines: &[&str],
-) -> Vec<LineCommentInfo> {
+    lines: &[S],
+) -> Vec<LineCommentState> {
     let max_depth = if !profile.block_comment {
         0
     } else if profile.name == "rust" {
@@ -212,13 +245,10 @@ pub(crate) fn compute_hunk_side_comment_info(
         let mut out = Vec::with_capacity(lines.len());
         let mut depth = init_depth;
         let mut saw_unmatched_close = false;
-        for &line in lines {
-            let state = scan_line_comment_state(profile, line, depth);
+        for line in lines {
+            let state = scan_line_comment_state(profile, line.as_ref(), depth);
             saw_unmatched_close |= state.saw_unmatched_close;
-            out.push(LineCommentInfo {
-                in_block_comment: state.depth_in > 0,
-                is_comment_only: state.is_comment_only,
-            });
+            out.push(state);
             depth = state.depth_out;
         }
         if !saw_unmatched_close || init_depth >= max_depth {
@@ -226,6 +256,41 @@ pub(crate) fn compute_hunk_side_comment_info(
         }
         init_depth += 1;
     }
+}
+
+/// Computes syntactic comment status for one side of a diff hunk without a full
+/// file snapshot. When an unmatched closing `*/` appears outside strings and
+/// line comments, retries with incremented initial block-comment depth so all
+/// lines from hunk start until the matching `*/` are marked as comments
+/// regardless of leading `*`.
+pub(crate) fn compute_hunk_side_comment_info(
+    profile: &LangProfile,
+    lines: &[&str],
+) -> Vec<LineCommentInfo> {
+    scan_hunk_side_states(profile, lines)
+        .into_iter()
+        .map(|state| LineCommentInfo {
+            in_block_comment: state.depth_in > 0,
+            is_comment_only: state.is_comment_only,
+        })
+        .collect()
+}
+
+/// Computes incoming block-comment nesting depths for one side of a diff hunk
+/// without a full file snapshot, back-marking lines before unmatched closing
+/// `*/`. Returns an empty `Vec` when the language does not support block
+/// comments.
+pub(crate) fn compute_hunk_block_comment_depths<S: AsRef<str>>(
+    profile: &LangProfile,
+    lines: &[S],
+) -> Vec<usize> {
+    if !profile.block_comment {
+        return Vec::new();
+    }
+    scan_hunk_side_states(profile, lines)
+        .into_iter()
+        .map(|state| state.depth_in)
+        .collect()
 }
 
 /// Strips trailing line comments (`//`, `#`) and trailing block comments

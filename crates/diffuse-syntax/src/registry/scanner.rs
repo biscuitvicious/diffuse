@@ -23,6 +23,7 @@ pub fn for_each_syntax_token_span(
     profile: &LangProfile,
     mut f: impl FnMut(usize, usize),
 ) {
+    let nested = profile.name == "rust";
     if text.is_ascii() {
         let bytes = text.as_bytes();
         let n = bytes.len();
@@ -35,7 +36,7 @@ pub fn for_each_syntax_token_span(
             {
                 scan_to_eol_bytes(bytes, i)
             } else if profile.block_comment && b == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
-                scan_block_bytes(bytes, i).unwrap_or(i + 1)
+                scan_block_bytes(bytes, i, nested)
             } else if profile.raw_hash_strings && b == b'r' {
                 scan_rust_raw_bytes(bytes, i, 1).unwrap_or_else(|| scan_ident_bytes(bytes, i))
             } else if profile.raw_hash_strings
@@ -102,7 +103,7 @@ pub fn for_each_syntax_token_span(
             {
                 scan_to_eol(&chars, i)
             } else if profile.block_comment && c == '/' && i + 1 < n && chars[i + 1].1 == '*' {
-                scan_block(&chars, i).unwrap_or(i + 1)
+                scan_block(&chars, i, nested)
             } else if profile.raw_hash_strings && c == 'r' {
                 scan_rust_raw(&chars, i, 1).unwrap_or_else(|| scan_ident(&chars, i))
             } else if profile.raw_hash_strings
@@ -175,16 +176,25 @@ fn scan_to_eol_bytes(bytes: &[u8], i: usize) -> usize {
 }
 
 #[inline(always)]
-fn scan_block_bytes(bytes: &[u8], i: usize) -> Option<usize> {
+fn scan_block_bytes(bytes: &[u8], i: usize, nested: bool) -> usize {
     let n = bytes.len();
+    let mut depth = 1usize;
     let mut j = i + 2;
     while j < n {
-        if bytes[j] == b'*' && j + 1 < n && bytes[j + 1] == b'/' {
-            return Some(j + 2);
+        if nested && bytes[j] == b'/' && j + 1 < n && bytes[j + 1] == b'*' {
+            depth += 1;
+            j += 2;
+        } else if bytes[j] == b'*' && j + 1 < n && bytes[j + 1] == b'/' {
+            depth -= 1;
+            j += 2;
+            if depth == 0 {
+                return j;
+            }
+        } else {
+            j += 1;
         }
-        j += 1;
     }
-    None
+    n
 }
 
 #[inline(always)]

@@ -2655,6 +2655,8 @@ corpus_tests!(calcus_python_4, "calcus/python-4", 4);
 corpus_tests!(calcus_python_5, "calcus/python-5", 16);
 corpus_tests!(calcus_typescript_3, "calcus/typescript-3", 4);
 corpus_tests!(calcus_typescript_4, "calcus/typescript-4", 4);
+corpus_tests!(calcus_javascript_3, "calcus/javascript-3", 4);
+corpus_tests!(calcus_javascript_4, "calcus/javascript-4", 4);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -4395,4 +4397,84 @@ fn test_linenum_u32_star_deref_pairs_as_code() {
         assert_eq!(row.old_text().trim(), expected_old);
         assert_eq!(row.new_text().trim(), expected_new);
     }
+}
+
+#[test]
+fn test_calcus_javascript_multiline_jsdoc_comment_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let (_, out) = cached_pipeline_output("calcus/javascript-4");
+    let file = out
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("javascript/calcus.js"))
+        .expect("javascript/calcus.js in calcus/javascript-4");
+    let all_rows: Vec<&OutputRow> = file.hunks.iter().flat_map(|h| &h.rows).collect();
+    let row_at_new = |nl: u32| -> &OutputRow {
+        all_rows
+            .iter()
+            .copied()
+            .find(|r| r.new_line == Some(nl))
+            .unwrap_or_else(|| panic!("expected row nl {nl}"))
+    };
+
+    // Lines 73..=78: top-level JSDoc for `snapZero`, followed by `export function snapZero(x) {`.
+    let open = row_at_new(73);
+    assert_eq!(open.new_text(), "/**");
+    assert!(
+        open.runs.iter().all(|r| r.color == TokenColor::Comment),
+        "opening `/**` must be Comment: {:?}",
+        open.runs
+    );
+
+    // Continuation lines with prose, blank `*`, and `@param`/`@returns` tags.
+    for nl in [74u32, 75, 76, 77, 78] {
+        let row = row_at_new(nl);
+        let mut saw_comment = false;
+        let mut in_backtick = false;
+        for run in &row.runs {
+            if run.color == TokenColor::Default {
+                assert!(
+                    run.text.chars().all(|c| c == ' ' || c == '\t'),
+                    "unexpected Default run on JSDoc line {nl}: {:?}",
+                    row.runs
+                );
+                continue;
+            }
+            if run.color == TokenColor::Delimiter && run.text == "`" {
+                in_backtick = !in_backtick;
+                continue;
+            }
+            if in_backtick {
+                continue;
+            }
+            assert_eq!(
+                run.color,
+                TokenColor::Comment,
+                "JSDoc line {nl} must be Comment outside inline backticks: {:?}",
+                row.runs
+            );
+            saw_comment = true;
+        }
+        assert!(
+            saw_comment,
+            "JSDoc line {nl} must contain a Comment run: {:?}",
+            row.runs
+        );
+    }
+
+    // Code immediately after `*/` resumes normal syntax highlighting.
+    let code = row_at_new(79);
+    assert!(
+        code.runs
+            .iter()
+            .any(|r| r.color == TokenColor::Keyword
+                && r.text.split_whitespace().any(|w| w == "export")),
+        "line after JSDoc close must highlight `export` as Keyword: {:?}",
+        code.runs
+    );
 }

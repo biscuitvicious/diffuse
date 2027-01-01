@@ -2738,3 +2738,88 @@ diff --git a/a.rs b/a.rs
     );
     assert_eq!(out_with_raw.raw_hunks, retained.files[0].raw_hunks);
 }
+
+#[test]
+fn hunk_only_block_comment_backmarks_until_unmatched_close() {
+    let diff = "\
+diff --git a/a.js b/a.js
+--- a/a.js
++++ b/a.js
+@@ -1,4 +1,4 @@
+  * still inside comment
+  */
+-const a = 1;
++const a = 2;
+ const b = 3;
+";
+    let out = run_pipeline_full(diff, None, None, PipelineOptions::default());
+    let rows = &out.files[0].hunks[0].rows;
+    assert_eq!(rows.len(), 4);
+
+    let line1 = &rows[0];
+    assert!(
+        line1
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Comment && r.text.contains("* still inside comment")),
+        "hunk-only line before unmatched `*/` must be Comment: {:?}",
+        line1.runs
+    );
+
+    let line2 = &rows[1];
+    assert!(
+        line2
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Comment && r.text == "*/"),
+        "closing `*/` line must be Comment: {:?}",
+        line2.runs
+    );
+
+    let line4 = &rows[3];
+    assert!(
+        line4
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Keyword && r.text.trim() == "const"),
+        "code after `*/` must highlight `const` as Keyword: {:?}",
+        line4.runs
+    );
+}
+
+#[test]
+fn render_plain_common_context_highlights_multiline_js_block_comment() {
+    let js = diffuse_syntax::registry::lang_profile("js");
+    let lines = ["/**", " * description", " */", "const x = 1;"];
+    let rows = crate::pipeline::context::render_plain_common_context(&lines, js);
+    assert_eq!(rows.len(), 4);
+    assert!(
+        rows[0].runs.iter().all(|r| r.color == TokenColor::Comment),
+        "opening `/**` must be Comment: {:?}",
+        rows[0].runs
+    );
+    assert!(
+        rows[1]
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Comment && r.text == "* description"),
+        "continuation line must be Comment: {:?}",
+        rows[1].runs
+    );
+    assert!(
+        rows[2]
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Comment && r.text == "*/"),
+        "closing `*/` must be Comment: {:?}",
+        rows[2].runs
+    );
+    assert!(
+        rows[3]
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Keyword && r.text.trim() == "const"),
+        "code after close must highlight normally: {:?}",
+        rows[3].runs
+    );
+}

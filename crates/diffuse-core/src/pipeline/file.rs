@@ -11,7 +11,7 @@ use std::{
 };
 
 use diffuse_syntax::{
-    fence::fence_regions,
+    fence::{block_comment_depths, fence_regions},
     registry::{fence_lang_ext, lang_profile, lang_profile_for_path},
 };
 
@@ -34,7 +34,7 @@ use crate::{
 
 use super::{
     PipelineOptions,
-    classify::build_hunk_output_row,
+    classify::build_hunk_output_row_with_depth,
     context::{
         note_runs, render_plain_common_context, synthesize_note_context_hunks_with_lines,
         synthesize_plain_common_context_hunk,
@@ -469,6 +469,12 @@ pub fn process_single_diff_file(
 
     let mut counts = file_counts(&f);
     let regions = fence_regions(&new_lines, profile);
+    let has_new_snapshot = new_content.is_some_and(|c| !c.is_empty());
+    let file_block_depths = if has_new_snapshot || !profile.is_some_and(|p| p.block_comment) {
+        block_comment_depths(&new_lines, profile, &regions)
+    } else {
+        Vec::new()
+    };
     let t5 = Instant::now();
     T_STAGE[4].fetch_add(
         t5.duration_since(t4).as_micros() as u64,
@@ -488,6 +494,35 @@ pub fn process_single_diff_file(
     } else {
         let map_hunk = |h: &crate::parse::Hunk| {
             let next_new_texts = precompute_next_new_texts(&h.rows);
+            let hunk_block_depths =
+                if !has_new_snapshot && let Some(p) = profile.filter(|p| p.block_comment) {
+                    let mut row_indices = Vec::new();
+                    let mut texts = Vec::new();
+                    for (i, r) in h.rows.iter().enumerate() {
+                        if r.new_line().is_some() {
+                            row_indices.push(i);
+                            texts.push(r.text());
+                        }
+                    }
+                    let depths = p.compute_hunk_block_comment_depths(&texts);
+                    let mut by_row = vec![0usize; h.rows.len()];
+                    for (row_idx, depth) in row_indices.into_iter().zip(depths) {
+                        by_row[row_idx] = depth;
+                    }
+                    by_row
+                } else {
+                    Vec::new()
+                };
+            let resolve_block_depth = |i: usize, r: &Row| -> usize {
+                if !hunk_block_depths.is_empty() {
+                    hunk_block_depths.get(i).copied().unwrap_or(0)
+                } else {
+                    r.new_line()
+                        .and_then(|nl| nl.checked_sub(1))
+                        .and_then(|idx| file_block_depths.get(idx as usize).copied())
+                        .unwrap_or(0)
+                }
+            };
             let resolve_next_line = |i: usize, r: &Row| {
                 // Plain `Del` and uncached `MovSrc` rows emit a single unstyled
                 // run without invoking the syntax classifier, so they never
@@ -506,7 +541,8 @@ pub fn process_single_diff_file(
                     .enumerate()
                     .map(|(i, r)| {
                         let next_line = resolve_next_line(i, r);
-                        build_hunk_output_row(r, next_line, profile, &regions)
+                        let depth = resolve_block_depth(i, r);
+                        build_hunk_output_row_with_depth(r, next_line, profile, &regions, depth)
                     })
                     .collect()
             } else {
@@ -515,7 +551,8 @@ pub fn process_single_diff_file(
                     .enumerate()
                     .map(|(i, r)| {
                         let next_line = resolve_next_line(i, r);
-                        build_hunk_output_row(r, next_line, profile, &regions)
+                        let depth = resolve_block_depth(i, r);
+                        build_hunk_output_row_with_depth(r, next_line, profile, &regions, depth)
                     })
                     .collect()
             };

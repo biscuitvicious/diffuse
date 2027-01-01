@@ -63,7 +63,7 @@ pub fn for_each_classified_token_with_header<'a>(
     is_header: bool,
     mut f: impl FnMut(ClassifiedToken<'a>),
 ) {
-    for_each_classified_token_dyn(text, profile, HeaderHint::Known(is_header), &mut f);
+    for_each_classified_token_dyn(text, profile, HeaderHint::Known(is_header), 0, &mut f);
 }
 
 #[inline]
@@ -338,10 +338,33 @@ fn classify_attr_token(
     }
 }
 
+/// Scans a line that begins inside an open `/* ... */` block comment at
+/// `depth_in`, returning the byte offset immediately after the matching `*/`
+/// (or `text.len()` if the comment remains open past end-of-line).
+fn scan_block_comment_continuation_end(text: &str, depth_in: usize, nested: bool) -> usize {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut depth = depth_in;
+    let mut i = 0usize;
+    while i < len && depth > 0 {
+        if nested && bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            depth += 1;
+            i += 2;
+        } else if bytes[i] == b'*' && i + 1 < len && bytes[i + 1] == b'/' {
+            depth -= 1;
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    i
+}
+
 fn for_each_classified_token_dyn<'a>(
     text: &'a str,
     profile: Option<&LangProfile>,
     mut header_hint: HeaderHint<'_>,
+    block_comment_depth: usize,
     f: &mut dyn FnMut(ClassifiedToken<'a>),
 ) {
     let Some(profile) = profile else {
@@ -360,6 +383,30 @@ fn for_each_classified_token_dyn<'a>(
         });
         return;
     }
+    let text = if block_comment_depth > 0 && profile.block_comment {
+        let nested = profile.name == "rust";
+        let comment_end = scan_block_comment_continuation_end(text, block_comment_depth, nested);
+        let comment_slice = &text[..comment_end];
+        let body = comment_slice.trim_start_matches([' ', '\t']);
+        let ws_len = comment_slice.len() - body.len();
+        if ws_len > 0 {
+            f(ClassifiedToken {
+                color: TokenColor::Default,
+                sgr: None,
+                text: &comment_slice[..ws_len],
+            });
+        }
+        if !body.is_empty() {
+            let is_header = header_hint.resolve();
+            for_each_comment_with_backticks(body, profile, is_header, f);
+        }
+        if comment_end >= text.len() {
+            return;
+        }
+        &text[comment_end..]
+    } else {
+        text
+    };
     let has_go_attr = profile.attribute_prefixes.contains(&"//go:");
     let has_rust_attr = profile.attribute_prefixes.contains(&"#[");
     let has_double_bracket_attr = profile.attribute_prefixes.contains(&"[[");
@@ -382,7 +429,7 @@ fn for_each_classified_token_dyn<'a>(
         let next = text[end..].chars().next();
         let is_comment = (profile.hash_comment && tok.starts_with('#'))
             || tok.starts_with("//")
-            || tok.starts_with("/*");
+            || (profile.block_comment && tok.starts_with("/*"));
         if is_comment {
             expect_pp_directive = false;
             if has_go_attr && tok.starts_with("//go:") {
@@ -625,6 +672,7 @@ fn for_each_comment_with_backticks<'a>(
                     t.text,
                     Some(inner_prof),
                     HeaderHint::Known(false),
+                    0,
                     &mut |mut it| {
                         if it.sgr.is_none() {
                             it.sgr = parent_sgr;
@@ -665,7 +713,7 @@ fn for_each_backtick_token_dyn<'a>(
             text: "`",
         });
         let inner = &m.as_str()[1..m.as_str().len() - 1];
-        for_each_classified_token_dyn(inner, Some(profile), HeaderHint::Known(false), f);
+        for_each_classified_token_dyn(inner, Some(profile), HeaderHint::Known(false), 0, f);
         f(ClassifiedToken {
             color: TokenColor::Delimiter,
             sgr: None,
@@ -696,6 +744,17 @@ pub fn for_each_line_classified_token_with_next<'a>(
     next_line: Option<&str>,
     file_profile: Option<&LangProfile>,
     region: Option<&FenceRegion>,
+    f: impl FnMut(ClassifiedToken<'a>),
+) {
+    for_each_line_classified_token_with_context(text, next_line, file_profile, region, 0, f);
+}
+
+pub fn for_each_line_classified_token_with_context<'a>(
+    text: &'a str,
+    next_line: Option<&str>,
+    file_profile: Option<&LangProfile>,
+    region: Option<&FenceRegion>,
+    block_comment_depth: usize,
     mut f: impl FnMut(ClassifiedToken<'a>),
 ) {
     let hint = HeaderHint::Lazy(next_line);
@@ -716,12 +775,20 @@ pub fn for_each_line_classified_token_with_next<'a>(
                             sgr: None,
                             text: &text[..m.end()],
                         });
-                        for_each_classified_token_dyn(&text[m.end()..], Some(p), hint, &mut f);
+                        for_each_classified_token_dyn(
+                            &text[m.end()..],
+                            Some(p),
+                            hint,
+                            block_comment_depth,
+                            &mut f,
+                        );
                         return;
                     }
-                    for_each_classified_token_dyn(text, Some(p), hint, &mut f);
+                    for_each_classified_token_dyn(text, Some(p), hint, block_comment_depth, &mut f);
                 }
-                _ => for_each_classified_token_dyn(text, profile, hint, &mut f),
+                _ => {
+                    for_each_classified_token_dyn(text, profile, hint, block_comment_depth, &mut f)
+                }
             }
         }
         None => {
@@ -729,7 +796,13 @@ pub fn for_each_line_classified_token_with_next<'a>(
                 let is_header = next_line.is_some_and(is_line_alignment_row);
                 for_each_markdown_token_with_header(text, is_header, f);
             } else {
-                for_each_classified_token_dyn(text, file_profile, hint, &mut f);
+                for_each_classified_token_dyn(
+                    text,
+                    file_profile,
+                    hint,
+                    block_comment_depth,
+                    &mut f,
+                );
             }
         }
     }
@@ -741,6 +814,24 @@ pub fn classify_line<'a>(
     region: Option<&FenceRegion>,
 ) -> Vec<ClassifiedToken<'a>> {
     classify_line_with_next(text, None, file_profile, region)
+}
+
+pub fn classify_line_with_depth<'a>(
+    text: &'a str,
+    file_profile: Option<&LangProfile>,
+    region: Option<&FenceRegion>,
+    block_comment_depth: usize,
+) -> Vec<ClassifiedToken<'a>> {
+    let mut out = Vec::new();
+    for_each_line_classified_token_with_context(
+        text,
+        None,
+        file_profile,
+        region,
+        block_comment_depth,
+        |t| out.push(t),
+    );
+    out
 }
 
 pub fn classify_line_with_next<'a>(

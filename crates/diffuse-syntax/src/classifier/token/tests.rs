@@ -1316,3 +1316,98 @@ fn test_typescript_keywords_classification() {
         "expected `namespace` in web::DECLARATIONS"
     );
 }
+
+#[test]
+fn multiline_block_comment_opening_continuation_and_nesting() {
+    let js = lang_profile("js").unwrap();
+    let rs = lang_profile("rs").unwrap();
+    let py = lang_profile("py").unwrap();
+
+    // Unclosed opening `/* ...` (ASCII and Unicode) runs to EOL as Comment.
+    assert_eq!(
+        colors_of("/* opening note", Some(js)),
+        vec![(TokenColor::Comment, "/* opening note")]
+    );
+    assert_eq!(
+        colors_of("/* café — note", Some(js)),
+        vec![(TokenColor::Comment, "/* café — note")]
+    );
+
+    // Continuation line at depth 1: leading whitespace Default, body Comment.
+    let cont = classify_line_with_depth(" * @param {number} x", Some(js), None, 1);
+    assert_eq!(
+        cont.iter().map(|t| (t.color, t.text)).collect::<Vec<_>>(),
+        vec![
+            (TokenColor::Default, " "),
+            (TokenColor::Comment, "* @param {number} x"),
+        ]
+    );
+
+    // Whitespace-only continuation line stays Default.
+    let blank = classify_line_with_depth("   ", Some(js), None, 1);
+    assert_eq!(
+        blank.iter().map(|t| (t.color, t.text)).collect::<Vec<_>>(),
+        vec![(TokenColor::Default, "   ")]
+    );
+
+    // Inline backtick code inside a continuation line keeps accent delimiters + inner code.
+    let bt = classify_line_with_depth(" * Uses `const` here", Some(js), None, 1);
+    let bt_pairs: Vec<_> = bt.iter().map(|t| (t.color, t.text)).collect();
+    assert!(bt_pairs.contains(&(TokenColor::Default, " ")));
+    assert!(bt_pairs.contains(&(TokenColor::Comment, "* Uses ")));
+    assert!(bt_pairs.contains(&(TokenColor::Delimiter, "`")));
+    assert!(bt_pairs.contains(&(TokenColor::Keyword, "const")));
+    assert!(bt_pairs.contains(&(TokenColor::Comment, " here")));
+
+    // Mid-line close followed by code.
+    let close_code = classify_line_with_depth(" */ const x = 1;", Some(js), None, 1);
+    let cc_pairs: Vec<_> = close_code.iter().map(|t| (t.color, t.text)).collect();
+    assert_eq!(cc_pairs[0], (TokenColor::Default, " "));
+    assert_eq!(cc_pairs[1], (TokenColor::Comment, "*/"));
+    assert!(cc_pairs.contains(&(TokenColor::Keyword, "const")));
+    assert!(cc_pairs.contains(&(TokenColor::Number, "1")));
+
+    // Mid-line close followed by code and another unclosed `/*`.
+    let close_reopen = classify_line_with_depth(" */ const x = 1; /* next", Some(js), None, 1);
+    let cr_pairs: Vec<_> = close_reopen.iter().map(|t| (t.color, t.text)).collect();
+    assert_eq!(cr_pairs[1], (TokenColor::Comment, "*/"));
+    assert!(cr_pairs.contains(&(TokenColor::Keyword, "const")));
+    assert_eq!(
+        cr_pairs.last().copied(),
+        Some((TokenColor::Comment, "/* next"))
+    );
+
+    // Rust nested block comments: single-line and multi-line depth 2 / depth 1.
+    let rs_single = colors_of("/* outer /* inner */ still */ let x = 1;", Some(rs));
+    assert_eq!(
+        rs_single[0],
+        (TokenColor::Comment, "/* outer /* inner */ still */")
+    );
+    assert!(rs_single.contains(&(TokenColor::Keyword, "let")));
+
+    let rs_d2 = classify_line_with_depth("still inner */ still outer", Some(rs), None, 2);
+    assert_eq!(
+        rs_d2.iter().map(|t| (t.color, t.text)).collect::<Vec<_>>(),
+        vec![(TokenColor::Comment, "still inner */ still outer")]
+    );
+
+    let rs_d1 = classify_line_with_depth("*/ let x = 1;", Some(rs), None, 1);
+    let rs_d1_pairs: Vec<_> = rs_d1.iter().map(|t| (t.color, t.text)).collect();
+    assert_eq!(rs_d1_pairs[0], (TokenColor::Comment, "*/"));
+    assert!(rs_d1_pairs.contains(&(TokenColor::Keyword, "let")));
+
+    // Non-nesting JS block comment closes at the first `*/`.
+    let js_non_nested = colors_of("/* outer /* inner */ const x = 1;", Some(js));
+    assert_eq!(
+        js_non_nested[0],
+        (TokenColor::Comment, "/* outer /* inner */")
+    );
+    assert!(js_non_nested.contains(&(TokenColor::Keyword, "const")));
+
+    // Non-block-comment language ignores `block_comment_depth > 0`.
+    let py_toks = classify_line_with_depth("def foo():", Some(py), None, 1);
+    assert_eq!(
+        (py_toks[0].color, py_toks[0].text),
+        (TokenColor::Keyword, "def")
+    );
+}

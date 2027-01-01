@@ -19,7 +19,7 @@ use crate::{
     core::{
         DEFAULT_CONTEXT_LINES,
         parse::RowKind,
-        pipeline::context_line_runs,
+        pipeline::context_line_runs_with_depth,
         wire::{OutputFile, OutputHunk, OutputRow, OutputRun},
     },
     types::{FlatRowKind, HunkMeta, ProjectionMode},
@@ -37,6 +37,7 @@ struct GapLineSpec {
     new_num: Option<u32>,
     text: String,
     precomputed_runs: Option<Vec<OutputRun>>,
+    block_comment_depth: usize,
 }
 
 struct FileGapJob {
@@ -173,6 +174,7 @@ fn gap_line_spec(
     mode: ProjectionMode,
     old_line: Option<u32>,
     new_line: Option<u32>,
+    block_depths: &[usize],
 ) -> GapLineSpec {
     let text = match mode {
         ProjectionMode::Left => old_line
@@ -202,6 +204,10 @@ fn gap_line_spec(
         .get(line_for_runs.saturating_sub(1) as usize)
         .filter(|runs| !runs.is_empty())
         .cloned();
+    let block_comment_depth = block_depths
+        .get(line_for_runs.saturating_sub(1) as usize)
+        .copied()
+        .unwrap_or(0);
     GapLineSpec {
         old_num: (mode != ProjectionMode::Right)
             .then_some(old_line)
@@ -209,6 +215,7 @@ fn gap_line_spec(
         new_num: (mode != ProjectionMode::Left).then_some(new_line).flatten(),
         text,
         precomputed_runs,
+        block_comment_depth,
     }
 }
 
@@ -221,13 +228,22 @@ fn build_file_gap_job(
     let ext = diffuse_syntax::registry::lang_ext_for_path(&f.path)
         .unwrap_or("")
         .to_string();
+    let block_depths = diffuse_syntax::registry::lang_profile(&ext)
+        .filter(|p| p.block_comment)
+        .map(|p| match mode {
+            ProjectionMode::Left => p.compute_block_comment_depths(&src.old_content),
+            ProjectionMode::Right | ProjectionMode::Unified => {
+                p.compute_block_comment_depths(&src.new_content)
+            }
+        })
+        .unwrap_or_default();
     let mut gaps = Vec::with_capacity(bounds.inter_gaps.len() + 2);
 
     let mut lead = Vec::with_capacity(bounds.lead_count);
     for k in 0..bounds.lead_count {
         let old_num = (mode != ProjectionMode::Right).then_some(bounds.merged_old_start + k as u32);
         let new_num = (mode != ProjectionMode::Left).then_some(bounds.merged_new_start + k as u32);
-        lead.push(gap_line_spec(src, mode, old_num, new_num));
+        lead.push(gap_line_spec(src, mode, old_num, new_num, &block_depths));
     }
     gaps.push(lead);
 
@@ -236,7 +252,7 @@ fn build_file_gap_job(
         for k in 0..gap_count {
             let old_num = (mode != ProjectionMode::Right).then_some(old_start + k as u32);
             let new_num = (mode != ProjectionMode::Left).then_some(new_start + k as u32);
-            inter.push(gap_line_spec(src, mode, old_num, new_num));
+            inter.push(gap_line_spec(src, mode, old_num, new_num, &block_depths));
         }
         gaps.push(inter);
     }
@@ -245,7 +261,7 @@ fn build_file_gap_job(
     for k in 0..bounds.trail_count {
         let old_num = (mode != ProjectionMode::Right).then_some(bounds.last_old + 1 + k as u32);
         let new_num = (mode != ProjectionMode::Left).then_some(bounds.last_new + 1 + k as u32);
-        trail.push(gap_line_spec(src, mode, old_num, new_num));
+        trail.push(gap_line_spec(src, mode, old_num, new_num, &block_depths));
     }
     gaps.push(trail);
 
@@ -317,7 +333,12 @@ fn run_gap_expand_worker(
                     Some(runs) => runs,
                     None => {
                         let line_num = line.new_num.or(line.old_num).unwrap_or(1);
-                        context_line_runs(&line.text, Some(line_num), &job.ext)
+                        context_line_runs_with_depth(
+                            &line.text,
+                            Some(line_num),
+                            &job.ext,
+                            line.block_comment_depth,
+                        )
                     }
                 };
                 rows.push(OutputRow {

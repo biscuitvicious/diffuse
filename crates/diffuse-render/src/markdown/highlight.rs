@@ -66,37 +66,44 @@ pub fn render_markdown_lines_with_width(
     let mut out = Vec::with_capacity(lines.len());
     let md_profile = crate::syntax::registry::lang_profile("md");
     let mut active_fence_profile: Option<&crate::syntax::profile::LangProfile> = None;
+    let mut fence_block_depth = 0usize;
     let prefix_w = crate::width::display_width(prefix);
 
     for (i, line) in lines.iter().enumerate() {
         let next_line = lines.get(i + 1).copied();
         let trimmed = line.trim();
         let is_fence_line = trimmed.starts_with("```") || trimmed.starts_with("~~~");
-        let (row_profile, close_fence_after) = if is_fence_line {
+        let (row_profile, close_fence_after, in_fence) = if is_fence_line {
             let tag = trimmed.trim_start_matches(['`', '~']).trim();
+            fence_block_depth = 0;
             if !tag.is_empty() {
                 active_fence_profile = crate::syntax::registry::lang_profile(tag);
-                (md_profile, false)
+                (md_profile, false, false)
             } else if active_fence_profile.is_some() {
-                (md_profile, true)
+                (md_profile, true, false)
             } else {
                 active_fence_profile = None;
-                (md_profile, false)
+                (md_profile, false, false)
             }
         } else if let Some(fence_prof) = active_fence_profile {
-            (Some(fence_prof), false)
+            (Some(fence_prof), false, true)
         } else {
-            (md_profile, false)
+            (md_profile, false, false)
         };
 
         let mut tokens = Vec::new();
-        crate::syntax::classifier::for_each_line_classified_token_with_next(
+        let line_depth = if in_fence { fence_block_depth } else { 0 };
+        crate::syntax::classifier::for_each_line_classified_token_with_context(
             line,
             next_line,
             row_profile,
             None,
+            line_depth,
             |t| tokens.push(t),
         );
+        if in_fence && let Some(fence_prof) = active_fence_profile {
+            fence_block_depth = fence_prof.advance_block_comment_depth(line, fence_block_depth);
+        }
         let runs: Vec<crate::core::wire::OutputRun> = tokens
             .into_iter()
             .map(|t| crate::core::wire::OutputRun {
@@ -313,5 +320,37 @@ mod tests {
             );
             assert!(line.ends_with("\x1b[0m"));
         }
+    }
+
+    #[test]
+    fn test_render_markdown_lines_fenced_js_multiline_block_comment() {
+        let md = "```js\n/**\n * doc body\n */\nconst x = 1;\n```";
+        let theme = DiffuseTheme::dark();
+        let lines = render_markdown_lines(md, &theme, true, "");
+        assert_eq!(lines.len(), 6);
+
+        let com_ansi = theme.palette[Cursor::Rest][DiffKind::Ctx]
+            .syntax
+            .token_color(TokenColor::Comment)
+            .unwrap()
+            .fg_code();
+        let kw_ansi = theme.palette[Cursor::Rest][DiffKind::Ctx]
+            .syntax
+            .token_color(TokenColor::Keyword)
+            .unwrap()
+            .fg_code();
+
+        for idx in [1, 2, 3] {
+            assert!(
+                lines[idx].contains(&com_ansi),
+                "fenced JS block-comment line {idx} must be colored as Comment: {:?}",
+                lines[idx]
+            );
+        }
+        assert!(
+            lines[4].contains(&kw_ansi),
+            "code after JS block comment must be colored as Keyword: {:?}",
+            lines[4]
+        );
     }
 }

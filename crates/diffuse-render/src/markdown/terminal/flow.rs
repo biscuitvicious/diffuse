@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     syntax::{
-        classifier::for_each_line_classified_token,
+        classifier::for_each_line_classified_token_with_context,
         markdown::{Block, ColumnAlign, Inline, ListMarker, Span},
         profile::SGR_BOLD,
         registry::lang_profile,
@@ -145,18 +145,29 @@ impl Renderer {
                     self.flush_blank(indent, bars, out, pending_blank);
                     let profile = lang.as_deref().and_then(lang_profile);
                     let avail = self.avail(indent, bars);
+                    let mut block_depth = 0usize;
                     for code_line in lines {
                         let mut runs = Vec::new();
-                        for_each_line_classified_token(code_line, profile, None, |t| {
-                            runs.push(Run {
-                                color: t.color,
-                                sgr: t.sgr,
-                                underline: false,
-                                strike: false,
-                                dim: false,
-                                text: Cow::Owned(t.text.to_string()),
-                            });
-                        });
+                        for_each_line_classified_token_with_context(
+                            code_line,
+                            None,
+                            profile,
+                            None,
+                            block_depth,
+                            |t| {
+                                runs.push(Run {
+                                    color: t.color,
+                                    sgr: t.sgr,
+                                    underline: false,
+                                    strike: false,
+                                    dim: false,
+                                    text: Cow::Owned(t.text.to_string()),
+                                });
+                            },
+                        );
+                        if let Some(p) = profile {
+                            block_depth = p.advance_block_comment_depth(code_line, block_depth);
+                        }
                         if runs.is_empty() {
                             out.push(VisualLine {
                                 bars,

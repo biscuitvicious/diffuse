@@ -5,7 +5,7 @@ use std::{borrow::Cow, mem};
 use diffuse_syntax::{
     classifier::{
         ClassifiedToken, for_each_classified_token, for_each_classified_token_with_header,
-        for_each_line_classified_token_with_next, for_each_markdown_token_with_header,
+        for_each_line_classified_token_with_context, for_each_markdown_token_with_header,
         is_line_alignment_row,
     },
     color::TokenColor,
@@ -42,6 +42,16 @@ pub fn colored_runs_with_next(
     profile: Option<&LangProfile>,
     regions: &[FenceRegion],
 ) -> Vec<OutputRun> {
+    colored_runs_with_context(r, next_line, profile, regions, 0)
+}
+
+pub fn colored_runs_with_context(
+    r: &Row,
+    next_line: Option<&str>,
+    profile: Option<&LangProfile>,
+    regions: &[FenceRegion],
+    block_comment_depth: usize,
+) -> Vec<OutputRun> {
     let mut out = Vec::new();
     let new_line = r.new_line();
     let region = new_line.and_then(|n| region_at(regions, n));
@@ -56,16 +66,24 @@ pub fn colored_runs_with_next(
             } else {
                 RunKind::Ctx
             };
-            for_each_ctx_line_token(r.text(), new_line, next_line, profile, regions, |t| {
-                if !t.text.is_empty() {
-                    out.push(OutputRun {
-                        kind,
-                        color: t.color,
-                        sgr: t.sgr,
-                        text: token_cow(t.text),
-                    });
-                }
-            });
+            for_each_ctx_line_token(
+                r.text(),
+                new_line,
+                next_line,
+                profile,
+                regions,
+                block_comment_depth,
+                |t| {
+                    if !t.text.is_empty() {
+                        out.push(OutputRun {
+                            kind,
+                            color: t.color,
+                            sgr: t.sgr,
+                            text: token_cow(t.text),
+                        });
+                    }
+                },
+            );
         } else if !r.text().is_empty() {
             out.push(OutputRun {
                 kind: RunKind::Del,
@@ -97,13 +115,21 @@ pub fn colored_runs_with_next(
     CTX_SCRATCH.with(|cell| {
         let mut full_tokens = cell.borrow_mut();
         full_tokens.clear();
-        for_each_ctx_line_token(&target_text, new_line, next_line, profile, regions, |t| {
-            // Safety: tokens are only accessed within this block while
-            // target_text is alive.
-            let tok_static =
-                unsafe { mem::transmute::<ClassifiedToken<'_>, ClassifiedToken<'static>>(t) };
-            full_tokens.push(tok_static);
-        });
+        for_each_ctx_line_token(
+            &target_text,
+            new_line,
+            next_line,
+            profile,
+            regions,
+            block_comment_depth,
+            |t| {
+                // Safety: tokens are only accessed within this block while
+                // target_text is alive.
+                let tok_static =
+                    unsafe { mem::transmute::<ClassifiedToken<'_>, ClassifiedToken<'static>>(t) };
+                full_tokens.push(tok_static);
+            },
+        );
 
         let mut add_pos = 0usize;
         for run in merged_runs_with_profile(r, profile) {
@@ -224,6 +250,7 @@ pub(crate) fn for_each_ctx_line_token<'a>(
     next_line: Option<&str>,
     profile: Option<&LangProfile>,
     regions: &[FenceRegion],
+    block_comment_depth: usize,
     mut f: impl FnMut(ClassifiedToken<'a>),
 ) {
     let is_delimiter = if regions.is_empty() {
@@ -263,7 +290,14 @@ pub(crate) fn for_each_ctx_line_token<'a>(
         return;
     }
     let region = new_line.and_then(|n| region_at(regions, n));
-    for_each_line_classified_token_with_next(text, next_line, profile, region, f);
+    for_each_line_classified_token_with_context(
+        text,
+        next_line,
+        profile,
+        region,
+        block_comment_depth,
+        f,
+    );
 }
 
 #[cfg(test)]
@@ -274,7 +308,7 @@ pub(crate) fn classify_ctx_line<'a>(
     regions: &[FenceRegion],
 ) -> Vec<ClassifiedToken<'a>> {
     let mut out = Vec::new();
-    for_each_ctx_line_token(text, new_line, None, profile, regions, |t| out.push(t));
+    for_each_ctx_line_token(text, new_line, None, profile, regions, 0, |t| out.push(t));
     out
 }
 
@@ -320,18 +354,37 @@ fn for_each_sliced_token<'a>(
 /// Tokenizes and classifies a single context line into styled `OutputRun`s
 /// based on file extension and line number.
 pub fn context_line_runs(line_text: &str, line_num: Option<u32>, ext: &str) -> Vec<OutputRun> {
+    context_line_runs_with_depth(line_text, line_num, ext, 0)
+}
+
+/// Tokenizes and classifies a single context line into styled `OutputRun`s
+/// given the incoming multi-line `/* ... */` block-comment depth.
+pub fn context_line_runs_with_depth(
+    line_text: &str,
+    line_num: Option<u32>,
+    ext: &str,
+    block_comment_depth: usize,
+) -> Vec<OutputRun> {
     let profile = lang_profile(ext);
     let mut runs = Vec::new();
-    for_each_ctx_line_token(line_text, line_num, None, profile, &[], |tk| {
-        if !tk.text.is_empty() {
-            runs.push(OutputRun {
-                kind: crate::merge::RunKind::Ctx,
-                color: tk.color,
-                sgr: tk.sgr,
-                text: CompactString::new(tk.text),
-            });
-        }
-    });
+    for_each_ctx_line_token(
+        line_text,
+        line_num,
+        None,
+        profile,
+        &[],
+        block_comment_depth,
+        |tk| {
+            if !tk.text.is_empty() {
+                runs.push(OutputRun {
+                    kind: crate::merge::RunKind::Ctx,
+                    color: tk.color,
+                    sgr: tk.sgr,
+                    text: CompactString::new(tk.text),
+                });
+            }
+        },
+    );
     crate::wire::run::canonicalize_runs_owned(runs)
 }
 
@@ -341,13 +394,27 @@ pub fn build_hunk_output_row(
     profile: Option<&LangProfile>,
     regions: &[FenceRegion],
 ) -> OutputRow {
+    build_hunk_output_row_with_depth(r, next_line, profile, regions, 0)
+}
+
+pub fn build_hunk_output_row_with_depth(
+    r: &Row,
+    next_line: Option<&str>,
+    profile: Option<&LangProfile>,
+    regions: &[FenceRegion],
+    block_comment_depth: usize,
+) -> OutputRow {
     let (kind, mov_side, new_line, old_line) = match r {
         Row::MovSrc { line, .. } => (RowKind::Mov, Some(MovSide::Src), None, Some(line.num)),
         Row::MovTgt { line, .. } => (RowKind::Mov, Some(MovSide::Tgt), Some(line.num), None),
         _ => (r.kind(), None, r.new_line(), r.old_line()),
     };
-    let runs = crate::wire::run::canonicalize_runs_owned(colored_runs_with_next(
-        r, next_line, profile, regions,
+    let runs = crate::wire::run::canonicalize_runs_owned(colored_runs_with_context(
+        r,
+        next_line,
+        profile,
+        regions,
+        block_comment_depth,
     ));
     let indent_only_mod = matches!(r, Row::Mod { .. }) && OutputRow::is_indent_only_runs(&runs);
     let kind = if indent_only_mod { RowKind::Ctx } else { kind };

@@ -14,18 +14,27 @@ pub(super) fn scan_to_eol(chars: &[(usize, char)], i: usize) -> usize {
     j
 }
 
-/// `/*[\s\S]*?*/` — the FIRST `*/` (non-greedy). None if unterminated
-/// (the regex requires the closing `*/`; unterminated → no block match).
-pub(super) fn scan_block(chars: &[(usize, char)], i: usize) -> Option<usize> {
+/// `/* ... */` — tracks nested `/*` when `nested` is true (Rust), and runs to
+/// end-of-line when unclosed on the current line.
+pub(super) fn scan_block(chars: &[(usize, char)], i: usize, nested: bool) -> usize {
     let n = chars.len();
+    let mut depth = 1usize;
     let mut j = i + 2;
     while j < n {
-        if chars[j].1 == '*' && j + 1 < n && chars[j + 1].1 == '/' {
-            return Some(j + 2);
+        if nested && chars[j].1 == '/' && j + 1 < n && chars[j + 1].1 == '*' {
+            depth += 1;
+            j += 2;
+        } else if chars[j].1 == '*' && j + 1 < n && chars[j + 1].1 == '/' {
+            depth -= 1;
+            j += 2;
+            if depth == 0 {
+                return j;
+            }
+        } else {
+            j += 1;
         }
-        j += 1;
     }
-    None
+    n
 }
 
 /// `r#*"..."#*` / `br#*"..."#*` / `cr#*"..."#*` — Rust raw string literal.
