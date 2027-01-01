@@ -277,6 +277,7 @@ pub fn c_profile() -> LangProfile {
         raw_hash_strings: false,
         makefile: false,
         python_prefixed_strings: false,
+        slash_regex: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()
@@ -340,6 +341,7 @@ pub fn cpp_profile() -> LangProfile {
         raw_hash_strings: false,
         makefile: false,
         python_prefixed_strings: false,
+        slash_regex: false,
         non_salient: Default::default(),
     }
     .finalize_non_salient()

@@ -515,6 +515,26 @@ fn test_theme_char_literal_rendering() {
     assert_eq!(chr_light_ctx, "\x1b[38;2;16;128;67m'x'\x1b[39m");
 }
 
+#[test]
+fn test_theme_regex_rendering() {
+    yansi::enable();
+    let dark = DiffuseTheme::dark();
+    let rgx_dark_add = dark.render_token(TokenColor::Regex, "/a/g", "add", None, None);
+    let rgx_dark_del = dark.render_token(TokenColor::Regex, "/a/g", "del", None, None);
+    let rgx_dark_ctx = dark.render_token(TokenColor::Regex, "/a/g", "ctx", None, None);
+    assert_eq!(rgx_dark_add, "\x1b[38;5;210m/a/g\x1b[39m");
+    assert_eq!(rgx_dark_del, "\x1b[38;5;217m/a/g\x1b[39m");
+    assert_eq!(rgx_dark_ctx, "\x1b[38;5;210m/a/g\x1b[39m");
+
+    let light = DiffuseTheme::light();
+    let rgx_light_add = light.render_token(TokenColor::Regex, "/a/g", "add", None, None);
+    let rgx_light_del = light.render_token(TokenColor::Regex, "/a/g", "del", None, None);
+    let rgx_light_ctx = light.render_token(TokenColor::Regex, "/a/g", "ctx", None, None);
+    assert_eq!(rgx_light_add, "\x1b[38;2;184;37;42m/a/g\x1b[39m");
+    assert_eq!(rgx_light_del, "\x1b[38;2;184;37;42m/a/g\x1b[39m");
+    assert_eq!(rgx_light_ctx, "\x1b[38;2;184;37;42m/a/g\x1b[39m");
+}
+
 /// Background detection must honor the environment indicators even when the
 /// output is a pipe: a redirected run inherits the background the user
 /// declared instead of falling back to dark because stdout is not a

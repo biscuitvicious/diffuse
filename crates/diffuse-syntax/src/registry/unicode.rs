@@ -37,6 +37,47 @@ pub(super) fn scan_block(chars: &[(usize, char)], i: usize, nested: bool) -> usi
     n
 }
 
+/// `/pattern/flags` — slash-delimited regex literal respecting `[...]`
+/// character classes and `\` escapes. Returns `None` if empty or unterminated.
+pub(super) fn scan_slash_regex(chars: &[(usize, char)], i: usize) -> Option<usize> {
+    let n = chars.len();
+    if i + 1 >= n || matches!(chars[i + 1].1, '/' | '*' | '\n' | '\r') {
+        return None;
+    }
+    let mut in_class = false;
+    let mut escaped = false;
+    let mut j = i + 1;
+    while j < n {
+        let c = chars[j].1;
+        if c == '\n' || c == '\r' {
+            return None;
+        }
+        if escaped {
+            escaped = false;
+            j += 1;
+            continue;
+        }
+        match c {
+            '\\' => escaped = true,
+            '[' => in_class = true,
+            ']' => in_class = false,
+            '/' if !in_class => {
+                if j == i + 1 {
+                    return None;
+                }
+                j += 1;
+                while j < n && chars[j].1.is_ascii_alphabetic() {
+                    j += 1;
+                }
+                return Some(j);
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
 /// `r#*"..."#*` / `br#*"..."#*` / `cr#*"..."#*` — Rust raw string literal.
 /// Opening `#` count must match closing `#` count; backslashes are literal.
 /// Returns `None` if malformed or unterminated.

@@ -152,6 +152,7 @@ The engine emits compact semantic color codes defined in [`crates/diffuse-syntax
 | **`ty`** | Syntax | Type names, structs, traits, and primitive types. |
 | **`str`** | Syntax | String literals. |
 | **`chr`** | Syntax | Single-character literals (e.g. `'c'`, `'\n'`). |
+| **`rgx`** | Syntax | Regular expression literals (e.g. `/[a-z]+/gi`). |
 | **`num`** | Syntax | Numeric literals (integers, floats, hex values). |
 | **`lit`** | Syntax | Literal values (`true`, `false`, `null`, `None`). |
 | **`com`** | Syntax | Source comments and unstyled doc-comment prose. |

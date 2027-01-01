@@ -135,6 +135,9 @@ pub struct LangProfile {
     /// Whether the language supports Python-style prefixed strings (`f"..."`,
     /// `b'...'`, `rf"..."`, etc.) and single-line triple-quoted strings.
     pub python_prefixed_strings: bool,
+    /// Whether the language supports slash-delimited regular expression
+    /// literals (`/pattern/flags`) such as JavaScript, TypeScript, or Ruby.
+    pub slash_regex: bool,
     /// Precomputed single-probe union of `keywords`, `literals`,
     /// `builtin_types`, and `operator_keywords` backing
     /// [`Self::is_non_salient`].

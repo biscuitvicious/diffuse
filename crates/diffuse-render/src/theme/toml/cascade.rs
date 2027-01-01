@@ -30,7 +30,7 @@ use crate::theme::{
 
 /// Canonical `(key, token)` table for `syntax` maps, covering every
 /// [`SyntaxPalette`] field and [`TokenColor`] variant.
-pub(in crate::theme) const TOKEN_KEYS: [(&str, TokenColor); 25] = [
+pub(in crate::theme) const TOKEN_KEYS: [(&str, TokenColor); 26] = [
     ("text", TokenColor::Default),
     ("keyword", TokenColor::Keyword),
     ("typ", TokenColor::Type),
@@ -39,6 +39,7 @@ pub(in crate::theme) const TOKEN_KEYS: [(&str, TokenColor); 25] = [
     ("literal", TokenColor::Literal),
     ("string", TokenColor::String),
     ("char_literal", TokenColor::CharLiteral),
+    ("regex", TokenColor::Regex),
     ("comment", TokenColor::Comment),
     ("operator", TokenColor::Operator),
     ("punctuation", TokenColor::Punctuation),
@@ -388,6 +389,7 @@ impl<'a> Compiler<'a> {
             TokenColor::Literal => syntax.literal = color,
             TokenColor::String => syntax.string = color,
             TokenColor::CharLiteral => syntax.char_literal = color,
+            TokenColor::Regex => syntax.regex = color,
             TokenColor::Comment => syntax.comment = color,
             TokenColor::Operator => syntax.operator = color,
             TokenColor::Punctuation => syntax.punctuation = color,
@@ -907,6 +909,7 @@ mod tests {
             literal = 15
             string = 16
             char_literal = 17
+            regex = 35
             comment = 18
             operator = 19
             punctuation = 33
@@ -936,6 +939,7 @@ mod tests {
         assert_eq!(syntax.literal, Color::Fixed(15));
         assert_eq!(syntax.string, Color::Fixed(16));
         assert_eq!(syntax.char_literal, Color::Fixed(17));
+        assert_eq!(syntax.regex, Color::Fixed(35));
         assert_eq!(syntax.comment, Color::Fixed(18));
         assert_eq!(syntax.operator, Color::Fixed(19));
         assert_eq!(syntax.punctuation, Color::Fixed(33));

@@ -4640,3 +4640,123 @@ fn test_calcus_javascript_multiline_jsdoc_comment_highlighting() {
         code.runs
     );
 }
+
+#[test]
+fn test_calcus_javascript_regex_literal_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let (_, js3) = cached_pipeline_output("calcus/javascript-3");
+    let js3_file = js3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("javascript/calcus.js"))
+        .expect("javascript/calcus.js in calcus/javascript-3");
+    let js3_rows: Vec<&OutputRow> = js3_file.hunks.iter().flat_map(|h| &h.rows).collect();
+
+    let shebang = js3_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_line == Some(1))
+        .expect("line 1 shebang in javascript-3");
+    assert!(
+        shebang.runs.iter().all(|r| r.color != TokenColor::Regex),
+        "shebang must never highlight as Regex: {:?}",
+        shebang.runs
+    );
+
+    for (nl, needle) in [
+        (72u32, "/[ \\t\\n\\r]+/y"),
+        (74u32, "/[A-Za-z_][A-Za-z0-9_]*/y"),
+    ] {
+        let row = js3_rows
+            .iter()
+            .copied()
+            .find(|r| r.new_line == Some(nl))
+            .unwrap_or_else(|| panic!("expected row nl {nl} in javascript-3"));
+        assert!(
+            row.runs
+                .iter()
+                .any(|r| r.color == TokenColor::Regex && r.text == needle),
+            "expected Regex run {needle:?} on nl {nl}: {:?}",
+            row.runs
+        );
+    }
+
+    let (_, js4) = cached_pipeline_output("calcus/javascript-4");
+    let js4_test = js4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("javascript/calcus.test.js"))
+        .expect("javascript/calcus.test.js in calcus/javascript-4");
+    let test_rows: Vec<&OutputRow> = js4_test.hunks.iter().flat_map(|h| &h.rows).collect();
+
+    let div_row = test_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().contains("/division by zero/"))
+        .expect("division by zero assertion row");
+    let div_regex_text: String = div_row
+        .runs
+        .iter()
+        .filter(|r| !r.kind.is_del_like() && r.color == TokenColor::Regex)
+        .map(|r| r.text.as_str())
+        .collect();
+    assert_eq!(
+        div_regex_text, "/division by zero/",
+        "expected /division by zero/ as Regex: {:?}",
+        div_row.runs
+    );
+    let div_str_text: String = div_row
+        .runs
+        .iter()
+        .filter(|r| !r.kind.is_del_like() && r.color == TokenColor::String)
+        .map(|r| r.text.as_str())
+        .collect();
+    assert_eq!(
+        div_str_text, "\"1 / 0\"",
+        "expected \"1 / 0\" to remain String: {:?}",
+        div_row.runs
+    );
+
+    let paren_row = test_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().contains("/expected '\\)'/"))
+        .expect("expected ')' assertion row");
+    assert!(
+        paren_row
+            .runs
+            .iter()
+            .any(|r| r.color == TokenColor::Regex && r.text == "/expected '\\)'/"),
+        "expected /expected '\\)'/ as Regex: {:?}",
+        paren_row.runs
+    );
+
+    let js4_file = js4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("javascript/calcus.js"))
+        .expect("javascript/calcus.js in calcus/javascript-4");
+    let js4_rows: Vec<&OutputRow> = js4_file.hunks.iter().flat_map(|h| &h.rows).collect();
+    for row in js4_rows {
+        let txt = row.new_text();
+        if txt.contains(" / ") && !txt.trim_start().starts_with('*') && !txt.contains("/*") {
+            assert!(
+                row.runs.iter().all(|r| r.color != TokenColor::Regex),
+                "division line must not contain Regex runs: {txt:?} -> {:?}",
+                row.runs
+            );
+            assert!(
+                row.runs
+                    .iter()
+                    .any(|r| r.color == TokenColor::Operator && r.text.trim() == "/"),
+                "division `/` must remain Operator: {txt:?} -> {:?}",
+                row.runs
+            );
+        }
+    }
+}

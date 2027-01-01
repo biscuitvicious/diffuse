@@ -18,6 +18,7 @@ pub struct SyntaxPalette {
     pub literal: Color,
     pub string: Color,
     pub char_literal: Color,
+    pub regex: Color,
     pub comment: Color,
     pub operator: Color,
     pub punctuation: Color,
@@ -50,6 +51,7 @@ impl SyntaxPalette {
             literal: Color::Fixed(221),
             string: Color::Fixed(120),
             char_literal: Color::Fixed(158),
+            regex: Color::Fixed(210),
             comment: Color::Fixed(150),
             operator: Color::Fixed(212),
             punctuation: Color::Fixed(209),
@@ -82,6 +84,7 @@ impl SyntaxPalette {
             literal: Color::Rgb(165, 75, 0),
             string: Color::Rgb(20, 115, 40),
             char_literal: Color::Rgb(16, 128, 67),
+            regex: Color::Rgb(184, 37, 42),
             comment: Color::Rgb(105, 115, 130),
             operator: Color::Rgb(217, 70, 143),
             punctuation: Color::Rgb(217, 72, 15),
@@ -122,6 +125,7 @@ impl SyntaxPalette {
             TokenColor::Literal => Some(self.literal),
             TokenColor::String => Some(self.string),
             TokenColor::CharLiteral => Some(self.char_literal),
+            TokenColor::Regex => Some(self.regex),
             TokenColor::Comment => Some(self.comment),
             TokenColor::Operator => Some(self.operator),
             TokenColor::Punctuation => Some(self.punctuation),
@@ -186,6 +190,7 @@ mod tests {
         assert_eq!(p.token_color(TokenColor::Literal), Some(p.literal));
         assert_eq!(p.token_color(TokenColor::String), Some(p.string));
         assert_eq!(p.token_color(TokenColor::CharLiteral), Some(p.char_literal));
+        assert_eq!(p.token_color(TokenColor::Regex), Some(p.regex));
         assert_eq!(p.token_color(TokenColor::Comment), Some(p.comment));
         assert_eq!(p.token_color(TokenColor::Operator), Some(p.operator));
         assert_eq!(p.token_color(TokenColor::Punctuation), Some(p.punctuation));

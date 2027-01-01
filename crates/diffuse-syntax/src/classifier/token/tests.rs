@@ -1795,3 +1795,84 @@ fn doc_block_comment_at_tag_highlighting() {
             .any(|(c, _)| *c == TokenColor::Attribute)
     );
 }
+
+#[test]
+fn slash_regex_literal_and_division_disambiguation() {
+    let js = lang_profile("js").unwrap();
+
+    // Regex positions after operators, open delimiters, prefix keywords,
+    // start-of-line, and inline block comments.
+    for (line, expected) in [
+        ("const re = /[ \\t\\n\\r]+/y;", "/[ \\t\\n\\r]+/y"),
+        ("s.match(/foo/g)", "/foo/g"),
+        ("assert.throws(fn, /err/)", "/err/"),
+        ("const o = { r: /bar/i };", "/bar/i"),
+        ("const arr = [/baz/u];", "/baz/u"),
+        ("if (!/^-/.test(arg)) {}", "/^-/"),
+        ("const f = () => /ok/;", "/ok/"),
+        ("return /abc/m;", "/abc/m"),
+        ("case /xyz/:", "/xyz/"),
+        ("/^start/.test(s)", "/^start/"),
+        ("const re = /* note */ /after/g;", "/after/g"),
+        ("const cls = /[a/b]+/g;", "/[a/b]+/g"),
+        ("const esc = /foo\\/bar/i;", "/foo\\/bar/i"),
+        ("const uni = /café—+/u;", "/café—+/u"),
+        ("const all = /a/dgimsuvy;", "/a/dgimsuvy"),
+    ] {
+        let toks = colors_of(line, Some(js));
+        assert!(
+            toks.contains(&(TokenColor::Regex, expected)),
+            "expected Regex {expected:?} in {line:?}, got {toks:?}"
+        );
+    }
+
+    // Division and postfix ++/-- must stay Operator, never Regex.
+    for div_line in [
+        "const x = a / b / c;",
+        "const x = (a + b) / (c + d);",
+        "const x = 1 / 2 / 3;",
+        "const x = x++ / 2;",
+        "const x = x-- / 2;",
+        "return this.#re / d;",
+        "const x = fn() / 2;",
+    ] {
+        let toks = colors_of(div_line, Some(js));
+        assert!(
+            !toks.iter().any(|&(c, _)| c == TokenColor::Regex),
+            "division line must not produce Regex in {div_line:?}, got {toks:?}"
+        );
+        assert!(
+            toks.contains(&(TokenColor::Operator, "/")),
+            "division `/` must be Operator in {div_line:?}, got {toks:?}"
+        );
+    }
+
+    // Non-regex edge cases: shebang, JSX closing tags, unclosed, comments, strings, tilde.
+    for non_re in [
+        "#!/usr/bin/env node",
+        "<span>a</span><span>b</span>",
+        "const x = /unterminated",
+        "// /not/",
+        "/* /not/ */",
+        "const s = \"/not/\";",
+        "const p = ~/foo/bar;",
+    ] {
+        let toks = colors_of(non_re, Some(js));
+        assert!(
+            !toks.iter().any(|&(c, _)| c == TokenColor::Regex),
+            "must not produce Regex in {non_re:?}, got {toks:?}"
+        );
+    }
+
+    // Non-`slash_regex` languages never produce Regex tokens.
+    for ext in ["rs", "c", "go", "py"] {
+        let prof = lang_profile(ext).unwrap();
+        for sample in ["return /a/b;", "x = /a/;"] {
+            let toks = colors_of(sample, Some(prof));
+            assert!(
+                !toks.iter().any(|&(c, _)| c == TokenColor::Regex),
+                "language {ext} must not highlight regex literals in {sample:?}: {toks:?}"
+            );
+        }
+    }
+}

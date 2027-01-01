@@ -558,6 +558,8 @@ fn for_each_classified_token_dyn<'a>(
             || (profile.python_prefixed_strings && is_python_prefixed_string_token(tok))
         {
             TokenColor::String
+        } else if profile.slash_regex && tok.starts_with('/') && tok.len() >= 3 {
+            TokenColor::Regex
         } else if tok.starts_with("0x")
             || tok.starts_with("0X")
             || tok.chars().next().is_some_and(|c| c.is_ascii_digit())

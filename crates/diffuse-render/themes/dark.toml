@@ -108,6 +108,7 @@ link = 153
 url = 248
 string = "#ff746e"
 char_literal = 210
+regex = 217
 code = "#ff746e"
 table_header = 224
 

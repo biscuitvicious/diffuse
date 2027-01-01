@@ -34,6 +34,8 @@ pub enum TokenColor {
     String,
     /// Character literal (`chr`)
     CharLiteral,
+    /// Regular expression literal (`rgx`)
+    Regex,
     /// Number / numeric literal (`num`)
     Number,
     /// Literal value token (`lit`)
@@ -105,6 +107,7 @@ impl TokenColor {
             Self::Type => Some("ty"),
             Self::String => Some("str"),
             Self::CharLiteral => Some("chr"),
+            Self::Regex => Some("rgx"),
             Self::Number => Some("num"),
             Self::Literal => Some("lit"),
             Self::Comment => Some("com"),
@@ -135,6 +138,7 @@ impl TokenColor {
             "ty" => Self::Type,
             "str" => Self::String,
             "chr" => Self::CharLiteral,
+            "rgx" => Self::Regex,
             "num" => Self::Number,
             "lit" => Self::Literal,
             "com" => Self::Comment,
@@ -212,6 +216,7 @@ mod tests {
         assert_eq!(TokenColor::Operator.wire_code(), Some("op"));
         assert_eq!(TokenColor::Punctuation.wire_code(), Some("pnc"));
         assert_eq!(TokenColor::Attribute.wire_code(), Some("att"));
+        assert_eq!(TokenColor::Regex.wire_code(), Some("rgx"));
         assert_eq!(TokenColor::Type.wire_code(), Some("ty"));
 
         assert_eq!(TokenColor::from_wire_code("qbd"), TokenColor::QuoteBorder);
@@ -224,6 +229,7 @@ mod tests {
         assert_eq!(TokenColor::from_wire_code("op"), TokenColor::Operator);
         assert_eq!(TokenColor::from_wire_code("pnc"), TokenColor::Punctuation);
         assert_eq!(TokenColor::from_wire_code("att"), TokenColor::Attribute);
+        assert_eq!(TokenColor::from_wire_code("rgx"), TokenColor::Regex);
         assert_eq!(TokenColor::from_wire_code("ty"), TokenColor::Type);
         assert!(TokenColor::Punctuation.allows_trailing_whitespace());
         assert!(TokenColor::Punctuation.allows_leading_whitespace());

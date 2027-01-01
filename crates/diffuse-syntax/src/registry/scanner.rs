@@ -4,9 +4,46 @@ use crate::profile::{CharLiteralProfile, LangProfile, SingleQuoteKind};
 
 use super::unicode::{
     scan_block, scan_bt, scan_dstr, scan_hex, scan_ident, scan_num_or_other,
-    scan_python_prefixed_str, scan_quoted, scan_rust_raw, scan_single_quote, scan_to_eol,
-    scan_triple_quoted, scan_ws,
+    scan_python_prefixed_str, scan_quoted, scan_rust_raw, scan_single_quote, scan_slash_regex,
+    scan_to_eol, scan_triple_quoted, scan_ws,
 };
+
+#[inline]
+fn allows_regex_after_ident(tok: &str) -> bool {
+    matches!(
+        tok,
+        "return"
+            | "throw"
+            | "case"
+            | "in"
+            | "of"
+            | "instanceof"
+            | "typeof"
+            | "void"
+            | "delete"
+            | "yield"
+            | "await"
+            | "new"
+            | "else"
+            | "do"
+            | "export"
+            | "default"
+    )
+}
+
+#[inline]
+fn allows_regex_after_punct(bytes: &[u8], start_off: usize) -> bool {
+    let b = bytes[start_off];
+    match b {
+        b'(' | b'[' | b'{' | b',' | b';' | b':' | b'?' | b'=' | b'&' | b'|' | b'^' | b'<'
+        | b'>' | b'*' | b'/' | b'%' => true,
+        // Avoid shebang `#!/usr/bin/env`.
+        b'!' => !(start_off == 1 && bytes[0] == b'#'),
+        // Avoid postfix `x++ / 2` and `x-- / 2`.
+        b'+' | b'-' => !(start_off > 0 && bytes[start_off - 1] == b),
+        _ => false,
+    }
+}
 
 /// The token spans of the syntax regex's `find_iter` — a hand-rolled
 /// char-class scanner that produces the SAME byte-offset spans as
@@ -24,6 +61,7 @@ pub fn for_each_syntax_token_span(
     mut f: impl FnMut(usize, usize),
 ) {
     let nested = profile.name == "rust";
+    let mut allow_regex = true;
     if text.is_ascii() {
         let bytes = text.as_bytes();
         let n = bytes.len();
@@ -31,28 +69,49 @@ pub fn for_each_syntax_token_span(
         while i < n {
             let start_off = i;
             let b = bytes[i];
+            let mut next_allow_regex = allow_regex;
             let next = if (profile.hash_comment && b == b'#')
                 || (profile.line_comment && b == b'/' && i + 1 < n && bytes[i + 1] == b'/')
             {
                 scan_to_eol_bytes(bytes, i)
             } else if profile.block_comment && b == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
                 scan_block_bytes(bytes, i, nested)
+            } else if profile.slash_regex
+                && allow_regex
+                && b == b'/'
+                && !(start_off > 0 && bytes[start_off - 1] == b'<')
+                && let Some(end) = scan_slash_regex_bytes(bytes, i)
+            {
+                next_allow_regex = false;
+                end
             } else if profile.raw_hash_strings && b == b'r' {
-                scan_rust_raw_bytes(bytes, i, 1).unwrap_or_else(|| scan_ident_bytes(bytes, i))
+                let end =
+                    scan_rust_raw_bytes(bytes, i, 1).unwrap_or_else(|| scan_ident_bytes(bytes, i));
+                next_allow_regex = allows_regex_after_ident(&text[start_off..end]);
+                end
             } else if profile.raw_hash_strings
                 && (b == b'b' || b == b'c')
                 && i + 1 < n
                 && bytes[i + 1] == b'r'
             {
-                scan_rust_raw_bytes(bytes, i, 2).unwrap_or_else(|| scan_ident_bytes(bytes, i))
+                let end =
+                    scan_rust_raw_bytes(bytes, i, 2).unwrap_or_else(|| scan_ident_bytes(bytes, i));
+                next_allow_regex = allows_regex_after_ident(&text[start_off..end]);
+                end
             } else if profile.python_prefixed_strings
                 && matches!(b.to_ascii_lowercase(), b'r' | b'u' | b'b' | b'f')
             {
-                scan_python_prefixed_str_bytes(bytes, i)
-                    .unwrap_or_else(|| scan_ident_bytes(bytes, i))
+                let end = scan_python_prefixed_str_bytes(bytes, i)
+                    .unwrap_or_else(|| scan_ident_bytes(bytes, i));
+                next_allow_regex = allows_regex_after_ident(&text[start_off..end]);
+                end
             } else if !profile.raw_hash_strings && b == b'r' && i + 1 < n && bytes[i + 1] == b'"' {
-                scan_quoted_bytes(bytes, i + 1, b'"').unwrap_or_else(|| scan_ident_bytes(bytes, i))
+                let end = scan_quoted_bytes(bytes, i + 1, b'"')
+                    .unwrap_or_else(|| scan_ident_bytes(bytes, i));
+                next_allow_regex = allows_regex_after_ident(&text[start_off..end]);
+                end
             } else if b == b'"' {
+                next_allow_regex = false;
                 if profile.python_prefixed_strings
                     && i + 2 < n
                     && bytes[i + 1] == b'"'
@@ -64,6 +123,7 @@ pub fn for_each_syntax_token_span(
                     scan_dstr_bytes(bytes, i)
                 }
             } else if b == b'\'' {
+                next_allow_regex = false;
                 if profile.python_prefixed_strings
                     && i + 2 < n
                     && bytes[i + 1] == b'\''
@@ -75,22 +135,30 @@ pub fn for_each_syntax_token_span(
                     scan_single_quote_bytes(bytes, i, profile)
                 }
             } else if b == b'`' {
+                next_allow_regex = false;
                 scan_bt_bytes(bytes, i)
             } else if b == b'0' && i + 1 < n && bytes[i + 1] == b'x' {
+                next_allow_regex = false;
                 scan_hex_bytes(bytes, i + 2).unwrap_or_else(|| scan_num_or_other_bytes(bytes, i))
             } else if b.is_ascii_digit() {
+                next_allow_regex = false;
                 scan_num_or_other_bytes(bytes, i)
             } else if b.is_ascii_alphabetic() || b == b'_' {
-                scan_ident_bytes(bytes, i)
+                let end = scan_ident_bytes(bytes, i);
+                next_allow_regex = allows_regex_after_ident(&text[start_off..end]);
+                end
             } else if b.is_ascii_whitespace() {
                 scan_ws_bytes(bytes, i)
             } else {
+                next_allow_regex = allows_regex_after_punct(bytes, start_off);
                 i + 1
             };
             f(start_off, next);
+            allow_regex = next_allow_regex;
             i = next;
         }
     } else {
+        let raw_bytes = text.as_bytes();
         let chars: Vec<(usize, char)> = text.char_indices().collect();
         let n = chars.len();
         let end_off = |i: usize| if i < n { chars[i].0 } else { text.len() };
@@ -98,27 +166,46 @@ pub fn for_each_syntax_token_span(
         while i < n {
             let start_off = chars[i].0;
             let c = chars[i].1;
+            let mut next_allow_regex = allow_regex;
             let next = if (profile.hash_comment && c == '#')
                 || (profile.line_comment && c == '/' && i + 1 < n && chars[i + 1].1 == '/')
             {
                 scan_to_eol(&chars, i)
             } else if profile.block_comment && c == '/' && i + 1 < n && chars[i + 1].1 == '*' {
                 scan_block(&chars, i, nested)
+            } else if profile.slash_regex
+                && allow_regex
+                && c == '/'
+                && !(start_off > 0 && raw_bytes[start_off - 1] == b'<')
+                && let Some(end) = scan_slash_regex(&chars, i)
+            {
+                next_allow_regex = false;
+                end
             } else if profile.raw_hash_strings && c == 'r' {
-                scan_rust_raw(&chars, i, 1).unwrap_or_else(|| scan_ident(&chars, i))
+                let end = scan_rust_raw(&chars, i, 1).unwrap_or_else(|| scan_ident(&chars, i));
+                next_allow_regex = allows_regex_after_ident(&text[start_off..end_off(end)]);
+                end
             } else if profile.raw_hash_strings
                 && (c == 'b' || c == 'c')
                 && i + 1 < n
                 && chars[i + 1].1 == 'r'
             {
-                scan_rust_raw(&chars, i, 2).unwrap_or_else(|| scan_ident(&chars, i))
+                let end = scan_rust_raw(&chars, i, 2).unwrap_or_else(|| scan_ident(&chars, i));
+                next_allow_regex = allows_regex_after_ident(&text[start_off..end_off(end)]);
+                end
             } else if profile.python_prefixed_strings
                 && matches!(c.to_ascii_lowercase(), 'r' | 'u' | 'b' | 'f')
             {
-                scan_python_prefixed_str(&chars, i).unwrap_or_else(|| scan_ident(&chars, i))
+                let end =
+                    scan_python_prefixed_str(&chars, i).unwrap_or_else(|| scan_ident(&chars, i));
+                next_allow_regex = allows_regex_after_ident(&text[start_off..end_off(end)]);
+                end
             } else if !profile.raw_hash_strings && c == 'r' && i + 1 < n && chars[i + 1].1 == '"' {
-                scan_quoted(&chars, i + 1, '"').unwrap_or_else(|| scan_ident(&chars, i))
+                let end = scan_quoted(&chars, i + 1, '"').unwrap_or_else(|| scan_ident(&chars, i));
+                next_allow_regex = allows_regex_after_ident(&text[start_off..end_off(end)]);
+                end
             } else if c == '"' {
+                next_allow_regex = false;
                 if profile.python_prefixed_strings
                     && i + 2 < n
                     && chars[i + 1].1 == '"'
@@ -129,6 +216,7 @@ pub fn for_each_syntax_token_span(
                     scan_dstr(&chars, i)
                 }
             } else if c == '\'' {
+                next_allow_regex = false;
                 if profile.python_prefixed_strings
                     && i + 2 < n
                     && chars[i + 1].1 == '\''
@@ -140,19 +228,30 @@ pub fn for_each_syntax_token_span(
                     scan_single_quote(text, &chars, i, profile)
                 }
             } else if c == '`' {
+                next_allow_regex = false;
                 scan_bt(&chars, i)
             } else if c == '0' && i + 1 < n && chars[i + 1].1 == 'x' {
+                next_allow_regex = false;
                 scan_hex(&chars, i + 2).unwrap_or_else(|| scan_num_or_other(&chars, i))
             } else if c.is_ascii_digit() {
+                next_allow_regex = false;
                 scan_num_or_other(&chars, i)
             } else if c.is_alphabetic() || c == '_' {
-                scan_ident(&chars, i)
+                let end = scan_ident(&chars, i);
+                next_allow_regex = allows_regex_after_ident(&text[start_off..end_off(end)]);
+                end
             } else if c.is_whitespace() {
                 scan_ws(&chars, i)
             } else {
+                next_allow_regex = if c.is_ascii() {
+                    allows_regex_after_punct(raw_bytes, start_off)
+                } else {
+                    false
+                };
                 i + 1
             };
             f(start_off, end_off(next));
+            allow_regex = next_allow_regex;
             i = next;
         }
     }
@@ -195,6 +294,46 @@ fn scan_block_bytes(bytes: &[u8], i: usize, nested: bool) -> usize {
         }
     }
     n
+}
+
+#[inline(always)]
+fn scan_slash_regex_bytes(bytes: &[u8], i: usize) -> Option<usize> {
+    let n = bytes.len();
+    if i + 1 >= n || matches!(bytes[i + 1], b'/' | b'*' | b'\n' | b'\r') {
+        return None;
+    }
+    let mut in_class = false;
+    let mut escaped = false;
+    let mut j = i + 1;
+    while j < n {
+        let b = bytes[j];
+        if b == b'\n' || b == b'\r' {
+            return None;
+        }
+        if escaped {
+            escaped = false;
+            j += 1;
+            continue;
+        }
+        match b {
+            b'\\' => escaped = true,
+            b'[' => in_class = true,
+            b']' => in_class = false,
+            b'/' if !in_class => {
+                if j == i + 1 {
+                    return None;
+                }
+                j += 1;
+                while j < n && bytes[j].is_ascii_alphabetic() {
+                    j += 1;
+                }
+                return Some(j);
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
 }
 
 #[inline(always)]
