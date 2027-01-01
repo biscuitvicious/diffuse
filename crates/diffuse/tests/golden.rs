@@ -4923,12 +4923,189 @@ fn test_calcus_perl_syntax_highlighting() {
         .iter()
         .find(|f| f.path == Path::new("perl/t/calcus.t"))
         .expect("perl/t/calcus.t in calcus/perl-5");
+    let test_rows: Vec<&OutputRow> = test_file.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(
-        test_file.hunks.iter().flat_map(|h| &h.rows).any(|r| {
+        test_rows.iter().any(|r| {
             r.runs.iter().any(|run| {
                 run.color == TokenColor::Keyword && matches!(run.text.trim(), "sub" | "my" | "use")
             })
         }),
         "expected Perl keyword highlighting in perl/t/calcus.t"
     );
+
+    // POD blocks in `calcus/perl-3`: `=head1` / `=cut` as Attribute, prose as Comment.
+    let pod_head = pl3_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().starts_with("=head1 NAME"))
+        .expect("expected =head1 NAME in calcus/perl-3");
+    assert!(
+        pod_head
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Attribute && run.text.trim() == "=head1"),
+        "expected `=head1` as Attribute: {:?}",
+        pod_head.runs
+    );
+    let pod_cut = pl3_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().trim() == "=cut")
+        .expect("expected =cut in calcus/perl-3");
+    assert!(
+        pod_cut
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Attribute && run.text.trim() == "=cut"),
+        "expected `=cut` as Attribute: {:?}",
+        pod_cut.runs
+    );
+    let pod_body = pl3_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().contains("right-associative exponentiation"))
+        .expect("expected POD body line in calcus/perl-3");
+    assert!(
+        pod_body
+            .runs
+            .iter()
+            .filter(|run| !run.kind.is_del_like())
+            .all(|run| run.color == TokenColor::Comment),
+        "expected POD body line to be Comment: {:?}",
+        pod_body.runs
+    );
+
+    // Single-line `qw(...)` in `calcus/perl-3`.
+    let qw_row = pl3_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().contains("use POSIX qw("))
+        .expect("expected use POSIX qw(...) in calcus/perl-3");
+    assert!(
+        qw_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Keyword && run.text.trim() == "qw")
+            && qw_row
+                .runs
+                .iter()
+                .any(|run| run.color == TokenColor::String && run.text.contains("ceil")),
+        "expected `qw` as Keyword and list words as String: {:?}",
+        qw_row.runs
+    );
+
+    // `qr/.../` in `calcus/perl-3` `t/calcus.t`.
+    let pl3_test = pl3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("perl/t/calcus.t"))
+        .expect("perl/t/calcus.t in calcus/perl-3");
+    assert!(
+        pl3_test
+            .hunks
+            .iter()
+            .flat_map(|h| &h.rows)
+            .find(|r| r.new_text().contains("qr/out of range/"))
+            .expect("expected qr/out of range/ in calcus/perl-3 t/calcus.t")
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Regex && run.text == "qr/out of range/"),
+        "expected `qr/out of range/` as Regex"
+    );
+
+    // `calcus/perl-5`: `s/.../.../` in `Format.pm`.
+    for pat in ["s/0+$//", "s/\\.$//", "s/^0+//"] {
+        let row = pm_rows
+            .iter()
+            .copied()
+            .find(|r| r.new_text().contains(pat))
+            .unwrap_or_else(|| panic!("expected {pat} in Format.pm"));
+        assert!(
+            row.runs
+                .iter()
+                .any(|run| run.color == TokenColor::Regex && run.text == pat),
+            "expected {pat:?} as Regex in Format.pm: {:?}",
+            row.runs
+        );
+    }
+
+    // `calcus/perl-5`: multi-line `qw(...)` in `Parser.pm`.
+    let parser_file = pl5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("perl/lib/Calcus/Parser.pm"))
+        .expect("perl/lib/Calcus/Parser.pm in calcus/perl-5");
+    let parser_rows: Vec<&OutputRow> = parser_file.hunks.iter().flat_map(|h| &h.rows).collect();
+    let tok_num_row = parser_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().trim() == "TOK_NUMBER")
+        .expect("expected TOK_NUMBER inside multi-line qw(...) in Parser.pm");
+    assert!(
+        tok_num_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::String && run.text.trim() == "TOK_NUMBER"),
+        "expected TOK_NUMBER continuation line as String: {:?}",
+        tok_num_row.runs
+    );
+
+    // `calcus/perl-5`: heredoc `<<'END_USAGE'` in `CLI.pm`.
+    let cli_file = pl5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("perl/lib/Calcus/CLI.pm"))
+        .expect("perl/lib/Calcus/CLI.pm in calcus/perl-5");
+    let cli_rows: Vec<&OutputRow> = cli_file.hunks.iter().flat_map(|h| &h.rows).collect();
+    let usage_body = cli_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().contains("usage: calcus"))
+        .expect("expected heredoc body line in CLI.pm");
+    assert!(
+        usage_body
+            .runs
+            .iter()
+            .all(|run| run.color == TokenColor::String),
+        "expected heredoc body line as String: {:?}",
+        usage_body.runs
+    );
+    let usage_end_idx = cli_rows
+        .iter()
+        .position(|r| r.new_text().trim() == "END_USAGE")
+        .expect("expected END_USAGE terminator in CLI.pm");
+    assert!(
+        cli_rows[usage_end_idx]
+            .runs
+            .iter()
+            .all(|run| run.color == TokenColor::String),
+        "expected END_USAGE terminator as String: {:?}",
+        cli_rows[usage_end_idx].runs
+    );
+    let after_heredoc = cli_rows[usage_end_idx + 1];
+    assert!(
+        after_heredoc.new_text().trim() == "}"
+            && after_heredoc
+                .runs
+                .iter()
+                .all(|run| run.color == TokenColor::Punctuation),
+        "expected closing brace after heredoc as Punctuation: {:?}",
+        after_heredoc.runs
+    );
+
+    // `calcus/perl-5`: `qr/.../` in `t/calcus.t`.
+    for pat in ["qr/tan singularity/", "qr/expected '\\)'/"] {
+        let row = test_rows
+            .iter()
+            .copied()
+            .find(|r| r.new_text().contains(pat))
+            .unwrap_or_else(|| panic!("expected {pat} in calcus/perl-5 t/calcus.t"));
+        assert!(
+            row.runs
+                .iter()
+                .any(|run| run.color == TokenColor::Regex && run.text == pat),
+            "expected {pat:?} as Regex in calcus/perl-5 t/calcus.t: {:?}",
+            row.runs
+        );
+    }
 }

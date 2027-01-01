@@ -21,12 +21,37 @@ pub struct LineCommentInfo {
     pub is_comment_only: bool,
 }
 
-/// Incoming or outgoing nesting depth and doc-comment kind for `/* ... */`
-/// block comments.
+/// Maximum byte length of a tracked Perl heredoc delimiter identifier.
+const MAX_HEREDOC_DELIM_LEN: usize = 32;
+
+/// Multi-line lexical state tracked across lines for Perl files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PerlMultilineState {
+    #[default]
+    None,
+    /// Inside a POD block (`=head1`, `=pod`, ... until `=cut`).
+    Pod,
+    /// Inside a multi-line `qw<delim>...` word-list literal.
+    Qw {
+        open_delim: u8,
+        close_delim: u8,
+        depth: usize,
+    },
+    /// Inside a heredoc body (`<<'END'`, `<<"END"`, `` <<`END` ``, `<<END`, `<<~...`).
+    Heredoc {
+        delim: [u8; MAX_HEREDOC_DELIM_LEN],
+        len: u8,
+        indented: bool,
+    },
+}
+
+/// Incoming or outgoing nesting depth, doc-comment kind for `/* ... */`
+/// block comments, and Perl multi-line construct state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlockCommentState {
     pub depth: usize,
     pub is_doc: bool,
+    pub perl: PerlMultilineState,
 }
 
 impl BlockCommentState {
@@ -36,6 +61,7 @@ impl BlockCommentState {
         Self {
             depth,
             is_doc: false,
+            perl: PerlMultilineState::None,
         }
     }
 
@@ -45,7 +71,534 @@ impl BlockCommentState {
         Self {
             depth,
             is_doc: depth > 0,
+            perl: PerlMultilineState::None,
         }
+    }
+
+    /// Perl POD documentation block state.
+    #[inline]
+    pub const fn perl_pod() -> Self {
+        Self {
+            depth: 0,
+            is_doc: false,
+            perl: PerlMultilineState::Pod,
+        }
+    }
+
+    /// Perl multi-line `qw<delim>...` word-list state.
+    #[inline]
+    pub const fn perl_qw(open_delim: u8, close_delim: u8, depth: usize) -> Self {
+        Self {
+            depth: 0,
+            is_doc: false,
+            perl: PerlMultilineState::Qw {
+                open_delim,
+                close_delim,
+                depth,
+            },
+        }
+    }
+
+    /// Perl heredoc body state for `delim` (returns `None` if empty or longer
+    /// than `MAX_HEREDOC_DELIM_LEN`).
+    pub fn perl_heredoc(delim: &str, indented: bool) -> Option<Self> {
+        let bytes = delim.as_bytes();
+        if bytes.is_empty() || bytes.len() > MAX_HEREDOC_DELIM_LEN {
+            return None;
+        }
+        let mut buf = [0u8; MAX_HEREDOC_DELIM_LEN];
+        buf[..bytes.len()].copy_from_slice(bytes);
+        Some(Self {
+            depth: 0,
+            is_doc: false,
+            perl: PerlMultilineState::Heredoc {
+                delim: buf,
+                len: bytes.len() as u8,
+                indented,
+            },
+        })
+    }
+}
+
+/// Returns `(close_delim, is_paired)` for supported Perl quote-like delimiters.
+#[inline]
+pub(crate) fn perl_closing_delim(open: u8) -> Option<(u8, bool)> {
+    match open {
+        b'(' => Some((b')', true)),
+        b'[' => Some((b']', true)),
+        b'{' => Some((b'}', true)),
+        b'<' => Some((b'>', true)),
+        b'/' | b'!' | b'#' | b'|' | b'~' | b'%' | b',' => Some((open, false)),
+        _ => None,
+    }
+}
+
+/// Returns `true` when `bytes[start_off..]` sits at a Perl quote-operator
+/// boundary (not a sigil variable, method call `->op`, or inside an identifier).
+#[inline]
+pub(crate) fn is_perl_quote_op_boundary(bytes: &[u8], start_off: usize) -> bool {
+    if start_off == 0 {
+        return true;
+    }
+    let prev = bytes[start_off - 1];
+    if prev.is_ascii_alphanumeric() || matches!(prev, b'_' | b'$' | b'@' | b'%' | b'&') {
+        return false;
+    }
+    if prev == b'>' && start_off >= 2 && bytes[start_off - 2] == b'-' {
+        return false;
+    }
+    true
+}
+
+/// Returns `true` when `line` begins a Perl POD block at column 0 (`=head1`,
+/// `=pod`, etc., excluding `=cut`).
+#[inline]
+pub(crate) fn is_perl_pod_opener(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    if bytes.len() < 2 || bytes[0] != b'=' || !bytes[1].is_ascii_alphabetic() {
+        return false;
+    }
+    !is_perl_pod_cut(line)
+}
+
+/// Returns `true` when `line` closes a Perl POD block at column 0 (`=cut`).
+#[inline]
+pub(crate) fn is_perl_pod_cut(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    bytes.starts_with(b"=cut") && bytes.get(4).is_none_or(u8::is_ascii_whitespace)
+}
+
+/// Scans a Perl `qw<delim>...` continuation from byte 0 of `text`, returning
+/// `(Some(close_byte_idx), 0)` if closed on this line or `(None, depth_out)` if
+/// still open past end-of-line.
+pub(crate) fn scan_perl_qw_continuation_end(
+    text: &str,
+    open_delim: u8,
+    close_delim: u8,
+    mut depth: usize,
+) -> (Option<usize>, usize) {
+    let bytes = text.as_bytes();
+    let paired = open_delim != close_delim;
+    let mut i = 0usize;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\n' || b == b'\r' {
+            break;
+        }
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if b == b'\\' {
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if paired && b == open_delim {
+            depth += 1;
+        } else if b == close_delim {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return (Some(i), 0);
+            }
+        }
+        i += 1;
+    }
+    (None, depth)
+}
+
+/// Scans a delimited Perl regex pattern or replacement segment starting right
+/// after the opening delimiter (`i` points to the first inner byte). Returns
+/// `Some(close_byte_idx)` on the same line, or `None` if unterminated/empty
+/// (when `!allow_empty`).
+fn scan_perl_delimited_part(
+    bytes: &[u8],
+    i: usize,
+    open_delim: u8,
+    close_delim: u8,
+    paired: bool,
+    track_char_class: bool,
+    allow_empty: bool,
+) -> Option<usize> {
+    let n = bytes.len();
+    let mut j = i;
+    let mut depth = 1usize;
+    let mut in_class = false;
+    let mut escaped = false;
+    while j < n {
+        let b = bytes[j];
+        if b == b'\n' || b == b'\r' {
+            return None;
+        }
+        if escaped {
+            escaped = false;
+            j += 1;
+            continue;
+        }
+        if b == b'\\' {
+            escaped = true;
+            j += 1;
+            continue;
+        }
+        if track_char_class && !paired {
+            if b == b'[' {
+                in_class = true;
+                j += 1;
+                continue;
+            }
+            if b == b']' {
+                in_class = false;
+                j += 1;
+                continue;
+            }
+        }
+        if !in_class {
+            if paired && b == open_delim {
+                depth += 1;
+            } else if b == close_delim {
+                depth -= 1;
+                if depth == 0 {
+                    if !allow_empty && j == i {
+                        return None;
+                    }
+                    return Some(j);
+                }
+            }
+        }
+        j += 1;
+    }
+    None
+}
+
+/// Scans a Perl quote-like operator token (`qw<delim>...`, `qr<delim>...`,
+/// `m<delim>...`, `s<delim>...<delim>...`) starting at `start_off`.
+///
+/// For `qw`, returns the end of the line (before `\n`/`\r`) when unclosed so
+/// multi-line `qw(...)` lists stay highlighted cleanly. For `qr`/`m`/`s`,
+/// returns `None` if unterminated on the same line.
+pub(crate) fn scan_perl_quote_op_bytes(bytes: &[u8], start_off: usize) -> Option<usize> {
+    if !is_perl_quote_op_boundary(bytes, start_off) {
+        return None;
+    }
+    let n = bytes.len();
+    let b0 = *bytes.get(start_off)?;
+    let (op_len, kind) = if b0 == b'q' {
+        match bytes.get(start_off + 1) {
+            Some(b'w') => (2, b'w'),
+            Some(b'r') => (2, b'r'),
+            _ => return None,
+        }
+    } else if b0 == b'm' {
+        (1, b'm')
+    } else if b0 == b's' {
+        (1, b's')
+    } else {
+        return None;
+    };
+
+    let open_idx = start_off + op_len;
+    let open = *bytes.get(open_idx)?;
+    let (close, paired) = perl_closing_delim(open)?;
+    let body_start = open_idx + 1;
+
+    match kind {
+        b'w' => {
+            let mut j = body_start;
+            let mut depth = 1usize;
+            let mut escaped = false;
+            while j < n {
+                let b = bytes[j];
+                if b == b'\n' || b == b'\r' {
+                    return Some(j);
+                }
+                if escaped {
+                    escaped = false;
+                    j += 1;
+                    continue;
+                }
+                if b == b'\\' {
+                    escaped = true;
+                    j += 1;
+                    continue;
+                }
+                if paired && b == open {
+                    depth += 1;
+                } else if b == close {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(j + 1);
+                    }
+                }
+                j += 1;
+            }
+            Some(n)
+        }
+        b'r' | b'm' => {
+            let close_idx =
+                scan_perl_delimited_part(bytes, body_start, open, close, paired, true, false)?;
+            let mut end = close_idx + 1;
+            while end < n && bytes[end].is_ascii_alphabetic() {
+                end += 1;
+            }
+            Some(end)
+        }
+        b's' => {
+            let pat_close =
+                scan_perl_delimited_part(bytes, body_start, open, close, paired, true, false)?;
+            let rep_close = if paired {
+                let mut rep_open_idx = pat_close + 1;
+                while rep_open_idx < n && matches!(bytes[rep_open_idx], b' ' | b'\t') {
+                    rep_open_idx += 1;
+                }
+                if rep_open_idx >= n || bytes[rep_open_idx] != open {
+                    return None;
+                }
+                scan_perl_delimited_part(bytes, rep_open_idx + 1, open, close, true, false, true)?
+            } else {
+                scan_perl_delimited_part(bytes, pat_close + 1, open, close, false, false, true)?
+            };
+            let mut end = rep_close + 1;
+            while end < n && bytes[end].is_ascii_alphabetic() {
+                end += 1;
+            }
+            Some(end)
+        }
+        _ => None,
+    }
+}
+
+/// Returns `true` when `line` matches a Perl heredoc closing terminator.
+#[inline]
+pub(crate) fn match_perl_heredoc_terminator(line: &str, delim: &[u8], indented: bool) -> bool {
+    let trimmed = line.strip_suffix('\r').unwrap_or(line);
+    let candidate = if indented {
+        trimmed.trim_start_matches([' ', '\t'])
+    } else {
+        trimmed
+    };
+    candidate.as_bytes() == delim
+}
+
+fn match_perl_heredoc_opener(bytes: &[u8], i: usize) -> Option<(usize, BlockCommentState)> {
+    let n = bytes.len();
+    if i + 2 >= n || bytes[i] != b'<' || bytes[i + 1] != b'<' {
+        return None;
+    }
+    let mut j = i + 2;
+    let indented = if bytes.get(j) == Some(&b'~') {
+        j += 1;
+        true
+    } else {
+        false
+    };
+    let ws_start = j;
+    while j < n && matches!(bytes[j], b' ' | b'\t') {
+        j += 1;
+    }
+    let had_ws = j > ws_start;
+    let q = *bytes.get(j)?;
+    if matches!(q, b'\'' | b'"' | b'`') {
+        let start = j + 1;
+        let mut k = start;
+        while k < n && bytes[k] != q {
+            k += 1;
+        }
+        if k >= n || k == start {
+            return None;
+        }
+        let delim = std::str::from_utf8(&bytes[start..k]).ok()?;
+        let state = BlockCommentState::perl_heredoc(delim, indented)?;
+        return Some((k + 1, state));
+    }
+    if had_ws {
+        return None;
+    }
+    if i > 0 {
+        let prev = bytes[i - 1];
+        if prev.is_ascii_alphanumeric() || matches!(prev, b'_' | b')' | b']') {
+            return None;
+        }
+    }
+    if !(q.is_ascii_alphabetic() || q == b'_') {
+        return None;
+    }
+    let start = j;
+    while j < n && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+        j += 1;
+    }
+    let delim = std::str::from_utf8(&bytes[start..j]).ok()?;
+    let state = BlockCommentState::perl_heredoc(delim, indented)?;
+    Some((j, state))
+}
+
+fn scan_perl_line_state(line: &str, state_in: BlockCommentState) -> LineCommentState {
+    match state_in.perl {
+        PerlMultilineState::Pod => {
+            if is_perl_pod_cut(line) {
+                LineCommentState {
+                    state_in,
+                    state_out: BlockCommentState::default(),
+                    is_comment_only: true,
+                    saw_unmatched_close: false,
+                }
+            } else {
+                LineCommentState {
+                    state_in,
+                    state_out: state_in,
+                    is_comment_only: !line.trim().is_empty(),
+                    saw_unmatched_close: false,
+                }
+            }
+        }
+        PerlMultilineState::Heredoc {
+            delim,
+            len,
+            indented,
+        } => {
+            let state_out = if match_perl_heredoc_terminator(line, &delim[..len as usize], indented)
+            {
+                BlockCommentState::default()
+            } else {
+                state_in
+            };
+            LineCommentState {
+                state_in,
+                state_out,
+                is_comment_only: false,
+                saw_unmatched_close: false,
+            }
+        }
+        PerlMultilineState::Qw {
+            open_delim,
+            close_delim,
+            depth,
+        } => {
+            let (closed_at, new_depth) =
+                scan_perl_qw_continuation_end(line, open_delim, close_delim, depth);
+            match closed_at {
+                None => LineCommentState {
+                    state_in,
+                    state_out: BlockCommentState::perl_qw(open_delim, close_delim, new_depth),
+                    is_comment_only: false,
+                    saw_unmatched_close: false,
+                },
+                Some(cp) => scan_perl_code_slice(line, cp + 1, state_in, true),
+            }
+        }
+        PerlMultilineState::None => {
+            if is_perl_pod_cut(line) {
+                return LineCommentState {
+                    state_in,
+                    state_out: BlockCommentState::default(),
+                    is_comment_only: true,
+                    saw_unmatched_close: true,
+                };
+            }
+            if is_perl_pod_opener(line) {
+                return LineCommentState {
+                    state_in,
+                    state_out: BlockCommentState::perl_pod(),
+                    is_comment_only: true,
+                    saw_unmatched_close: false,
+                };
+            }
+            scan_perl_code_slice(line, 0, state_in, false)
+        }
+    }
+}
+
+fn scan_perl_code_slice(
+    line: &str,
+    start_idx: usize,
+    state_in: BlockCommentState,
+    mut has_code: bool,
+) -> LineCommentState {
+    let bytes = line.as_bytes();
+    let len = bytes.len();
+    let mut saw_comment = false;
+    let mut pending_heredoc: Option<BlockCommentState> = None;
+    let mut in_str = false;
+    let mut str_char = b'"';
+    let mut escaped = false;
+    let mut i = start_idx;
+
+    while i < len {
+        let b = bytes[i];
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == str_char {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b == b'#' {
+            saw_comment = true;
+            break;
+        }
+        has_code = true;
+        if b == b'<'
+            && bytes.get(i + 1) == Some(&b'<')
+            && let Some((end, hd_state)) = match_perl_heredoc_opener(bytes, i)
+        {
+            if pending_heredoc.is_none() {
+                pending_heredoc = Some(hd_state);
+            }
+            i = end;
+            continue;
+        }
+        if b == b'q'
+            && bytes.get(i + 1) == Some(&b'w')
+            && is_perl_quote_op_boundary(bytes, i)
+            && let Some(&open) = bytes.get(i + 2)
+            && let Some((close, _)) = perl_closing_delim(open)
+        {
+            let rest = &line[i + 3..];
+            let (closed_at, rem_depth) = scan_perl_qw_continuation_end(rest, open, close, 1);
+            match closed_at {
+                Some(rel_cp) => {
+                    i = i + 3 + rel_cp + 1;
+                    continue;
+                }
+                None => {
+                    return LineCommentState {
+                        state_in,
+                        state_out: BlockCommentState::perl_qw(open, close, rem_depth),
+                        is_comment_only: false,
+                        saw_unmatched_close: false,
+                    };
+                }
+            }
+        }
+        if matches!(b, b'q' | b'm' | b's')
+            && let Some(end) = scan_perl_quote_op_bytes(bytes, i)
+        {
+            i = end;
+            continue;
+        }
+        if matches!(b, b'"' | b'\'' | b'`') {
+            in_str = true;
+            str_char = b;
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+
+    LineCommentState {
+        state_in,
+        state_out: pending_heredoc.unwrap_or_default(),
+        is_comment_only: saw_comment && !has_code && !line.trim().is_empty(),
+        saw_unmatched_close: false,
     }
 }
 
@@ -71,6 +624,9 @@ pub(crate) fn scan_line_comment_state(
     line: &str,
     state_in: BlockCommentState,
 ) -> LineCommentState {
+    if profile.name == "perl" {
+        return scan_perl_line_state(line, state_in);
+    }
     let bytes = line.as_bytes();
     let len = bytes.len();
     let nested = profile.name == "rust";
@@ -205,7 +761,11 @@ pub(crate) fn scan_line_comment_state(
     let is_comment_only = saw_comment && !has_code && !line.trim().is_empty();
     LineCommentState {
         state_in,
-        state_out: BlockCommentState { depth, is_doc },
+        state_out: BlockCommentState {
+            depth,
+            is_doc,
+            perl: PerlMultilineState::None,
+        },
         is_comment_only,
         saw_unmatched_close,
     }
@@ -222,7 +782,8 @@ pub(crate) fn compute_line_comment_info(
     for &line in lines {
         let state = scan_line_comment_state(profile, line, state_in);
         out.push(LineCommentInfo {
-            in_block_comment: state.state_in.depth > 0,
+            in_block_comment: state.state_in.depth > 0
+                || state.state_in.perl == PerlMultilineState::Pod,
             is_comment_only: state.is_comment_only,
         });
         state_in = state.state_out;
@@ -231,27 +792,27 @@ pub(crate) fn compute_line_comment_info(
 }
 
 /// Advances `state_in` across a single source line for languages with
-/// `/* ... */` block comments. Returns `BlockCommentState::default()`
-/// immediately when the language does not support block comments.
+/// `/* ... */` block comments or Perl multi-line lexical state. Returns
+/// `BlockCommentState::default()` immediately otherwise.
 pub(crate) fn advance_block_comment_state(
     profile: &LangProfile,
     line: &str,
     state_in: BlockCommentState,
 ) -> BlockCommentState {
-    if !profile.block_comment {
+    if !profile.has_multiline_lex_state() {
         return BlockCommentState::default();
     }
     scan_line_comment_state(profile, line, state_in).state_out
 }
 
-/// Computes incoming block-comment state for every line of a complete file
+/// Computes incoming multi-line lexical state for every line of a complete file
 /// snapshot, starting at `BlockCommentState::default()`. Returns an empty `Vec`
-/// when the language does not support block comments.
+/// when the language carries no multi-line lexical state.
 pub(crate) fn compute_block_comment_states<S: AsRef<str>>(
     profile: &LangProfile,
     lines: &[S],
 ) -> Vec<BlockCommentState> {
-    if !profile.block_comment {
+    if !profile.has_multiline_lex_state() {
         return Vec::new();
     }
     let mut out = Vec::with_capacity(lines.len());
@@ -264,14 +825,34 @@ pub(crate) fn compute_block_comment_states<S: AsRef<str>>(
 }
 
 /// Computes per-line comment states for one side of a diff hunk without a full
-/// file snapshot. When an unmatched closing `*/` appears outside strings and
-/// line comments, retries with incremented initial plain block-comment depth so
-/// all lines from hunk start until the matching `*/` are marked as comments
-/// regardless of leading `*`, without risking false-positive doc tags.
+/// file snapshot. When an unmatched closing `*/` (or Perl `=cut`) appears
+/// outside strings and line comments, retries with incremented initial plain
+/// block-comment depth (or `PerlMultilineState::Pod`) so preceding lines are
+/// marked as comments without risking false-positive doc tags.
 fn scan_hunk_side_states<S: AsRef<str>>(
     profile: &LangProfile,
     lines: &[S],
 ) -> Vec<LineCommentState> {
+    if profile.name == "perl" {
+        let scan = |init: BlockCommentState| {
+            let mut out = Vec::with_capacity(lines.len());
+            let mut cur_state = init;
+            let mut saw_unmatched_close = false;
+            for line in lines {
+                let state = scan_line_comment_state(profile, line.as_ref(), cur_state);
+                saw_unmatched_close |= state.saw_unmatched_close;
+                out.push(state);
+                cur_state = state.state_out;
+            }
+            (out, saw_unmatched_close)
+        };
+        let (first, saw_cut) = scan(BlockCommentState::default());
+        if saw_cut {
+            return scan(BlockCommentState::perl_pod()).0;
+        }
+        return first;
+    }
+
     let max_depth = if !profile.block_comment {
         0
     } else if profile.name == "rust" {
@@ -310,20 +891,22 @@ pub(crate) fn compute_hunk_side_comment_info(
     scan_hunk_side_states(profile, lines)
         .into_iter()
         .map(|state| LineCommentInfo {
-            in_block_comment: state.state_in.depth > 0,
+            in_block_comment: state.state_in.depth > 0
+                || state.state_in.perl == PerlMultilineState::Pod,
             is_comment_only: state.is_comment_only,
         })
         .collect()
 }
 
-/// Computes incoming block-comment states for one side of a diff hunk without a
-/// full file snapshot, back-marking lines before unmatched closing `*/`.
-/// Returns an empty `Vec` when the language does not support block comments.
+/// Computes incoming multi-line lexical states for one side of a diff hunk
+/// without a full file snapshot, back-marking lines before unmatched closing
+/// `*/` or Perl `=cut`. Returns an empty `Vec` when
+/// `!profile.has_multiline_lex_state()`.
 pub(crate) fn compute_hunk_block_comment_states<S: AsRef<str>>(
     profile: &LangProfile,
     lines: &[S],
 ) -> Vec<BlockCommentState> {
-    if !profile.block_comment {
+    if !profile.has_multiline_lex_state() {
         return Vec::new();
     }
     scan_hunk_side_states(profile, lines)

@@ -578,6 +578,13 @@ impl LangProfile {
         comment::compute_hunk_side_comment_info(self, lines)
     }
 
+    /// Whether this language carries multi-line lexical state across lines
+    /// (`/* ... */` block comments or Perl POD / `qw(...)` / heredocs).
+    #[inline]
+    pub fn has_multiline_lex_state(&self) -> bool {
+        self.block_comment || self.name == "perl"
+    }
+
     /// Advances the incoming `/* ... */` block-comment state across `line`.
     pub fn advance_block_comment_state(
         &self,

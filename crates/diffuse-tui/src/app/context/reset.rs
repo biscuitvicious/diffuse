@@ -229,7 +229,7 @@ fn build_file_gap_job(
         .unwrap_or("")
         .to_string();
     let block_states = diffuse_syntax::registry::lang_profile(&ext)
-        .filter(|p| p.block_comment)
+        .filter(|p| p.has_multiline_lex_state())
         .map(|p| match mode {
             ProjectionMode::Left => p.compute_block_comment_states(&src.old_content),
             ProjectionMode::Right | ProjectionMode::Unified => {

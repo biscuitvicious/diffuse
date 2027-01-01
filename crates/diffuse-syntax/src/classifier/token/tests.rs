@@ -2028,3 +2028,286 @@ fn test_perl_syntax_highlighting() {
         "array sigil `@tokens` must not be Attribute: {arr_toks:?}"
     );
 }
+
+#[test]
+fn test_perl_polish_pod_regex_qw_heredoc() {
+    let pl = lang_profile("pl").expect("perl profile registered");
+
+    // 1. POD blocks: directives as Attribute, body/remainder as Comment, code resumes after `=cut`.
+    let pod_lines = [
+        "=head1 NAME",
+        "",
+        "Calcus::CLI - Parses C<--deg>, C<0>/C<1>",
+        "",
+        "=head1 DESCRIPTION",
+        "my $not_code = 1;",
+        "=cut",
+        "package Calcus::CLI;",
+    ];
+    let pod_states = pl.compute_block_comment_states(&pod_lines);
+    assert_eq!(pod_states.len(), pod_lines.len());
+
+    let classify_line_toks = |line: &'static str, st| -> Vec<(TokenColor, &'static str)> {
+        classify_line_with_state(line, Some(pl), None, st)
+            .into_iter()
+            .map(|t| (t.color, t.text))
+            .collect()
+    };
+
+    assert_eq!(
+        classify_line_toks(pod_lines[0], pod_states[0]),
+        vec![
+            (TokenColor::Attribute, "=head1"),
+            (TokenColor::Comment, " NAME"),
+        ]
+    );
+    assert!(
+        classify_line_toks(pod_lines[2], pod_states[2])
+            .iter()
+            .all(|&(c, _)| c == TokenColor::Comment),
+        "POD body line must be all Comment: {:?}",
+        classify_line_toks(pod_lines[2], pod_states[2])
+    );
+    assert!(
+        classify_line_toks(pod_lines[5], pod_states[5])
+            .iter()
+            .all(|&(c, _)| c == TokenColor::Comment),
+        "POD body line with code-like text must be Comment"
+    );
+    assert_eq!(
+        classify_line_toks(pod_lines[6], pod_states[6]),
+        vec![(TokenColor::Attribute, "=cut")]
+    );
+    assert!(
+        classify_line_toks(pod_lines[7], pod_states[7]).contains(&(TokenColor::Keyword, "package")),
+        "code must resume normally after =cut"
+    );
+
+    // Hunk-only back-marking on unmatched `=cut`.
+    let hunk_pod = ["Some POD prose", "with C<^> operator", "=cut", "my $x = 1;"];
+    let hunk_states = pl.compute_hunk_block_comment_states(&hunk_pod);
+    assert!(
+        classify_line_toks(hunk_pod[0], hunk_states[0])
+            .iter()
+            .all(|&(c, _)| c == TokenColor::Comment),
+        "unmatched `=cut` must back-mark preceding lines as POD"
+    );
+    assert!(
+        classify_line_toks(hunk_pod[1], hunk_states[1])
+            .iter()
+            .all(|&(c, _)| c == TokenColor::Comment)
+    );
+    assert_eq!(
+        classify_line_toks(hunk_pod[2], hunk_states[2]),
+        vec![(TokenColor::Attribute, "=cut")]
+    );
+    assert!(classify_line_toks(hunk_pod[3], hunk_states[3]).contains(&(TokenColor::Keyword, "my")));
+
+    // 2. `qr/.../`, `m/.../`, `s/.../.../` regex and substitution literals.
+    for (line, expected) in [
+        ("qr/out of range/", "qr/out of range/"),
+        ("qr/expected '\\)'/", "qr/expected '\\)'/"),
+        ("qr/0\\.\\.=15/", "qr/0\\.\\.=15/"),
+        ("my $re = qr{foo}ix;", "qr{foo}ix"),
+        ("my $re = qr/café+/u;", "qr/café+/u"),
+        ("$s =~ s/0+$//;", "s/0+$//"),
+        ("$s =~ s/\\.$//;", "s/\\.$//"),
+        ("$s =~ s/foo/bar/gi;", "s/foo/bar/gi"),
+        ("$s =~ s{foo}{bar}g;", "s{foo}{bar}g"),
+        ("$s =~ s/[a/b]/x/g;", "s/[a/b]/x/g"),
+        ("$s =~ m/foo/i;", "m/foo/i"),
+        ("$s =~ m{bar}x;", "m{bar}x"),
+    ] {
+        let toks = colors_of(line, Some(pl));
+        assert!(
+            toks.contains(&(TokenColor::Regex, expected)),
+            "expected Regex {expected:?} in {line:?}, got {toks:?}"
+        );
+    }
+
+    for non_re in [
+        "my $v = $qr / 2;",
+        "my $v = $s / 2;",
+        "$obj->m(1);",
+        "$obj->s(1);",
+        "my $m = 1;",
+        "sub s ($x) {}",
+        "my %h = (m => 1, s => 2);",
+    ] {
+        let toks = colors_of(non_re, Some(pl));
+        assert!(
+            !toks.iter().any(|&(c, _)| c == TokenColor::Regex),
+            "must not produce Regex in {non_re:?}: {toks:?}"
+        );
+    }
+
+    // 3. `qw(...)` single-line and multi-line.
+    let single_qw = colors_of("use POSIX qw(ceil floor fmod log10);", Some(pl));
+    assert!(
+        single_qw.contains(&(TokenColor::Keyword, "qw"))
+            && single_qw.contains(&(TokenColor::Punctuation, "("))
+            && single_qw.contains(&(TokenColor::String, "ceil floor fmod log10"))
+            && single_qw.contains(&(TokenColor::Punctuation, ")")),
+        "unexpected single-line qw tokens: {single_qw:?}"
+    );
+
+    let sigil_qw = colors_of(
+        "our @EXPORT_OK = qw(%CONSTANTS %BUILTINS eval_ast);",
+        Some(pl),
+    );
+    assert!(
+        sigil_qw.contains(&(TokenColor::String, "%CONSTANTS %BUILTINS eval_ast")),
+        "unexpected sigil qw tokens: {sigil_qw:?}"
+    );
+
+    for (line, expected_inner) in [
+        ("my @a = qw/a b/;", "a b"),
+        ("my @a = qw(café naïve);", "café naïve"),
+        ("my @a = qw(a (b) c);", "a (b) c"),
+    ] {
+        let toks = colors_of(line, Some(pl));
+        assert!(
+            toks.contains(&(TokenColor::Keyword, "qw"))
+                && toks.contains(&(TokenColor::String, expected_inner)),
+            "expected qw inner {expected_inner:?} in {line:?}, got {toks:?}"
+        );
+    }
+    let empty_qw = colors_of("my @a = qw();", Some(pl));
+    assert!(
+        empty_qw.contains(&(TokenColor::Keyword, "qw"))
+            && empty_qw.contains(&(TokenColor::Punctuation, "("))
+            && empty_qw.contains(&(TokenColor::Punctuation, ")")),
+        "unexpected empty qw tokens: {empty_qw:?}"
+    );
+
+    let ml_qw = [
+        "use Calcus::Lexer qw(",
+        "    TOK_NUMBER",
+        "    tokenize",
+        ");",
+        "sub foo {}",
+    ];
+    let qw_states = pl.compute_block_comment_states(&ml_qw);
+    assert_eq!(
+        classify_line_toks(ml_qw[0], qw_states[0])
+            .into_iter()
+            .filter(|t| t.1 == "qw" || t.1 == "(")
+            .collect::<Vec<_>>(),
+        vec![(TokenColor::Keyword, "qw"), (TokenColor::Punctuation, "(")]
+    );
+    assert_eq!(
+        classify_line_toks(ml_qw[1], qw_states[1]),
+        vec![
+            (TokenColor::Default, "    "),
+            (TokenColor::String, "TOK_NUMBER"),
+        ]
+    );
+    assert_eq!(
+        classify_line_toks(ml_qw[2], qw_states[2]),
+        vec![
+            (TokenColor::Default, "    "),
+            (TokenColor::String, "tokenize"),
+        ]
+    );
+    assert_eq!(
+        classify_line_toks(ml_qw[3], qw_states[3]),
+        vec![
+            (TokenColor::Punctuation, ")"),
+            (TokenColor::Punctuation, ";"),
+        ]
+    );
+    assert!(classify_line_toks(ml_qw[4], qw_states[4]).contains(&(TokenColor::Keyword, "sub")));
+
+    for non_qw in ["my $qw = 1;", "$obj->qw(1);", "sub qw_test () {}"] {
+        let toks = colors_of(non_qw, Some(pl));
+        assert!(
+            !toks
+                .iter()
+                .any(|&(c, t)| c == TokenColor::Keyword && t == "qw"),
+            "must not highlight qw as Keyword in {non_qw:?}: {toks:?}"
+        );
+    }
+
+    // 4. Heredocs (single-quoted, indented, double-quoted, bareword) + precedence edge cases.
+    let hd_lines = [
+        "return <<'END_USAGE';",
+        "usage: calcus",
+        "  --deg",
+        "=head1 not pod",
+        "=cut",
+        "END_USAGE",
+        "}",
+    ];
+    let hd_states = pl.compute_block_comment_states(&hd_lines);
+    let hd_open = classify_line_toks(hd_lines[0], hd_states[0]);
+    assert!(
+        hd_open.contains(&(TokenColor::Keyword, "return"))
+            && hd_open.contains(&(TokenColor::Operator, "<"))
+            && hd_open.contains(&(TokenColor::String, "'END_USAGE'")),
+        "unexpected heredoc opener tokens: {hd_open:?}"
+    );
+    for idx in 1..=5 {
+        assert_eq!(
+            classify_line_toks(hd_lines[idx], hd_states[idx]),
+            vec![(TokenColor::String, hd_lines[idx])],
+            "heredoc line {idx} must be String"
+        );
+    }
+    assert_eq!(
+        classify_line_toks(hd_lines[6], hd_states[6]),
+        vec![(TokenColor::Punctuation, "}")]
+    );
+
+    let ind_hd = ["my $s = <<~'END';", "  hello", "    END", "my $after = 1;"];
+    let ind_states = pl.compute_block_comment_states(&ind_hd);
+    assert_eq!(
+        classify_line_toks(ind_hd[1], ind_states[1]),
+        vec![(TokenColor::String, "  hello")]
+    );
+    assert_eq!(
+        classify_line_toks(ind_hd[2], ind_states[2]),
+        vec![(TokenColor::String, "    END")]
+    );
+    assert!(classify_line_toks(ind_hd[3], ind_states[3]).contains(&(TokenColor::Keyword, "my")));
+
+    for opener in ["my $s = <<\"EOF\";", "my $s = <<EOF;"] {
+        let lines = [opener, "body", "EOF", "return;"];
+        let sts = pl.compute_block_comment_states(&lines);
+        assert_eq!(
+            sts[1].perl,
+            crate::profile::BlockCommentState::perl_heredoc("EOF", false)
+                .unwrap()
+                .perl
+        );
+        assert_eq!(sts[3].perl, crate::profile::PerlMultilineState::None);
+    }
+
+    // Non-heredocs must not enter heredoc state.
+    for non_hd in [
+        "my $x = $a << 2;",
+        "my $x = $a << $b;",
+        "my $x = MASK<<SHIFT;",
+        "# return <<'END';",
+        "my $s = \"<<'END'\";",
+    ] {
+        let lines = [non_hd, "next line;"];
+        let sts = pl.compute_block_comment_states(&lines);
+        assert_eq!(
+            sts[1].perl,
+            crate::profile::PerlMultilineState::None,
+            "must not enter heredoc state for {non_hd:?}"
+        );
+    }
+
+    // Heredoc opener inside POD stays Comment.
+    let pod_hd = ["=head1 TEST", "return <<'END';", "still pod", "=cut"];
+    let pod_hd_states = pl.compute_block_comment_states(&pod_hd);
+    assert_eq!(
+        pod_hd_states[1].perl,
+        crate::profile::PerlMultilineState::Pod
+    );
+    assert_eq!(
+        pod_hd_states[2].perl,
+        crate::profile::PerlMultilineState::Pod
+    );
+}

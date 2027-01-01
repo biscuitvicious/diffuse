@@ -127,10 +127,10 @@ pub fn block_comment_states<S: AsRef<str>>(
     file_profile: Option<&LangProfile>,
     regions: &[FenceRegion],
 ) -> Vec<BlockCommentState> {
-    let any_block = file_profile.is_some_and(|p| p.block_comment)
+    let any_block = file_profile.is_some_and(LangProfile::has_multiline_lex_state)
         || regions
             .iter()
-            .any(|rg| region_profile(rg).is_some_and(|p| p.block_comment));
+            .any(|rg| region_profile(rg).is_some_and(LangProfile::has_multiline_lex_state));
     if !any_block {
         return Vec::new();
     }
@@ -159,7 +159,7 @@ pub fn block_comment_states<S: AsRef<str>>(
                 line
             };
             if let Some(rp) = region_profile(rg)
-                && rp.block_comment
+                && rp.has_multiline_lex_state()
             {
                 out.push(region_state);
                 region_state = rp.advance_block_comment_state(effective, region_state);
@@ -170,7 +170,7 @@ pub fn block_comment_states<S: AsRef<str>>(
             active_region_start = None;
             region_state = BlockCommentState::default();
             if let Some(fp) = file_profile
-                && fp.block_comment
+                && fp.has_multiline_lex_state()
             {
                 out.push(file_state);
                 file_state = fp.advance_block_comment_state(line, file_state);

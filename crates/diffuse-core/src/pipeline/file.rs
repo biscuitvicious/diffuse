@@ -471,11 +471,12 @@ pub fn process_single_diff_file(
     let mut counts = file_counts(&f);
     let regions = fence_regions(&new_lines, profile);
     let has_new_snapshot = new_content.is_some_and(|c| !c.is_empty());
-    let file_block_states = if has_new_snapshot || !profile.is_some_and(|p| p.block_comment) {
-        block_comment_states(&new_lines, profile, &regions)
-    } else {
-        Vec::new()
-    };
+    let file_block_states =
+        if has_new_snapshot || !profile.is_some_and(|p| p.has_multiline_lex_state()) {
+            block_comment_states(&new_lines, profile, &regions)
+        } else {
+            Vec::new()
+        };
     let t5 = Instant::now();
     T_STAGE[4].fetch_add(
         t5.duration_since(t4).as_micros() as u64,
@@ -495,25 +496,26 @@ pub fn process_single_diff_file(
     } else {
         let map_hunk = |h: &crate::parse::Hunk| {
             let next_new_texts = precompute_next_new_texts(&h.rows);
-            let hunk_block_states =
-                if !has_new_snapshot && let Some(p) = profile.filter(|p| p.block_comment) {
-                    let mut row_indices = Vec::new();
-                    let mut texts = Vec::new();
-                    for (i, r) in h.rows.iter().enumerate() {
-                        if r.new_line().is_some() {
-                            row_indices.push(i);
-                            texts.push(r.text());
-                        }
+            let hunk_block_states = if !has_new_snapshot
+                && let Some(p) = profile.filter(|p| p.has_multiline_lex_state())
+            {
+                let mut row_indices = Vec::new();
+                let mut texts = Vec::new();
+                for (i, r) in h.rows.iter().enumerate() {
+                    if r.new_line().is_some() {
+                        row_indices.push(i);
+                        texts.push(r.text());
                     }
-                    let states = p.compute_hunk_block_comment_states(&texts);
-                    let mut by_row = vec![BlockCommentState::default(); h.rows.len()];
-                    for (row_idx, state) in row_indices.into_iter().zip(states) {
-                        by_row[row_idx] = state;
-                    }
-                    by_row
-                } else {
-                    Vec::new()
-                };
+                }
+                let states = p.compute_hunk_block_comment_states(&texts);
+                let mut by_row = vec![BlockCommentState::default(); h.rows.len()];
+                for (row_idx, state) in row_indices.into_iter().zip(states) {
+                    by_row[row_idx] = state;
+                }
+                by_row
+            } else {
+                Vec::new()
+            };
             let resolve_block_state = |i: usize, r: &Row| -> BlockCommentState {
                 if !hunk_block_states.is_empty() {
                     hunk_block_states.get(i).copied().unwrap_or_default()

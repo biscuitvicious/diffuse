@@ -1,6 +1,8 @@
 //! Hand-rolled token-span scanner (performance-critical path).
 
-use crate::profile::{CharLiteralProfile, LangProfile, SingleQuoteKind};
+use crate::profile::{
+    CharLiteralProfile, LangProfile, SingleQuoteKind, comment::scan_perl_quote_op_bytes,
+};
 
 use super::unicode::{
     scan_block, scan_bt, scan_dstr, scan_hex, scan_ident, scan_num_or_other,
@@ -145,6 +147,12 @@ pub fn for_each_syntax_token_span(
             } else if b.is_ascii_digit() {
                 next_allow_regex = false;
                 scan_num_or_other_bytes(bytes, i)
+            } else if profile.name == "perl"
+                && matches!(b, b'q' | b'm' | b's')
+                && let Some(end) = scan_perl_quote_op_bytes(bytes, i)
+            {
+                next_allow_regex = false;
+                end
             } else if b.is_ascii_alphabetic() || b == b'_' {
                 let end = scan_ident_bytes(bytes, i);
                 next_allow_regex = allows_regex_after_ident(&text[start_off..end]);
@@ -238,6 +246,16 @@ pub fn for_each_syntax_token_span(
             } else if c.is_ascii_digit() {
                 next_allow_regex = false;
                 scan_num_or_other(&chars, i)
+            } else if profile.name == "perl"
+                && matches!(c, 'q' | 'm' | 's')
+                && let Some(end_byte) = scan_perl_quote_op_bytes(raw_bytes, start_off)
+            {
+                next_allow_regex = false;
+                let mut j = i + 1;
+                while j < n && chars[j].0 < end_byte {
+                    j += 1;
+                }
+                j
             } else if c.is_alphabetic() || c == '_' {
                 let end = scan_ident(&chars, i);
                 next_allow_regex = allows_regex_after_ident(&text[start_off..end_off(end)]);

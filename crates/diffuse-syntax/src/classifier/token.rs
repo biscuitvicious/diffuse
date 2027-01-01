@@ -15,7 +15,13 @@ use super::{
 use crate::{
     color::TokenColor,
     fence::FenceRegion,
-    profile::{BlockCommentState, LangProfile, SingleQuoteKind, comment::is_doc_block_opener},
+    profile::{
+        BlockCommentState, LangProfile, PerlMultilineState, SingleQuoteKind,
+        comment::{
+            is_doc_block_opener, is_perl_pod_cut, is_perl_pod_opener, perl_closing_delim,
+            scan_perl_qw_continuation_end,
+        },
+    },
     registry::{for_each_syntax_token_span, lang_profile},
 };
 
@@ -366,6 +372,97 @@ fn scan_block_comment_continuation_end(text: &str, depth_in: usize, nested: bool
     i
 }
 
+fn emit_perl_pod_line<'a>(text: &'a str, f: &mut dyn FnMut(ClassifiedToken<'a>)) {
+    if is_perl_pod_opener(text) || is_perl_pod_cut(text) {
+        let dir_end = text
+            .bytes()
+            .position(|b| b.is_ascii_whitespace())
+            .unwrap_or(text.len());
+        f(ClassifiedToken {
+            color: TokenColor::Attribute,
+            sgr: None,
+            text: &text[..dir_end],
+        });
+        if dir_end < text.len() {
+            f(ClassifiedToken {
+                color: TokenColor::Comment,
+                sgr: None,
+                text: &text[dir_end..],
+            });
+        }
+        return;
+    }
+    let color = if text.trim().is_empty() {
+        TokenColor::Default
+    } else {
+        TokenColor::Comment
+    };
+    f(ClassifiedToken {
+        color,
+        sgr: None,
+        text,
+    });
+}
+
+fn emit_perl_qw_inner<'a>(inner: &'a str, f: &mut dyn FnMut(ClassifiedToken<'a>)) {
+    if inner.is_empty() {
+        return;
+    }
+    let trimmed_start = inner.trim_start_matches(char::is_whitespace);
+    let lead_len = inner.len() - trimmed_start.len();
+    if lead_len > 0 {
+        f(ClassifiedToken {
+            color: TokenColor::Default,
+            sgr: None,
+            text: &inner[..lead_len],
+        });
+    }
+    let trimmed = trimmed_start.trim_end_matches(char::is_whitespace);
+    let trail_start = lead_len + trimmed.len();
+    if !trimmed.is_empty() {
+        f(ClassifiedToken {
+            color: TokenColor::String,
+            sgr: None,
+            text: trimmed,
+        });
+    }
+    if trail_start < inner.len() {
+        f(ClassifiedToken {
+            color: TokenColor::Default,
+            sgr: None,
+            text: &inner[trail_start..],
+        });
+    }
+}
+
+#[inline]
+fn is_perl_qw_token(tok: &str) -> bool {
+    let bytes = tok.as_bytes();
+    bytes.len() >= 3
+        && bytes[0] == b'q'
+        && bytes[1] == b'w'
+        && perl_closing_delim(bytes[2]).is_some()
+}
+
+#[inline]
+fn is_perl_regex_or_subst_token(tok: &str) -> bool {
+    let bytes = tok.as_bytes();
+    if let Some(&d) = bytes.get(2)
+        && bytes[0] == b'q'
+        && bytes[1] == b'r'
+        && perl_closing_delim(d).is_some()
+    {
+        return true;
+    }
+    if let Some(&d) = bytes.get(1)
+        && matches!(bytes[0], b'm' | b's')
+        && perl_closing_delim(d).is_some()
+    {
+        return true;
+    }
+    false
+}
+
 fn for_each_classified_token_dyn<'a>(
     text: &'a str,
     profile: Option<&LangProfile>,
@@ -389,7 +486,51 @@ fn for_each_classified_token_dyn<'a>(
         });
         return;
     }
-    let text = if block_comment_state.depth > 0 && profile.block_comment {
+    let text = if profile.name == "perl" {
+        match block_comment_state.perl {
+            PerlMultilineState::Pod => {
+                emit_perl_pod_line(text, f);
+                return;
+            }
+            PerlMultilineState::Heredoc { .. } => {
+                f(ClassifiedToken {
+                    color: TokenColor::String,
+                    sgr: None,
+                    text,
+                });
+                return;
+            }
+            PerlMultilineState::Qw {
+                open_delim,
+                close_delim,
+                depth,
+            } => {
+                let (closed_at, _) =
+                    scan_perl_qw_continuation_end(text, open_delim, close_delim, depth);
+                let inner_end = closed_at.unwrap_or(text.len());
+                emit_perl_qw_inner(&text[..inner_end], f);
+                let Some(cp) = closed_at else {
+                    return;
+                };
+                f(ClassifiedToken {
+                    color: TokenColor::Punctuation,
+                    sgr: None,
+                    text: &text[cp..cp + 1],
+                });
+                if cp + 1 >= text.len() {
+                    return;
+                }
+                &text[cp + 1..]
+            }
+            PerlMultilineState::None => {
+                if is_perl_pod_opener(text) || is_perl_pod_cut(text) {
+                    emit_perl_pod_line(text, f);
+                    return;
+                }
+                text
+            }
+        }
+    } else if block_comment_state.depth > 0 && profile.block_comment {
         let nested = profile.name == "rust";
         let comment_end =
             scan_block_comment_continuation_end(text, block_comment_state.depth, nested);
@@ -470,6 +611,34 @@ fn for_each_classified_token_dyn<'a>(
                 && tok.starts_with("/*")
                 && is_doc_block_opener(tok.as_bytes(), 0);
             for_each_comment_with_backticks(tok, profile, is_header, is_doc_block, f);
+            last = end;
+            return;
+        }
+
+        if profile.name == "perl" && is_perl_qw_token(tok) {
+            f(ClassifiedToken {
+                color: TokenColor::Keyword,
+                sgr: None,
+                text: &tok[..2],
+            });
+            f(ClassifiedToken {
+                color: TokenColor::Punctuation,
+                sgr: None,
+                text: &tok[2..3],
+            });
+            let open = tok.as_bytes()[2];
+            let (close, _) = perl_closing_delim(open).expect("validated qw delimiter");
+            let rest = &tok[3..];
+            let (closed_at, _) = scan_perl_qw_continuation_end(rest, open, close, 1);
+            let inner_end = closed_at.unwrap_or(rest.len());
+            emit_perl_qw_inner(&rest[..inner_end], f);
+            if let Some(cp) = closed_at {
+                f(ClassifiedToken {
+                    color: TokenColor::Punctuation,
+                    sgr: None,
+                    text: &rest[cp..cp + 1],
+                });
+            }
             last = end;
             return;
         }
@@ -558,7 +727,9 @@ fn for_each_classified_token_dyn<'a>(
             || (profile.python_prefixed_strings && is_python_prefixed_string_token(tok))
         {
             TokenColor::String
-        } else if profile.slash_regex && tok.starts_with('/') && tok.len() >= 3 {
+        } else if (profile.slash_regex && tok.starts_with('/') && tok.len() >= 3)
+            || (profile.name == "perl" && is_perl_regex_or_subst_token(tok))
+        {
             TokenColor::Regex
         } else if tok.starts_with("0x")
             || tok.starts_with("0X")
