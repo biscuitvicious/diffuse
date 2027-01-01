@@ -412,4 +412,96 @@ fn per_language_operator_valence_and_leading_continuation() {
     assert!(!yaml.has_open_trailing_operator("key:"));
     assert!(!md.has_open_trailing_operator("heading:"));
     assert!(!md.has_leading_continuation_operator("    .item"));
+
+    // Audited leading continuation operators across language profiles.
+    let c = lang_profile("c").unwrap();
+    let cpp = lang_profile("cpp").unwrap();
+
+    assert!(ts.has_leading_continuation_operator("  | NumberLit"));
+    assert!(ts.has_leading_continuation_operator("  & ExtraProps"));
+    assert!(ts.has_leading_continuation_operator("  ?? fallback"));
+    assert!(ts.has_leading_continuation_operator("  ? consequent"));
+    assert!(ts.has_leading_continuation_operator("  : alternate"));
+
+    assert!(py.has_leading_continuation_operator("    | str"));
+    assert!(py.has_leading_continuation_operator("    & mask"));
+
+    assert!(go.has_leading_continuation_operator("    | flagB"));
+    assert!(!go.has_leading_continuation_operator("    &Config{}"));
+
+    assert!(c.has_leading_continuation_operator("    | FLAG_B"));
+    assert!(!c.has_leading_continuation_operator("    &addr"));
+
+    assert!(cpp.has_leading_continuation_operator("    | FLAG_B"));
+    assert!(cpp.has_leading_continuation_operator("    << value"));
+    assert!(!cpp.has_leading_continuation_operator("    &addr"));
+
+    assert!(rs.has_leading_continuation_operator("    | FLAG_B"));
+    assert!(!rs.has_leading_continuation_operator("    |x| x + 1"));
+    assert!(!rs.has_leading_continuation_operator("    |_| ()"));
+    assert!(!rs.has_leading_continuation_operator("    &value"));
+
+    // Niche leading and trailing continuation operators across all profiles.
+    assert!(ts.has_leading_continuation_operator("  ^ mask"));
+    assert!(!ts.has_leading_continuation_operator("  ** exp"));
+    assert!(ts.has_leading_continuation_operator("  << shift"));
+    assert!(ts.has_leading_continuation_operator("  % mod"));
+    assert!(ts.has_leading_continuation_operator("  instanceof MyClass"));
+    assert!(ts.has_open_trailing_operator("    const x = a **"));
+    assert!(ts.has_open_trailing_operator("    x **="));
+    assert!(ts.has_open_trailing_operator("    x <<"));
+    assert!(ts.has_open_trailing_operator("    x >>"));
+    assert!(ts.has_open_trailing_operator("    x >>>"));
+    assert!(ts.has_open_trailing_operator("    x &="));
+    assert!(ts.has_open_trailing_operator("    x |="));
+    assert!(ts.has_open_trailing_operator("    x ^="));
+    assert!(ts.has_open_trailing_operator("    x <<="));
+    assert!(ts.has_open_trailing_operator("    x >>="));
+    assert!(ts.has_open_trailing_operator("    x >>>="));
+    assert!(ts.has_open_trailing_operator("    if (obj instanceof"));
+
+    assert!(py.has_leading_continuation_operator("    ^ mask"));
+    assert!(py.has_leading_continuation_operator("    << shift"));
+    assert!(py.has_leading_continuation_operator("    // denom"));
+    assert!(py.has_leading_continuation_operator("    % mod"));
+    assert!(py.has_leading_continuation_operator("    in items"));
+    assert!(py.has_leading_continuation_operator("    not in items"));
+    assert!(py.has_leading_continuation_operator("    is None"));
+    assert!(!py.has_leading_continuation_operator("    @decorator"));
+    assert!(!py.has_leading_continuation_operator("    *args"));
+    assert!(!py.has_leading_continuation_operator("    **kwargs"));
+    assert!(py.has_open_trailing_operator("    res = mat_a @"));
+    assert!(py.has_open_trailing_operator("    mat_a @="));
+    assert!(py.has_open_trailing_operator("    if key in"));
+    assert!(py.has_open_trailing_operator("    if val is"));
+
+    assert!(go.has_leading_continuation_operator("    &^ clearMask"));
+    assert!(go.has_leading_continuation_operator("    << shift"));
+    assert!(go.has_leading_continuation_operator("    % mod"));
+    assert!(!go.has_leading_continuation_operator("    ^bitNot"));
+    assert!(go.has_open_trailing_operator("    x = a &^"));
+    assert!(go.has_open_trailing_operator("    x &^="));
+
+    assert!(c.has_leading_continuation_operator("    ^ mask"));
+    assert!(c.has_leading_continuation_operator("    << shift"));
+    assert!(c.has_leading_continuation_operator("    % mod"));
+    assert!(c.has_open_trailing_operator("#define FOO(x) \\"));
+
+    assert!(cpp.has_leading_continuation_operator("    ^ mask"));
+    assert!(cpp.has_leading_continuation_operator("    % mod"));
+    assert!(cpp.has_leading_continuation_operator("    .* member"));
+    assert!(cpp.has_leading_continuation_operator("    ->* member"));
+    assert!(cpp.has_leading_continuation_operator("    and cond"));
+    assert!(cpp.has_leading_continuation_operator("    or fallback"));
+    assert!(cpp.has_open_trailing_operator("    obj .*"));
+    assert!(cpp.has_open_trailing_operator("    ptr ->*"));
+    assert!(cpp.has_open_trailing_operator("    if (a and"));
+    assert!(cpp.has_open_trailing_operator("    if (a or"));
+    assert!(cpp.has_open_trailing_operator("#define BAR(x) \\"));
+
+    assert!(rs.has_leading_continuation_operator("    ^ mask"));
+    assert!(rs.has_leading_continuation_operator("    << shift"));
+    assert!(rs.has_leading_continuation_operator("    % mod"));
+
+    assert!(sh.has_open_trailing_operator("    cmd |&"));
 }

@@ -29,7 +29,7 @@ use crate::text::trim_ascii_fast;
 use std::ops::Range;
 
 use diffuse_algo::{DelimiterCategory, UniversalDelimiterClassifier};
-use diffuse_syntax::profile::LangProfile;
+use diffuse_syntax::{prelude::first_word, profile::LangProfile};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -821,6 +821,14 @@ impl<'a> PathSegmenter<'a> {
                     {
                         return ValenceOutcome::Unbalanced;
                     }
+                    break;
+                }
+                if idx > gap.start && trim_ascii_fast(rows[prev_idx].text()).ends_with(';') {
+                    break;
+                }
+                if first_word(trim_ascii_fast(text)).is_some_and(|w| {
+                    profile.is_declaration_keyword(w) && w != "function" && w != "func"
+                }) {
                     break;
                 }
                 let prev_open = profile.has_open_trailing_operator(rows[prev_idx].text());
@@ -2803,6 +2811,133 @@ mod tests {
         let mult_new = ["let res =", "    first(alpha),", "    second(alpha);"];
         assert_eq!(
             segment(&mult_old, &mult_new, &steps_3),
+            vec![
+                Segment::Window {
+                    old: 0..1,
+                    new: 0..2,
+                },
+                Segment::Add { new: 2 },
+            ]
+        );
+    }
+
+    #[test]
+    fn operator_valence_claims_trailing_new_branch_via_leading_continuation_ops() {
+        let ts = diffuse_syntax::registry::lang_profile("ts");
+        let cpp = diffuse_syntax::registry::lang_profile("cpp");
+        let rs = diffuse_syntax::registry::lang_profile("rs");
+        let go = diffuse_syntax::registry::lang_profile("go");
+
+        // TypeScript union with newly appended trailing arm.
+        let ts_old = ["export type Expr = NumberLit | IdentRef;"];
+        let ts_new = [
+            "export type Expr =",
+            "  | NumberLit",
+            "  | IdentRef",
+            "  | NewTailLit;",
+            "const sibling = 1;",
+        ];
+        let steps_5 = [
+            PathStep::Diag,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+        ];
+        assert_eq!(
+            segment_with_profile(&ts_old, &ts_new, &steps_5, ts),
+            vec![
+                Segment::Window {
+                    old: 0..1,
+                    new: 0..4,
+                },
+                Segment::Add { new: 4 },
+            ]
+        );
+
+        // TypeScript nullish coalescing (`??`) with trailing new fallback.
+        let nullish_old = ["const val = first ?? second;"];
+        let nullish_new = ["const val = first", "  ?? second", "  ?? fallback;"];
+        let steps_3 = [PathStep::Diag, PathStep::DropNew, PathStep::DropNew];
+        assert_eq!(
+            segment_with_profile(&nullish_old, &nullish_new, &steps_3, ts),
+            vec![Segment::Window {
+                old: 0..1,
+                new: 0..3,
+            }]
+        );
+
+        // TypeScript ternary (`? ` / `: `) with trailing new branch.
+        let tern_old = ["const out = cond ? alpha : beta;"];
+        let tern_new = ["const out = cond", "  ? alpha", "  : beta", "  : gamma;"];
+        let steps_4 = [
+            PathStep::Diag,
+            PathStep::DropNew,
+            PathStep::DropNew,
+            PathStep::DropNew,
+        ];
+        assert_eq!(
+            segment_with_profile(&tern_old, &tern_new, &steps_4, ts),
+            vec![Segment::Window {
+                old: 0..1,
+                new: 0..4,
+            }]
+        );
+
+        // C++ stream insertion (`<<`) with trailing new item.
+        let cpp_old = ["std::cout << alpha << beta;"];
+        let cpp_new = [
+            "std::cout",
+            "    << alpha",
+            "    << beta",
+            "    << std::endl;",
+        ];
+        assert_eq!(
+            segment_with_profile(&cpp_old, &cpp_new, &steps_4, cpp),
+            vec![Segment::Window {
+                old: 0..1,
+                new: 0..4,
+            }]
+        );
+
+        // Rust bitwise OR (`| `) with trailing new flag.
+        let rs_old = ["let flags = FLAG_A | FLAG_B;"];
+        let rs_new = ["let flags = FLAG_A", "    | FLAG_B", "    | FLAG_NEW;"];
+        assert_eq!(
+            segment_with_profile(&rs_old, &rs_new, &steps_3, rs),
+            vec![Segment::Window {
+                old: 0..1,
+                new: 0..3,
+            }]
+        );
+
+        // Rust closure (`|x|`) is NOT treated as a continuation.
+        let rs_closure_old = ["let f = make_alpha(input);"];
+        let rs_closure_new = ["let f = make_alpha(other);", "    |x| compute(x);"];
+        let steps_2 = [PathStep::Diag, PathStep::DropNew];
+        assert_eq!(
+            segment_with_profile(&rs_closure_old, &rs_closure_new, &steps_2, rs),
+            vec![Segment::Pair { old: 0, new: 0 }, Segment::Add { new: 1 }]
+        );
+
+        // Go address-of (`&Other{}`) is NOT treated as a continuation.
+        let go_old = ["cfg := buildConfig(alpha)"];
+        let go_new = ["cfg := buildConfig(beta)", "    &Other{}"];
+        assert_eq!(
+            segment_with_profile(&go_old, &go_new, &steps_2, go),
+            vec![Segment::Pair { old: 0, new: 0 }, Segment::Add { new: 1 }]
+        );
+
+        // `;`-terminated continuation stops the valence chain even when the
+        // following indented line begins with a continuation prefix.
+        let semi_old = ["export type Expr = NumberLit | IdentRef;"];
+        let semi_new = [
+            "export type Expr =",
+            "  | NumberLit;",
+            "  | AfterSemicolon;",
+        ];
+        assert_eq!(
+            segment_with_profile(&semi_old, &semi_new, &steps_3, ts),
             vec![
                 Segment::Window {
                     old: 0..1,

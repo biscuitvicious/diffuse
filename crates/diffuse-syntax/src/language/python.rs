@@ -60,10 +60,13 @@ pub fn profile() -> LangProfile {
         trailing_delimiters: BlockDelimStyle::IndentColon.default_trailing_delimiters(),
         property_syntax: crate::profile::PropertySyntax::Colon,
         attribute_prefixes: &["@"],
-        continuation_prefixes: &["and ", "or ", ".", "\\"],
+        continuation_prefixes: &[
+            "and ", "or ", "in ", "not in ", "is ", ".", "\\", "|", "&", "^", "<<", "//", "%",
+        ],
         trailing_continuation_ops: &[
-            "=", ":=", "+", "-", "*", "/", "//", "%", "**", "&", "|", "^", "<<", ">>", "and", "or",
-            "\\", "+=", "-=", "*=", "/=", "//=", "%=", "**=", "&=", "|=", "^=", "<<=", ">>=",
+            "=", ":=", "+", "-", "*", "/", "//", "%", "**", "@", "&", "|", "^", "<<", ">>", "and",
+            "or", "in", "is", "\\", "+=", "-=", "*=", "/=", "//=", "%=", "**=", "@=", "&=", "|=",
+            "^=", "<<=", ">>=",
         ],
         import_prefixes: &["import ", "from "],
         section_headers: false,
