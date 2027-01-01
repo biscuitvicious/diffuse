@@ -5108,4 +5108,94 @@ fn test_calcus_perl_syntax_highlighting() {
             row.runs
         );
     }
+
+    // `calcus/perl-3`: `sub parse_unary ($self) {` highlights `parse_unary` as Function.
+    let parse_unary = pl3_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().contains("sub parse_unary ($self)"))
+        .expect("expected `sub parse_unary ($self)` in calcus/perl-3");
+    assert!(
+        parse_unary
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Function && run.text.trim() == "parse_unary"),
+        "expected `parse_unary` as Function: {:?}",
+        parse_unary.runs
+    );
+
+    // `calcus/perl-5`: `sub usage () {` in CLI.pm highlights `usage` as Function.
+    let usage_row = cli_rows
+        .iter()
+        .copied()
+        .find(|r| r.new_text().contains("sub usage ()"))
+        .expect("expected `sub usage ()` in CLI.pm");
+    assert!(
+        usage_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Function && run.text.trim() == "usage"),
+        "expected `usage` as Function: {:?}",
+        usage_row.runs
+    );
+}
+
+#[test]
+fn test_generic_fn_and_angle_brackets_in_goldens() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let (_, os_paths) = cached_pipeline_output("diffuse/os-native-paths");
+    let ser_row = os_paths
+        .files
+        .iter()
+        .flat_map(|f| &f.hunks)
+        .flat_map(|h| &h.rows)
+        .find(|r| r.new_text().contains("fn serialize<S:"))
+        .expect("expected `fn serialize<S:` in diffuse/os-native-paths");
+    assert!(
+        ser_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Function && run.text.trim() == "serialize"),
+        "expected generic `serialize` as Function: {:?}",
+        ser_row.runs
+    );
+    assert!(
+        ser_row
+            .runs
+            .iter()
+            .filter(
+                |run| !run.kind.is_del_like() && (run.text.contains('<') || run.text.contains('>'))
+            )
+            .filter(|run| !run.text.contains("->"))
+            .all(|run| run.color == TokenColor::Punctuation),
+        "expected generic `<`/`>` in `fn serialize<S:` as Punctuation: {:?}",
+        ser_row.runs
+    );
+
+    let (_, cpp4) = cached_pipeline_output("calcus/cpp-4");
+    let complex_row = cpp4
+        .files
+        .iter()
+        .filter(|f| f.path.extension().is_some_and(|e| e == "cpp"))
+        .flat_map(|f| &f.hunks)
+        .flat_map(|h| &h.rows)
+        .find(|r| r.new_text().contains("Result<Complex> complex_sqrt("))
+        .expect("expected `Result<Complex> complex_sqrt(` in calcus/cpp-4 .cpp file");
+    assert!(
+        complex_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Punctuation && run.text.contains('<'))
+            && complex_row
+                .runs
+                .iter()
+                .any(|run| run.color == TokenColor::Punctuation && run.text.contains('>')),
+        "expected `Result<Complex>` angle brackets as Punctuation: {:?}",
+        complex_row.runs
+    );
 }

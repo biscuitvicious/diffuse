@@ -2311,3 +2311,291 @@ fn test_perl_polish_pod_regex_qw_heredoc() {
         crate::profile::PerlMultilineState::Pod
     );
 }
+
+#[test]
+fn test_function_declarations_and_generic_brackets() {
+    let angle_colors =
+        |line: &'static str, prof: &'static LangProfile| -> Vec<(TokenColor, &'static str)> {
+            colors_of(line, Some(prof))
+                .into_iter()
+                .filter(|&(_, t)| t == "<" || t == ">")
+                .collect()
+        };
+
+    // 1. Perl
+    let pl = lang_profile("pl").unwrap();
+    for (line, name) in [
+        ("sub parse_unary ($self) {", "parse_unary"),
+        ("sub foo {", "foo"),
+        ("my sub _helper ($x) {", "_helper"),
+        ("method bar ($y) {", "bar"),
+    ] {
+        let toks = colors_of(line, Some(pl));
+        assert!(
+            toks.contains(&(TokenColor::Function, name)),
+            "expected Perl Function {name:?} in {line:?}: {toks:?}"
+        );
+    }
+    let anon = colors_of("sub { eval_expression('1') }", Some(pl));
+    assert!(
+        anon.contains(&(TokenColor::Punctuation, "{")),
+        "anonymous sub brace must stay Punctuation: {anon:?}"
+    );
+    let sub_var = colors_of("my $sub = 1;", Some(pl));
+    assert!(
+        sub_var.contains(&(TokenColor::Default, "sub")),
+        "$sub must stay Default: {sub_var:?}"
+    );
+
+    // 2. Rust
+    let rs = lang_profile("rs").unwrap();
+    let rs_ser = colors_of(
+        "pub fn serialize<S: serde::Serializer>(&self) -> Result<Vec<u8>, Error> {",
+        Some(rs),
+    );
+    assert!(
+        rs_ser.contains(&(TokenColor::Function, "serialize")),
+        "expected Rust generic fn `serialize` as Function: {rs_ser:?}"
+    );
+    let rs_ser_angles: Vec<TokenColor> = rs_ser
+        .iter()
+        .enumerate()
+        .filter(|&(_, &(_, t))| t == "<" || t == ">")
+        .filter(|&(idx, _)| idx == 0 || rs_ser[idx - 1].1 != "-")
+        .map(|(_, &(c, _))| c)
+        .collect();
+    assert_eq!(
+        rs_ser_angles,
+        vec![TokenColor::Punctuation; 6],
+        "expected all 6 generic `<`/`>` in serialize sig as Punctuation: {rs_ser:?}"
+    );
+
+    let rs_nested = colors_of("HashMap<PathBuf, Arc<String>>", Some(rs));
+    assert_eq!(
+        rs_nested
+            .iter()
+            .filter(|&&(_, t)| t == "<" || t == ">")
+            .map(|&(c, _)| c)
+            .collect::<Vec<_>>(),
+        vec![TokenColor::Punctuation; 4],
+        "nested generic `>>` must classify as Punctuation: {rs_nested:?}"
+    );
+
+    let rs_lt = colors_of(
+        "fn stripped_paths<'a>(p: &'a Path) -> Option<&'a Path>",
+        Some(rs),
+    );
+    assert!(
+        rs_lt.contains(&(TokenColor::Function, "stripped_paths")),
+        "expected `stripped_paths` as Function: {rs_lt:?}"
+    );
+    let rs_lt_angles: Vec<TokenColor> = rs_lt
+        .iter()
+        .enumerate()
+        .filter(|&(_, &(_, t))| t == "<" || t == ">")
+        .filter(|&(idx, _)| idx == 0 || rs_lt[idx - 1].1 != "-")
+        .map(|(_, &(c, _))| c)
+        .collect();
+    assert_eq!(
+        rs_lt_angles,
+        vec![TokenColor::Punctuation; 4],
+        "lifetime generic `<'a>` and `Option<&'a Path>` must be Punctuation: {rs_lt:?}"
+    );
+
+    for (line, fn_name) in [
+        ("let n = s.parse::<usize>();", "parse"),
+        ("let v = iter.collect::<Vec<_>>();", "collect"),
+    ] {
+        let toks = colors_of(line, Some(rs));
+        assert!(
+            toks.contains(&(TokenColor::Function, fn_name)),
+            "expected turbofish call {fn_name:?} as Function in {line:?}: {toks:?}"
+        );
+        assert!(
+            toks.iter()
+                .filter(|&&(_, t)| t == "<" || t == ">")
+                .all(|&(c, _)| c == TokenColor::Punctuation),
+            "expected turbofish `<`/`>` as Punctuation in {line:?}: {toks:?}"
+        );
+    }
+
+    let fn_ptr = colors_of("fn(i32) -> i32", Some(rs));
+    assert!(
+        !fn_ptr.iter().any(|&(c, _)| c == TokenColor::Function),
+        "fn pointer type must not emit Function: {fn_ptr:?}"
+    );
+    assert!(
+        fn_ptr.contains(&(TokenColor::Operator, ">")),
+        "fn pointer `->` must stay Operator: {fn_ptr:?}"
+    );
+
+    for line in [
+        "Box<dyn FnMut(usize) -> bool + 'a>",
+        "impl<T> Foo<T>",
+        "for<'a> Fn(&'a str)",
+    ] {
+        let toks = colors_of(line, Some(rs));
+        let gen_angles: Vec<TokenColor> = toks
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(_, t))| t == "<" || t == ">")
+            .filter(|&(idx, _)| idx == 0 || toks[idx - 1].1 != "-")
+            .map(|(_, &(c, _))| c)
+            .collect();
+        assert!(
+            !gen_angles.is_empty() && gen_angles.iter().all(|&c| c == TokenColor::Punctuation),
+            "expected generic `<`/`>` as Punctuation in {line:?}: {toks:?}"
+        );
+    }
+
+    // Rust non-generics stay Operator.
+    for line in [
+        "if a < b && c > d {}",
+        "if a<b && c>d {}",
+        "let x = 1 << 4; let y = x >> 2;",
+        "a <= b || c >= d",
+    ] {
+        let angles = angle_colors(line, rs);
+        assert!(
+            !angles.is_empty() && angles.iter().all(|&(c, _)| c == TokenColor::Operator),
+            "comparison/shift `<`/`>` must stay Operator in {line:?}: {angles:?}"
+        );
+    }
+
+    // 3. C++
+    let cpp = lang_profile("cpp").unwrap();
+    let cpp_tpl = colors_of("template <typename T> T clamp_val(T x)", Some(cpp));
+    assert!(cpp_tpl.contains(&(TokenColor::Keyword, "template")));
+    assert!(cpp_tpl.contains(&(TokenColor::Keyword, "typename")));
+    assert_eq!(
+        angle_colors("template <typename T> T clamp_val(T x)", cpp),
+        vec![
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Punctuation, ">")
+        ]
+    );
+    assert_eq!(
+        angle_colors("std::complex<double> z; std::vector<std::string> v;", cpp),
+        vec![
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Punctuation, ">"),
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Punctuation, ">"),
+        ]
+    );
+    let cpp_get = colors_of("auto n = std::get<BinaryNode>(node);", Some(cpp));
+    assert!(cpp_get.contains(&(TokenColor::Function, "get")));
+    assert_eq!(
+        angle_colors("auto n = std::get<BinaryNode>(node);", cpp),
+        vec![
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Punctuation, ">")
+        ]
+    );
+    let cpp_cast = colors_of("static_cast<double>(x)", Some(cpp));
+    assert!(cpp_cast.contains(&(TokenColor::Keyword, "static_cast")));
+    assert_eq!(
+        angle_colors("static_cast<double>(x)", cpp),
+        vec![
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Punctuation, ">")
+        ]
+    );
+    for line in [
+        "#include <cmath>",
+        "std::cout << x << \"\\n\";",
+        "if (a < b && c > d)",
+    ] {
+        let angles = angle_colors(line, cpp);
+        assert!(
+            !angles.is_empty() && angles.iter().all(|&(c, _)| c == TokenColor::Operator),
+            "C++ non-generic `<`/`>` must stay Operator in {line:?}: {angles:?}"
+        );
+    }
+
+    // 4. TypeScript / JS (`web`)
+    let ts = lang_profile("ts").unwrap();
+    let ts_id = colors_of("function identity<T>(x: T): Array<T> {", Some(ts));
+    assert!(ts_id.contains(&(TokenColor::Function, "identity")));
+    assert_eq!(
+        angle_colors("function identity<T>(x: T): Array<T> {", ts),
+        vec![
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Punctuation, ">"),
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Punctuation, ">"),
+        ]
+    );
+    let ts_gen = colors_of(
+        "function* gen<T>(): Map<string, (x: number) => number>",
+        Some(ts),
+    );
+    assert!(ts_gen.contains(&(TokenColor::Function, "gen")));
+    let ts_gen_angles: Vec<TokenColor> = ts_gen
+        .iter()
+        .enumerate()
+        .filter(|&(_, &(_, t))| t == "<" || t == ">")
+        .filter(|&(idx, _)| idx == 0 || ts_gen[idx - 1].1 != "=")
+        .map(|(_, &(c, _))| c)
+        .collect();
+    assert_eq!(ts_gen_angles, vec![TokenColor::Punctuation; 4]);
+    let ts_hook = colors_of("const [v, setV] = useState<string>(\"hi\");", Some(ts));
+    assert!(ts_hook.contains(&(TokenColor::Function, "useState")));
+    assert_eq!(
+        angle_colors("const [v, setV] = useState<string>(\"hi\");", ts),
+        vec![
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Punctuation, ">")
+        ]
+    );
+    let ts_rec = colors_of("type R = Record<'a' | 'b', number>;", Some(ts));
+    assert!(ts_rec.contains(&(TokenColor::String, "'a'")));
+    assert_eq!(
+        angle_colors("type R = Record<'a' | 'b', number>;", ts),
+        vec![
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Punctuation, ">")
+        ]
+    );
+    for line in ["<span>a</span><span>b</span>", "const x = a < b && c > d;"] {
+        let angles = angle_colors(line, ts);
+        assert!(
+            !angles.is_empty() && angles.iter().all(|&(c, _)| c == TokenColor::Operator),
+            "TS/JSX non-generic `<`/`>` must stay Operator in {line:?}: {angles:?}"
+        );
+    }
+
+    // 5. Go
+    let go = lang_profile("go").unwrap();
+    for (line, fn_name) in [
+        ("func max_val[T any](a, b T) T {", "max_val"),
+        ("v := max_val[int](1, 2)", "max_val"),
+        ("func (c Complex) format_real() string {", "format_real"),
+    ] {
+        let toks = colors_of(line, Some(go));
+        assert!(
+            toks.contains(&(TokenColor::Function, fn_name)),
+            "expected Go Function {fn_name:?} in {line:?}: {toks:?}"
+        );
+    }
+    let go_closure = colors_of("fn := func(x int) int { return x }", Some(go));
+    assert!(
+        !go_closure.iter().any(|&(c, _)| c == TokenColor::Function),
+        "Go anonymous func must not highlight param/return as Function: {go_closure:?}"
+    );
+
+    // 6. Python
+    let py = lang_profile("py").unwrap();
+    let py_def = colors_of("def first[T](xs: list[T]) -> T:", Some(py));
+    assert!(py_def.contains(&(TokenColor::Function, "first")));
+
+    // 7. Shell
+    let sh = lang_profile("sh").unwrap();
+    for line in ["function check_deps {", "check_deps () {"] {
+        let toks = colors_of(line, Some(sh));
+        assert!(
+            toks.contains(&(TokenColor::Function, "check_deps")),
+            "expected Shell Function `check_deps` in {line:?}: {toks:?}"
+        );
+    }
+}

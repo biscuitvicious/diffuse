@@ -122,6 +122,392 @@ enum AttrState {
     At { expect_ident: bool },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FnDeclExpect {
+    None,
+    Name,
+    GoReceiver { paren_depth: usize },
+    GoMethodName,
+}
+
+#[inline]
+fn is_fn_decl_keyword(profile: &LangProfile, tok: &str) -> bool {
+    match profile.name {
+        "rust" => tok == "fn",
+        "perl" => matches!(tok, "sub" | "method"),
+        "python" => tok == "def",
+        "web" => tok == "function",
+        "go" => tok == "func",
+        "shell" => tok == "function",
+        _ => false,
+    }
+}
+
+#[inline]
+fn supports_angle_generics(profile: &LangProfile) -> bool {
+    matches!(profile.name, "rust" | "cpp" | "web" | "c")
+}
+
+#[inline]
+fn is_non_generic_keyword(word: &[u8]) -> bool {
+    matches!(
+        word,
+        b"if"
+            | b"else"
+            | b"while"
+            | b"return"
+            | b"yield"
+            | b"await"
+            | b"throw"
+            | b"case"
+            | b"do"
+            | b"in"
+            | b"of"
+            | b"as"
+            | b"let"
+            | b"mut"
+            | b"const"
+            | b"static"
+            | b"pub"
+            | b"ref"
+            | b"match"
+            | b"loop"
+            | b"sizeof"
+            | b"typeof"
+            | b"new"
+            | b"delete"
+            | b"void"
+            | b"true"
+            | b"false"
+            | b"null"
+            | b"nullptr"
+            | b"break"
+            | b"continue"
+            | b"goto"
+            | b"switch"
+    )
+}
+
+fn is_valid_generic_opener(bytes: &[u8], lt_idx: usize, profile: &LangProfile) -> bool {
+    if lt_idx == 0 {
+        return false;
+    }
+    if lt_idx >= 2 && bytes[lt_idx - 1] == b':' && bytes[lt_idx - 2] == b':' {
+        return true;
+    }
+    let prev = bytes[lt_idx - 1];
+    if prev.is_ascii_alphanumeric() || prev == b'_' {
+        let mut word_start = lt_idx - 1;
+        while word_start > 0
+            && (bytes[word_start - 1].is_ascii_alphanumeric() || bytes[word_start - 1] == b'_')
+        {
+            word_start -= 1;
+        }
+        return !is_non_generic_keyword(&bytes[word_start..lt_idx]);
+    }
+    if profile.name == "cpp" && matches!(prev, b' ' | b'\t') {
+        let mut end = lt_idx;
+        while end > 0 && matches!(bytes[end - 1], b' ' | b'\t') {
+            end -= 1;
+        }
+        let mut start = end;
+        while start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
+            start -= 1;
+        }
+        return &bytes[start..end] == b"template";
+    }
+    false
+}
+
+/// Skip a double-quoted, backtick, or single-quoted literal starting at `i`
+/// (returning the byte offset immediately after the closing quote, or `None` if
+/// `bytes[i]` is not a string/char literal — e.g. a Rust lifetime `'a`).
+fn skip_literal_bytes(bytes: &[u8], i: usize, profile: &LangProfile) -> Option<usize> {
+    let n = bytes.len();
+    let b = bytes[i];
+    if profile.raw_hash_strings && b == b'r' {
+        let mut j = i + 1;
+        let mut hashes = 0usize;
+        while j < n && bytes[j] == b'#' {
+            hashes += 1;
+            j += 1;
+        }
+        if j < n && bytes[j] == b'"' {
+            j += 1;
+            while j < n {
+                if bytes[j] == b'"'
+                    && j + 1 + hashes <= n
+                    && bytes[j + 1..j + 1 + hashes].iter().all(|&h| h == b'#')
+                {
+                    return Some(j + 1 + hashes);
+                }
+                j += 1;
+            }
+            return Some(n);
+        }
+    }
+    if profile.raw_hash_strings && matches!(b, b'b' | b'c') && bytes.get(i + 1) == Some(&b'r') {
+        return skip_literal_bytes(bytes, i + 1, profile);
+    }
+    if b == b'"' || b == b'`' {
+        let quote = b;
+        let mut j = i + 1;
+        while j < n {
+            let c = bytes[j];
+            if c == b'\\' {
+                j += 2;
+            } else if c == quote {
+                return Some(j + 1);
+            } else if c == b'\n' || c == b'\r' {
+                return Some(j);
+            } else {
+                j += 1;
+            }
+        }
+        return Some(n);
+    }
+    if b == b'\'' {
+        match profile.single_quote {
+            SingleQuoteKind::String => {
+                let mut j = i + 1;
+                while j < n {
+                    let c = bytes[j];
+                    if c == b'\\' {
+                        j += 2;
+                    } else if c == b'\'' {
+                        return Some(j + 1);
+                    } else if c == b'\n' || c == b'\r' {
+                        return Some(j);
+                    } else {
+                        j += 1;
+                    }
+                }
+                return Some(n);
+            }
+            SingleQuoteKind::Char(rules) => {
+                let mut j = i + 1;
+                while j < n {
+                    let c = bytes[j];
+                    if c == b'\\' {
+                        j += 2;
+                    } else if c == b'\'' {
+                        if let Ok(inner) = std::str::from_utf8(&bytes[i + 1..j])
+                            && rules.validate_inner(inner)
+                        {
+                            return Some(j + 1);
+                        }
+                        return None;
+                    } else if c == b'\n' || c == b'\r' {
+                        return None;
+                    } else {
+                        j += 1;
+                    }
+                }
+                return None;
+            }
+            SingleQuoteKind::None => return None,
+        }
+    }
+    None
+}
+
+fn scan_generic_angle_group(
+    bytes: &[u8],
+    open_idx: usize,
+    profile: &LangProfile,
+    out: &mut Vec<(usize, usize)>,
+) -> Option<usize> {
+    let n = bytes.len();
+    let nested_block = profile.name == "rust";
+    let mut open_stack = vec![open_idx];
+    let mut local_pairs = Vec::new();
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut brace_depth = 0usize;
+    let mut j = open_idx + 1;
+
+    while j < n {
+        let b = bytes[j];
+        if b == b'\n' || b == b'\r' {
+            return None;
+        }
+        if profile.block_comment && b == b'/' && bytes.get(j + 1) == Some(&b'*') {
+            j = scan_block_comment_continuation_end(
+                std::str::from_utf8(&bytes[j..]).ok()?,
+                1,
+                nested_block,
+            ) + j;
+            continue;
+        }
+        if let Some(lit_end) = skip_literal_bytes(bytes, j, profile) {
+            j = lit_end;
+            continue;
+        }
+        if matches!(b, b'-' | b'=') && bytes.get(j + 1) == Some(&b'>') {
+            j += 2;
+            continue;
+        }
+        let at_top = paren_depth == 0 && bracket_depth == 0 && brace_depth == 0;
+        match b {
+            b'(' => paren_depth += 1,
+            b')' => {
+                if paren_depth == 0 {
+                    return None;
+                }
+                paren_depth -= 1;
+            }
+            b'[' => bracket_depth += 1,
+            b']' => {
+                if bracket_depth == 0 {
+                    return None;
+                }
+                bracket_depth -= 1;
+            }
+            b'{' => brace_depth += 1,
+            b'}' => {
+                if brace_depth == 0 {
+                    return None;
+                }
+                brace_depth -= 1;
+            }
+            b';' if at_top => return None,
+            b'/' if at_top && profile.line_comment && bytes.get(j + 1) == Some(&b'/') => {
+                return None;
+            }
+            b'&' if at_top && bytes.get(j + 1) == Some(&b'&') => return None,
+            b'|' if at_top && bytes.get(j + 1) == Some(&b'|') => return None,
+            b'=' if at_top && bytes.get(j + 1) == Some(&b'=') => return None,
+            b'!' if at_top && bytes.get(j + 1) == Some(&b'=') => return None,
+            b'<' if at_top => {
+                let next = bytes.get(j + 1).copied();
+                if matches!(next, Some(b'<' | b'=')) {
+                    return None;
+                }
+                if !matches!(next, Some(b'-' | b'/' | b'>'))
+                    && is_valid_generic_opener(bytes, j, profile)
+                {
+                    open_stack.push(j);
+                }
+            }
+            b'>' if at_top => {
+                if bytes.get(j + 1) == Some(&b'=') {
+                    return None;
+                }
+                let lt = open_stack.pop()?;
+                local_pairs.push((lt, j));
+                if open_stack.is_empty() {
+                    if bytes
+                        .get(j + 1)
+                        .is_some_and(|nb| nb.is_ascii_alphanumeric() || *nb == b'_')
+                    {
+                        return None;
+                    }
+                    out.extend(local_pairs);
+                    return Some(j + 1);
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+fn find_generic_angle_brackets(text: &str, profile: &LangProfile) -> Vec<(usize, usize)> {
+    if !supports_angle_generics(profile) || !text.contains('<') {
+        return Vec::new();
+    }
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let nested_block = profile.name == "rust";
+    let mut out = Vec::new();
+    let mut i = 0usize;
+
+    while i < n {
+        let b = bytes[i];
+        if profile.line_comment && b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            break;
+        }
+        if profile.block_comment && b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            if let Ok(rest) = std::str::from_utf8(&bytes[i..]) {
+                i += scan_block_comment_continuation_end(rest, 1, nested_block);
+                continue;
+            }
+            break;
+        }
+        if let Some(lit_end) = skip_literal_bytes(bytes, i, profile) {
+            i = lit_end;
+            continue;
+        }
+        if b == b'<'
+            && !matches!(bytes.get(i + 1), Some(b'<' | b'=' | b'-' | b'/' | b'>'))
+            && is_valid_generic_opener(bytes, i, profile)
+            && let Some(next_i) = scan_generic_angle_group(bytes, i, profile, &mut out)
+        {
+            i = next_i;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn is_generic_call_after_ident(
+    text: &str,
+    end: usize,
+    profile: &LangProfile,
+    generic_pairs: &[(usize, usize)],
+) -> bool {
+    let bytes = text.as_bytes();
+    if profile.name == "rust" {
+        if let Some((_, gt)) = bytes
+            .get(end..end + 3)
+            .filter(|s| *s == b"::<")
+            .and_then(|_| generic_pairs.iter().copied().find(|&(lt, _)| lt == end + 2))
+        {
+            return bytes.get(gt + 1) == Some(&b'(');
+        }
+        return false;
+    }
+    if matches!(profile.name, "cpp" | "web" | "c") {
+        if bytes.get(end) == Some(&b'<')
+            && let Some((_, gt)) = generic_pairs.iter().copied().find(|&(lt, _)| lt == end)
+        {
+            return bytes.get(gt + 1) == Some(&b'(');
+        }
+        return false;
+    }
+    if profile.name == "go" && bytes.get(end) == Some(&b'[') {
+        let mut depth = 1usize;
+        let mut j = end + 1;
+        while j < bytes.len() {
+            let b = bytes[j];
+            if matches!(b, b'\n' | b'\r' | b';' | b'{' | b'}') {
+                return false;
+            }
+            if matches!(b, b'&' | b'|' | b'=' | b'!') && bytes.get(j + 1) == Some(&b) {
+                return false;
+            }
+            if b == b':' && bytes.get(j + 1) == Some(&b'=') {
+                return false;
+            }
+            if b == b'!' && bytes.get(j + 1) == Some(&b'=') {
+                return false;
+            }
+            if b == b'[' {
+                depth += 1;
+            } else if b == b']' {
+                depth -= 1;
+                if depth == 0 {
+                    return bytes.get(j + 1) == Some(&b'(');
+                }
+            }
+            j += 1;
+        }
+    }
+    false
+}
+
 #[inline]
 fn is_ident_token(tok: &str) -> bool {
     tok.chars()
@@ -567,9 +953,11 @@ fn for_each_classified_token_dyn<'a>(
     let has_gnu_attr = profile.attribute_prefixes.contains(&"__attribute__");
     let has_at_attr = profile.attribute_prefixes.contains(&"@");
 
+    let generic_pairs = find_generic_angle_brackets(text, profile);
     let mut last = 0usize;
     let mut expect_pp_directive = false;
     let mut attr_state: Option<AttrState> = None;
+    let mut fn_expect = FnDeclExpect::None;
     let mut make_state = profile.makefile.then(|| MakefileState::new(text));
     for_each_syntax_token_span(text, profile, |start, end| {
         if start > last {
@@ -586,6 +974,7 @@ fn for_each_classified_token_dyn<'a>(
             || (profile.block_comment && tok.starts_with("/*"));
         if is_comment {
             expect_pp_directive = false;
+            fn_expect = FnDeclExpect::None;
             if has_go_attr && tok.starts_with("//go:") {
                 let split = tok
                     .bytes()
@@ -737,12 +1126,19 @@ fn for_each_classified_token_dyn<'a>(
         {
             TokenColor::Number
         } else if is_ident_token(tok) {
+            let in_go_recv = matches!(fn_expect, FnDeclExpect::GoReceiver { .. });
             if profile.name == "perl"
                 && start > 0
                 && matches!(text.as_bytes()[start - 1], b'$' | b'@' | b'%')
             {
+                if !in_go_recv {
+                    fn_expect = FnDeclExpect::None;
+                }
                 TokenColor::Default
             } else if profile.is_builtin_type(tok) {
+                if !in_go_recv {
+                    fn_expect = FnDeclExpect::None;
+                }
                 TokenColor::Type
             } else if profile.is_keyword(tok)
                 || profile.is_operator_keyword(tok)
@@ -750,21 +1146,85 @@ fn for_each_classified_token_dyn<'a>(
                     && tok == "type"
                     && is_python_type_alias_keyword(text, start, end, profile))
             {
+                if !in_go_recv {
+                    fn_expect = if is_fn_decl_keyword(profile, tok) {
+                        FnDeclExpect::Name
+                    } else {
+                        FnDeclExpect::None
+                    };
+                }
                 TokenColor::Keyword
             } else if profile.is_literal(tok) {
+                if !in_go_recv {
+                    fn_expect = FnDeclExpect::None;
+                }
                 TokenColor::Literal
             } else if profile.types_by_case && tok.chars().next().is_some_and(|c| c.is_uppercase())
             {
+                if !in_go_recv {
+                    fn_expect = FnDeclExpect::None;
+                }
                 TokenColor::Type
-            } else if next == Some('(') {
+            } else if next == Some('(')
+                || fn_expect == FnDeclExpect::Name
+                || (fn_expect == FnDeclExpect::GoMethodName
+                    && (next == Some('(')
+                        || is_generic_call_after_ident(text, end, profile, &generic_pairs)))
+                || (profile.name == "shell" && skip_hws(&text[end..]).starts_with("()"))
+                || is_generic_call_after_ident(text, end, profile, &generic_pairs)
+            {
+                if !in_go_recv {
+                    fn_expect = FnDeclExpect::None;
+                }
                 TokenColor::Function
             } else {
+                if !in_go_recv {
+                    fn_expect = FnDeclExpect::None;
+                }
                 TokenColor::Default
             }
-        } else if is_operator_symbol(text, start, end) {
-            TokenColor::Operator
         } else {
-            TokenColor::Punctuation
+            match fn_expect {
+                FnDeclExpect::Name => {
+                    if profile.name == "web" && tok == "*" {
+                        // Keep `FnDeclExpect::Name` for generator `function* gen()`.
+                    } else if profile.name == "go" && tok == "(" {
+                        fn_expect = FnDeclExpect::GoReceiver { paren_depth: 1 };
+                    } else {
+                        fn_expect = FnDeclExpect::None;
+                    }
+                }
+                FnDeclExpect::GoReceiver { paren_depth } => {
+                    if tok == "(" {
+                        fn_expect = FnDeclExpect::GoReceiver {
+                            paren_depth: paren_depth + 1,
+                        };
+                    } else if tok == ")" {
+                        let next_depth = paren_depth - 1;
+                        fn_expect = if next_depth == 0 {
+                            FnDeclExpect::GoMethodName
+                        } else {
+                            FnDeclExpect::GoReceiver {
+                                paren_depth: next_depth,
+                            }
+                        };
+                    }
+                }
+                FnDeclExpect::GoMethodName | FnDeclExpect::None => {
+                    fn_expect = FnDeclExpect::None;
+                }
+            }
+            if (tok == "<" || tok == ">")
+                && generic_pairs
+                    .iter()
+                    .any(|&(lt, gt)| start == lt || start == gt)
+            {
+                TokenColor::Punctuation
+            } else if is_operator_symbol(text, start, end) {
+                TokenColor::Operator
+            } else {
+                TokenColor::Punctuation
+            }
         };
         f(ClassifiedToken {
             color,
