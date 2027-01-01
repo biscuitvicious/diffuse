@@ -16,7 +16,7 @@ deterministic, byte-identical acceptance testing across engine changes.",
     after_help = "TYPICAL USAGE & EXAMPLES:
     harvest HEAD~1..HEAD -o tests/golden/diffuse/my-fixture
     harvest WORKTREE -o tests/golden/diffuse/my-worktree
-    harvest --repo tests/calcus -o tests/golden/calcus/c-4 <commit>^!
+    harvest --repo tests/lang -o tests/golden/calcus/c-4 <commit>^!
     harvest --exclude tests/golden -o tests/golden/diffuse/my-fixture main..feature"
 )]
 pub struct Args {

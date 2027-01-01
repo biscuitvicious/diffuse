@@ -122,10 +122,10 @@ Always harvest with **absolute ranges** (`harvest` resolves any
 expression to short commit ids or `<ref>^!`, so the recorded revision can never
 re-resolve to a different window).
 When harvesting from the `diffuse` repository itself, `harvest` automatically
-excludes `tests/golden` and `tests/calcus` from the diff and creates lightweight git tags (`<name>`
+excludes `tests/golden` and `tests/lang` from the diff and creates lightweight git tags (`<name>`
 for single commits, or `<name>-beg` and `<name>-end` for multi-commit ranges)
 pointing to the harvested revisions. `harvest` also auto-tags harvested commits
-when harvesting from `tests/calcus` (`diffuse-calcus`). This provides direct
+when harvesting from `tests/lang` (`diffuse-lang`). This provides direct
 reference parity and enables rendering the golden changeset via `diffuse <name>^!`.
 
 ### 2. Harvest the corpus

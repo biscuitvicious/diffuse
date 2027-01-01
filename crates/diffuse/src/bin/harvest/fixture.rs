@@ -70,18 +70,18 @@ pub fn is_diffuse_repo(repo_root: &Path) -> bool {
     false
 }
 
-/// Detects whether `repo_root` is the `diffuse-calcus` companion repository.
-pub fn is_calcus_repo(repo_root: &Path) -> bool {
-    if !repo_root.join("SPEC.md").is_file() {
+/// Detects whether `repo_root` is the `diffuse-lang` companion repository.
+pub fn is_lang_repo(repo_root: &Path) -> bool {
+    if !repo_root.join("calcus/SPEC.md").is_file() {
         return false;
     }
-    fs::read_to_string(repo_root.join("spec/stages.yaml"))
+    fs::read_to_string(repo_root.join("calcus/spec/stages.yaml"))
         .is_ok_and(|content| content.lines().any(|line| line.trim() == "project: calcus"))
 }
 
 /// Resolves the golden fixture name for tagging: either explicit `--tag <NAME>`
 /// or derived from `--output` when `auto_tag` is enabled (harvesting from
-/// `diffuse` or `diffuse-calcus`).
+/// `diffuse` or `diffuse-lang`).
 pub fn resolve_golden_name(
     tag_arg: Option<&str>,
     output: Option<&Path>,

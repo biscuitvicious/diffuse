@@ -7,7 +7,7 @@ use diffuse_git::testing::{commit_files, init_repo};
 
 use super::{
     args::{Args, exclude_pathspecs},
-    fixture::{is_calcus_repo, is_diffuse_repo, resolve_golden_name},
+    fixture::{is_diffuse_repo, is_lang_repo, resolve_golden_name},
     git::{resolve_revision, target_revision_endpoint},
 };
 
@@ -168,37 +168,37 @@ fn test_is_diffuse_repo() {
 }
 
 #[test]
-fn test_is_calcus_repo() {
+fn test_is_lang_repo() {
     let tmp = tempfile::tempdir().unwrap();
-    assert!(!is_calcus_repo(tmp.path()));
+    assert!(!is_lang_repo(tmp.path()));
 
-    // SPEC.md alone without spec/stages.yaml is not calcus.
-    std::fs::write(tmp.path().join("SPEC.md"), "# spec\n").unwrap();
-    assert!(!is_calcus_repo(tmp.path()));
+    // calcus/SPEC.md alone without calcus/spec/stages.yaml is not diffuse-lang.
+    std::fs::create_dir_all(tmp.path().join("calcus/spec")).unwrap();
+    std::fs::write(tmp.path().join("calcus/SPEC.md"), "# spec\n").unwrap();
+    assert!(!is_lang_repo(tmp.path()));
 
-    // spec/stages.yaml for another project is not calcus.
-    std::fs::create_dir_all(tmp.path().join("spec")).unwrap();
+    // calcus/spec/stages.yaml for another project is not diffuse-lang.
     std::fs::write(
-        tmp.path().join("spec/stages.yaml"),
+        tmp.path().join("calcus/spec/stages.yaml"),
         "schema_version: 1\nproject: other\n",
     )
     .unwrap();
-    assert!(!is_calcus_repo(tmp.path()));
+    assert!(!is_lang_repo(tmp.path()));
 
-    // Matching SPEC.md + project: calcus returns true.
+    // Matching calcus/SPEC.md + project: calcus returns true.
     std::fs::write(
-        tmp.path().join("spec/stages.yaml"),
+        tmp.path().join("calcus/spec/stages.yaml"),
         "schema_version: 1\nproject: calcus\n",
     )
     .unwrap();
-    assert!(is_calcus_repo(tmp.path()));
+    assert!(is_lang_repo(tmp.path()));
 
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = manifest_dir.parent().unwrap().parent().unwrap();
-    assert!(!is_calcus_repo(root));
-    let calcus_dir = root.join("tests/calcus");
-    if calcus_dir.join("SPEC.md").is_file() {
-        assert!(is_calcus_repo(&calcus_dir));
+    assert!(!is_lang_repo(root));
+    let lang_dir = root.join("tests/lang");
+    if lang_dir.join("calcus/SPEC.md").is_file() {
+        assert!(is_lang_repo(&lang_dir));
     }
 }
 
