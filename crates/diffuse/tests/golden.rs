@@ -2663,11 +2663,11 @@ corpus_tests!(calcus_perl_5, "calcus/perl-5", 11);
 corpus_tests!(web_meridian_3, "web/meridian-3", 7);
 corpus_tests!(web_meridian_4, "web/meridian-4", 8);
 corpus_tests!(web_meridian_5, "web/meridian-5", 12);
-corpus_tests!(web_solstice_2, "web/solstice-2", 5);
-corpus_tests!(web_solstice_3, "web/solstice-3", 6);
-corpus_tests!(web_solstice_4, "web/solstice-4", 6);
-corpus_tests!(web_dial_2, "web/dial-2", 9);
-corpus_tests!(web_dial_3, "web/dial-3", 9);
+corpus_tests!(web_solstice_html_2, "web/solstice-html-2", 5);
+corpus_tests!(web_solstice_html_3, "web/solstice-html-3", 6);
+corpus_tests!(web_solstice_html_4, "web/solstice-html-4", 6);
+corpus_tests!(web_solstice_astro_2, "web/solstice-astro-2", 9);
+corpus_tests!(web_solstice_astro_3, "web/solstice-astro-3", 9);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -5559,14 +5559,14 @@ fn test_web_solstice_inline_languages_and_svg_highlighting() {
         })
     };
 
-    // `web/solstice-2`: SVG `<style>`/`</style>` keep XML tag colors (never FenceBorder),
+    // `web/solstice-html-2`: SVG `<style>`/`</style>` keep XML tag colors (never FenceBorder),
     // inline DOM event handlers, JSDoc `@param`, regex literal, and single-line `<script>`.
-    let (_, s2) = cached_pipeline_output("web/solstice-2");
+    let (_, s2) = cached_pipeline_output("web/solstice-html-2");
     let compass2 = s2
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/solstice/assets/compass.svg"))
-        .expect("compass.svg in web/solstice-2");
+        .find(|f| f.path == Path::new("web/solstice/html/assets/compass.svg"))
+        .expect("compass.svg in web/solstice-html-2");
     let c2_rows: Vec<&OutputRow> = compass2.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(
         !c2_rows.iter().any(|r| r
@@ -5582,8 +5582,8 @@ fn test_web_solstice_inline_languages_and_svg_highlighting() {
     let idx2 = s2
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/solstice/index.html"))
-        .expect("index.html in web/solstice-2");
+        .find(|f| f.path == Path::new("web/solstice/html/index.html"))
+        .expect("index.html in web/solstice-html-2");
     let i2_rows: Vec<&OutputRow> = idx2.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(
         !i2_rows.iter().any(|r| r
@@ -5595,7 +5595,7 @@ fn test_web_solstice_inline_languages_and_svg_highlighting() {
     for attr in ["onchange", "oninput", "onclick", "onsubmit", "onkeydown"] {
         assert!(
             has_tok(&i2_rows, TokenColor::Attribute, attr),
-            "expected `{attr}` Attribute in web/solstice-2 index.html"
+            "expected `{attr}` Attribute in web/solstice-html-2 index.html"
         );
     }
     assert!(has_tok(&i2_rows, TokenColor::Attribute, "@param"));
@@ -5607,21 +5607,21 @@ fn test_web_solstice_inline_languages_and_svg_highlighting() {
     );
     assert!(has_tok(&i2_rows, TokenColor::Type, "--sun-gold"));
 
-    // `web/solstice-3`: `@supports`/`oklch`, JSON-LD, importmap, ES module, plain `text/plain` script,
+    // `web/solstice-html-3`: `@supports`/`oklch`, JSON-LD, importmap, ES module, plain `text/plain` script,
     // and twilight-band.svg with embedded `<style>` + inline stop styles.
-    let (_, s3) = cached_pipeline_output("web/solstice-3");
+    let (_, s3) = cached_pipeline_output("web/solstice-html-3");
     let idx3 = s3
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/solstice/index.html"))
-        .expect("index.html in web/solstice-3");
+        .find(|f| f.path == Path::new("web/solstice/html/index.html"))
+        .expect("index.html in web/solstice-html-3");
     let i3_rows: Vec<&OutputRow> = idx3.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(
         !i3_rows.iter().any(|r| r
             .runs
             .iter()
             .any(|run| run.color == TokenColor::FenceBorder)),
-        "web/solstice-3 index.html must not use FenceBorder on tag boundaries"
+        "web/solstice-html-3 index.html must not use FenceBorder on tag boundaries"
     );
     assert!(has_tok(&i3_rows, TokenColor::Keyword, "@supports"));
     assert!(has_tok(&i3_rows, TokenColor::Function, "oklch"));
@@ -5637,7 +5637,7 @@ fn test_web_solstice_inline_languages_and_svg_highlighting() {
     let plain_note = i3_rows
         .iter()
         .find(|r| r.text().contains("Civil twilight ends at -6 deg"))
-        .expect("ephemeris-note line in web/solstice-3");
+        .expect("ephemeris-note line in web/solstice-html-3");
     assert!(
         plain_note
             .runs
@@ -5650,8 +5650,8 @@ fn test_web_solstice_inline_languages_and_svg_highlighting() {
     let tw3 = s3
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/solstice/assets/twilight-band.svg"))
-        .expect("twilight-band.svg in web/solstice-3");
+        .find(|f| f.path == Path::new("web/solstice/html/assets/twilight-band.svg"))
+        .expect("twilight-band.svg in web/solstice-html-3");
     let tw3_rows: Vec<&OutputRow> = tw3.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(
         !tw3_rows.iter().any(|r| r
@@ -5663,20 +5663,20 @@ fn test_web_solstice_inline_languages_and_svg_highlighting() {
     assert!(has_tok(&tw3_rows, TokenColor::Attribute, "stop-color"));
     assert!(has_tok(&tw3_rows, TokenColor::Literal, "#0f172a"));
 
-    // `web/solstice-4`: `@media print`, single-line `<style media="print">`, `onfocus`, `exportCatalog`.
-    let (_, s4) = cached_pipeline_output("web/solstice-4");
+    // `web/solstice-html-4`: `@media print`, single-line `<style media="print">`, `onfocus`, `exportCatalog`.
+    let (_, s4) = cached_pipeline_output("web/solstice-html-4");
     let idx4 = s4
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/solstice/index.html"))
-        .expect("index.html in web/solstice-4");
+        .find(|f| f.path == Path::new("web/solstice/html/index.html"))
+        .expect("index.html in web/solstice-html-4");
     let i4_rows: Vec<&OutputRow> = idx4.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(
         !i4_rows.iter().any(|r| r
             .runs
             .iter()
             .any(|run| run.color == TokenColor::FenceBorder)),
-        "web/solstice-4 index.html must not use FenceBorder on tag boundaries"
+        "web/solstice-html-4 index.html must not use FenceBorder on tag boundaries"
     );
     assert!(has_tok(&i4_rows, TokenColor::Keyword, "@media print"));
     assert!(has_tok(&i4_rows, TokenColor::Keyword, "!important"));
@@ -5709,20 +5709,20 @@ fn test_web_dial_sfc_and_frontmatter_highlighting() {
         );
     };
 
-    // `web/dial-2`: Vue directives/mustache, Svelte module script + control blocks,
+    // `web/solstice-astro-2`: Vue directives/mustache, Svelte module script + control blocks,
     // Astro frontmatter + dark/dusk theme CSS, Markdown YAML frontmatter + fenced Vue.
-    let (_, d2) = cached_pipeline_output("web/dial-2");
+    let (_, d2) = cached_pipeline_output("web/solstice-astro-2");
     let vue2 = d2
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/dial/src/components/SolarDial.vue"))
-        .expect("SolarDial.vue in web/dial-2");
+        .find(|f| f.path == Path::new("web/solstice/astro/src/components/SolarDial.vue"))
+        .expect("SolarDial.vue in web/solstice-astro-2");
     let v2_rows: Vec<&OutputRow> = vue2.hunks.iter().flat_map(|h| &h.rows).collect();
-    no_fbd(&v2_rows, "web/dial-2 SolarDial.vue");
+    no_fbd(&v2_rows, "web/solstice-astro-2 SolarDial.vue");
     for attr in ["@click", ":class", "v-for", "#caption"] {
         assert!(
             has_tok(&v2_rows, TokenColor::Attribute, attr),
-            "expected `{attr}` Attribute in web/dial-2 SolarDial.vue"
+            "expected `{attr}` Attribute in web/solstice-astro-2 SolarDial.vue"
         );
     }
     assert!(has_tok(&v2_rows, TokenColor::Punctuation, "{{"));
@@ -5730,23 +5730,23 @@ fn test_web_dial_sfc_and_frontmatter_highlighting() {
     let sv2 = d2
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/dial/src/components/StationPanel.svelte"))
-        .expect("StationPanel.svelte in web/dial-2");
+        .find(|f| f.path == Path::new("web/solstice/astro/src/components/StationPanel.svelte"))
+        .expect("StationPanel.svelte in web/solstice-astro-2");
     let s2_rows: Vec<&OutputRow> = sv2.hunks.iter().flat_map(|h| &h.rows).collect();
-    no_fbd(&s2_rows, "web/dial-2 StationPanel.svelte");
+    no_fbd(&s2_rows, "web/solstice-astro-2 StationPanel.svelte");
     assert!(has_tok(&s2_rows, TokenColor::Keyword, "export const"));
     for kw in ["#if", ":else if", "@const", "@html"] {
         assert!(
             has_tok(&s2_rows, TokenColor::Keyword, kw),
-            "expected `{kw}` Keyword in web/dial-2 StationPanel.svelte"
+            "expected `{kw}` Keyword in web/solstice-astro-2 StationPanel.svelte"
         );
     }
 
     let layout2 = d2
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/dial/src/layouts/Layout.astro"))
-        .expect("Layout.astro in web/dial-2");
+        .find(|f| f.path == Path::new("web/solstice/astro/src/layouts/Layout.astro"))
+        .expect("Layout.astro in web/solstice-astro-2");
     let l2_rows: Vec<&OutputRow> = layout2.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(has_tok(&l2_rows, TokenColor::FenceBorder, "---"));
     assert!(has_tok(&l2_rows, TokenColor::Keyword, "@supports"));
@@ -5755,8 +5755,8 @@ fn test_web_dial_sfc_and_frontmatter_highlighting() {
     let alm2 = d2
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/dial/src/content/almanac.md"))
-        .expect("almanac.md in web/dial-2");
+        .find(|f| f.path == Path::new("web/solstice/astro/src/content/almanac.md"))
+        .expect("almanac.md in web/solstice-astro-2");
     assert!(
         alm2.fences.iter().any(|fg| fg.lang == "yaml"),
         "expected YAML frontmatter fence in almanac.md: {:?}",
@@ -5768,38 +5768,38 @@ fn test_web_dial_sfc_and_frontmatter_highlighting() {
         alm2.fences
     );
 
-    // `web/dial-3`: Vue v-model/v-show, Svelte #await/:then/#key, Astro JSON-LD & @media print,
+    // `web/solstice-astro-3`: Vue v-model/v-show, Svelte #await/:then/#key, Astro JSON-LD & @media print,
     // Markdown TOML frontmatter + fenced Svelte/Astro.
-    let (_, d3) = cached_pipeline_output("web/dial-3");
+    let (_, d3) = cached_pipeline_output("web/solstice-astro-3");
     let vue3 = d3
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/dial/src/components/SolarDial.vue"))
-        .expect("SolarDial.vue in web/dial-3");
+        .find(|f| f.path == Path::new("web/solstice/astro/src/components/SolarDial.vue"))
+        .expect("SolarDial.vue in web/solstice-astro-3");
     let v3_rows: Vec<&OutputRow> = vue3.hunks.iter().flat_map(|h| &h.rows).collect();
-    no_fbd(&v3_rows, "web/dial-3 SolarDial.vue");
+    no_fbd(&v3_rows, "web/solstice-astro-3 SolarDial.vue");
     assert!(has_tok(&v3_rows, TokenColor::Attribute, "v-model"));
     assert!(has_tok(&v3_rows, TokenColor::Attribute, "v-show"));
 
     let sv3 = d3
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/dial/src/components/StationPanel.svelte"))
-        .expect("StationPanel.svelte in web/dial-3");
+        .find(|f| f.path == Path::new("web/solstice/astro/src/components/StationPanel.svelte"))
+        .expect("StationPanel.svelte in web/solstice-astro-3");
     let s3_rows: Vec<&OutputRow> = sv3.hunks.iter().flat_map(|h| &h.rows).collect();
-    no_fbd(&s3_rows, "web/dial-3 StationPanel.svelte");
+    no_fbd(&s3_rows, "web/solstice-astro-3 StationPanel.svelte");
     for kw in ["#await", ":then", "#key"] {
         assert!(
             has_tok(&s3_rows, TokenColor::Keyword, kw),
-            "expected `{kw}` Keyword in web/dial-3 StationPanel.svelte"
+            "expected `{kw}` Keyword in web/solstice-astro-3 StationPanel.svelte"
         );
     }
 
     let layout3 = d3
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/dial/src/layouts/Layout.astro"))
-        .expect("Layout.astro in web/dial-3");
+        .find(|f| f.path == Path::new("web/solstice/astro/src/layouts/Layout.astro"))
+        .expect("Layout.astro in web/solstice-astro-3");
     let l3_rows: Vec<&OutputRow> = layout3.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(has_tok(&l3_rows, TokenColor::Keyword, "@media print"));
     assert!(has_tok(&l3_rows, TokenColor::String, "\"@context\""));
@@ -5812,8 +5812,8 @@ fn test_web_dial_sfc_and_frontmatter_highlighting() {
     let notes3 = d3
         .files
         .iter()
-        .find(|f| f.path == Path::new("web/dial/src/content/notes.md"))
-        .expect("notes.md in web/dial-3");
+        .find(|f| f.path == Path::new("web/solstice/astro/src/content/notes.md"))
+        .expect("notes.md in web/solstice-astro-3");
     for lang in ["toml", "svelte", "astro"] {
         assert!(
             notes3.fences.iter().any(|fg| fg.lang == lang),
