@@ -25,63 +25,15 @@ discipline for any change in golden output.
 > - **Validated Goldens (`expanded-diff-badge` at 100%, `scrollbar-grab-drag` at 98%)**: Hand-reviewed against the current lattice engine and verified as clean rendering baselines (with minor residual niggles noted for `scrollbar-grab-drag`). They serve as a strong signal against unintended regressions while allowing deliberate refinements and demonstrable improvements.
 > - **0% Validated Goldens (all others)**: Re-baselined following the lattice rework and not yet re-audited end-to-end for ideal rendering quality. They serve to detect and classify engine changes rather than certify a final rendering record, and carry lower inertia when algorithmic improvements produce demonstrably cleaner diffs.
 
-| corpus | rust walk | render golden | validation | notes |
-|---|---|---|---|---|
-| `diffuse/expanded-diff-badge` | ✅ | ✅ | **100% validated** | Expanded-diff toggle, status bar badge, and multi-island subword evidence gate; hand-reviewed clean baseline |
-| `diffuse/scrollbar-grab-drag` | ✅ | ✅ | **98% validated** | Scrollbar grab drag, 12% min size, touch velocity scaling, and dispatch extraction (minor residual niggles) |
-| `diffuse/theme-scrollbar-palette` | ✅ | ✅ | 0% validated | Theme palette, scrollbar colors, and render extraction (unreviewed post-lattice rework) |
-| `diffuse/theme-light-toggle` | ✅ | ✅ | 0% validated | Light theme, terminal luminance, and import alignment fixture |
-| `diffuse/row-groups-contrast` | ✅ | ✅ | 0% validated | Row groups, dark theme context contrast, and goto buffer navigation |
-| `diffuse/rust-lifetime-char` | ✅ | ✅ | 0% validated | Rust lifetimes distinction and language-specific char literal parsing |
-| `diffuse/pi-extension-rust-backend` | ✅ | ✅ | 0% validated | Pi review extension moved into workspace rendering from the Rust backend |
-| `diffuse/opt-1-cache-regex-window-slice` | ✅ | ✅ | 0% validated | Perf commit captured as fixture |
-| `diffuse/opt-2-cache-markdown-regex` | ✅ | ✅ | 0% validated | Perf commit captured as fixture |
-| `diffuse/opt-3-cache-lang-profile` | ✅ | ✅ | 0% validated | Perf commit captured as fixture |
-| `diffuse/opt-4-manual-scanner-prefilter` | ✅ | ✅ | 0% validated | Reflow atomicity and delimiter alignment (unreviewed post-lattice rework) |
-| `diffuse/diffuse-history-mid` | ✅ | ✅ | 0% validated | Pinned 100-commit window, absolute ids |
-| `synthetic/untracked-files` | ✅ | ✅ | 0% validated | Synthetic untracked additions and status representation |
-| `diffuse/review-notes` | ✅ | ✅ | 0% validated | Review notes anchoring, commit scoping isolation, and callouts |
-| `diffuse/ansi-optimizer` | ✅ | ✅ | 0% validated | SGR transition collapsing and terminal escape sequence optimization |
-| `diffuse/fn-return-tail` | ✅ | ✅ | 0% validated | Return type slot pairing and trailing delimiter boundary alignment |
-| `diffuse/osc11-query-gate` | ✅ | ✅ | 0% validated | Terminal mode query gating and interactive reflow expansion |
-| `diffuse/linenum-u32` | ✅ | ✅ | 0% validated | Primitive line numbers and non-zero constructor preconditions refactoring |
-| `diffuse/viewport-scroll-boundaries` | ✅ | ✅ | 0% validated | Viewport scroll boundaries and reflow expansion |
-| `diffuse/container-compatibility` | ✅ | ✅ | 0% validated | Container compatibility in Gotoh alignment and submodule commit pairing (unreviewed post-lattice rework) |
-| `diffuse/diffcoord-anchoring` | ✅ | ✅ | 0% validated | Two-sided coordinate anchoring, multi-line ranges, rich markdown formatting, and unanchored source line preservation |
-| `diffuse/os-native-paths` | ✅ | ✅ | 0% validated | OS-native `PathBuf`/`OsString` migration across 119 files, Windows/macOS path handling, and 6-target CI test matrix |
-| `calcus/c-4` | ✅ | ✅ | 0% validated | `calcus` C11 stage 4: complex numbers (`i`, rectangular/polar operations, branch cuts, and formatting) |
-| `calcus/c-5` | ✅ | ✅ | 0% validated | `calcus` C11 stage 5: trigonometry, CLI flags, and multi-file module split (`calcus.c` split into `complex_math`, `lexer`, `parser`, `eval`, `format`, `main`) |
-| `calcus/cpp-3` | ✅ | ✅ | 0% validated | `calcus` C++20 stage 3: `std::variant` AST refactor, right-associative exponentiation, constants (`pi`, `e`, `tau`), and real math builtins |
-| `calcus/cpp-4` | ✅ | ✅ | 0% validated | `calcus` C++20 stage 4: `std::complex<double>` value model, imaginary literals, `conj`/`re`/`im`/`arg`, and complex formatting |
-| `calcus/go-4` | ✅ | ✅ | 0% validated | `calcus` Go stage 4: `complex128` + `math/cmplx`, imaginary literals, `conj`/`re`/`im`/`arg`, `clearNegZero` branch-cut handling, and complex formatting |
-| `calcus/go-5` | ✅ | ✅ | 0% validated | `calcus` Go stage 5: trigonometry, CLI flags, RFC-8259 JSON formatting, and module split (`main.go` split into `cmd/calcus/` and `internal/calc/`) |
-| `calcus/python-4` | ✅ | ✅ | 0% validated | `calcus` Python 3.12 stage 4: `Complex` frozen dataclass, imaginary literals, `conj`/`re`/`im`/`arg`, `-0.0` branch-cut normalization, and complex formatting |
-| `calcus/python-5` | ✅ | ✅ | 0% validated | `calcus` Python 3.12 stage 5: trigonometry, CLI flags, RFC-8259 JSON formatting, and module split (`calcus.py` split into `calcus/` package and `tests/`) |
-| `calcus/typescript-3` | ✅ | ✅ | 0% validated | `calcus` TypeScript stage 3 (Node 22): discriminated-union AST, right-associative exponentiation, constants (`pi`, `e`, `tau`), and real math builtins |
-| `calcus/typescript-4` | ✅ | ✅ | 0% validated | `calcus` TypeScript stage 4 (Node 22): `Complex` class with Smith's scaled division, imaginary literals, `conj`/`re`/`im`/`arg`, and complex formatting |
-| `calcus/javascript-3` | ✅ | ✅ | 0% validated | `calcus` JavaScript stage 3 (Node 22 ESM): frozen AST factories, sticky-regex generator lexer, right-associative exponentiation, `Map`-backed constants and builtins |
-| `calcus/javascript-4` | ✅ | ✅ | 0% validated | `calcus` JavaScript stage 4 (Node 22 ESM): `Complex` class with ES2022 private `#re`/`#im` fields, imaginary literals, `conj`/`re`/`im`/`arg`, and complex formatting |
-| `calcus/perl-3` | ✅ | ✅ | 0% validated | `calcus` Perl v5.40 stage 3: hashref AST, right-associative exponentiation, constants (`pi`, `e`, `tau`), and real math builtins |
-| `calcus/perl-4` | ✅ | ✅ | 0% validated | `calcus` Perl v5.40 stage 4: `Calcus::Complex` package with Smith's scaled division, imaginary literals, `conj`/`re`/`im`/`arg`, and complex formatting |
-| `calcus/perl-5` | ✅ | ✅ | 0% validated | `calcus` Perl v5.40 stage 5: trigonometry, CLI flags, RFC-8259 JSON formatting, and module split (`calcus.pl` split into `lib/Calcus/*.pm` and `t/calcus.t`) |
-| `web/meridian-3` | ✅ | ✅ | 0% validated | `web/meridian` stage 3: `archive.html` ephemeris table & disclosures, Atom 1.0 `feed.xml` with `<![CDATA[...]]>`, and responsive `@media` CSS |
-| `web/meridian-4` | ✅ | ✅ | 0% validated | `web/meridian` stage 4: dark/light theme (`prefers-color-scheme`, `[data-theme]`), `@supports (color: oklch(...))`, `@keyframes`, `:has()`, `currentColor` SVG emblem, and accessibility landmarks |
-| `web/meridian-5` | ✅ | ✅ | 0% validated | `web/meridian` stage 5: `@layer` + `@import` CSS split into `css/{reset,tokens,layout,components,print}.css`, print stylesheet, and validated HTML5 `report.html` form |
-| `web/solstice-html-2` | ✅ | ✅ | 0% validated | `web/solstice/html` stage 2: interactive solar math, inline DOM event handlers (`onchange`, `oninput`, `onclick`, `onsubmit`, `onkeydown`), inline SVG arc, JSDoc + regex in `<script>`, single-line `<script>`, and `compass.svg` |
-| `web/solstice-html-3` | ✅ | ✅ | 0% validated | `web/solstice/html` stage 3: dark/dusk themes, `@supports (color: oklch(...))`, JSON-LD, importmap, ES module, plain `text/plain` script, `currentColor` SVGs, and `twilight-band.svg` |
-| `web/solstice-html-4` | ✅ | ✅ | 0% validated | `web/solstice/html` stage 4: 6-station filterable catalog, JSON/CSV export handlers, `onfocus` keyboard handler, `@media print`, single-line `<style media="print">`, and SVG `<desc>` metadata |
-| `web/solstice-astro-2` | ✅ | ✅ | 0% validated | `web/solstice/astro` stage 2: Astro islands composing Vue directives (`@click`, `:class`, `v-for`, `#caption`), Svelte module script & control blocks (`{#if}`, `{:else if}`, `{@const}`, `{@html}`), theme tokens, and Markdown YAML frontmatter + fenced Vue |
-| `web/solstice-astro-3` | ✅ | ✅ | 0% validated | `web/solstice/astro` stage 3: Vue `v-model`/`v-show`/keyboard handlers, Svelte `{#await}`/`:then`/`{#key}`, Astro JSON-LD & `@media print`, and Markdown TOML frontmatter + fenced Svelte/Astro |
-| `web/solstice-scss-2` | ✅ | ✅ | 0% validated | `web/solstice/scss` stage 2: modular `@use`/`@forward` split, `@mixin`/`@include`/`@function`/`@return`/`@if`, `!default`, `//` comments vs URL `https://`, and Less `@{...}` interpolation |
-| `web/solstice-scss-3` | ✅ | ✅ | 0% validated | `web/solstice/scss` stage 3: `!global`, `$themes` map (`@each`), `@for` tick loop with `#{...}`, `@media print`, `!important`, and Less dark mode tokens |
-| `web/solstice-react-2` | ✅ | ✅ | 0% validated | `web/solstice/react` stage 2: generic `<DataTable<Station>`, multi-line JSX attrs, compound `SolarDial.Legend`/`StatusBadge.Group`, fragments `<>`/`</>`, arrow generics, and template literals |
-| `web/solstice-react-3` | ✅ | ✅ | 0% validated | `web/solstice/react` stage 3: bare nested multi-line JSX tags, hyphenated/keyword attrs (`type`, `aria-live`, `aria-pressed`, `aria-sort`, `data-active`), child prose, HTML entities (`&mdash;`, `&#176;`), and CSV regex literal |
-| `data/sql-2` | ✅ | ✅ | 0% validated | `data/sql` stage 2: recursive station tree CTE, sliding window frames (`PRECEDING`, `CURRENT ROW`), `LATERAL` JSONB expansion, `FILTER` aggregates, generated column, GIN index, and materialized view |
-| `data/sql-3` | ✅ | ✅ | 0% validated | `data/sql` stage 3: `-- /* ... */` line comment, `EXPLAIN (ANALYZE, BUFFERS)`, `SIMILAR TO`, range-partitioned rollup table, PL/pgSQL `$$` trigger function (`:=`, `RAISE EXCEPTION`), and staged CTE upsert |
-| `data/graphql-2` | ✅ | ✅ | 0% validated | `data/graphql` stage 2: `TelemetryEvent` union, `Calibrated` interface, repeatable `@rateLimit`/`@auth` directives, `@oneOf` input, `@defer`/`@stream`, inline fragments, multi-line block strings, and `Subscription` root |
-| `data/graphql-3` | ✅ | ✅ | 0% validated | `data/graphql` stage 3: Apollo Federation v2 `federation.graphql` (`@link`, composite `@key`, `@shareable`, `@requires`, `@provides`, `@interfaceObject`, `@composeDirective`), composed fragments, introspection, and batch mutation |
-| `web/solstice-php-2` | ✅ | ✅ | 0% validated | `web/solstice/php` stage 2: PHP 8 attributes (`#[Attribute]`, `#[Route]`, `#[Override]`), `#` comments vs attributes, arrow functions, union types, `<=>`, `??=`, heredoc/nowdoc, and inline `<?= ... ?>` inside `<option>` |
-| `web/solstice-php-3` | ✅ | ✅ | 0% validated | `web/solstice/php` stage 3: `TelemetryFormat` interface, `LogsTelemetry` trait, `yield` generator, `try`/`catch`/`finally`, `self::`/`static::`, `__DIR__`/`__CLASS__`, numeric literals, and hybrid `<style>`+`<script>`+PHP |
+The canonical corpus inventory lives in `corpus_tests!` inside [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) and the subdirectories under `tests/golden/`:
+
+| family | directory | notes |
+|---|---|---|
+| `diffuse` | `tests/golden/diffuse/` | Engine, TUI, renderer, and history snapshots (includes validated `expanded-diff-badge` and `scrollbar-grab-drag`) |
+| `synthetic` | `tests/golden/synthetic/` | Synthetic fixtures (e.g. untracked files) |
+| `calcus` | `tests/golden/calcus/` | Multi-language `calcus` progression diffs harvested from `tests/lang/calcus/` |
+| `web` | `tests/golden/web/` | HTML, CSS/SCSS/Less, XML/SVG, SFC, React/TSX, and PHP progression diffs harvested from `tests/lang/web/` |
+| `data` | `tests/golden/data/` | SQL and GraphQL progression diffs harvested from `tests/lang/data/` |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`,
@@ -119,7 +71,7 @@ All reference outputs generated by the engine live under the dedicated `expect/`
 14. **`expect/markdown.md`** — the frozen *GitHub-Flavored Markdown* output locking table metrics and code representation.
 15. **`expect/structure.txt`** — the frozen *structural row dump*: every row of every hunk rendered through its `Display` form (`[group]{old:>4} {new:>4} [icon]│[runs]`, merged same-kind runs, no styling, backslashes and ASCII control characters backslash-escaped), under `=== path ===` and `@@ … @@` headings. Emitted by `diffuse --structure` / `diffuse parse --structure` (`diffuse::render_structure_output` / `diffuse::render_file_structure`), and validated by both the library leg (`assert_structure_matches`, **first** in `run_lib_leg` ahead of `expect/wire.jsonl` so pairing, move, grouping, and subword regressions fail with a concise unified diff before full wire inspection) and the binary leg (`run_bin_structure_leg`). Regenerate with `UPDATE_STRUCTURE=1`.
 
-The binary smoke suite (`bin_smoke_untracked_files`, `bin_smoke_expanded_diff_badge`, `bin_smoke_review_notes`) runs `diffuse` end-to-end across all four CLI output legs (`--jsonl` via `run_bin_leg`, `--structure` via `run_bin_structure_leg`, `-m` via `run_bin_markdown_leg`, and `--pager --unified --color=always --theme dark` via `run_bin_pager_leg`) concurrently per corpus, while all 26 corpora execute the full in-process library acceptance (`golden_acceptance` and `projection_idempotence`).
+The binary smoke suite (`bin_smoke_untracked_files`, `bin_smoke_expanded_diff_badge`, `bin_smoke_review_notes`) runs `diffuse` end-to-end across all four CLI output legs (`--jsonl` via `run_bin_leg`, `--structure` via `run_bin_structure_leg`, `-m` via `run_bin_markdown_leg`, and `--pager --unified --color=always --theme dark` via `run_bin_pager_leg`) concurrently per corpus, while every registered corpus executes the full in-process library acceptance (`golden_acceptance` and `projection_idempotence`).
 
 ## Building a new golden fixture
 
@@ -193,7 +145,7 @@ signal.
 - The wire diff for a new corpus is pure addition — agent-review it for
   the usual quality signals (sane pairings, no garbage mods), then get
   the human's visual sign-off on the rendered scrolldown before landing.
-- Update the corpora table above (and any stale counts in docs).
+- Register any new corpus family in the overview above only if introducing a new top-level family.
 
 ## Regeneration mechanics
 
