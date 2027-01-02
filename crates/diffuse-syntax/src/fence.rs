@@ -32,7 +32,7 @@ pub fn fence_regions<S: AsRef<str>>(
         return Vec::new();
     };
     if profile.is_markup() {
-        return markup_fence_regions(lines, profile.name == "astro");
+        return markup_fence_regions(lines, profile.name == "astro", profile.name == "php");
     }
     let Some(fence) = profile.fence.as_ref() else {
         return Vec::new();
@@ -366,10 +366,73 @@ fn detect_markdown_frontmatter<S: AsRef<str>>(lines: &[S]) -> Option<(FenceRegio
     None
 }
 
-/// Walk HTML, XML, or SFC lines and detect multi-line `<style>` / `<script>`
-/// regions (plus leading `---` TS frontmatter for Astro) while respecting
+/// Scan PHP code on a line starting at `i` for closing `?>`, updating
+/// persistent block-comment and quote state across lines.
+///
+/// Note: in PHP, single-line `//` and `#` comments terminate at `?>`.
+fn scan_php_close_tag(
+    line: &str,
+    mut i: usize,
+    in_block_comment: &mut bool,
+    in_quote: &mut Option<u8>,
+) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let n = bytes.len();
+    while i < n {
+        let b = bytes[i];
+        if *in_block_comment {
+            if bytes[i..].starts_with(b"*/") {
+                *in_block_comment = false;
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if let Some(q) = *in_quote {
+            if b == b'\\' {
+                i = (i + 2).min(n);
+                continue;
+            }
+            if b == q {
+                *in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if bytes[i..].starts_with(b"?>") {
+            return Some(i);
+        }
+        if bytes[i..].starts_with(b"//") || (b == b'#' && bytes.get(i + 1) != Some(&b'[')) {
+            if let Some(rel) = line[i..].find("?>") {
+                return Some(i + rel);
+            }
+            break;
+        }
+        if bytes[i..].starts_with(b"/*") {
+            *in_block_comment = true;
+            i += 2;
+            continue;
+        }
+        if b == b'\'' || b == b'"' {
+            *in_quote = Some(b);
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Walk HTML, XML, SFC, or PHP lines and detect multi-line `<style>` / `<script>`
+/// regions (plus leading `---` TS frontmatter for Astro and multi-line
+/// `<?php ... ?>` / `<?= ... ?>` regions for PHP) while respecting
 /// `<!-- ... -->` comments and `<![CDATA[...]]>` sections.
-fn markup_fence_regions<S: AsRef<str>>(lines: &[S], allow_frontmatter: bool) -> Vec<FenceRegion> {
+fn markup_fence_regions<S: AsRef<str>>(
+    lines: &[S],
+    allow_frontmatter: bool,
+    is_php: bool,
+) -> Vec<FenceRegion> {
     let mut regions: Vec<FenceRegion> = Vec::new();
     let mut start_idx = 0usize;
     if allow_frontmatter
@@ -394,6 +457,9 @@ fn markup_fence_regions<S: AsRef<str>>(lines: &[S], allow_frontmatter: bool) -> 
     let mut in_cdata = false;
     let mut active: Option<ActiveMarkupRegion> = None;
     let mut pending: Option<PendingMarkupOpener> = None;
+    let mut php_start: Option<u32> = None;
+    let mut php_block_comment = false;
+    let mut php_quote: Option<u8> = None;
 
     for (idx, line) in lines.iter().enumerate().skip(start_idx) {
         let line = line.as_ref();
@@ -403,6 +469,26 @@ fn markup_fence_regions<S: AsRef<str>>(lines: &[S], allow_frontmatter: bool) -> 
         let mut i = 0usize;
 
         while i < n {
+            if let Some(start) = php_start {
+                if let Some(close_pos) =
+                    scan_php_close_tag(line, i, &mut php_block_comment, &mut php_quote)
+                {
+                    if start < line_num {
+                        regions.push(FenceRegion {
+                            start,
+                            end: line_num - 1,
+                            lang: Some("php_code".to_string()),
+                        });
+                    }
+                    php_start = None;
+                    php_block_comment = false;
+                    php_quote = None;
+                    i = close_pos + 2;
+                    continue;
+                }
+                break;
+            }
+
             if let Some(ref act) = active {
                 if let Some((_rel, end_after_gt)) = find_closing_markup_tag(&line[i..], act.tag) {
                     if act.start < line_num {
@@ -495,6 +581,24 @@ fn markup_fence_regions<S: AsRef<str>>(lines: &[S], allow_frontmatter: bool) -> 
                 continue;
             }
 
+            if is_php
+                && bytes[i] == b'<'
+                && let Some(tag_len) = crate::classifier::php::match_php_open_tag(&bytes[i..])
+            {
+                let mut tmp_block = false;
+                let mut tmp_quote = None;
+                if let Some(close_pos) =
+                    scan_php_close_tag(line, i + tag_len, &mut tmp_block, &mut tmp_quote)
+                {
+                    i = close_pos + 2;
+                    continue;
+                }
+                php_start = Some(line_num + 1);
+                php_block_comment = tmp_block;
+                php_quote = tmp_quote;
+                break;
+            }
+
             if bytes[i] == b'<' {
                 let rest = &bytes[i + 1..];
                 let tag = if rest.len() >= 5
@@ -555,6 +659,17 @@ fn markup_fence_regions<S: AsRef<str>>(lines: &[S], allow_frontmatter: bool) -> 
         }
     }
 
+    if let Some(start) = php_start {
+        let last = lines.len() as u32;
+        if start <= last {
+            regions.push(FenceRegion {
+                start,
+                end: last,
+                lang: Some("php_code".to_string()),
+            });
+        }
+    }
+
     if let Some(act) = active {
         let last = lines.len() as u32;
         if act.start <= last {
@@ -582,7 +697,11 @@ pub fn region_at(regions: &[FenceRegion], line: u32) -> Option<&FenceRegion> {
 
 /// Resolve the `LangProfile` for a `FenceRegion` (via its `lang` tag).
 pub fn region_profile(region: &FenceRegion) -> Option<&'static LangProfile> {
-    region.lang.as_deref().and_then(lang_profile)
+    match region.lang.as_deref() {
+        Some("php") => lang_profile("php_code"),
+        Some(lang) => lang_profile(lang),
+        None => None,
+    }
 }
 
 /// Computes incoming `/* ... */` block-comment state for every line (0-indexed
@@ -1258,5 +1377,67 @@ mod tests {
             embedded_markup_lang("script", r#" lang="js""#),
             Some(Some("js"))
         );
+    }
+
+    #[test]
+    fn php_fence_regions_and_markdown_mapping() {
+        let php = lang_profile("php").expect("php profile");
+
+        // Pure PHP file (`<?php` on line 1, no closing `?>`).
+        let pure = lines(&["<?php", "declare(strict_types=1);", "class Station {}"]);
+        assert_eq!(
+            fence_regions(&pure, Some(php)),
+            vec![FenceRegion {
+                start: 2,
+                end: 3,
+                lang: Some("php_code".to_string()),
+            }]
+        );
+
+        // Hybrid `.phtml` with multi-line `<?php ... ?>` (ignoring `?>` inside string/comment),
+        // `<style>`, and `<script>`.
+        let hybrid = lines(&[
+            "<?php",
+            "$marker = '?> not closing';",
+            "/* ?> still comment */",
+            "#[Route('/api')]",
+            "?>",
+            "<html>",
+            "<style>",
+            "body { color: #111; }",
+            "</style>",
+            "<script>",
+            "const ok = true;",
+            "</script>",
+            "</html>",
+        ]);
+        assert_eq!(
+            fence_regions(&hybrid, Some(php)),
+            vec![
+                FenceRegion {
+                    start: 2,
+                    end: 4,
+                    lang: Some("php_code".to_string()),
+                },
+                FenceRegion {
+                    start: 8,
+                    end: 8,
+                    lang: Some("css".to_string()),
+                },
+                FenceRegion {
+                    start: 11,
+                    end: 11,
+                    lang: Some("js".to_string()),
+                },
+            ]
+        );
+
+        // Markdown ```php fences route to `php_code` instead of the HTML host profile.
+        let md_region = FenceRegion {
+            start: 2,
+            end: 3,
+            lang: Some("php".to_string()),
+        };
+        assert_eq!(region_profile(&md_region).map(|p| p.name), Some("php_code"));
     }
 }

@@ -17,6 +17,7 @@ pub mod makefile;
 pub mod markdown;
 pub mod markup;
 pub mod perl;
+pub mod php;
 pub mod python;
 pub mod rust;
 pub mod shell;

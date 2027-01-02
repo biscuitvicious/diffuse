@@ -165,9 +165,22 @@ pub enum GraphqlBlockStringState {
     Doc,
 }
 
+/// Multi-line lexical state tracked across lines for PHP code (`php_code`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PhpMultilineState {
+    #[default]
+    None,
+    /// Inside a heredoc/nowdoc body (`<<<INFO`, `<<<"INFO"`, `<<<'TXT'`).
+    Heredoc {
+        delim: [u8; MAX_HEREDOC_DELIM_LEN],
+        len: u8,
+    },
+}
+
 /// Incoming or outgoing nesting depth, doc-comment kind for `/* ... */`
 /// block comments, Perl multi-line construct state, HTML/XML markup state,
-/// JSX/TSX multi-line frame state, and GraphQL `"""..."""` block-string state.
+/// JSX/TSX multi-line frame state, GraphQL `"""..."""` block-string state,
+/// and PHP heredoc/nowdoc state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlockCommentState {
     pub depth: usize,
@@ -176,6 +189,7 @@ pub struct BlockCommentState {
     pub markup: MarkupMultilineState,
     pub jsx: JsxMultilineState,
     pub graphql: GraphqlBlockStringState,
+    pub php: PhpMultilineState,
 }
 
 impl BlockCommentState {
@@ -192,6 +206,7 @@ impl BlockCommentState {
                 len: 0,
             },
             graphql: GraphqlBlockStringState::None,
+            php: PhpMultilineState::None,
         }
     }
 
@@ -208,6 +223,7 @@ impl BlockCommentState {
                 len: 0,
             },
             graphql: GraphqlBlockStringState::None,
+            php: PhpMultilineState::None,
         }
     }
 
@@ -224,6 +240,7 @@ impl BlockCommentState {
                 len: 0,
             },
             graphql: GraphqlBlockStringState::None,
+            php: PhpMultilineState::None,
         }
     }
 
@@ -244,6 +261,7 @@ impl BlockCommentState {
                 len: 0,
             },
             graphql: GraphqlBlockStringState::None,
+            php: PhpMultilineState::None,
         }
     }
 
@@ -270,6 +288,7 @@ impl BlockCommentState {
                 len: 0,
             },
             graphql: GraphqlBlockStringState::None,
+            php: PhpMultilineState::None,
         })
     }
 
@@ -286,6 +305,7 @@ impl BlockCommentState {
                 len: 0,
             },
             graphql: GraphqlBlockStringState::None,
+            php: PhpMultilineState::None,
         }
     }
 
@@ -302,6 +322,7 @@ impl BlockCommentState {
                 len: 0,
             },
             graphql: GraphqlBlockStringState::None,
+            php: PhpMultilineState::None,
         }
     }
 
@@ -318,6 +339,7 @@ impl BlockCommentState {
                 len: 0,
             },
             graphql: GraphqlBlockStringState::None,
+            php: PhpMultilineState::None,
         }
     }
 }
@@ -824,6 +846,7 @@ fn scan_markup_line_state(
     line: &str,
     state_in: BlockCommentState,
     allow_braces: bool,
+    is_php: bool,
 ) -> LineCommentState {
     let bytes = line.as_bytes();
     let n = bytes.len();
@@ -901,6 +924,39 @@ fn scan_markup_line_state(
                     has_content = true;
                     saw_unmatched_cdata_end = true;
                     i += 3;
+                } else if is_php
+                    && bytes[i] == b'<'
+                    && let Some(tag_len) = crate::classifier::php::match_php_open_tag(&bytes[i..])
+                {
+                    has_content = true;
+                    i += tag_len;
+                    let mut in_php_q: Option<u8> = None;
+                    let mut closed = false;
+                    while i < n {
+                        let b = bytes[i];
+                        if let Some(q) = in_php_q {
+                            if b == b'\\' {
+                                i = (i + 2).min(n);
+                                continue;
+                            }
+                            if b == q {
+                                in_php_q = None;
+                            }
+                            i += 1;
+                        } else if b == b'\'' || b == b'"' {
+                            in_php_q = Some(b);
+                            i += 1;
+                        } else if bytes[i..].starts_with(b"?>") {
+                            i += 2;
+                            closed = true;
+                            break;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    if !closed {
+                        break;
+                    }
                 } else if bytes[i] == b'<'
                     && bytes
                         .get(i + 1)
@@ -1011,6 +1067,72 @@ fn scan_graphql_line_state(line: &str, state_in: BlockCommentState) -> LineComme
     }
 }
 
+/// Match a PHP 7.3+ heredoc/nowdoc closing terminator line: optional leading
+/// spaces/tabs, exact `delim`, and a non-identifier boundary. Returns
+/// `Some((ws_end, delim_end))`.
+pub(crate) fn match_php_heredoc_terminator(line: &str, delim: &[u8]) -> Option<(usize, usize)> {
+    let bytes = line.as_bytes();
+    let ws_end = bytes
+        .iter()
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count();
+    let rest = &bytes[ws_end..];
+    if !rest.starts_with(delim) {
+        return None;
+    }
+    let delim_end = ws_end + delim.len();
+    let valid_boundary = bytes
+        .get(delim_end)
+        .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_');
+    valid_boundary.then_some((ws_end, delim_end))
+}
+
+fn match_php_heredoc_opener(
+    bytes: &[u8],
+    start: usize,
+) -> Option<([u8; MAX_HEREDOC_DELIM_LEN], u8)> {
+    if !bytes[start..].starts_with(b"<<<") {
+        return None;
+    }
+    let n = bytes.len();
+    let mut j = start + 3;
+    while j < n && matches!(bytes[j], b' ' | b'\t') {
+        j += 1;
+    }
+    let quote = (j < n && matches!(bytes[j], b'\'' | b'"')).then(|| {
+        let q = bytes[j];
+        j += 1;
+        q
+    });
+    let id_start = j;
+    if id_start >= n || !(bytes[id_start].is_ascii_alphabetic() || bytes[id_start] == b'_') {
+        return None;
+    }
+    j += 1;
+    while j < n && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+        j += 1;
+    }
+    let ident = &bytes[id_start..j];
+    if ident.is_empty() || ident.len() > MAX_HEREDOC_DELIM_LEN {
+        return None;
+    }
+    if let Some(q) = quote {
+        if bytes.get(j) != Some(&q) {
+            return None;
+        }
+        j += 1;
+    }
+    while j < n && matches!(bytes[j], b' ' | b'\t') {
+        j += 1;
+    }
+    if j != n {
+        return None;
+    }
+    let mut buf = [0u8; MAX_HEREDOC_DELIM_LEN];
+    buf[..ident.len()].copy_from_slice(ident);
+    Some((buf, ident.len() as u8))
+}
+
 /// Scans one line's lexical comment state starting at `state_in`.
 pub(crate) fn scan_line_comment_state(
     profile: &LangProfile,
@@ -1020,12 +1142,27 @@ pub(crate) fn scan_line_comment_state(
     if profile.name == "perl" {
         return scan_perl_line_state(line, state_in);
     }
+    if profile.name == "php_code"
+        && let PhpMultilineState::Heredoc { delim, len } = state_in.php
+    {
+        let state_out = if match_php_heredoc_terminator(line, &delim[..len as usize]).is_some() {
+            BlockCommentState::default()
+        } else {
+            state_in
+        };
+        return LineCommentState {
+            state_in,
+            state_out,
+            is_comment_only: false,
+            saw_unmatched_close: false,
+        };
+    }
     if profile.name == "graphql" {
         return scan_graphql_line_state(line, state_in);
     }
     if profile.is_markup() {
         let allow_braces = matches!(profile.name, "svelte" | "astro");
-        return scan_markup_line_state(line, state_in, allow_braces);
+        return scan_markup_line_state(line, state_in, allow_braces, profile.name == "php");
     }
     if profile.name == "jsx" {
         return crate::classifier::jsx::scan_jsx_line_state(line, state_in);
@@ -1042,6 +1179,7 @@ pub(crate) fn scan_line_comment_state(
     let mut str_char = b'"';
     let mut escaped = false;
     let mut raw_hashes: Option<usize> = None;
+    let mut php_out = PhpMultilineState::None;
     let mut i = 0;
 
     while i < len {
@@ -1116,7 +1254,10 @@ pub(crate) fn scan_line_comment_state(
             break;
         }
 
-        if profile.hash_comment && b == b'#' {
+        if profile.hash_comment
+            && b == b'#'
+            && !(profile.name == "php_code" && bytes.get(i + 1) == Some(&b'['))
+        {
             saw_comment = true;
             break;
         }
@@ -1137,6 +1278,14 @@ pub(crate) fn scan_line_comment_state(
         }
 
         has_code = true;
+
+        if profile.name == "php_code"
+            && bytes[i..].starts_with(b"<<<")
+            && let Some((delim, dlen)) = match_php_heredoc_opener(bytes, i)
+        {
+            php_out = PhpMultilineState::Heredoc { delim, len: dlen };
+            break;
+        }
 
         if profile.raw_hash_strings
             && let Some((quote_idx, hashes)) = match_raw_hash_string_start(bytes, i)
@@ -1186,6 +1335,7 @@ pub(crate) fn scan_line_comment_state(
             markup: MarkupMultilineState::None,
             jsx: JsxMultilineState::default(),
             graphql: GraphqlBlockStringState::None,
+            php: php_out,
         },
         is_comment_only,
         saw_unmatched_close,
@@ -1404,7 +1554,10 @@ pub(crate) fn strip_trailing_comments<'a>(profile: &LangProfile, line: &'a str) 
             return &line[..last_code_end];
         }
 
-        if profile.hash_comment && b == b'#' {
+        if profile.hash_comment
+            && b == b'#'
+            && !(profile.name == "php_code" && bytes.get(i + 1) == Some(&b'['))
+        {
             return &line[..last_code_end];
         }
 

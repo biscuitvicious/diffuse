@@ -2676,6 +2676,8 @@ corpus_tests!(data_sql_2, "data/sql-2", 4);
 corpus_tests!(data_sql_3, "data/sql-3", 4);
 corpus_tests!(data_graphql_2, "data/graphql-2", 4);
 corpus_tests!(data_graphql_3, "data/graphql-3", 5);
+corpus_tests!(web_solstice_php_2, "web/solstice-php-2", 5);
+corpus_tests!(web_solstice_php_3, "web/solstice-php-3", 6);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -6308,4 +6310,119 @@ fn test_data_graphql_highlighting() {
     ));
     assert!(has_run(&o3_rows, TokenColor::Type, "TelemetryEnvelope"));
     assert!(has_run(&o3_rows, TokenColor::Type, "CalibratedMetrics"));
+}
+
+#[test]
+fn test_web_solstice_php_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let has_run = |rows: &[&OutputRow], color: TokenColor, needle: &str| {
+        rows.iter().any(|r| {
+            r.runs
+                .iter()
+                .any(|run| run.color == color && run.text.contains(needle))
+        })
+    };
+
+    // `web/solstice-php-2`: PHP 8 attributes, `#` comment vs `#[...]`, arrow functions,
+    // union types, `<=>`, `??=`, heredoc/nowdoc, and inline PHP inside `<option>`.
+    let (_, r2) = cached_pipeline_output("web/solstice-php-2");
+    let c2 = r2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/php/src/SolarCalculator.php"))
+        .expect("SolarCalculator.php in web/solstice-php-2");
+    let c2_rows: Vec<&OutputRow> = c2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&c2_rows, TokenColor::Punctuation, "<?php"));
+    assert!(has_run(
+        &c2_rows,
+        TokenColor::Comment,
+        "# Custom route attribute"
+    ));
+    assert!(has_run(&c2_rows, TokenColor::Attribute, "Attribute"));
+    assert!(has_run(&c2_rows, TokenColor::Type, "Attribute"));
+    assert!(has_run(&c2_rows, TokenColor::Attribute, "Route"));
+    assert!(has_run(&c2_rows, TokenColor::String, "'/api/stations'"));
+    assert!(has_run(&c2_rows, TokenColor::String, "'GET'"));
+    assert!(has_run(&c2_rows, TokenColor::Attribute, "Override"));
+    assert!(has_run(&c2_rows, TokenColor::Attribute, "@param"));
+    assert!(has_run(&c2_rows, TokenColor::Type, "list"));
+    assert!(has_run(&c2_rows, TokenColor::Type, "string"));
+    assert!(has_run(&c2_rows, TokenColor::Default, "$methods"));
+    assert!(has_run(&c2_rows, TokenColor::Attribute, "@var"));
+    assert!(has_run(&c2_rows, TokenColor::Type, "array"));
+    assert!(has_run(&c2_rows, TokenColor::Type, "float"));
+    assert!(has_run(&c2_rows, TokenColor::Type, "int"));
+    assert!(has_run(&c2_rows, TokenColor::Literal, "null"));
+    assert!(has_run(&c2_rows, TokenColor::Attribute, "@return"));
+    assert!(has_run(&c2_rows, TokenColor::Type, "Station"));
+    assert!(has_run(
+        &c2_rows,
+        TokenColor::String,
+        "Solstice elevation estimates include nominal atmospheric refraction."
+    ));
+    assert!(has_run(&c2_rows, TokenColor::String, "TXT"));
+
+    let st2 = r2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/php/src/Station.php"))
+        .expect("Station.php in web/solstice-php-2");
+    let st2_rows: Vec<&OutputRow> = st2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(
+        &st2_rows,
+        TokenColor::String,
+        "Station {$this->code}"
+    ));
+    assert!(has_run(&st2_rows, TokenColor::String, "INFO"));
+    assert!(has_run(&c2_rows, TokenColor::Operator, "??="));
+    assert!(has_run(&c2_rows, TokenColor::Operator, "<=>"));
+    assert!(has_run(&c2_rows, TokenColor::Keyword, "fn"));
+    assert!(has_run(&c2_rows, TokenColor::Type, "$station"));
+
+    let d2 = r2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/php/templates/dashboard.phtml"))
+        .expect("dashboard.phtml in web/solstice-php-2");
+    let d2_rows: Vec<&OutputRow> = d2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&d2_rows, TokenColor::Punctuation, "<?="));
+    assert!(has_run(&d2_rows, TokenColor::Function, "htmlspecialchars"));
+    assert!(has_run(&d2_rows, TokenColor::Type, "$selectedRegion"));
+    assert!(has_run(&d2_rows, TokenColor::String, "'selected'"));
+
+    // `web/solstice-php-3`: interface, trait, generator, try/catch/finally, numeric literals,
+    // and embedded `<script>` alongside PHP in dashboard.phtml.
+    let (_, r3) = cached_pipeline_output("web/solstice-php-3");
+    let e3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/php/src/TelemetryExporter.php"))
+        .expect("TelemetryExporter.php in web/solstice-php-3");
+    let e3_rows: Vec<&OutputRow> = e3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&e3_rows, TokenColor::Keyword, "interface"));
+    assert!(has_run(&e3_rows, TokenColor::Keyword, "trait"));
+    assert!(has_run(&e3_rows, TokenColor::Number, "1_000"));
+    assert!(has_run(&e3_rows, TokenColor::Number, "0x1F"));
+    assert!(has_run(&e3_rows, TokenColor::Number, "0b1010"));
+    assert!(has_run(&e3_rows, TokenColor::Number, "1.5e-3"));
+    assert!(has_run(&e3_rows, TokenColor::Literal, "__DIR__"));
+    assert!(has_run(&e3_rows, TokenColor::Literal, "__CLASS__"));
+    assert!(has_run(&e3_rows, TokenColor::Keyword, "yield"));
+    assert!(has_run(&e3_rows, TokenColor::Keyword, "finally"));
+    assert!(has_run(&e3_rows, TokenColor::Attribute, "@return"));
+    assert!(has_run(&e3_rows, TokenColor::Type, "Generator"));
+
+    let d3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/php/templates/dashboard.phtml"))
+        .expect("dashboard.phtml in web/solstice-php-3");
+    let d3_rows: Vec<&OutputRow> = d3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&d3_rows, TokenColor::Keyword, "script"));
+    assert!(has_run(&d3_rows, TokenColor::Keyword, "const"));
 }

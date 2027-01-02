@@ -1290,6 +1290,7 @@ pub(crate) fn scan_jsx_line_state(line: &str, state_in: BlockCommentState) -> Li
         markup: MarkupMultilineState::None,
         jsx: jsx_out,
         graphql: crate::profile::GraphqlBlockStringState::None,
+        php: crate::profile::PhpMultilineState::None,
     };
     let is_comment_only = saw_comment && !has_code && !line.trim().is_empty();
     LineCommentState {

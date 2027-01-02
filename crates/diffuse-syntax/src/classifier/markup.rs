@@ -15,6 +15,7 @@ use crate::{
 
 use super::{
     css::{for_each_css_inline_declarations, for_each_css_token},
+    php::{for_each_php_token, match_php_open_tag},
     token::{ClassifiedToken, for_each_classified_token},
 };
 
@@ -108,6 +109,7 @@ enum MarkupFlavor {
     Vue,
     Svelte,
     Astro,
+    Php,
 }
 
 impl MarkupFlavor {
@@ -116,8 +118,78 @@ impl MarkupFlavor {
             "vue" => Self::Vue,
             "svelte" => Self::Svelte,
             "astro" => Self::Astro,
+            "php" => Self::Php,
             _ => Self::Standard,
         }
+    }
+}
+
+/// Find the byte offset of closing `?>` starting at `start`, skipping PHP
+/// quoted strings and `/* ... */` block comments (line comments `//`/`#` end at `?>`).
+fn find_php_close_offset(text: &str, mut i: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    while i < n {
+        let b = bytes[i];
+        if bytes[i..].starts_with(b"?>") {
+            return Some(i);
+        }
+        if bytes[i..].starts_with(b"//") || (b == b'#' && bytes.get(i + 1) != Some(&b'[')) {
+            return text[i..].find("?>").map(|rel| i + rel);
+        }
+        if bytes[i..].starts_with(b"/*") {
+            if let Some(rel) = text[i + 2..].find("*/") {
+                i += 2 + rel + 2;
+                continue;
+            }
+            return None;
+        }
+        if b == b'\'' || b == b'"' {
+            let q = b;
+            i += 1;
+            while i < n {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(n);
+                    continue;
+                }
+                if bytes[i] == q {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Emit an inline `<?php ... ?>` or `<?= ... ?>` span starting at `start`,
+/// returning the byte offset immediately after `?>` (or `text.len()`).
+fn emit_inline_php_span<'a>(
+    text: &'a str,
+    start: usize,
+    tag_len: usize,
+    f: &mut dyn FnMut(ClassifiedToken<'a>),
+) -> usize {
+    emit(&text[start..start + tag_len], TokenColor::Punctuation, f);
+    let body_start = start + tag_len;
+    let Some(php_prof) = lang_profile("php_code") else {
+        emit(&text[body_start..], TokenColor::Default, f);
+        return text.len();
+    };
+    if let Some(close_pos) = find_php_close_offset(text, body_start) {
+        if close_pos > body_start {
+            for_each_php_token(&text[body_start..close_pos], php_prof, f);
+        }
+        emit(&text[close_pos..close_pos + 2], TokenColor::Punctuation, f);
+        close_pos + 2
+    } else {
+        if body_start < text.len() {
+            for_each_php_token(&text[body_start..], php_prof, f);
+        }
+        text.len()
     }
 }
 
@@ -266,6 +338,15 @@ fn emit_tag_body<'a>(
             i += 1;
             continue;
         }
+        if flavor == MarkupFlavor::Php
+            && b == b'<'
+            && let Some(tag_len) = match_php_open_tag(&bytes[i..])
+        {
+            last_attr = None;
+            after_eq = false;
+            i = emit_inline_php_span(text, i, tag_len, f);
+            continue;
+        }
         if matches!(flavor, MarkupFlavor::Svelte | MarkupFlavor::Astro)
             && b == b'{'
             && let Some(close) = find_balanced_brace(text, i)
@@ -285,13 +366,50 @@ fn emit_tag_body<'a>(
             let q = b;
             let start = i;
             i += 1;
+            let mut has_php = false;
             while i < n && bytes[i] != q {
+                if flavor == MarkupFlavor::Php
+                    && bytes[i] == b'<'
+                    && let Some(tag_len) = match_php_open_tag(&bytes[i..])
+                {
+                    has_php = true;
+                    if let Some(close_pos) = find_php_close_offset(text, i + tag_len) {
+                        i = close_pos + 2;
+                        continue;
+                    }
+                    i = n;
+                    break;
+                }
                 i += 1;
             }
             let has_close = i < n;
             let inner = &text[start + 1..i];
             if has_close {
                 i += 1;
+            }
+            if has_php {
+                emit(&text[start..start + 1], TokenColor::String, f);
+                let mut pos = 0usize;
+                let inner_bytes = inner.as_bytes();
+                let mut seg_start = 0usize;
+                while pos < inner_bytes.len() {
+                    if inner_bytes[pos] == b'<'
+                        && let Some(tag_len) = match_php_open_tag(&inner_bytes[pos..])
+                    {
+                        emit(&inner[seg_start..pos], TokenColor::String, f);
+                        pos = emit_inline_php_span(inner, pos, tag_len, f);
+                        seg_start = pos;
+                        continue;
+                    }
+                    pos += 1;
+                }
+                emit(&inner[seg_start..], TokenColor::String, f);
+                if has_close {
+                    emit(&text[i - 1..i], TokenColor::String, f);
+                }
+                last_attr = None;
+                after_eq = false;
+                continue;
             }
             if !is_doctype
                 && after_eq
@@ -490,6 +608,15 @@ pub(super) fn for_each_markup_token<'a>(
                 emit(&text[body_start..], TokenColor::String, f);
                 return;
             }
+            plain_start = i;
+            continue;
+        }
+        if flavor == MarkupFlavor::Php
+            && bytes[i] == b'<'
+            && let Some(tag_len) = match_php_open_tag(&bytes[i..])
+        {
+            emit(&text[plain_start..i], TokenColor::Default, f);
+            i = emit_inline_php_span(text, i, tag_len, f);
             plain_start = i;
             continue;
         }

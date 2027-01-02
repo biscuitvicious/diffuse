@@ -520,3 +520,19 @@ fn test_graphql_profile_registration() {
         Some("graphql")
     );
 }
+
+#[test]
+fn test_php_profile_registration() {
+    assert_eq!(fence_lang_ext("php"), "php");
+    assert_eq!(lang_profile("php").map(|p| p.name), Some("php"));
+    assert_eq!(lang_profile("phtml").map(|p| p.name), Some("php"));
+    assert_eq!(lang_profile("php_code").map(|p| p.name), Some("php_code"));
+    assert_eq!(
+        lang_profile_for_path("src/Station.php").map(|p| p.name),
+        Some("php")
+    );
+    assert_eq!(
+        lang_profile_for_path("templates/dashboard.phtml").map(|p| p.name),
+        Some("php")
+    );
+}

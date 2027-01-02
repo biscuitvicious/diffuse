@@ -13,6 +13,7 @@ pub mod jsx;
 pub mod makefile;
 pub mod markdown;
 pub mod markup;
+pub mod php;
 pub mod sql;
 pub mod style;
 pub mod table;

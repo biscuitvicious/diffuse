@@ -579,10 +579,13 @@ impl LangProfile {
     }
 
     /// Whether this profile uses the HTML/XML/SFC markup lexer (HTML, XML/SVG,
-    /// Vue, Svelte, Astro).
+    /// Vue, Svelte, Astro, PHP).
     #[inline]
     pub fn is_markup(&self) -> bool {
-        matches!(self.name, "html" | "xml" | "vue" | "svelte" | "astro")
+        matches!(
+            self.name,
+            "html" | "xml" | "vue" | "svelte" | "astro" | "php"
+        )
     }
 
     /// Whether this language carries multi-line lexical state across lines

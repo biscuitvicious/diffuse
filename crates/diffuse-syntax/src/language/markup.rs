@@ -22,6 +22,10 @@ pub fn astro_profile() -> LangProfile {
     base_markup_profile("astro")
 }
 
+pub fn php_profile() -> LangProfile {
+    base_markup_profile("php")
+}
+
 fn base_markup_profile(name: &'static str) -> LangProfile {
     LangProfile {
         name,

@@ -15,6 +15,7 @@ use super::{
     makefile::MakefileState,
     markdown::{for_each_markdown_token_dyn_with_header, for_each_markdown_token_with_header},
     markup::for_each_markup_token,
+    php::for_each_php_token,
     sql::for_each_sql_token,
     table::is_line_alignment_row,
 };
@@ -22,10 +23,10 @@ use crate::{
     color::TokenColor,
     fence::FenceRegion,
     profile::{
-        BlockCommentState, LangProfile, PerlMultilineState, SingleQuoteKind,
+        BlockCommentState, LangProfile, PerlMultilineState, PhpMultilineState, SingleQuoteKind,
         comment::{
-            is_doc_block_opener, is_perl_pod_cut, is_perl_pod_opener, perl_closing_delim,
-            scan_perl_qw_continuation_end,
+            is_doc_block_opener, is_perl_pod_cut, is_perl_pod_opener, match_php_heredoc_terminator,
+            perl_closing_delim, scan_perl_qw_continuation_end,
         },
     },
     registry::{
@@ -901,6 +902,35 @@ fn for_each_classified_token_dyn<'a>(
     let text = if profile.is_markup() {
         for_each_markup_token(text, profile.name, block_comment_state.markup, f);
         return;
+    } else if profile.name == "php_code"
+        && let PhpMultilineState::Heredoc { delim, len } = block_comment_state.php
+    {
+        if let Some((ws_end, delim_end)) =
+            match_php_heredoc_terminator(text, &delim[..len as usize])
+        {
+            if ws_end > 0 {
+                f(ClassifiedToken {
+                    color: TokenColor::Default,
+                    sgr: None,
+                    text: &text[..ws_end],
+                });
+            }
+            f(ClassifiedToken {
+                color: TokenColor::String,
+                sgr: None,
+                text: &text[ws_end..delim_end],
+            });
+            if delim_end < text.len() {
+                for_each_php_token(&text[delim_end..], profile, f);
+            }
+        } else {
+            f(ClassifiedToken {
+                color: TokenColor::String,
+                sgr: None,
+                text,
+            });
+        }
+        return;
     } else if profile.name == "perl" {
         match block_comment_state.perl {
             PerlMultilineState::Pod => {
@@ -986,6 +1016,10 @@ fn for_each_classified_token_dyn<'a>(
     }
     if profile.name == "sql" {
         for_each_sql_token(text, profile, f);
+        return;
+    }
+    if profile.name == "php_code" {
+        for_each_php_token(text, profile, f);
         return;
     }
     if profile.name == "graphql" {
@@ -1422,7 +1456,7 @@ pub fn classify_tokens<'a>(
     out
 }
 
-fn for_each_comment_with_backticks<'a>(
+pub(super) fn for_each_comment_with_backticks<'a>(
     tok: &'a str,
     profile: &LangProfile,
     is_header: bool,
@@ -1523,7 +1557,7 @@ fn doc_tag_kind(tag: &str) -> DocTagKind {
         "@typedef" | "@callback" | "@template" => DocTagKind::TypeOrSymbol {
             allow_after_type: true,
         },
-        "@param" | "@arg" | "@argument" | "@property" | "@prop" | "@tparam" => {
+        "@param" | "@arg" | "@argument" | "@property" | "@prop" | "@tparam" | "@var" => {
             DocTagKind::TypeAndParam
         }
         _ => DocTagKind::Plain,
@@ -1784,6 +1818,174 @@ fn emit_doc_param_spec<'a>(
     }
 }
 
+/// Scans a bare PHPDoc type expression starting at `start` (e.g.
+/// `list<string>`, `array<string, float|int|null>`, `?Station`,
+/// `array{id: int, name?: string}`, `\App\Route[]`), stopping at whitespace,
+/// EOL, or `*/` when all generic/array/shape delimiters are closed.
+fn scan_phpdoc_type_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let len = bytes.len();
+    let first = *bytes.get(start)?;
+    if first == b'$' || bytes.get(start..start + 2) == Some(b"*/") {
+        return None;
+    }
+    if !matches!(first, b'?' | b'(' | b'\\' | b'_') && !first.is_ascii_alphabetic() {
+        return None;
+    }
+    let mut i = start;
+    let mut depth = 0usize;
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    while i < len {
+        let b = bytes[i];
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\'' || b == b'"' {
+            in_quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if matches!(b, b'<' | b'(' | b'{' | b'[') {
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        if matches!(b, b'>' | b')' | b'}' | b']') {
+            if depth == 0 {
+                break;
+            }
+            depth -= 1;
+            i += 1;
+            continue;
+        }
+        if depth == 0
+            && (matches!(b, b' ' | b'\t') || (b == b'*' && i + 1 < len && bytes[i + 1] == b'/'))
+        {
+            break;
+        }
+        i += 1;
+    }
+    if depth != 0 || in_quote.is_some() || i == start {
+        return None;
+    }
+    Some(i)
+}
+
+/// Emits semantic tokens for a bare PHPDoc type expression.
+fn emit_phpdoc_type<'a>(text: &'a str, f: &mut dyn FnMut(ClassifiedToken<'a>)) {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    while i < len {
+        let b = bytes[i];
+        if matches!(b, b' ' | b'\t') {
+            let start = i;
+            while i < len && matches!(bytes[i], b' ' | b'\t') {
+                i += 1;
+            }
+            f(ClassifiedToken {
+                color: TokenColor::Default,
+                sgr: None,
+                text: &text[start..i],
+            });
+            continue;
+        }
+        if b == b'\'' || b == b'"' {
+            let q = b;
+            let start = i;
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(len);
+                    continue;
+                }
+                if bytes[i] == q {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            f(ClassifiedToken {
+                color: TokenColor::String,
+                sgr: None,
+                text: &text[start..i],
+            });
+            continue;
+        }
+        if matches!(
+            b,
+            b'<' | b'>' | b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b':' | b'\\'
+        ) {
+            f(ClassifiedToken {
+                color: TokenColor::Punctuation,
+                sgr: None,
+                text: &text[i..i + 1],
+            });
+            i += 1;
+            continue;
+        }
+        if matches!(b, b'|' | b'&' | b'?') {
+            f(ClassifiedToken {
+                color: TokenColor::Operator,
+                sgr: None,
+                text: &text[i..i + 1],
+            });
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_digit() {
+            let start = i;
+            i += 1;
+            while i < len && (bytes[i].is_ascii_digit() || matches!(bytes[i], b'.' | b'_')) {
+                i += 1;
+            }
+            f(ClassifiedToken {
+                color: TokenColor::Number,
+                sgr: None,
+                text: &text[start..i],
+            });
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-')) {
+                i += 1;
+            }
+            let word = &text[start..i];
+            let color = if word.eq_ignore_ascii_case("null")
+                || word.eq_ignore_ascii_case("true")
+                || word.eq_ignore_ascii_case("false")
+            {
+                TokenColor::Literal
+            } else {
+                TokenColor::Type
+            };
+            f(ClassifiedToken {
+                color,
+                sgr: None,
+                text: word,
+            });
+            continue;
+        }
+        let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
+        f(ClassifiedToken {
+            color: TokenColor::Default,
+            sgr: None,
+            text: &text[i..i + ch_len],
+        });
+        i += ch_len;
+    }
+}
+
 /// Highlights JSDoc / JavaDoc / Doxygen `@tag` directives (`@[A-Za-z][A-Za-z0-9_]*`),
 /// optional `{Type}` expressions, parameter names (including `[name=default]`),
 /// and type-symbol targets inside `/** ... */` doc-block prose. Leaves emails
@@ -1852,11 +2054,27 @@ fn for_each_doc_tag_token_dyn<'a>(
                             );
                             cursor = type_end;
                             has_type = true;
+                        } else if profile.name == "php_code"
+                            && ws_end > cursor
+                            && let Some(type_end) = scan_phpdoc_type_end(bytes, ws_end)
+                        {
+                            f(ClassifiedToken {
+                                color: TokenColor::Comment,
+                                sgr: None,
+                                text: &text[cursor..ws_end],
+                            });
+                            emit_phpdoc_type(&text[ws_end..type_end], f);
+                            cursor = type_end;
+                            has_type = true;
                         }
                         match kind {
                             DocTagKind::TypeAndParam => {
                                 let p_start = skip_hws_bytes(bytes, cursor);
+                                let php_var_ok = profile.name != "php_code"
+                                    || bytes.get(p_start) == Some(&b'$')
+                                    || bytes.get(p_start..p_start + 4) == Some(b"...$");
                                 if p_start > cursor
+                                    && php_var_ok
                                     && let Some(spec) = parse_doc_param_spec(bytes, p_start)
                                 {
                                     let p_end = spec.end();

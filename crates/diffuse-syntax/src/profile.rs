@@ -16,7 +16,7 @@ pub use block::{
 };
 pub use comment::{
     BlockCommentState, GraphqlBlockStringState, JsxFrame, JsxMultilineState, LineCommentInfo,
-    MarkupMultilineState, PerlMultilineState,
+    MarkupMultilineState, PerlMultilineState, PhpMultilineState,
 };
 pub use delimiters::{
     is_closing_delimiter_char, is_delimiter_char, is_delimiter_run, is_opening_delimiter_char,

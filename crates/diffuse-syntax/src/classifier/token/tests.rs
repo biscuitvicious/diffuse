@@ -5288,3 +5288,366 @@ fn test_graphql_syntax_highlighting() {
     assert_eq!(val_line_toks[2], vec![(TokenColor::String, val_lines[2])]);
     assert_eq!(val_line_toks[3], vec![(TokenColor::String, val_lines[3])]);
 }
+
+#[test]
+fn test_php_syntax_highlighting() {
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let joined: String = toks.iter().map(|&(_, t)| t).collect();
+        assert_eq!(joined, line, "token stream must preserve exact input bytes");
+    };
+
+    let php_code = lang_profile("php_code").expect("php_code profile registered");
+    assert_eq!(php_code.name, "php_code");
+
+    for (line, expected) in [
+        (
+            "<?php declare(strict_types=1); namespace Solstice\\Observatory; use Attribute;",
+            vec![
+                (TokenColor::Punctuation, "<?php"),
+                (TokenColor::Keyword, "declare"),
+                (TokenColor::Keyword, "namespace"),
+                (TokenColor::Type, "Solstice"),
+                (TokenColor::Type, "Observatory"),
+                (TokenColor::Keyword, "use"),
+                (TokenColor::Type, "Attribute"),
+            ],
+        ),
+        (
+            "readonly class Station { public function display(string $name, float|int|null $elev): string { return $this->fmt($name); } }",
+            vec![
+                (TokenColor::Keyword, "readonly"),
+                (TokenColor::Keyword, "class"),
+                (TokenColor::Type, "Station"),
+                (TokenColor::Keyword, "public"),
+                (TokenColor::Keyword, "function"),
+                (TokenColor::Function, "display"),
+                (TokenColor::Type, "string"),
+                (TokenColor::Type, "$name"),
+                (TokenColor::Type, "float"),
+                (TokenColor::Operator, "|"),
+                (TokenColor::Type, "int"),
+                (TokenColor::Literal, "null"),
+                (TokenColor::Type, "$elev"),
+                (TokenColor::Keyword, "return"),
+                (TokenColor::Keyword, "$this"),
+                (TokenColor::Operator, "->"),
+                (TokenColor::Function, "fmt"),
+            ],
+        ),
+        (
+            "enum Region: string { case North = 'north'; } $x = match ($a) { 1 => true, default => false };",
+            vec![
+                (TokenColor::Keyword, "enum"),
+                (TokenColor::Type, "Region"),
+                (TokenColor::Keyword, "case"),
+                (TokenColor::Type, "North"),
+                (TokenColor::String, "'north'"),
+                (TokenColor::Keyword, "match"),
+                (TokenColor::Number, "1"),
+                (TokenColor::Operator, "=>"),
+                (TokenColor::Literal, "true"),
+                (TokenColor::Keyword, "default"),
+                (TokenColor::Literal, "false"),
+            ],
+        ),
+        (
+            "#[Route('/api/stations', methods: ['GET'])] # trailing comment",
+            vec![
+                (TokenColor::Punctuation, "#["),
+                (TokenColor::Attribute, "Route"),
+                (TokenColor::String, "'/api/stations'"),
+                (TokenColor::Default, "methods"),
+                (TokenColor::String, "'GET'"),
+                (TokenColor::Punctuation, "]"),
+                (TokenColor::Comment, "# trailing comment"),
+            ],
+        ),
+        (
+            r#"#[Override, \App\Route('/x')]"#,
+            vec![
+                (TokenColor::Punctuation, "#["),
+                (TokenColor::Attribute, "Override"),
+                (TokenColor::Attribute, "App"),
+                (TokenColor::Attribute, "Route"),
+                (TokenColor::String, "'/x'"),
+                (TokenColor::Punctuation, "]"),
+            ],
+        ),
+        (
+            "$a?->b ??= $c <=> $d; $eq = ($a === $b) && ($c !== $d); $v = [...$xs]; self::call();",
+            vec![
+                (TokenColor::Operator, "?->"),
+                (TokenColor::Operator, "??="),
+                (TokenColor::Operator, "<=>"),
+                (TokenColor::Operator, "==="),
+                (TokenColor::Operator, "!=="),
+                (TokenColor::Operator, "..."),
+                (TokenColor::Keyword, "self"),
+                (TokenColor::Operator, "::"),
+                (TokenColor::Function, "call"),
+            ],
+        ),
+        (
+            "const A = 0x1F; const B = 0b1010; const C = 1_000; const D = 1.5e-3; $dir = __DIR__; $ok = fn(int $n): bool => $n > 0;",
+            vec![
+                (TokenColor::Number, "0x1F"),
+                (TokenColor::Number, "0b1010"),
+                (TokenColor::Number, "1_000"),
+                (TokenColor::Number, "1.5e-3"),
+                (TokenColor::Literal, "__DIR__"),
+                (TokenColor::Keyword, "fn"),
+                (TokenColor::Type, "int"),
+                (TokenColor::Type, "bool"),
+                (TokenColor::Operator, "=>"),
+            ],
+        ),
+        (
+            "foreach ($items as $item): endforeach; // comment",
+            vec![
+                (TokenColor::Keyword, "foreach"),
+                (TokenColor::Keyword, "as"),
+                (TokenColor::Keyword, "endforeach"),
+                (TokenColor::Comment, "// comment"),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(php_code));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "PHP: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // PHPDoc multi-line block comment preserves state; `#[Route(...)]` does NOT start a comment.
+    let doc_lines = [
+        "/** Summary",
+        " * @param string $code Station slug.",
+        " * @return void",
+        " */",
+        "#[Route('/x')]",
+        "public function go(): void {}",
+    ];
+    let states = php_code.compute_block_comment_states(&doc_lines);
+    assert_eq!(states[0].depth, 0);
+    assert_eq!(states[1].depth, 1);
+    assert!(states[1].is_doc);
+    assert_eq!(states[4].depth, 0);
+    assert_eq!(states[5].depth, 0);
+
+    // PHPDoc bare types (`list<string>`, `array<string, float|int|null>`, `Generator<int, string>`)
+    // and `$param` names inside `/** ... */` doc blocks.
+    for (line, st, expected) in [
+        (
+            " * @param list<string> $methods Allowed HTTP verbs.",
+            BlockCommentState::doc(1),
+            vec![
+                (TokenColor::Attribute, "@param"),
+                (TokenColor::Type, "list"),
+                (TokenColor::Punctuation, "<"),
+                (TokenColor::Type, "string"),
+                (TokenColor::Punctuation, ">"),
+                (TokenColor::Default, "$methods"),
+                (TokenColor::Comment, " Allowed HTTP verbs."),
+            ],
+        ),
+        (
+            "/** @var array<string, float|int|null> */",
+            BlockCommentState::default(),
+            vec![
+                (TokenColor::Attribute, "@var"),
+                (TokenColor::Type, "array"),
+                (TokenColor::Punctuation, "<"),
+                (TokenColor::Type, "string"),
+                (TokenColor::Punctuation, ","),
+                (TokenColor::Type, "float"),
+                (TokenColor::Operator, "|"),
+                (TokenColor::Type, "int"),
+                (TokenColor::Literal, "null"),
+                (TokenColor::Punctuation, ">"),
+            ],
+        ),
+        (
+            " * @return Generator<int, string> Streamed lines.",
+            BlockCommentState::doc(1),
+            vec![
+                (TokenColor::Attribute, "@return"),
+                (TokenColor::Type, "Generator"),
+                (TokenColor::Type, "int"),
+                (TokenColor::Type, "string"),
+                (TokenColor::Comment, " Streamed lines."),
+            ],
+        ),
+        (
+            " * @var string $code Station slug.",
+            BlockCommentState::doc(1),
+            vec![
+                (TokenColor::Attribute, "@var"),
+                (TokenColor::Type, "string"),
+                (TokenColor::Default, "$code"),
+                (TokenColor::Comment, " Station slug."),
+            ],
+        ),
+        (
+            " * @param $untyped Bare untyped param.",
+            BlockCommentState::doc(1),
+            vec![
+                (TokenColor::Attribute, "@param"),
+                (TokenColor::Default, "$untyped"),
+                (TokenColor::Comment, " Bare untyped param."),
+            ],
+        ),
+        (
+            " * @return string Formatted station title.",
+            BlockCommentState::doc(1),
+            vec![
+                (TokenColor::Attribute, "@return"),
+                (TokenColor::Type, "string"),
+                (TokenColor::Comment, " Formatted station title."),
+            ],
+        ),
+    ] {
+        let toks: Vec<(TokenColor, &str)> =
+            classify_line_with_state(line, Some(php_code), None, st)
+                .into_iter()
+                .map(|t| (t.color, t.text))
+                .collect();
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "PHPDoc: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // Hybrid HTML+PHP markup host.
+    let php_host = lang_profile("php").expect("php host profile registered");
+    for (line, expected) in [
+        (
+            "<h1><?= htmlspecialchars($name) ?></h1>",
+            vec![
+                (TokenColor::Keyword, "h1"),
+                (TokenColor::Punctuation, "<?="),
+                (TokenColor::Function, "htmlspecialchars"),
+                (TokenColor::Type, "$name"),
+                (TokenColor::Punctuation, "?>"),
+            ],
+        ),
+        (
+            "<?php if ($a > $b): ?>",
+            vec![
+                (TokenColor::Punctuation, "<?php"),
+                (TokenColor::Keyword, "if"),
+                (TokenColor::Type, "$a"),
+                (TokenColor::Operator, ">"),
+                (TokenColor::Type, "$b"),
+                (TokenColor::Punctuation, "?>"),
+            ],
+        ),
+        (
+            r#"<span class="badge <?= $cls ?>">ok</span>"#,
+            vec![
+                (TokenColor::Keyword, "span"),
+                (TokenColor::Attribute, "class"),
+                (TokenColor::Punctuation, "<?="),
+                (TokenColor::Type, "$cls"),
+                (TokenColor::Punctuation, "?>"),
+            ],
+        ),
+        (
+            r#"<option value="<?= $val ?>" <?= $sel === $val ? 'selected' : '' ?>>"#,
+            vec![
+                (TokenColor::Keyword, "option"),
+                (TokenColor::Attribute, "value"),
+                (TokenColor::Type, "$sel"),
+                (TokenColor::Operator, "==="),
+                (TokenColor::String, "'selected'"),
+                (TokenColor::Punctuation, "?>"),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(php_host));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "PHP host: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // Multi-line PHP nowdoc (`<<<'TXT'`) and indented heredoc (`<<<INFO`) stay String.
+    let nowdoc_lines = [
+        "        return <<<'TXT'",
+        "Solstice elevation estimates include nominal atmospheric refraction.",
+        "/* not a comment",
+        "TXT;",
+        "        return 1;",
+    ];
+    let nd_states = php_code.compute_block_comment_states(&nowdoc_lines);
+    let nd_toks: Vec<Vec<(TokenColor, &str)>> = nowdoc_lines
+        .iter()
+        .zip(nd_states)
+        .map(|(&line, st)| {
+            let toks: Vec<(TokenColor, &str)> =
+                classify_line_with_state(line, Some(php_code), None, st)
+                    .into_iter()
+                    .map(|t| (t.color, t.text))
+                    .collect();
+            assert_roundtrip(line, &toks);
+            toks
+        })
+        .collect();
+    assert!(nd_toks[0].contains(&(TokenColor::String, "<<<'TXT'")));
+    assert_eq!(nd_toks[1], vec![(TokenColor::String, nowdoc_lines[1])]);
+    assert_eq!(nd_toks[2], vec![(TokenColor::String, nowdoc_lines[2])]);
+    assert_eq!(
+        nd_toks[3],
+        vec![(TokenColor::String, "TXT"), (TokenColor::Punctuation, ";")]
+    );
+    assert!(nd_toks[4].contains(&(TokenColor::Keyword, "return")));
+    assert!(nd_toks[4].contains(&(TokenColor::Number, "1")));
+
+    let heredoc_lines = [
+        "        return <<<INFO",
+        "Station {$this->code}: online",
+        "    INFO;",
+    ];
+    let hd_states = php_code.compute_block_comment_states(&heredoc_lines);
+    let hd_toks: Vec<Vec<(TokenColor, &str)>> = heredoc_lines
+        .iter()
+        .zip(hd_states)
+        .map(|(&line, st)| {
+            let toks: Vec<(TokenColor, &str)> =
+                classify_line_with_state(line, Some(php_code), None, st)
+                    .into_iter()
+                    .map(|t| (t.color, t.text))
+                    .collect();
+            assert_roundtrip(line, &toks);
+            toks
+        })
+        .collect();
+    assert_eq!(hd_toks[1], vec![(TokenColor::String, heredoc_lines[1])]);
+    assert_eq!(
+        hd_toks[2],
+        vec![
+            (TokenColor::Default, "    "),
+            (TokenColor::String, "INFO"),
+            (TokenColor::Punctuation, ";"),
+        ]
+    );
+
+    // Strings and comments containing `<<<TXT` must NOT enter heredoc state.
+    for non_hd in [r#"$s = "<<<TXT";"#, "// <<<TXT"] {
+        let lines = [non_hd, "return 1;"];
+        let sts = php_code.compute_block_comment_states(&lines);
+        assert_eq!(
+            sts[1].php,
+            crate::profile::PhpMultilineState::None,
+            "must not enter PHP heredoc state for {non_hd:?}"
+        );
+    }
+}
