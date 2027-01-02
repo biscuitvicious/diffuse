@@ -89,7 +89,7 @@ fn emit_embedded_code<'a>(
     mut f: &mut dyn FnMut(ClassifiedToken<'a>),
 ) {
     match lang {
-        Some("css") => for_each_css_token(text, f),
+        Some(name @ ("css" | "scss" | "less")) => for_each_css_token(text, name, f),
         Some(name) => for_each_classified_token(text, lang_profile(name), &mut f),
         None => emit(text, TokenColor::Default, f),
     }

@@ -5,8 +5,24 @@ use crate::profile::{BlockDelimStyle, LangProfile, PropertySyntax, SingleQuoteKi
 pub const OPERATORS: &[&str] = &["$=", "*=", "^=", "|=", "~="];
 
 pub fn profile() -> LangProfile {
+    base_css_profile("css", false, &["@import "])
+}
+
+pub fn scss_profile() -> LangProfile {
+    base_css_profile("scss", true, &["@import ", "@use ", "@forward "])
+}
+
+pub fn less_profile() -> LangProfile {
+    base_css_profile("less", true, &["@import "])
+}
+
+fn base_css_profile(
+    name: &'static str,
+    line_comment: bool,
+    import_prefixes: &'static [&'static str],
+) -> LangProfile {
     LangProfile {
-        name: "css",
+        name,
         keywords: &[],
         literals: &[],
         builtin_types: &[],
@@ -15,7 +31,7 @@ pub fn profile() -> LangProfile {
         control_flow_keywords: &[],
         declaration_keywords: &[],
         hash_comment: false,
-        line_comment: false,
+        line_comment,
         block_comment: true,
         types_by_case: false,
         fence: None,
@@ -37,7 +53,7 @@ pub fn profile() -> LangProfile {
         attribute_prefixes: &[],
         continuation_prefixes: &[","],
         trailing_continuation_ops: &[","],
-        import_prefixes: &["@import "],
+        import_prefixes,
         section_headers: false,
         single_quote: SingleQuoteKind::String,
         raw_hash_strings: false,

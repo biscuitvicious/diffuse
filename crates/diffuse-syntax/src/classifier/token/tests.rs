@@ -3509,3 +3509,365 @@ fn test_sfc_vue_svelte_astro_and_frontmatter_highlighting() {
     assert!(classify_astro(8).contains(&(TokenColor::Literal, "#f6f4ee")));
     assert!(classify_astro(11).contains(&(TokenColor::Keyword, "const")));
 }
+
+#[test]
+fn test_scss_and_less_syntax_highlighting() {
+    let scss = lang_profile("scss").expect("scss profile registered");
+    let less = lang_profile("less").expect("less profile registered");
+    let vue = lang_profile("vue").expect("vue profile registered");
+
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let rebuilt: String = toks.iter().map(|t| t.1).collect();
+        assert_eq!(rebuilt, line, "text roundtrip mismatch: {toks:?}");
+    };
+
+    // SCSS lines.
+    for (line, expected) in [
+        (
+            "// full-line SCSS comment",
+            vec![(TokenColor::Comment, "// full-line SCSS comment")],
+        ),
+        (
+            "  color: $primary; // trailing note",
+            vec![
+                (TokenColor::Attribute, "color"),
+                (TokenColor::Type, "$primary"),
+                (TokenColor::Comment, "// trailing note"),
+            ],
+        ),
+        (
+            "  background: url(https://example.com/a.png);",
+            vec![
+                (TokenColor::Attribute, "background"),
+                (TokenColor::Function, "url"),
+            ],
+        ),
+        (
+            "$primary: #f59e0b !default;",
+            vec![
+                (TokenColor::Type, "$primary"),
+                (TokenColor::Literal, "#f59e0b"),
+                (TokenColor::Keyword, "!default"),
+            ],
+        ),
+        (
+            "$gap: 1rem !global;",
+            vec![
+                (TokenColor::Type, "$gap"),
+                (TokenColor::Number, "1rem"),
+                (TokenColor::Keyword, "!global"),
+            ],
+        ),
+        (
+            "  gap: tokens.$gap * 2;",
+            vec![
+                (TokenColor::Attribute, "gap"),
+                (TokenColor::Type, "$gap"),
+                (TokenColor::Operator, "*"),
+                (TokenColor::Number, "2"),
+            ],
+        ),
+        (
+            "  &:hover {",
+            vec![(TokenColor::Keyword, "&"), (TokenColor::Attribute, "hover")],
+        ),
+        ("  &--active {", vec![(TokenColor::Keyword, "&")]),
+        (
+            "  & > .child {",
+            vec![
+                (TokenColor::Keyword, "&"),
+                (TokenColor::Operator, ">"),
+                (TokenColor::Type, "child"),
+            ],
+        ),
+        (
+            ".icon-#{$name} {",
+            vec![
+                (TokenColor::Type, "icon-"),
+                (TokenColor::Punctuation, "#{"),
+                (TokenColor::Type, "$name"),
+                (TokenColor::Punctuation, "}"),
+            ],
+        ),
+        (
+            "  width: calc(#{$gap} * 2);",
+            vec![
+                (TokenColor::Attribute, "width"),
+                (TokenColor::Function, "calc"),
+                (TokenColor::Punctuation, "#{"),
+                (TokenColor::Type, "$gap"),
+                (TokenColor::Punctuation, "}"),
+                (TokenColor::Operator, "*"),
+                (TokenColor::Number, "2"),
+            ],
+        ),
+        (
+            "@use \"tokens\" as t;",
+            vec![
+                (TokenColor::Keyword, "@use"),
+                (TokenColor::String, "\"tokens\""),
+                (TokenColor::Keyword, "as"),
+            ],
+        ),
+        (
+            "@forward \"colors\" with ($primary: #f59e0b);",
+            vec![
+                (TokenColor::Keyword, "@forward"),
+                (TokenColor::Keyword, "with"),
+                (TokenColor::Type, "$primary"),
+                (TokenColor::Literal, "#f59e0b"),
+            ],
+        ),
+        (
+            "@mixin card($bg: #fff, $pad: 1rem) {",
+            vec![
+                (TokenColor::Keyword, "@mixin"),
+                (TokenColor::Function, "card"),
+                (TokenColor::Type, "$bg"),
+                (TokenColor::Literal, "#fff"),
+                (TokenColor::Type, "$pad"),
+                (TokenColor::Number, "1rem"),
+            ],
+        ),
+        (
+            "@mixin clearfix {",
+            vec![
+                (TokenColor::Keyword, "@mixin"),
+                (TokenColor::Function, "clearfix"),
+            ],
+        ),
+        (
+            "  @include clearfix;",
+            vec![
+                (TokenColor::Keyword, "@include"),
+                (TokenColor::Function, "clearfix"),
+            ],
+        ),
+        (
+            "  @include card(1rem);",
+            vec![
+                (TokenColor::Keyword, "@include"),
+                (TokenColor::Function, "card"),
+                (TokenColor::Number, "1rem"),
+            ],
+        ),
+        (
+            "  @include m.card(t.$surface, m.rem(20));",
+            vec![
+                (TokenColor::Keyword, "@include"),
+                (TokenColor::Default, "m"),
+                (TokenColor::Function, "card"),
+                (TokenColor::Default, "t"),
+                (TokenColor::Type, "$surface"),
+                (TokenColor::Function, "rem"),
+                (TokenColor::Number, "20"),
+            ],
+        ),
+        (
+            "  @include m.clearfix;",
+            vec![
+                (TokenColor::Keyword, "@include"),
+                (TokenColor::Default, "m"),
+                (TokenColor::Function, "clearfix"),
+            ],
+        ),
+        (
+            "  @return ($px / 16) * 1rem;",
+            vec![
+                (TokenColor::Keyword, "@return"),
+                (TokenColor::Type, "$px"),
+                (TokenColor::Operator, "/"),
+                (TokenColor::Number, "16"),
+                (TokenColor::Operator, "*"),
+                (TokenColor::Number, "1rem"),
+            ],
+        ),
+        (
+            ".#{$prefix}-dial {",
+            vec![
+                (TokenColor::Punctuation, "."),
+                (TokenColor::Punctuation, "#{"),
+                (TokenColor::Type, "$prefix"),
+                (TokenColor::Punctuation, "}"),
+                (TokenColor::Type, "-dial"),
+            ],
+        ),
+        (
+            "@function double($n) {",
+            vec![
+                (TokenColor::Keyword, "@function"),
+                (TokenColor::Function, "double"),
+                (TokenColor::Type, "$n"),
+            ],
+        ),
+        (
+            "  @return $n * 2;",
+            vec![
+                (TokenColor::Keyword, "@return"),
+                (TokenColor::Type, "$n"),
+                (TokenColor::Operator, "*"),
+                (TokenColor::Number, "2"),
+            ],
+        ),
+        (
+            "@if $dark == true {",
+            vec![
+                (TokenColor::Keyword, "@if"),
+                (TokenColor::Type, "$dark"),
+                (TokenColor::Operator, "="),
+                (TokenColor::Literal, "true"),
+            ],
+        ),
+        (
+            "@else if $size > 0 {",
+            vec![
+                (TokenColor::Keyword, "@else"),
+                (TokenColor::Keyword, "if"),
+                (TokenColor::Type, "$size"),
+                (TokenColor::Operator, ">"),
+                (TokenColor::Number, "0"),
+            ],
+        ),
+        (
+            "@each $k, $v in $map {",
+            vec![
+                (TokenColor::Keyword, "@each"),
+                (TokenColor::Type, "$k"),
+                (TokenColor::Type, "$v"),
+                (TokenColor::Keyword, "in"),
+                (TokenColor::Type, "$map"),
+            ],
+        ),
+        (
+            "@for $i from 1 through 4 {",
+            vec![
+                (TokenColor::Keyword, "@for"),
+                (TokenColor::Type, "$i"),
+                (TokenColor::Keyword, "from"),
+                (TokenColor::Number, "1"),
+                (TokenColor::Keyword, "through"),
+                (TokenColor::Number, "4"),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(scss));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "SCSS: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    let url_toks = colors_of("  background: url(https://example.com/a.png);", Some(scss));
+    assert!(
+        !url_toks.iter().any(|&(c, _)| c == TokenColor::Comment),
+        "URL `https://` must not trigger line comment: {url_toks:?}"
+    );
+
+    // Single-line SCSS inside Vue `<style lang="scss">`.
+    let vue_scss = colors_of(
+        "<style lang=\"scss\">.box { color: $gold; }</style>",
+        Some(vue),
+    );
+    assert_roundtrip(
+        "<style lang=\"scss\">.box { color: $gold; }</style>",
+        &vue_scss,
+    );
+    assert!(
+        vue_scss.contains(&(TokenColor::Type, "$gold")),
+        "Vue inline SCSS must classify `$gold` as Type: {vue_scss:?}"
+    );
+
+    // Less lines.
+    for (line, expected) in [
+        (
+            "// Less line comment",
+            vec![(TokenColor::Comment, "// Less line comment")],
+        ),
+        (
+            "@primary: #f59e0b;",
+            vec![
+                (TokenColor::Type, "@primary"),
+                (TokenColor::Literal, "#f59e0b"),
+            ],
+        ),
+        (
+            "@pad: 0.75rem;",
+            vec![(TokenColor::Type, "@pad"), (TokenColor::Number, "0.75rem")],
+        ),
+        (
+            "  color: @primary; // trailing",
+            vec![
+                (TokenColor::Attribute, "color"),
+                (TokenColor::Type, "@primary"),
+                (TokenColor::Comment, "// trailing"),
+            ],
+        ),
+        (
+            "  padding: @pad * 2;",
+            vec![
+                (TokenColor::Attribute, "padding"),
+                (TokenColor::Type, "@pad"),
+                (TokenColor::Operator, "*"),
+                (TokenColor::Number, "2"),
+            ],
+        ),
+        (
+            "  &:focus-visible {",
+            vec![
+                (TokenColor::Keyword, "&"),
+                (TokenColor::Attribute, "focus-visible"),
+            ],
+        ),
+        (
+            ".@{prefix}-dial {",
+            vec![
+                (TokenColor::Punctuation, "."),
+                (TokenColor::Punctuation, "@{"),
+                (TokenColor::Type, "prefix"),
+                (TokenColor::Punctuation, "}"),
+                (TokenColor::Type, "-dial"),
+            ],
+        ),
+        (
+            ".theme-@{name} {",
+            vec![
+                (TokenColor::Type, "theme-"),
+                (TokenColor::Punctuation, "@{"),
+                (TokenColor::Type, "name"),
+                (TokenColor::Punctuation, "}"),
+            ],
+        ),
+        (
+            "@media (min-width: 48rem) {",
+            vec![
+                (TokenColor::Keyword, "@media"),
+                (TokenColor::Attribute, "min-width"),
+                (TokenColor::Number, "48rem"),
+            ],
+        ),
+        (
+            "@import \"base.less\";",
+            vec![
+                (TokenColor::Keyword, "@import"),
+                (TokenColor::String, "\"base.less\""),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(less));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "Less: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+    let less_var = colors_of("@primary: #f59e0b;", Some(less));
+    assert!(
+        !less_var.iter().any(|&(c, _)| c == TokenColor::Keyword),
+        "Less variable declaration must be Type, not Keyword: {less_var:?}"
+    );
+}

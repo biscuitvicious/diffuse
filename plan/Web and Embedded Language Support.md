@@ -3,7 +3,7 @@
 ## Roadmap & Status
 
 - [x] **Step 1 (Action)** — [Single-file components (`.vue`, `.svelte`, `.astro`) and frontmatter](#step-1-action--single-file-components-vue-svelte-astro-and-frontmatter)
-- [ ] **Step 2 (Action)** — [SCSS and Less stylesheet profiles](#step-2-action--scss-and-less-stylesheet-profiles)
+- [x] **Step 2 (Action)** — [SCSS and Less stylesheet profiles](#step-2-action--scss-and-less-stylesheet-profiles)
 - [ ] **Step 3 (Action)** — [Config and data key highlighting (YAML, TOML, JSON)](#step-3-action--config-and-data-key-highlighting-yaml-toml-json)
 - [ ] **Step 4 (Action)** — [JS/TS template literal interpolation and JSX/TSX markup](#step-4-action--jsts-template-literal-interpolation-and-jsxtsx-markup)
 - [ ] **Step 5 (Action)** — [HTML templates, PHP, GraphQL, and SQL profiles](#step-5-action--html-templates-php-graphql-and-sql-profiles)

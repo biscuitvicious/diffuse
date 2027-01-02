@@ -965,8 +965,8 @@ fn for_each_classified_token_dyn<'a>(
     } else {
         text
     };
-    if profile.name == "css" {
-        for_each_css_token(text, f);
+    if matches!(profile.name, "css" | "scss" | "less") {
+        for_each_css_token(text, profile.name, f);
         return;
     }
     let has_go_attr = profile.attribute_prefixes.contains(&"//go:");

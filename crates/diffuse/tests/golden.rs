@@ -2668,6 +2668,8 @@ corpus_tests!(web_solstice_html_3, "web/solstice-html-3", 6);
 corpus_tests!(web_solstice_html_4, "web/solstice-html-4", 6);
 corpus_tests!(web_solstice_astro_2, "web/solstice-astro-2", 9);
 corpus_tests!(web_solstice_astro_3, "web/solstice-astro-3", 9);
+corpus_tests!(web_solstice_scss_2, "web/solstice-scss-2", 6);
+corpus_tests!(web_solstice_scss_3, "web/solstice-scss-3", 5);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -5821,4 +5823,107 @@ fn test_web_dial_sfc_and_frontmatter_highlighting() {
             notes3.fences
         );
     }
+}
+
+#[test]
+fn test_web_solstice_scss_and_less_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let has_tok = |rows: &[&OutputRow], color: TokenColor, needle: &str| {
+        rows.iter().any(|r| {
+            r.runs
+                .iter()
+                .any(|run| run.color == color && run.text.trim() == needle)
+        })
+    };
+
+    // `web/solstice-scss-2`: modular `@use`/`@forward`, namespaced `@include`,
+    // `@function`/`@return`, `/` operator, `@if`, Less `@{...}` interpolation suffix.
+    let (_, s2) = cached_pipeline_output("web/solstice-scss-2");
+    let main2 = s2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/scss/main.scss"))
+        .expect("main.scss in web/solstice-scss-2");
+    let m2_rows: Vec<&OutputRow> = main2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&m2_rows, TokenColor::Keyword, "@forward"));
+    assert!(has_tok(&m2_rows, TokenColor::Keyword, "@use"));
+    assert!(has_tok(&m2_rows, TokenColor::Keyword, "@include"));
+    assert!(has_tok(&m2_rows, TokenColor::Function, "card"));
+    assert!(has_tok(&m2_rows, TokenColor::Function, "clearfix"));
+    assert!(has_tok(&m2_rows, TokenColor::Function, "rem"));
+    assert!(has_tok(&m2_rows, TokenColor::Type, "$surface"));
+    assert!(has_tok(
+        &m2_rows,
+        TokenColor::Comment,
+        "// URL must stay non-comment"
+    ));
+
+    let mix2 = s2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/scss/_mixins.scss"))
+        .expect("_mixins.scss in web/solstice-scss-2");
+    let mx2_rows: Vec<&OutputRow> = mix2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&mx2_rows, TokenColor::Keyword, "@function"));
+    assert!(has_tok(&mx2_rows, TokenColor::Keyword, "@return"));
+    assert!(has_tok(&mx2_rows, TokenColor::Operator, "/"));
+    assert!(has_tok(&mx2_rows, TokenColor::Keyword, "@mixin"));
+    assert!(has_tok(&mx2_rows, TokenColor::Keyword, "@if"));
+    assert!(has_tok(&mx2_rows, TokenColor::Literal, "true"));
+
+    let less2 = s2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/scss/legacy-theme.less"))
+        .expect("legacy-theme.less in web/solstice-scss-2");
+    let l2_rows: Vec<&OutputRow> = less2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&l2_rows, TokenColor::Type, "prefix"));
+    assert!(has_tok(&l2_rows, TokenColor::Type, "-dial"));
+    assert!(has_tok(&l2_rows, TokenColor::Keyword, "@media"));
+
+    // `web/solstice-scss-3`: theme maps (`@each`), `@for` tick loop, `#{...}`, `!global`,
+    // `@media print`, `!important`, and Less dark mode `@canvas-dark`.
+    let (_, s3) = cached_pipeline_output("web/solstice-scss-3");
+    let th3 = s3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/scss/_themes.scss"))
+        .expect("_themes.scss in web/solstice-scss-3");
+    let th3_rows: Vec<&OutputRow> = th3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&th3_rows, TokenColor::Type, "$active-theme"));
+    assert!(has_tok(&th3_rows, TokenColor::Keyword, "!global"));
+    assert!(has_tok(&th3_rows, TokenColor::Keyword, "@each"));
+    assert!(has_tok(&th3_rows, TokenColor::Keyword, "in"));
+    assert!(has_tok(&th3_rows, TokenColor::Keyword, "@for"));
+    assert!(has_tok(&th3_rows, TokenColor::Keyword, "from"));
+    assert!(has_tok(&th3_rows, TokenColor::Keyword, "through"));
+    assert!(has_tok(&th3_rows, TokenColor::Type, "$i"));
+
+    let main3 = s3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/scss/main.scss"))
+        .expect("main.scss in web/solstice-scss-3");
+    let m3_rows: Vec<&OutputRow> = main3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&m3_rows, TokenColor::Keyword, "@media print"));
+    assert!(has_tok(&m3_rows, TokenColor::Keyword, "!important"));
+
+    let less3 = s3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/scss/legacy-theme.less"))
+        .expect("legacy-theme.less in web/solstice-scss-3");
+    let l3_rows: Vec<&OutputRow> = less3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&l3_rows, TokenColor::Type, "@canvas-dark"));
+    assert!(has_tok(&l3_rows, TokenColor::Literal, "#0f172a"));
+    assert!(has_tok(
+        &l3_rows,
+        TokenColor::Comment,
+        "// Dark surface token"
+    ));
 }

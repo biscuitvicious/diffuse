@@ -303,6 +303,9 @@ fn test_builtin_rules_and_custom_rule_overrides() {
         ("Info.plist", "xml"),
         ("styles.css", "css"),
         ("css/tokens.css", "css"),
+        ("styles/theme.scss", "scss"),
+        ("styles/legacy.sass", "scss"),
+        ("styles/vars.less", "less"),
         ("App.vue", "vue"),
         ("Counter.svelte", "svelte"),
         ("Layout.astro", "astro"),
@@ -332,9 +335,9 @@ fn test_builtin_rules_and_custom_rule_overrides() {
         ("vue", "vue"),
         ("svelte", "svelte"),
         ("astro", "astro"),
-        ("scss", "css"),
-        ("sass", "css"),
-        ("less", "css"),
+        ("scss", "scss"),
+        ("sass", "scss"),
+        ("less", "less"),
     ] {
         assert_eq!(
             lang_profile(alias).map(|p| p.name),

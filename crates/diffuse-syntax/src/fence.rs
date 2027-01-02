@@ -235,7 +235,9 @@ pub(crate) fn embedded_markup_lang(tag_name: &str, attrs: &str) -> Option<Option
         if let Some(raw_lang) = lang_val {
             let lang = raw_lang.trim().to_ascii_lowercase();
             return match lang.as_str() {
-                "" | "css" | "postcss" | "scss" | "sass" | "less" => Some(Some("css")),
+                "" | "css" | "postcss" => Some(Some("css")),
+                "scss" | "sass" => Some(Some("scss")),
+                "less" => Some(Some("less")),
                 _ => Some(None),
             };
         }
@@ -1080,7 +1082,7 @@ mod tests {
             vec![
                 (2, 5, Some("ts")),
                 (8, 8, Some("js")),
-                (14, 14, Some("css")),
+                (14, 14, Some("scss")),
                 (17, 17, Some("css")),
                 (20, 21, None),
             ],
@@ -1109,6 +1111,9 @@ mod tests {
             "<style lang=\"scss\">",
             "  button { color: #09f; }",
             "</style>",
+            "<style lang=\"less\">",
+            "  @accent: #f59e0b;",
+            "</style>",
         ]);
         let svelte_summary: Vec<_> = fence_regions(&svelte_doc, Some(svelte))
             .into_iter()
@@ -1119,7 +1124,8 @@ mod tests {
             vec![
                 (2, 2, Some("ts".to_string())),
                 (5, 5, Some("js".to_string())),
-                (14, 14, Some("css".to_string())),
+                (14, 14, Some("scss".to_string())),
+                (17, 17, Some("less".to_string())),
             ]
         );
         let svelte_states = block_comment_states(&svelte_doc, Some(svelte), &[]);
@@ -1212,5 +1218,25 @@ mod tests {
         assert!(fence_regions(&hr_only, Some(md)).is_empty());
         let hr_unclosed = lines(&["---", "title: nope"]);
         assert!(fence_regions(&hr_unclosed, Some(md)).is_empty());
+
+        // SCSS/Less line comments (`//`) must not open multi-line block comments.
+        let scss = lang_profile("scss").expect("scss profile");
+        let less = lang_profile("less").expect("less profile");
+        let comment_doc = lines(&[
+            "// /* not a block comment",
+            "$primary: #fff;",
+            "/* real",
+            "   comment */",
+            "body {}",
+        ]);
+        let none = BlockCommentState::default();
+        assert_eq!(
+            block_comment_states(&comment_doc, Some(scss), &[]),
+            vec![none, none, none, BlockCommentState::plain(1), none]
+        );
+        assert_eq!(
+            block_comment_states(&comment_doc, Some(less), &[]),
+            vec![none, none, none, BlockCommentState::plain(1), none]
+        );
     }
 }

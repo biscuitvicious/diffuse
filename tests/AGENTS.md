@@ -72,6 +72,8 @@ discipline for any change in golden output.
 | `web/solstice-html-4` | ✅ | ✅ | 0% validated | `web/solstice/html` stage 4: 6-station filterable catalog, JSON/CSV export handlers, `onfocus` keyboard handler, `@media print`, single-line `<style media="print">`, and SVG `<desc>` metadata |
 | `web/solstice-astro-2` | ✅ | ✅ | 0% validated | `web/solstice/astro` stage 2: Astro islands composing Vue directives (`@click`, `:class`, `v-for`, `#caption`), Svelte module script & control blocks (`{#if}`, `{:else if}`, `{@const}`, `{@html}`), theme tokens, and Markdown YAML frontmatter + fenced Vue |
 | `web/solstice-astro-3` | ✅ | ✅ | 0% validated | `web/solstice/astro` stage 3: Vue `v-model`/`v-show`/keyboard handlers, Svelte `{#await}`/`:then`/`{#key}`, Astro JSON-LD & `@media print`, and Markdown TOML frontmatter + fenced Svelte/Astro |
+| `web/solstice-scss-2` | ✅ | ✅ | 0% validated | `web/solstice/scss` stage 2: modular `@use`/`@forward` split, `@mixin`/`@include`/`@function`/`@return`/`@if`, `!default`, `//` comments vs URL `https://`, and Less `@{...}` interpolation |
+| `web/solstice-scss-3` | ✅ | ✅ | 0% validated | `web/solstice/scss` stage 3: `!global`, `$themes` map (`@each`), `@for` tick loop with `#{...}`, `@media print`, `!important`, and Less dark mode tokens |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`,
