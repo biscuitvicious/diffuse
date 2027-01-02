@@ -717,7 +717,11 @@ impl TerminalGuard {
         });
         raw_term.enter_raw_mode()?;
         write_termina_enter_modes(&mut raw_term)?;
-        let is_tty = io::stdin().is_terminal() && io::stdout().is_terminal();
+        #[cfg(unix)]
+        let stdin_is_tty = io::stdin().is_terminal();
+        let stdout_is_tty = io::stdout().is_terminal();
+        #[cfg(unix)]
+        let is_tty = stdin_is_tty && stdout_is_tty;
         #[cfg(unix)]
         let ws = raw_term.get_dimensions().ok();
         #[cfg_attr(not(unix), allow(unused_mut))]
@@ -741,7 +745,7 @@ impl TerminalGuard {
                 tracing::debug!("failed to write sgr-pixels startup probe query");
             }
         }
-        if is_tty && probe_osc11 {
+        if stdout_is_tty && probe_osc11 {
             raw_term.write_all(OSC11_QUERY)?;
             need_flush = true;
             awaiting_osc11 = true;

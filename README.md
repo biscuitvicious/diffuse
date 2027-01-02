@@ -292,6 +292,18 @@ installed at `$XDG_CONFIG_HOME/diffuse/themes/<THEME>.toml`
 (`~/.config/diffuse/themes/<THEME>.toml` when `XDG_CONFIG_HOME` is
 unset).
 
+Under `--theme=auto`, *diffuse* evaluates `DIFFUSE_THEME`,
+`TERM_BACKGROUND`, and `COLORFGBG` first, and then issues an OSC 11
+background luminance query when `stdout` is attached to a terminal
+(both interactive TUI and pager modes, including diffs piped into
+`stdin` via `/dev/tty`). When `stdout` is piped or redirected (for
+example, `diffuse -p | head -10`, `diffuse -p | less -R`, or
+`diffuse -p > out.txt`), OSC 11 probing is disabled so terminal state
+changes cannot race with downstream programs or leak into the shell.
+To force a light palette on piped or redirected output, pass
+`--theme light` or export `DIFFUSE_THEME=light`, `TERM_BACKGROUND=light`,
+or `COLORFGBG`; otherwise `auto` falls back to the dark palette.
+
 | Variable | Purpose |
 |---|---|
 | `DIFFUSE_THEME` | Default color theme (overridden by `--theme`) |

@@ -3,7 +3,9 @@
 use std::{env, str, time::Duration};
 #[cfg(unix)]
 use std::{
+    fs,
     io::{self, IsTerminal, Write},
+    os::unix::io::AsRawFd,
     time::Instant,
 };
 
@@ -123,26 +125,27 @@ pub fn classify_luminance(r: u16, g: u16, b: u16) -> TerminalMode {
 
 #[cfg(unix)]
 struct RawModeGuard {
+    fd: libc::c_int,
     orig: libc::termios,
 }
 
 #[cfg(unix)]
 impl RawModeGuard {
-    fn acquire() -> Option<Self> {
+    fn acquire(fd: libc::c_int) -> Option<Self> {
         // SAFETY: `libc::termios` is a plain C struct initialized by
         // `tcgetattr`, and `cfmakeraw`/`tcsetattr` operate solely on our
-        // caller-owned copy for `STDIN_FILENO`.
+        // caller-owned copy for `fd`.
         unsafe {
             let mut orig: libc::termios = std::mem::zeroed();
-            if libc::tcgetattr(libc::STDIN_FILENO, &mut orig) != 0 {
+            if libc::tcgetattr(fd, &mut orig) != 0 {
                 return None;
             }
             let mut raw = orig;
             libc::cfmakeraw(&mut raw);
-            if libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw) != 0 {
+            if libc::tcsetattr(fd, libc::TCSANOW, &raw) != 0 {
                 return None;
             }
-            Some(Self { orig })
+            Some(Self { fd, orig })
         }
     }
 }
@@ -152,15 +155,34 @@ impl Drop for RawModeGuard {
     fn drop(&mut self) {
         // SAFETY: restores the saved `termios` snapshot captured on acquire.
         unsafe {
-            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.orig);
+            libc::tcsetattr(self.fd, libc::TCSANOW, &self.orig);
         }
     }
 }
 
 #[cfg(unix)]
-fn poll_stdin(timeout_ms: i32) -> bool {
+fn open_osc11_tty() -> Option<(libc::c_int, Option<fs::File>)> {
+    if !io::stdout().is_terminal() {
+        return None;
+    }
+    if io::stdin().is_terminal() {
+        return Some((libc::STDIN_FILENO, None));
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .ok()?;
+    if !file.is_terminal() {
+        return None;
+    }
+    Some((file.as_raw_fd(), Some(file)))
+}
+
+#[cfg(unix)]
+fn poll_fd(fd: libc::c_int, timeout_ms: i32) -> bool {
     let mut fds = [libc::pollfd {
-        fd: libc::STDIN_FILENO,
+        fd,
         events: libc::POLLIN,
         revents: 0,
     }];
@@ -168,23 +190,23 @@ fn poll_stdin(timeout_ms: i32) -> bool {
     ret > 0 && (fds[0].revents & libc::POLLIN) != 0
 }
 
-/// Read one byte from stdin without buffering.
+/// Read one byte from `fd` without buffering.
 ///
 /// `io::stdin()` is buffered: a one-byte read pulls the whole reply into its
 /// 8 KiB buffer and returns a single byte, so the following polls on the raw
 /// descriptor find nothing and the rest of the response is lost.
 #[cfg(unix)]
-fn read_stdin_byte(byte: &mut [u8; 1]) -> bool {
-    let read = unsafe { libc::read(libc::STDIN_FILENO, byte.as_mut_ptr().cast(), 1) };
+fn read_fd_byte(fd: libc::c_int, byte: &mut [u8; 1]) -> bool {
+    let read = unsafe { libc::read(fd, byte.as_mut_ptr().cast(), 1) };
     read == 1
 }
 
 #[cfg(unix)]
-fn read_osc11_in_raw_mode(timeout: Duration, one_shot: bool) -> Option<TerminalMode> {
-    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return None;
-    }
-
+fn read_osc11_in_raw_mode(
+    tty_fd: libc::c_int,
+    timeout: Duration,
+    one_shot: bool,
+) -> Option<TerminalMode> {
     let mut stdout = io::stdout().lock();
     stdout.write_all(OSC11_QUERY).ok()?;
     stdout.flush().ok()?;
@@ -203,10 +225,10 @@ fn read_osc11_in_raw_mode(timeout: Duration, one_shot: bool) -> Option<TerminalM
             break;
         };
         let remaining_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
-        if !poll_stdin(remaining_ms) {
+        if !poll_fd(tty_fd, remaining_ms) {
             break;
         }
-        if read_stdin_byte(&mut byte) {
+        if read_fd_byte(tty_fd, &mut byte) {
             buf.push(byte[0]);
             if !granted_grace && buf.windows(2).any(|w| w == b"\x1b]") {
                 granted_grace = true;
@@ -227,7 +249,7 @@ fn read_osc11_in_raw_mode(timeout: Duration, one_shot: bool) -> Option<TerminalM
     // shell as typed text. Discard what the terminal has already delivered;
     // the TUI keeps its input, where queued keys are events.
     if one_shot {
-        unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
+        unsafe { libc::tcflush(tty_fd, libc::TCIFLUSH) };
     }
 
     let text = str::from_utf8(&buf).ok()?;
@@ -237,12 +259,9 @@ fn read_osc11_in_raw_mode(timeout: Duration, one_shot: bool) -> Option<TerminalM
 
 #[cfg(unix)]
 fn query_terminal_mode_osc11(timeout: Duration, one_shot: bool) -> Option<TerminalMode> {
-    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return None;
-    }
-
-    let _guard = RawModeGuard::acquire()?;
-    read_osc11_in_raw_mode(timeout, one_shot)
+    let (tty_fd, _tty_file) = open_osc11_tty()?;
+    let _guard = RawModeGuard::acquire(tty_fd)?;
+    read_osc11_in_raw_mode(tty_fd, timeout, one_shot)
 }
 
 #[cfg(not(unix))]
@@ -258,7 +277,11 @@ fn query_terminal_mode_osc11(_timeout: Duration, _one_shot: bool) -> Option<Term
 pub fn discard_pending_terminal_input() {
     #[cfg(unix)]
     if PAGER_QUERIED_BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) {
-        unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
+        if io::stdin().is_terminal() {
+            unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
+        } else if let Ok(file) = fs::OpenOptions::new().read(true).open("/dev/tty") {
+            unsafe { libc::tcflush(file.as_raw_fd(), libc::TCIFLUSH) };
+        }
     }
 }
 

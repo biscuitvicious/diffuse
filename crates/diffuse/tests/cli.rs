@@ -2231,6 +2231,104 @@ fn piped_output_uses_the_background_the_environment_declares() {
     );
 }
 
+/// Piped diff into `diffuse -p` still renders to the user's controlling
+/// terminal (`/dev/tty`), so it must probe OSC 11 on `/dev/tty` instead of
+/// falling back to the dark palette when `stdin` is a pipe.
+#[cfg(unix)]
+#[test]
+fn piped_stdin_pager_queries_dev_tty_and_adopts_light_theme() {
+    use std::{
+        io::{Read, Write},
+        os::unix::process::CommandExt,
+    };
+
+    const SAMPLE_DIFF: &str = "\
+diff --git a/sample.txt b/sample.txt
+--- a/sample.txt
++++ b/sample.txt
+@@ -1,1 +1,2 @@
+ alpha
++beta
+";
+    const OSC11_LIGHT_REPLY: &[u8] = b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\";
+
+    let (mut master, slave) = open_cloexec_pty(None);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
+    cmd.arg("-p")
+        .stdin(Stdio::piped())
+        .stdout(slave)
+        .stderr(Stdio::piped())
+        .env("TERM", "xterm")
+        .env_remove("DIFFUSE_THEME")
+        .env_remove("COLORFGBG")
+        .env_remove("TERM_BACKGROUND");
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            libc::ioctl(libc::STDOUT_FILENO, libc::TIOCSCTTY as _, 0);
+            Ok(())
+        });
+    }
+
+    let mut child = cmd.spawn().expect("spawn diffuse -p");
+    drop(cmd);
+    if let Some(mut child_stdin) = child.stdin.take() {
+        child_stdin
+            .write_all(SAMPLE_DIFF.as_bytes())
+            .expect("write sample diff");
+    }
+
+    let mut seen = Vec::new();
+    let mut replied = false;
+    let mut chunk = [0u8; 4096];
+    let reader = std::thread::spawn(move || {
+        loop {
+            match master.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    seen.extend_from_slice(&chunk[..n]);
+                    if !replied && seen.windows(6).any(|w| w == b"\x1b]11;?") {
+                        replied = true;
+                        master
+                            .write_all(OSC11_LIGHT_REPLY)
+                            .expect("reply to OSC 11 query");
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        (seen, replied)
+    });
+
+    let out = child.wait_with_output().expect("wait for diffuse -p");
+    let (pty_bytes, replied) = reader.join().expect("pty reader panicked");
+
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        replied,
+        "piped stdin pager must emit OSC 11 query on controlling tty, saw: {:?}",
+        String::from_utf8_lossy(&pty_bytes)
+    );
+    assert!(
+        pty_bytes
+            .windows(LIGHT_ADD_TINT.len())
+            .any(|w| w == LIGHT_ADD_TINT),
+        "piped stdin pager must adopt the reported light theme, saw: {:?}",
+        String::from_utf8_lossy(&pty_bytes)
+    );
+    assert!(
+        !pty_bytes
+            .windows(DARK_ADD_TINT.len())
+            .any(|w| w == DARK_ADD_TINT),
+        "piped stdin pager must not fall back to the dark palette"
+    );
+}
+
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -3609,6 +3707,120 @@ mod pty_tests {
             seen.windows(LIGHT_PALETTE_BG.len())
                 .any(|w| w == LIGHT_PALETTE_BG),
             "termina TUI must adopt the light palette when a late OSC 11 reply arrives, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+    }
+
+    /// Piped diff into `diffuse` (TUI mode) still renders to the controlling
+    /// terminal, so OSC 11 must still run via `/dev/tty` and adopt the light
+    /// palette without consuming or colliding with piped stdin.
+    #[test]
+    fn piped_stdin_tui_probes_osc11_and_adopts_light_theme() {
+        use std::{
+            io::{Read, Write},
+            os::unix::{io::AsRawFd, process::CommandExt},
+        };
+
+        const SAMPLE_DIFF: &str = "\
+diff --git a/sample.txt b/sample.txt
+--- a/sample.txt
++++ b/sample.txt
+@@ -1,1 +1,2 @@
+ alpha
++beta
+";
+
+        let winsize = libc::winsize {
+            ws_row: 24,
+            ws_col: 80,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let (mut master, slave) = open_cloexec_pty(Some(winsize));
+        unsafe {
+            let flags = libc::fcntl(master.as_raw_fd(), libc::F_GETFL);
+            libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_diffuse"));
+        cmd.stdin(Stdio::piped())
+            .stdout(slave)
+            .stderr(Stdio::piped())
+            .env("TERM", "xterm")
+            .env_remove("DIFFUSE_THEME")
+            .env_remove("COLORFGBG")
+            .env_remove("TERM_BACKGROUND");
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                libc::ioctl(libc::STDOUT_FILENO, libc::TIOCSCTTY as _, 0);
+                Ok(())
+            });
+        }
+
+        let mut child = cmd.spawn().expect("spawn piped TUI diffuse");
+        drop(cmd);
+        if let Some(mut child_stdin) = child.stdin.take() {
+            child_stdin
+                .write_all(SAMPLE_DIFF.as_bytes())
+                .expect("write sample diff");
+        }
+
+        let started = Instant::now();
+        let budget = Duration::from_secs(3);
+        let mut seen = Vec::new();
+        let mut query_seen = false;
+        let mut replied = false;
+        let mut light_seen = false;
+        let mut chunk = [0u8; 4096];
+
+        while started.elapsed() < budget {
+            match master.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    seen.extend_from_slice(&chunk[..n]);
+                    if !query_seen && seen.windows(6).any(|w| w == b"\x1b]11;?") {
+                        query_seen = true;
+                    }
+                    if seen
+                        .windows(LIGHT_PALETTE_BG.len())
+                        .any(|w| w == LIGHT_PALETTE_BG)
+                    {
+                        light_seen = true;
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => break,
+            }
+            if query_seen && !replied {
+                replied = true;
+                let _ = master.write_all(OSC11_LIGHT_REPLY);
+            }
+            if light_seen {
+                let _ = master.write_all(b"q");
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        if !light_seen {
+            let _ = master.write_all(b"q");
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        assert!(
+            query_seen,
+            "piped stdin TUI must emit the OSC 11 query, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+        assert!(
+            !seen.windows(7).any(|w| w == b"11;rgb:"),
+            "OSC 11 reply must never be echoed onto the terminal, pty saw: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
+        assert!(
+            light_seen,
+            "piped stdin TUI must adopt the light palette, pty saw: {:?}",
             String::from_utf8_lossy(&seen)
         );
     }

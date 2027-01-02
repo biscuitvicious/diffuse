@@ -453,9 +453,12 @@ subword runs."
         long_help = "Color palette theme for terminal rendering. \
 'auto' (default) detects the background via TERM_BACKGROUND / COLORFGBG and \
 the DIFFUSE_THEME environment in every mode, piped output included, and via \
-an OSC 11 terminal query in interactive TUI mode and in pager mode attached \
-to a terminal (pipes and redirects never query, so nothing can leak into \
-the shell); \
+an OSC 11 terminal query when stdout is attached to a terminal (interactive \
+TUI mode and pager mode, including diffs piped into stdin via /dev/tty). \
+When stdout is piped or redirected (e.g. `| head`, `| less -R`, `> out.txt`), \
+OSC 11 probing is disabled so terminal state changes cannot race with \
+downstream programs or leak into the shell; pass `--theme light` or set \
+DIFFUSE_THEME, TERM_BACKGROUND, or COLORFGBG to avoid falling back to dark. \
 'default'/'dark' applies deep dark theme; 'light' applies high-contrast light theme. \
 THEME may also be a path to a theme TOML file, or the name of a theme \
 installed at $XDG_CONFIG_HOME/diffuse/themes/<THEME>.toml \

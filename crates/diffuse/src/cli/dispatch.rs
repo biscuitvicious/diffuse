@@ -725,7 +725,7 @@ fn one_shot_target(args: &Args, mode: OneShotMode) -> ThemeTarget {
     ) {
         return ThemeTarget::Batch;
     }
-    if args.pager || args.no_tui {
+    if args.pager || args.no_tui || mode == OneShotMode::Pager {
         ThemeTarget::Pager
     } else {
         ThemeTarget::Batch
@@ -1037,4 +1037,33 @@ fn write_one_shot_stream(
     // by the shell as typed text.
     discard_pending_terminal_input();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[test]
+    fn one_shot_target_uses_pager_for_pager_mode_without_explicit_flag() {
+        let args = Args::try_parse_from(["diffuse"]).expect("parse default args");
+        assert!(!args.pager && !args.no_tui);
+        assert_eq!(
+            one_shot_target(&args, OneShotMode::Pager),
+            ThemeTarget::Pager
+        );
+        assert_eq!(
+            one_shot_target(&args, OneShotMode::Json),
+            ThemeTarget::Batch
+        );
+        assert_eq!(
+            one_shot_target(&args, OneShotMode::Jsonl),
+            ThemeTarget::Batch
+        );
+        assert_eq!(
+            one_shot_target(&args, OneShotMode::Structure),
+            ThemeTarget::Batch
+        );
+    }
 }
