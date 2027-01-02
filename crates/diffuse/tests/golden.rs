@@ -6357,7 +6357,8 @@ fn test_web_solstice_php_highlighting() {
     assert!(has_run(&c2_rows, TokenColor::Attribute, "@param"));
     assert!(has_run(&c2_rows, TokenColor::Type, "list"));
     assert!(has_run(&c2_rows, TokenColor::Type, "string"));
-    assert!(has_run(&c2_rows, TokenColor::Default, "$methods"));
+    assert!(has_run(&c2_rows, TokenColor::Punctuation, "$"));
+    assert!(has_run(&c2_rows, TokenColor::Default, "methods"));
     assert!(has_run(&c2_rows, TokenColor::Attribute, "@var"));
     assert!(has_run(&c2_rows, TokenColor::Type, "array"));
     assert!(has_run(&c2_rows, TokenColor::Type, "float"));
@@ -6500,7 +6501,13 @@ fn test_calcus_php_highlighting() {
         callable_row
             .runs
             .iter()
-            .any(|run| run.color == TokenColor::Default && run.text.trim() == "$fn")
+            .any(|run| run.color == TokenColor::Punctuation && run.text.trim() == "$")
+    );
+    assert!(
+        callable_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Default && run.text.trim() == "fn")
     );
 
     // `calcus/php-4`: `readonly` Complex class, static factory calls, `->` method chains.

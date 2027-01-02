@@ -1648,8 +1648,21 @@ fn scan_doc_ident_path(bytes: &[u8], start: usize) -> Option<usize> {
 
 /// Emits a dotted doc identifier path with identifier segments as `Default`
 /// (preventing keyword-named params like `from`/`type` from coloring as
-/// keywords) and `.` separators as `Punctuation`.
-fn emit_doc_ident_path<'a>(text: &'a str, f: &mut dyn FnMut(ClassifiedToken<'a>)) {
+/// keywords) and `.` separators as `Punctuation`. When `split_php_sigil` is
+/// set, a leading `$` sigil is emitted as `Punctuation`.
+fn emit_doc_ident_path<'a>(
+    mut text: &'a str,
+    split_php_sigil: bool,
+    f: &mut dyn FnMut(ClassifiedToken<'a>),
+) {
+    if split_php_sigil && text.starts_with('$') && text.len() > 1 {
+        f(ClassifiedToken {
+            color: TokenColor::Punctuation,
+            sgr: None,
+            text: "$",
+        });
+        text = &text[1..];
+    }
     let bytes = text.as_bytes();
     let mut last = 0usize;
     for (i, &b) in bytes.iter().enumerate() {
@@ -1764,7 +1777,7 @@ fn emit_doc_param_spec<'a>(
                     text: &text[start + 1..name_start],
                 });
             }
-            emit_doc_ident_path(&text[name_start..name_end], f);
+            emit_doc_ident_path(&text[name_start..name_end], profile.name == "php_code", f);
             if let Some(eq) = eq_pos {
                 if eq > name_end {
                     f(ClassifiedToken {
@@ -1813,7 +1826,7 @@ fn emit_doc_param_spec<'a>(
                     text: "...",
                 });
             }
-            emit_doc_ident_path(&text[name_start..end], f);
+            emit_doc_ident_path(&text[name_start..end], profile.name == "php_code", f);
         }
     }
 }
