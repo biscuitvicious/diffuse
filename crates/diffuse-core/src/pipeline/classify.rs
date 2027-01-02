@@ -580,7 +580,7 @@ mod tests {
         assert!(
             json_line
                 .iter()
-                .any(|t| t.color == TokenColor::String && t.text == "\"ok\""),
+                .any(|t| t.color == TokenColor::Attribute && t.text == "\"ok\""),
             "{json_line:?}"
         );
         assert!(

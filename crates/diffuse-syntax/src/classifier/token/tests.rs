@@ -3111,7 +3111,7 @@ fn test_html_inline_embedded_languages_and_attributes() {
     );
     let json_line = classify_doc_line(14);
     assert!(
-        json_line.contains(&(TokenColor::String, "\"@type\"")),
+        json_line.contains(&(TokenColor::Attribute, "\"@type\"")),
         "{json_line:?}"
     );
     assert!(
@@ -3146,7 +3146,7 @@ fn test_html_inline_embedded_languages_and_attributes() {
         (
             "<script type=\"application/json\">{\"ok\": true, \"n\": 3}</script>",
             vec![
-                (TokenColor::String, "\"ok\""),
+                (TokenColor::Attribute, "\"ok\""),
                 (TokenColor::Literal, "true"),
                 (TokenColor::Number, "3"),
             ],
@@ -3869,5 +3869,313 @@ fn test_scss_and_less_syntax_highlighting() {
     assert!(
         !less_var.iter().any(|&(c, _)| c == TokenColor::Keyword),
         "Less variable declaration must be Type, not Keyword: {less_var:?}"
+    );
+}
+
+#[test]
+fn test_yaml_toml_json_key_and_header_highlighting() {
+    let yaml = lang_profile("yaml").expect("yaml profile");
+    let toml = lang_profile("toml").expect("toml profile");
+    let json = lang_profile("json").expect("json profile");
+
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let rebuilt: String = toks.iter().map(|t| t.1).collect();
+        assert_eq!(rebuilt, line, "text roundtrip mismatch: {toks:?}");
+    };
+
+    // YAML.
+    for (line, expected) in [
+        (
+            "stations:",
+            vec![
+                (TokenColor::Attribute, "stations"),
+                (TokenColor::Punctuation, ":"),
+            ],
+        ),
+        (
+            "  - id: meridian",
+            vec![
+                (TokenColor::Punctuation, "-"),
+                (TokenColor::Attribute, "id"),
+                (TokenColor::Punctuation, ":"),
+                (TokenColor::Default, "meridian"),
+            ],
+        ),
+        (
+            "  lat: -32.38 # south",
+            vec![
+                (TokenColor::Attribute, "lat"),
+                (TokenColor::Number, "-32.38"),
+                (TokenColor::Comment, "# south"),
+            ],
+        ),
+        (
+            "  draft: false",
+            vec![
+                (TokenColor::Attribute, "draft"),
+                (TokenColor::Literal, "false"),
+            ],
+        ),
+        (
+            "  value: null",
+            vec![
+                (TokenColor::Attribute, "value"),
+                (TokenColor::Literal, "null"),
+            ],
+        ),
+        (
+            "  base: &defaults",
+            vec![
+                (TokenColor::Attribute, "base"),
+                (TokenColor::Type, "&defaults"),
+            ],
+        ),
+        (
+            "  <<: *defaults",
+            vec![
+                (TokenColor::Attribute, "<<"),
+                (TokenColor::Type, "*defaults"),
+            ],
+        ),
+        (
+            "  tag: !!str foo",
+            vec![(TokenColor::Attribute, "tag"), (TokenColor::Type, "!!str")],
+        ),
+        (
+            "  \"@context\": \"https://schema.org\"",
+            vec![
+                (TokenColor::Attribute, "\"@context\""),
+                (TokenColor::String, "\"https://schema.org\""),
+            ],
+        ),
+        (
+            "  url: https://example.com",
+            vec![
+                (TokenColor::Attribute, "url"),
+                (TokenColor::Punctuation, ":"),
+            ],
+        ),
+        (
+            "  inline: { id: meridian, lat: 51.48 }",
+            vec![
+                (TokenColor::Attribute, "inline"),
+                (TokenColor::Attribute, "id"),
+                (TokenColor::Attribute, "lat"),
+                (TokenColor::Number, "51.48"),
+            ],
+        ),
+        (
+            "  - solar",
+            vec![
+                (TokenColor::Punctuation, "-"),
+                (TokenColor::Default, "solar"),
+            ],
+        ),
+        (
+            "  - \"astro\"",
+            vec![
+                (TokenColor::Punctuation, "-"),
+                (TokenColor::String, "\"astro\""),
+            ],
+        ),
+        (
+            "  - 42",
+            vec![(TokenColor::Punctuation, "-"), (TokenColor::Number, "42")],
+        ),
+        (
+            "  script: |-",
+            vec![
+                (TokenColor::Attribute, "script"),
+                (TokenColor::Operator, "|-"),
+            ],
+        ),
+        ("# comment", vec![(TokenColor::Comment, "# comment")]),
+        ("---", vec![(TokenColor::Punctuation, "---")]),
+        ("...", vec![(TokenColor::Punctuation, "...")]),
+    ] {
+        let toks = colors_of(line, Some(yaml));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "YAML: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+    let url_yaml = colors_of("  url: https://example.com", Some(yaml));
+    assert!(
+        !url_yaml
+            .iter()
+            .any(|&(c, t)| c == TokenColor::Attribute && t == "https"),
+        "URL scheme must not be classified as YAML key: {url_yaml:?}"
+    );
+
+    // TOML.
+    for (line, expected) in [
+        (
+            "[solar]",
+            vec![
+                (TokenColor::Punctuation, "["),
+                (TokenColor::Type, "solar"),
+                (TokenColor::Punctuation, "]"),
+            ],
+        ),
+        (
+            "[workspace.dependencies]",
+            vec![
+                (TokenColor::Type, "workspace"),
+                (TokenColor::Punctuation, "."),
+                (TokenColor::Type, "dependencies"),
+            ],
+        ),
+        (
+            "[[bin]]",
+            vec![
+                (TokenColor::Punctuation, "[["),
+                (TokenColor::Type, "bin"),
+                (TokenColor::Punctuation, "]]"),
+            ],
+        ),
+        (
+            "[target.'cfg(unix)'.dependencies]",
+            vec![
+                (TokenColor::Type, "target"),
+                (TokenColor::Type, "'cfg(unix)'"),
+                (TokenColor::Type, "dependencies"),
+            ],
+        ),
+        (
+            "title = \"Solar Dial\"",
+            vec![
+                (TokenColor::Attribute, "title"),
+                (TokenColor::Operator, "="),
+                (TokenColor::String, "\"Solar Dial\""),
+            ],
+        ),
+        (
+            "stage = 3",
+            vec![
+                (TokenColor::Attribute, "stage"),
+                (TokenColor::Operator, "="),
+                (TokenColor::Number, "3"),
+            ],
+        ),
+        (
+            "civil_twilight = -6",
+            vec![
+                (TokenColor::Attribute, "civil_twilight"),
+                (TokenColor::Number, "-6"),
+            ],
+        ),
+        (
+            "enabled = true",
+            vec![
+                (TokenColor::Attribute, "enabled"),
+                (TokenColor::Literal, "true"),
+            ],
+        ),
+        (
+            "profile.release.lto = true",
+            vec![
+                (TokenColor::Attribute, "profile"),
+                (TokenColor::Attribute, "release"),
+                (TokenColor::Attribute, "lto"),
+                (TokenColor::Literal, "true"),
+            ],
+        ),
+        (
+            "\"a.b\" = 'raw\\path'",
+            vec![
+                (TokenColor::Attribute, "\"a.b\""),
+                (TokenColor::String, "'raw\\path'"),
+            ],
+        ),
+        (
+            "serde = { version = \"1.0\", features = [\"derive\"] } # dep",
+            vec![
+                (TokenColor::Attribute, "serde"),
+                (TokenColor::Attribute, "version"),
+                (TokenColor::String, "\"1.0\""),
+                (TokenColor::Attribute, "features"),
+                (TokenColor::String, "\"derive\""),
+                (TokenColor::Comment, "# dep"),
+            ],
+        ),
+        (
+            "  \"derive\", # ok",
+            vec![
+                (TokenColor::String, "\"derive\""),
+                (TokenColor::Punctuation, ","),
+                (TokenColor::Comment, "# ok"),
+            ],
+        ),
+        (
+            "updated = 2027-01-02",
+            vec![
+                (TokenColor::Attribute, "updated"),
+                (TokenColor::Literal, "2027-01-02"),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(toml));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "TOML: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // JSON / JSONC.
+    for (line, expected) in [
+        (
+            "  \"@context\": \"https://schema.org\",",
+            vec![
+                (TokenColor::Attribute, "\"@context\""),
+                (TokenColor::Punctuation, ":"),
+                (TokenColor::String, "\"https://schema.org\""),
+            ],
+        ),
+        (
+            "  { \"id\": \"meridian\", \"lat\": -32.38, \"active\": true, \"note\": null }",
+            vec![
+                (TokenColor::Attribute, "\"id\""),
+                (TokenColor::String, "\"meridian\""),
+                (TokenColor::Attribute, "\"lat\""),
+                (TokenColor::Number, "-32.38"),
+                (TokenColor::Attribute, "\"active\""),
+                (TokenColor::Literal, "true"),
+                (TokenColor::Attribute, "\"note\""),
+                (TokenColor::Literal, "null"),
+            ],
+        ),
+        (
+            "  [\"a\", \"b\"]",
+            vec![(TokenColor::String, "\"a\""), (TokenColor::String, "\"b\"")],
+        ),
+        ("  \"unclosed", vec![(TokenColor::String, "\"unclosed")]),
+        (
+            "  // jsonc comment",
+            vec![(TokenColor::Comment, "// jsonc comment")],
+        ),
+        ("  /* block */", vec![(TokenColor::Comment, "/* block */")]),
+    ] {
+        let toks = colors_of(line, Some(json));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "JSON: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+    let single_q = colors_of("'hello'", Some(json));
+    assert_roundtrip("'hello'", &single_q);
+    assert!(
+        single_q
+            .iter()
+            .all(|&(c, _)| c != TokenColor::String && c != TokenColor::CharLiteral),
+        "JSON must not treat single quotes as String: {single_q:?}"
     );
 }

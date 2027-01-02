@@ -5627,10 +5627,10 @@ fn test_web_solstice_inline_languages_and_svg_highlighting() {
     );
     assert!(has_tok(&i3_rows, TokenColor::Keyword, "@supports"));
     assert!(has_tok(&i3_rows, TokenColor::Function, "oklch"));
-    assert!(has_tok(&i3_rows, TokenColor::String, "\"@context\""));
+    assert!(has_tok(&i3_rows, TokenColor::Attribute, "\"@context\""));
     assert!(has_tok(
         &i3_rows,
-        TokenColor::String,
+        TokenColor::Attribute,
         "\"solstice/telemetry\""
     ));
     assert!(has_tok(&i3_rows, TokenColor::Function, "setTheme"));
@@ -5804,7 +5804,7 @@ fn test_web_dial_sfc_and_frontmatter_highlighting() {
         .expect("Layout.astro in web/solstice-astro-3");
     let l3_rows: Vec<&OutputRow> = layout3.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(has_tok(&l3_rows, TokenColor::Keyword, "@media print"));
-    assert!(has_tok(&l3_rows, TokenColor::String, "\"@context\""));
+    assert!(has_tok(&l3_rows, TokenColor::Attribute, "\"@context\""));
     assert!(
         layout3.fences.iter().any(|fg| fg.lang == "json"),
         "expected JSON-LD fence in Layout.astro: {:?}",
@@ -5823,6 +5823,22 @@ fn test_web_dial_sfc_and_frontmatter_highlighting() {
             notes3.fences
         );
     }
+    let n3_rows: Vec<&OutputRow> = notes3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&n3_rows, TokenColor::Type, "solar"));
+    assert!(has_tok(&n3_rows, TokenColor::Attribute, "obliquity_deg"));
+
+    let st2 = d2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/astro/src/data/stations.yaml"))
+        .expect("stations.yaml in web/solstice-astro-2");
+    let st2_rows: Vec<&OutputRow> = st2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&st2_rows, TokenColor::Attribute, "lat"));
+    assert!(has_tok(&st2_rows, TokenColor::Attribute, "hemisphere"));
+
+    let alm2_rows: Vec<&OutputRow> = alm2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&alm2_rows, TokenColor::Attribute, "title"));
+    assert!(has_tok(&alm2_rows, TokenColor::Attribute, "observatory"));
 }
 
 #[test]

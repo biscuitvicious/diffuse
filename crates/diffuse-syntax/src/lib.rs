@@ -186,8 +186,8 @@ mod tests {
         assert!(
             tokens
                 .iter()
-                .any(|t| t.color == TokenColor::String && t.text == "\"enabled\""),
-            "property name must be str"
+                .any(|t| t.color == TokenColor::Attribute && t.text == "\"enabled\""),
+            "property name must be att"
         );
         assert!(
             tokens

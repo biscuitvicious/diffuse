@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use super::{
+    config::for_each_config_token,
     css::for_each_css_token,
     makefile::MakefileState,
     markdown::{for_each_markdown_token_dyn_with_header, for_each_markdown_token_with_header},
@@ -967,6 +968,10 @@ fn for_each_classified_token_dyn<'a>(
     };
     if matches!(profile.name, "css" | "scss" | "less") {
         for_each_css_token(text, profile.name, f);
+        return;
+    }
+    if matches!(profile.name, "yaml" | "toml" | "json") {
+        for_each_config_token(text, profile.name, f);
         return;
     }
     let has_go_attr = profile.attribute_prefixes.contains(&"//go:");
