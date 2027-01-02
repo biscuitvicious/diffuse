@@ -5322,12 +5322,14 @@ fn test_php_syntax_highlighting() {
                 (TokenColor::Keyword, "function"),
                 (TokenColor::Function, "display"),
                 (TokenColor::Type, "string"),
-                (TokenColor::Type, "$name"),
+                (TokenColor::Punctuation, "$"),
+                (TokenColor::Default, "name"),
                 (TokenColor::Type, "float"),
                 (TokenColor::Operator, "|"),
                 (TokenColor::Type, "int"),
                 (TokenColor::Literal, "null"),
-                (TokenColor::Type, "$elev"),
+                (TokenColor::Punctuation, "$"),
+                (TokenColor::Default, "elev"),
                 (TokenColor::Keyword, "return"),
                 (TokenColor::Keyword, "$this"),
                 (TokenColor::Operator, "->"),
@@ -5508,6 +5510,58 @@ fn test_php_syntax_highlighting() {
                 (TokenColor::Comment, " Formatted station title."),
             ],
         ),
+        (
+            " * @param callable(float): float $fn",
+            BlockCommentState::doc(1),
+            vec![
+                (TokenColor::Attribute, "@param"),
+                (TokenColor::Type, "callable"),
+                (TokenColor::Punctuation, "("),
+                (TokenColor::Type, "float"),
+                (TokenColor::Punctuation, ")"),
+                (TokenColor::Punctuation, ":"),
+                (TokenColor::Default, " "),
+                (TokenColor::Type, "float"),
+                (TokenColor::Default, "$fn"),
+            ],
+        ),
+        (
+            " * @return callable(list<Complex>, int, string): Complex",
+            BlockCommentState::doc(1),
+            vec![
+                (TokenColor::Attribute, "@return"),
+                (TokenColor::Type, "callable"),
+                (TokenColor::Type, "list"),
+                (TokenColor::Type, "Complex"),
+                (TokenColor::Type, "int"),
+                (TokenColor::Type, "string"),
+                (TokenColor::Punctuation, ":"),
+                (TokenColor::Type, "Complex"),
+            ],
+        ),
+        (
+            " * @param callable(int): callable(string): ?bool $cb",
+            BlockCommentState::doc(1),
+            vec![
+                (TokenColor::Attribute, "@param"),
+                (TokenColor::Type, "callable"),
+                (TokenColor::Type, "int"),
+                (TokenColor::Type, "string"),
+                (TokenColor::Operator, "?"),
+                (TokenColor::Type, "bool"),
+                (TokenColor::Default, "$cb"),
+            ],
+        ),
+        (
+            " * @return string: plain description",
+            BlockCommentState::doc(1),
+            vec![
+                (TokenColor::Attribute, "@return"),
+                (TokenColor::Type, "string"),
+                (TokenColor::Punctuation, ":"),
+                (TokenColor::Comment, " plain description"),
+            ],
+        ),
     ] {
         let toks: Vec<(TokenColor, &str)> =
             classify_line_with_state(line, Some(php_code), None, st)
@@ -5532,7 +5586,8 @@ fn test_php_syntax_highlighting() {
                 (TokenColor::Keyword, "h1"),
                 (TokenColor::Punctuation, "<?="),
                 (TokenColor::Function, "htmlspecialchars"),
-                (TokenColor::Type, "$name"),
+                (TokenColor::Punctuation, "$"),
+                (TokenColor::Default, "name"),
                 (TokenColor::Punctuation, "?>"),
             ],
         ),
@@ -5541,9 +5596,11 @@ fn test_php_syntax_highlighting() {
             vec![
                 (TokenColor::Punctuation, "<?php"),
                 (TokenColor::Keyword, "if"),
-                (TokenColor::Type, "$a"),
+                (TokenColor::Punctuation, "$"),
+                (TokenColor::Default, "a"),
                 (TokenColor::Operator, ">"),
-                (TokenColor::Type, "$b"),
+                (TokenColor::Punctuation, "$"),
+                (TokenColor::Default, "b"),
                 (TokenColor::Punctuation, "?>"),
             ],
         ),
@@ -5553,7 +5610,8 @@ fn test_php_syntax_highlighting() {
                 (TokenColor::Keyword, "span"),
                 (TokenColor::Attribute, "class"),
                 (TokenColor::Punctuation, "<?="),
-                (TokenColor::Type, "$cls"),
+                (TokenColor::Punctuation, "$"),
+                (TokenColor::Default, "cls"),
                 (TokenColor::Punctuation, "?>"),
             ],
         ),
@@ -5562,7 +5620,8 @@ fn test_php_syntax_highlighting() {
             vec![
                 (TokenColor::Keyword, "option"),
                 (TokenColor::Attribute, "value"),
-                (TokenColor::Type, "$sel"),
+                (TokenColor::Punctuation, "$"),
+                (TokenColor::Default, "sel"),
                 (TokenColor::Operator, "==="),
                 (TokenColor::String, "'selected'"),
                 (TokenColor::Punctuation, "?>"),
@@ -5578,6 +5637,17 @@ fn test_php_syntax_highlighting() {
             );
         }
     }
+
+    // CLI shebang on PHP host is a Comment; non-PHP HTML host leaves it Default.
+    assert_eq!(
+        colors_of("#!/usr/bin/env php", Some(php_host)),
+        vec![(TokenColor::Comment, "#!/usr/bin/env php")]
+    );
+    let html_host = lang_profile("html").expect("html host profile registered");
+    assert_eq!(
+        colors_of("#!not-php", Some(html_host)),
+        vec![(TokenColor::Default, "#!not-php")]
+    );
 
     // Multi-line PHP nowdoc (`<<<'TXT'`) and indented heredoc (`<<<INFO`) stay String.
     let nowdoc_lines = [

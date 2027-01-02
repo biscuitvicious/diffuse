@@ -1876,6 +1876,16 @@ fn scan_phpdoc_type_end(bytes: &[u8], start: usize) -> Option<usize> {
     if depth != 0 || in_quote.is_some() || i == start {
         return None;
     }
+    // Callable return type continuation: `callable(float): float`,
+    // `callable(list<Complex>, int, string): Complex`, or nested callables.
+    if i >= start + 2 && bytes[i - 1] == b':' && bytes[i - 2] == b')' {
+        let ws = skip_hws_bytes(bytes, i);
+        if ws > i
+            && let Some(ret_end) = scan_phpdoc_type_end(bytes, ws)
+        {
+            i = ret_end;
+        }
+    }
     Some(i)
 }
 

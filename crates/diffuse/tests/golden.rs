@@ -2660,6 +2660,11 @@ corpus_tests!(calcus_javascript_4, "calcus/javascript-4", 4);
 corpus_tests!(calcus_perl_3, "calcus/perl-3", 4);
 corpus_tests!(calcus_perl_4, "calcus/perl-4", 4);
 corpus_tests!(calcus_perl_5, "calcus/perl-5", 11);
+corpus_tests!(calcus_php_1, "calcus/php-1", 4);
+corpus_tests!(calcus_php_2, "calcus/php-2", 3);
+corpus_tests!(calcus_php_3, "calcus/php-3", 3);
+corpus_tests!(calcus_php_4, "calcus/php-4", 3);
+corpus_tests!(calcus_php_5, "calcus/php-5", 14);
 corpus_tests!(web_meridian_3, "web/meridian-3", 7);
 corpus_tests!(web_meridian_4, "web/meridian-4", 8);
 corpus_tests!(web_meridian_5, "web/meridian-5", 12);
@@ -6382,7 +6387,8 @@ fn test_web_solstice_php_highlighting() {
     assert!(has_run(&c2_rows, TokenColor::Operator, "??="));
     assert!(has_run(&c2_rows, TokenColor::Operator, "<=>"));
     assert!(has_run(&c2_rows, TokenColor::Keyword, "fn"));
-    assert!(has_run(&c2_rows, TokenColor::Type, "$station"));
+    assert!(has_run(&c2_rows, TokenColor::Punctuation, "$"));
+    assert!(has_run(&c2_rows, TokenColor::Default, "station"));
 
     let d2 = r2
         .files
@@ -6392,7 +6398,8 @@ fn test_web_solstice_php_highlighting() {
     let d2_rows: Vec<&OutputRow> = d2.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(has_run(&d2_rows, TokenColor::Punctuation, "<?="));
     assert!(has_run(&d2_rows, TokenColor::Function, "htmlspecialchars"));
-    assert!(has_run(&d2_rows, TokenColor::Type, "$selectedRegion"));
+    assert!(has_run(&d2_rows, TokenColor::Punctuation, "$"));
+    assert!(has_run(&d2_rows, TokenColor::Default, "selectedRegion"));
     assert!(has_run(&d2_rows, TokenColor::String, "'selected'"));
 
     // `web/solstice-php-3`: interface, trait, generator, try/catch/finally, numeric literals,
@@ -6425,4 +6432,138 @@ fn test_web_solstice_php_highlighting() {
     let d3_rows: Vec<&OutputRow> = d3.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(has_run(&d3_rows, TokenColor::Keyword, "script"));
     assert!(has_run(&d3_rows, TokenColor::Keyword, "const"));
+}
+
+#[test]
+fn test_calcus_php_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let has_run = |rows: &[&OutputRow], color: TokenColor, needle: &str| {
+        rows.iter().any(|r| {
+            r.runs
+                .iter()
+                .any(|run| run.color == color && run.text.contains(needle))
+        })
+    };
+
+    // `calcus/php-1`: CLI shebang as Comment and `$kind` split from `TokenKind`.
+    let (_, r1) = cached_pipeline_output("calcus/php-1");
+    let c1 = r1
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/php/calcus.php"))
+        .expect("calcus.php in calcus/php-1");
+    let c1_rows: Vec<&OutputRow> = c1.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&c1_rows, TokenColor::Comment, "#!/usr/bin/env php"));
+    assert!(has_run(&c1_rows, TokenColor::Type, "TokenKind"));
+    assert!(has_run(&c1_rows, TokenColor::Punctuation, "$"));
+    assert!(has_run(&c1_rows, TokenColor::Default, "kind"));
+
+    // `calcus/php-3`: AST nodes, match expressions, PHPDoc `@param`/`@return` with callable
+    // return types, and closures.
+    let (_, r3) = cached_pipeline_output("calcus/php-3");
+    let c3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/php/calcus.php"))
+        .expect("calcus.php in calcus/php-3");
+    let c3_rows: Vec<&OutputRow> = c3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&c3_rows, TokenColor::Keyword, "interface"));
+    assert!(has_run(&c3_rows, TokenColor::Keyword, "match"));
+    assert!(has_run(&c3_rows, TokenColor::Keyword, "fn"));
+    assert!(has_run(&c3_rows, TokenColor::Attribute, "@param"));
+    assert!(has_run(&c3_rows, TokenColor::Punctuation, "$"));
+    assert!(has_run(&c3_rows, TokenColor::Default, "node"));
+    let callable_row = c3_rows
+        .iter()
+        .find(|r| {
+            r.runs
+                .iter()
+                .map(|run| run.text.as_str())
+                .collect::<String>()
+                .contains("@param callable(float): float $fn")
+        })
+        .expect("callable PHPDoc row in calcus/php-3");
+    assert!(
+        callable_row
+            .runs
+            .iter()
+            .filter(|run| run.color == TokenColor::Type && run.text.trim() == "float")
+            .count()
+            >= 2
+    );
+    assert!(
+        callable_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Default && run.text.trim() == "$fn")
+    );
+
+    // `calcus/php-4`: `readonly` Complex class, static factory calls, `->` method chains.
+    let (_, r4) = cached_pipeline_output("calcus/php-4");
+    let c4 = r4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/php/calcus.php"))
+        .expect("calcus.php in calcus/php-4");
+    let c4_rows: Vec<&OutputRow> = c4.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&c4_rows, TokenColor::Keyword, "readonly"));
+    assert!(has_run(&c4_rows, TokenColor::Keyword, "class"));
+    assert!(has_run(&c4_rows, TokenColor::Operator, "->"));
+    assert!(has_run(&c4_rows, TokenColor::Operator, "::"));
+    assert!(has_run(&c4_rows, TokenColor::Number, "0.5"));
+
+    // `calcus/php-5`: split into namespaced `src/*.php` modules with `namespace`, `use`,
+    // `enum`, `match`, `=>`, heredoc usage text, and `<?php` / `declare(strict_types=1);`.
+    let (_, r5) = cached_pipeline_output("calcus/php-5");
+    let ev5 = r5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/php/src/Evaluator.php"))
+        .expect("Evaluator.php in calcus/php-5");
+    let ev5_rows: Vec<&OutputRow> = ev5.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&ev5_rows, TokenColor::Punctuation, "<?php"));
+    assert!(has_run(&ev5_rows, TokenColor::Keyword, "namespace"));
+    assert!(has_run(&ev5_rows, TokenColor::Keyword, "declare"));
+    assert!(has_run(&ev5_rows, TokenColor::Operator, "=>"));
+    assert!(has_run(&ev5_rows, TokenColor::Keyword, "$this"));
+    let ev5_ret_row = ev5_rows
+        .iter()
+        .find(|r| {
+            r.runs
+                .iter()
+                .map(|run| run.text.as_str())
+                .collect::<String>()
+                .contains("@return callable(list<Complex>, int, string): Complex")
+        })
+        .expect("callable @return PHPDoc row in Evaluator.php");
+    assert!(
+        ev5_ret_row
+            .runs
+            .iter()
+            .filter(|run| run.color == TokenColor::Type && run.text.trim() == "Complex")
+            .count()
+            >= 2
+    );
+
+    let tok5 = r5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/php/src/Token.php"))
+        .expect("Token.php in calcus/php-5");
+    let tok5_rows: Vec<&OutputRow> = tok5.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&tok5_rows, TokenColor::Keyword, "enum"));
+
+    let cli5 = r5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/php/src/Cli.php"))
+        .expect("Cli.php in calcus/php-5");
+    let cli5_rows: Vec<&OutputRow> = cli5.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&cli5_rows, TokenColor::String, "USAGE"));
+    assert!(has_run(&cli5_rows, TokenColor::String, "usage: calcus"));
 }

@@ -539,6 +539,11 @@ pub(super) fn for_each_markup_token<'a>(
     mut f: &mut dyn FnMut(ClassifiedToken<'a>),
 ) {
     let flavor = MarkupFlavor::from_profile(profile_name);
+    if flavor == MarkupFlavor::Php && state == MarkupMultilineState::None && text.starts_with("#!")
+    {
+        emit(text, TokenColor::Comment, f);
+        return;
+    }
     if flavor == MarkupFlavor::Astro && state == MarkupMultilineState::None && text.trim() == "---"
     {
         let trimmed_start = text.len() - text.trim_start().len();

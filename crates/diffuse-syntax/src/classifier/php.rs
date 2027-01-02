@@ -4,7 +4,7 @@
 //! PHP 8 `#[...]` attribute heads as `Attribute` while tokenizing arguments
 //! normally), `/* ... */` inline block comments, single- and double-quoted strings with backslash escapes,
 //! heredoc/nowdoc openers (`<<<'ID'` / `<<<ID`), `$this` (`Keyword`) and
-//! variables (`$name` as `Type`), numeric literals (`0x`, `0b`, `0o`, `_`,
+//! variables (`$` as `Punctuation`, `name` as `Default`), numeric literals (`0x`, `0b`, `0o`, `_`,
 //! floats, exponents), PHP 8 operators (`?->`, `??=`, `<=>`, `===`, `!==`,
 //! `...`, `->`, `::`, `=>`, `??`), builtin and PascalCase types, magic
 //! constants (`__DIR__`, etc.), and function declarations/calls.
@@ -243,7 +243,7 @@ pub(super) fn for_each_php_token<'a>(
             continue;
         }
 
-        // Variable (`$this` as Keyword, other `$name` as Type).
+        // Variable (`$this` as Keyword; other `$name` splits `$` as Punctuation and `name` as Default).
         if b == b'$' && i + 1 < n && is_ident_start(bytes[i + 1]) {
             let start = i;
             i += 2;
@@ -251,12 +251,12 @@ pub(super) fn for_each_php_token<'a>(
                 i += 1;
             }
             let var = &text[start..i];
-            let color = if var == "$this" {
-                TokenColor::Keyword
+            if var == "$this" {
+                emit(var, TokenColor::Keyword, f);
             } else {
-                TokenColor::Type
-            };
-            emit(var, color, f);
+                emit(&text[start..start + 1], TokenColor::Punctuation, f);
+                emit(&text[start + 1..i], TokenColor::Default, f);
+            }
             expect_fn_name = false;
             continue;
         }
