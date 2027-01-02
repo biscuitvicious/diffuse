@@ -7,7 +7,7 @@ use diffuse_git::testing::{commit_files, init_repo};
 
 use super::{
     args::{Args, exclude_pathspecs},
-    fixture::{is_diffuse_repo, is_lang_repo, resolve_golden_name},
+    fixture::{AutoTagMode, is_diffuse_repo, is_lang_repo, resolve_golden_name},
     git::{resolve_revision, target_revision_endpoint},
 };
 
@@ -121,40 +121,74 @@ fn test_harvest_clap_debug_assert_and_help() {
 
 #[test]
 fn test_resolve_golden_name() {
-    // No tag and not diffuse
-    assert_eq!(resolve_golden_name(None, None, false).unwrap(), None);
-
-    // Explicit tag name
+    // No tag and auto-tagging disabled
     assert_eq!(
-        resolve_golden_name(Some("my-tag"), None, false).unwrap(),
-        Some("my-tag".to_string())
+        resolve_golden_name(None, None, AutoTagMode::None).unwrap(),
+        None
     );
 
-    // In auto-tag mode, automatically derives from output path
+    // Explicit tag name overrides any mode
+    assert_eq!(
+        resolve_golden_name(Some("my-tag"), None, AutoTagMode::None).unwrap(),
+        Some("my-tag".to_string())
+    );
+    assert_eq!(
+        resolve_golden_name(
+            Some("custom/tag"),
+            Some(Path::new("tests/golden/data/sql-2")),
+            AutoTagMode::ProjectQualified
+        )
+        .unwrap(),
+        Some("custom/tag".to_string())
+    );
+
+    // Basename mode derives only the output directory name
     let out = Path::new("tests/golden/diffuse/scrollbar-grab-drag");
     assert_eq!(
-        resolve_golden_name(None, Some(out), true).unwrap(),
+        resolve_golden_name(None, Some(out), AutoTagMode::Basename).unwrap(),
         Some("scrollbar-grab-drag".to_string())
     );
 
-    // Project-nested calcus output path derives basename in auto-tag mode
+    // ProjectQualified mode derives `<project>/<name>` for diffuse-lang corpora
     let calcus_out = Path::new("tests/golden/calcus/c-4");
     assert_eq!(
-        resolve_golden_name(None, Some(calcus_out), true).unwrap(),
-        Some("c-4".to_string())
+        resolve_golden_name(None, Some(calcus_out), AutoTagMode::ProjectQualified).unwrap(),
+        Some("calcus/c-4".to_string())
+    );
+    let sql_out = Path::new("tests/golden/data/sql-2");
+    assert_eq!(
+        resolve_golden_name(None, Some(sql_out), AutoTagMode::ProjectQualified).unwrap(),
+        Some("data/sql-2".to_string())
+    );
+    // Single-component output path falls back to basename
+    assert_eq!(
+        resolve_golden_name(
+            None,
+            Some(Path::new("sql-2")),
+            AutoTagMode::ProjectQualified
+        )
+        .unwrap(),
+        Some("sql-2".to_string())
     );
 
-    // Not in diffuse repo without explicit tag
-    assert_eq!(resolve_golden_name(None, Some(out), false).unwrap(), None);
+    // Auto-tagging disabled without explicit tag
+    assert_eq!(
+        resolve_golden_name(None, Some(out), AutoTagMode::None).unwrap(),
+        None
+    );
 
     // Explicit empty tag flag (--tag without value)
     assert_eq!(
-        resolve_golden_name(Some(""), Some(out), false).unwrap(),
+        resolve_golden_name(Some(""), Some(out), AutoTagMode::None).unwrap(),
         Some("scrollbar-grab-drag".to_string())
+    );
+    assert_eq!(
+        resolve_golden_name(Some(""), Some(sql_out), AutoTagMode::ProjectQualified).unwrap(),
+        Some("data/sql-2".to_string())
     );
 
     // Explicit empty tag flag without output path returns error
-    assert!(resolve_golden_name(Some(""), None, false).is_err());
+    assert!(resolve_golden_name(Some(""), None, AutoTagMode::None).is_err());
 }
 
 #[test]

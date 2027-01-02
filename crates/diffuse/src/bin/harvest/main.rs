@@ -30,7 +30,7 @@ use diffuse_git::Repository;
 use serde::Serialize;
 
 use args::{Args, exclude_pathspecs};
-use fixture::{FixtureOutput, is_diffuse_repo, is_lang_repo, resolve_golden_name};
+use fixture::{AutoTagMode, FixtureOutput, is_diffuse_repo, is_lang_repo, resolve_golden_name};
 use git::{resolve_revision, target_revision_endpoint};
 
 fn main() {
@@ -51,12 +51,19 @@ fn main() {
         .unwrap_or_else(|| env::current_dir().expect("valid current dir"));
     let in_diffuse = is_diffuse_repo(&repo_root);
     let in_lang = is_lang_repo(&repo_root);
-    let auto_tag = in_diffuse || in_lang;
-    let golden_name = resolve_golden_name(args.tag.as_deref(), args.output.as_deref(), auto_tag)
-        .unwrap_or_else(|e| {
-            eprintln!("harvest: {e}");
-            process::exit(1);
-        });
+    let auto_tag_mode = if in_lang {
+        AutoTagMode::ProjectQualified
+    } else if in_diffuse {
+        AutoTagMode::Basename
+    } else {
+        AutoTagMode::None
+    };
+    let golden_name =
+        resolve_golden_name(args.tag.as_deref(), args.output.as_deref(), auto_tag_mode)
+            .unwrap_or_else(|e| {
+                eprintln!("harvest: {e}");
+                process::exit(1);
+            });
 
     let mut exclude = args.exclude.clone();
     if in_diffuse {
@@ -273,7 +280,7 @@ fn main() {
         println!("{json}");
     }
 
-    if (auto_tag || args.tag.is_some())
+    if (auto_tag_mode != AutoTagMode::None || args.tag.is_some())
         && let Some(ref golden) = golden_name
     {
         let repo = Repository::open(&repo_root).unwrap_or_else(|e| {

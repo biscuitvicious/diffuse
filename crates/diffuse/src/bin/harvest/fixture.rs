@@ -79,34 +79,55 @@ pub fn is_lang_repo(repo_root: &Path) -> bool {
         .is_ok_and(|content| content.lines().any(|line| line.trim() == "project: calcus"))
 }
 
+/// Controls how `harvest` derives a lightweight git tag name from `--output`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoTagMode {
+    /// Disable automatic tagging (explicit `--tag` still uses `<basename>`).
+    None,
+    /// Tag using the output directory basename (`<name>`).
+    Basename,
+    /// Tag using `<project>/<name>` derived from `--output`'s parent and basename.
+    ProjectQualified,
+}
+
+fn derive_output_tag(output: &Path, mode: AutoTagMode) -> Option<String> {
+    let base = output
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())?;
+    if mode == AutoTagMode::ProjectQualified
+        && let Some(project) = output
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+    {
+        return Some(format!("{project}/{base}"));
+    }
+    Some(base.to_string())
+}
+
 /// Resolves the golden fixture name for tagging: either explicit `--tag <NAME>`
-/// or derived from `--output` when `auto_tag` is enabled (harvesting from
-/// `diffuse` or `diffuse-lang`).
+/// or derived from `--output` according to `auto_tag_mode`.
 pub fn resolve_golden_name(
     tag_arg: Option<&str>,
     output: Option<&Path>,
-    auto_tag: bool,
+    auto_tag_mode: AutoTagMode,
 ) -> Result<Option<String>, String> {
     if let Some(tag_val) = tag_arg {
         if !tag_val.is_empty() {
             return Ok(Some(tag_val.to_string()));
         }
         let name = output
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .filter(|s| !s.is_empty())
+            .and_then(|p| derive_output_tag(p, auto_tag_mode))
             .ok_or_else(|| {
                 "--tag requires a tag name or an --output directory path from which to derive one"
                     .to_string()
             })?;
-        return Ok(Some(name.to_string()));
+        return Ok(Some(name));
     }
-    if auto_tag {
-        return Ok(output
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string()));
+    if auto_tag_mode != AutoTagMode::None {
+        return Ok(output.and_then(|p| derive_output_tag(p, auto_tag_mode)));
     }
     Ok(None)
 }

@@ -139,8 +139,10 @@ When harvesting from the `diffuse` repository itself, `harvest` automatically
 excludes `tests/golden` and `tests/lang` from the diff and creates lightweight git tags (`<name>`
 for single commits, or `<name>-beg` and `<name>-end` for multi-commit ranges)
 pointing to the harvested revisions. `harvest` also auto-tags harvested commits
-when harvesting from `tests/lang` (`diffuse-lang`). This provides direct
-reference parity and enables rendering the golden changeset via `diffuse <name>^!`.
+when harvesting from `tests/lang` (`diffuse-lang`), using `<project>/<name>`
+(derived from `--output`, e.g., `calcus/c-4`, `web/solstice-react-2`, `data/sql-2`)
+to avoid collisions across subprojects sharing a language target. This provides direct
+reference parity and enables rendering the golden changeset via `diffuse <tag>^!`.
 
 ### 2. Harvest the corpus
 
