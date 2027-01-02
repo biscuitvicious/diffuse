@@ -25,6 +25,116 @@ fn truncate_for_trace(s: &str, max_len: usize) -> &str {
     }
 }
 
+/// Dyck Partner Homomorphism + Pure-Edit Container Closure gate.
+///
+/// Purges matched asymmetric delimiters (`(`, `)`, `[`, `]`, `{`, `}`, etc.)
+/// whose in-line Dyck partners exist on both sides, are unmatched on both
+/// sides, and enclose zero matched non-whitespace tokens on at least one side.
+/// Returns the purged `new` token indices so tail-recovery does not resurrect
+/// them.
+fn purge_partner_discordant_delimiters(
+    ot: &[&str],
+    nt: &[&str],
+    classifier: &diffuse_algo::UniversalDelimiterClassifier,
+    sorted_pairs: &mut Vec<(usize, usize)>,
+) -> Vec<usize> {
+    let is_asymmetric_delim = |tok: &str| {
+        matches!(
+            classifier.classify(&tok),
+            Some(
+                diffuse_algo::DelimiterCategory::Open(_)
+                    | diffuse_algo::DelimiterCategory::Close(_)
+            )
+        )
+    };
+    if !sorted_pairs
+        .iter()
+        .any(|&(oi, _)| is_asymmetric_delim(ot[oi]))
+    {
+        return Vec::new();
+    }
+
+    let mut p_old_stack = [None; 64];
+    let mut p_old_vec = Vec::new();
+    let p_old: &[Option<usize>] = if ot.len() <= 64 {
+        diffuse_algo::compute_delimiter_partners_into(ot, classifier, &mut p_old_stack[..ot.len()]);
+        &p_old_stack[..ot.len()]
+    } else {
+        p_old_vec.resize(ot.len(), None);
+        diffuse_algo::compute_delimiter_partners_into(ot, classifier, &mut p_old_vec);
+        &p_old_vec
+    };
+
+    let mut p_new_stack = [None; 64];
+    let mut p_new_vec = Vec::new();
+    let p_new: &[Option<usize>] = if nt.len() <= 64 {
+        diffuse_algo::compute_delimiter_partners_into(nt, classifier, &mut p_new_stack[..nt.len()]);
+        &p_new_stack[..nt.len()]
+    } else {
+        p_new_vec.resize(nt.len(), None);
+        diffuse_algo::compute_delimiter_partners_into(nt, classifier, &mut p_new_vec);
+        &p_new_vec
+    };
+
+    let mut old_m_stack = [false; 64];
+    let mut old_m_vec = Vec::new();
+    let old_matched: &mut [bool] = if ot.len() <= 64 {
+        &mut old_m_stack[..ot.len()]
+    } else {
+        old_m_vec.resize(ot.len(), false);
+        &mut old_m_vec
+    };
+
+    let mut new_m_stack = [false; 64];
+    let mut new_m_vec = Vec::new();
+    let new_matched: &mut [bool] = if nt.len() <= 64 {
+        &mut new_m_stack[..nt.len()]
+    } else {
+        new_m_vec.resize(nt.len(), false);
+        &mut new_m_vec
+    };
+
+    for &(oi, ni) in sorted_pairs.iter() {
+        old_matched[oi] = true;
+        new_matched[ni] = true;
+    }
+
+    let mut purged_new_delims = Vec::new();
+    let mut to_remove = Vec::new();
+    loop {
+        to_remove.clear();
+        for (idx, &(oi, ni)) in sorted_pairs.iter().enumerate() {
+            if !is_asymmetric_delim(ot[oi]) {
+                continue;
+            }
+            let (Some(po), Some(pn)) = (p_old[oi], p_new[ni]) else {
+                continue;
+            };
+            if old_matched[po] || new_matched[pn] {
+                continue;
+            }
+            let (old_lo, old_hi) = if oi < po { (oi + 1, po) } else { (po + 1, oi) };
+            let (new_lo, new_hi) = if ni < pn { (ni + 1, pn) } else { (pn + 1, ni) };
+            let old_empty = !(old_lo..old_hi).any(|k| old_matched[k] && !token_is_ws(ot[k]));
+            let new_empty = !(new_lo..new_hi).any(|k| new_matched[k] && !token_is_ws(nt[k]));
+            if old_empty || new_empty {
+                to_remove.push(idx);
+            }
+        }
+        if to_remove.is_empty() {
+            break;
+        }
+        for &idx in to_remove.iter().rev() {
+            let (oi, ni) = sorted_pairs.remove(idx);
+            old_matched[oi] = false;
+            new_matched[ni] = false;
+            purged_new_delims.push(ni);
+        }
+    }
+
+    purged_new_delims
+}
+
 impl<'a> AlignmentTape<'a> {
     /// Construct an alignment tape from old and new line text.
     pub fn from_texts(old_text: &'a str, new_text: &'a str, profile: Option<&LangProfile>) -> Self {
@@ -578,6 +688,12 @@ impl<'a> AlignmentTape<'a> {
             }
         }
 
+        let purged_new_delims = if coarsen_mode == crate::tape::mdl::CoarsenMode::RescueAndPolish {
+            purge_partner_discordant_delimiters(&ot, &nt, &classifier, &mut sorted_pairs)
+        } else {
+            Vec::new()
+        };
+
         // Level 2 MDL coarsening: prune overfitting interior matched bridges
         // when the raw alignment fails Two-Part MDL compression over H0 and a
         // simpler coarsening recovers a compressing backbone (`net_bits > 0`).
@@ -656,7 +772,9 @@ impl<'a> AlignmentTape<'a> {
                 && (new_to == nt.len() || nt[new_to..].iter().all(|t| token_is_ws(t)))
             {
                 let new_tail_opt = (new_from..new_to).rev().find(|&idx| !token_is_ws(nt[idx]));
-                if let Some(new_tail_idx) = new_tail_opt {
+                if let Some(new_tail_idx) = new_tail_opt
+                    && !purged_new_delims.contains(&new_tail_idx)
+                {
                     let tail_token = nt[new_tail_idx];
                     let old_match_opt = (old_from..old_to).find(|&idx| ot[idx] == tail_token);
                     if let Some(old_match_idx) = old_match_opt {

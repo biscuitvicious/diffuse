@@ -2665,6 +2665,8 @@ corpus_tests!(calcus_php_2, "calcus/php-2", 3);
 corpus_tests!(calcus_php_3, "calcus/php-3", 3);
 corpus_tests!(calcus_php_4, "calcus/php-4", 3);
 corpus_tests!(calcus_php_5, "calcus/php-5", 14);
+corpus_tests!(calcus_java_1, "calcus/java-1", 8);
+corpus_tests!(calcus_java_2, "calcus/java-2", 3);
 corpus_tests!(calcus_java_3, "calcus/java-3", 3);
 corpus_tests!(calcus_java_4, "calcus/java-4", 3);
 corpus_tests!(calcus_java_5, "calcus/java-5", 15);
@@ -6797,4 +6799,67 @@ fn test_calcus_java_highlighting() {
         .expect("CalcException.java in calcus/java-5");
     let exc5_rows: Vec<&OutputRow> = exc5.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(has_run(&exc5_rows, TokenColor::Number, "1L"));
+}
+
+#[test]
+fn test_calcus_java_4_dyck_partner_closure() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let (_, r4) = cached_pipeline_output("calcus/java-4");
+    let m4 = r4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/java/src/main/java/calcus/Main.java"))
+        .expect("Main.java in calcus/java-4");
+    let rows: Vec<&OutputRow> = m4.hunks.iter().flat_map(|h| &h.rows).collect();
+
+    let format_row_runs = |old_line: u32, new_line: u32| -> String {
+        let row = rows
+            .iter()
+            .find(|r| r.old_line == Some(old_line) && r.new_line == Some(new_line))
+            .unwrap_or_else(|| panic!("missing row {old_line}->{new_line} in calcus/java-4"));
+        assert_eq!(row.kind, RowKind::Mod);
+        let mut merged: Vec<(RunKind, String)> = Vec::new();
+        for run in &row.runs {
+            if let Some((kind, text)) = merged.last_mut()
+                && *kind == run.kind
+            {
+                text.push_str(&run.text);
+            } else {
+                merged.push((run.kind, run.text.to_string()));
+            }
+        }
+        let mut out = String::new();
+        for (kind, text) in merged {
+            match kind {
+                RunKind::Ctx => out.push_str(&text),
+                RunKind::Del | RunKind::MovedSrc => {
+                    out.push_str("[-");
+                    out.push_str(&text);
+                    out.push(']');
+                }
+                RunKind::Add | RunKind::MovedTgt => {
+                    out.push_str("[+");
+                    out.push_str(&text);
+                    out.push(']');
+                }
+            }
+        }
+        out
+    };
+
+    assert_eq!(
+        format_row_runs(317, 467),
+        "                yield [-Math.floor(]args.get(0)[-)][+.conj()];"
+    );
+    assert_eq!(
+        format_row_runs(346, 483),
+        "                yield [-Math.exp(]args.get(0)[-)][+.exp()];"
+    );
+    assert_eq!(
+        format_row_runs(392, 543),
+        "        if (![-Double.isFinite(]result[-)][+.isFinite()]) {"
+    );
 }

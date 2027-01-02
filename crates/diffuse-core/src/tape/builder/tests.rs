@@ -665,3 +665,103 @@ fn test_long_lines_exceeding_raw_token_product_cap_align_via_trimmed_middle_and_
         "unrelated long lines past cap must still fall back wholesale"
     );
 }
+
+#[test]
+fn test_purge_partner_discordant_delimiters_branches() {
+    let fmt_runs = |tape: &AlignmentTape<'_>| -> String {
+        let mut out = String::new();
+        for run in tape.to_merged_runs() {
+            match run.kind {
+                RunKind::Ctx => out.push_str(run.text),
+                RunKind::Del | RunKind::MovedSrc => {
+                    out.push_str("[-");
+                    out.push_str(run.text);
+                    out.push(']');
+                }
+                RunKind::Add | RunKind::MovedTgt => {
+                    out.push_str("[+");
+                    out.push_str(run.text);
+                    out.push(']');
+                }
+            }
+        }
+        out
+    };
+
+    // Forward and exact reverse prefix-to-postfix rewrite.
+    let fwd = AlignmentTape::from_texts(
+        "yield Math.exp(args.get(0));",
+        "yield args.get(0).exp();",
+        None,
+    );
+    assert_eq!(
+        fmt_runs(&fwd),
+        "yield [-Math.exp(]args.get(0)[-)][+.exp()];"
+    );
+    let rev = AlignmentTape::from_texts(
+        "yield args.get(0).exp();",
+        "yield Math.exp(args.get(0));",
+        None,
+    );
+    assert_eq!(
+        fmt_runs(&rev),
+        "yield [+Math.exp(]args.get(0)[-.exp()][+)];"
+    );
+
+    // Semicolon-free trailing `)` must not be resurrected by emit_gap tail recovery.
+    let py_fwd =
+        AlignmentTape::from_texts("return math.exp(args[0])", "return args[0].exp()", None);
+    assert_eq!(fmt_runs(&py_fwd), "return [-math.exp(]args[0][-)][+.exp()]");
+    let py_rev =
+        AlignmentTape::from_texts("return args[0].exp()", "return math.exp(args[0])", None);
+    assert_eq!(fmt_runs(&py_rev), "return [+math.exp(]args[0][-.exp()][+)]");
+
+    // Multi-arg matched interior must NOT purge `)` into `[-)][+)]`.
+    let pow = AlignmentTape::from_texts(
+        "yield Math.pow(args.get(0), 2);",
+        "yield args.get(0).pow(2);",
+        None,
+    );
+    let pow_s = fmt_runs(&pow);
+    assert!(
+        !pow_s.contains("[-)][+)]"),
+        "matched interior must keep shared closing paren: {pow_s}"
+    );
+
+    // Changed-arg pure-edit container produces balanced deletion and addition.
+    let scale = AlignmentTape::from_texts("yield Math.scale(x, 10);", "yield x.scale(20);", None);
+    assert_eq!(
+        fmt_runs(&scale),
+        "yield [-Math.scale(]x[-, 10)][+.scale(20)];"
+    );
+
+    // Unclosed multi-line bracket (`partner == None`), matched-partner rename, and
+    // bracket-free line remain untouched.
+    let unclosed = AlignmentTape::from_texts("foo(bar(x", "baz(bar(x", None);
+    assert_eq!(fmt_runs(&unclosed), "[-foo][+baz](bar(x");
+    let rename = AlignmentTape::from_texts("foo(x)", "bar(x)", None);
+    assert_eq!(fmt_runs(&rename), "[-foo][+bar](x)");
+    let plain = AlignmentTape::from_texts("alpha beta gamma", "alpha delta gamma", None);
+    assert_eq!(fmt_runs(&plain), "alpha [-beta][+delta] gamma");
+
+    // Evidence mode (`RescueOnly`) must NOT purge the discordant delimiter.
+    let ev = AlignmentTape::from_texts_for_evidence(
+        "yield Math.exp(args.get(0));",
+        "yield args.get(0).exp();",
+        None,
+        DEFAULT_TOKEN_PRODUCT_CAP,
+    );
+    assert_eq!(fmt_runs(&ev), "yield [-Math.exp(]args.get(0)[+.exp(]);");
+
+    // Long line (> 64 tokens on both sides) exercises Vec heap fallback path.
+    let pad: String = (0..40).map(|i| format!("w{i} ")).collect();
+    let long_old = format!("{pad}yield Math.exp(args.get(0));");
+    let long_new = format!("{pad}yield args.get(0).exp();");
+    assert!(tokenize_line(&long_old).count() > 64);
+    assert!(tokenize_line(&long_new).count() > 64);
+    let long_tape = AlignmentTape::from_texts(&long_old, &long_new, None);
+    assert_eq!(
+        fmt_runs(&long_tape),
+        format!("{pad}yield [-Math.exp(]args.get(0)[-)][+.exp()];")
+    );
+}
