@@ -6932,3 +6932,73 @@ fn test_calcus_java_4_dyck_partner_rehoming() {
         "        assertEq([-1.0][+\"1\"], Main.[+formatComplex(Main.]evaluate(\"exp(0)\")[+, 9)], \"exp(0)\");"
     );
 }
+
+#[test]
+fn test_calcus_java_4_2d_cascading_dyck_rehoming() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let (_, r4) = cached_pipeline_output("calcus/java-4");
+    let main = r4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/java/src/main/java/calcus/Main.java"))
+        .expect("Main.java in calcus/java-4");
+    let format_new_line = |new_line: u32| -> String {
+        let row = main
+            .hunks
+            .iter()
+            .flat_map(|h| &h.rows)
+            .find(|r| r.new_line == Some(new_line))
+            .unwrap_or_else(|| panic!("missing new line {new_line} in Main.java of calcus/java-4"));
+        let mut merged: Vec<(RunKind, String)> = Vec::new();
+        for run in &row.runs {
+            if let Some((kind, text)) = merged.last_mut()
+                && *kind == run.kind
+            {
+                text.push_str(&run.text);
+            } else {
+                merged.push((run.kind, run.text.to_string()));
+            }
+        }
+        let mut out = String::new();
+        for (kind, text) in merged {
+            match kind {
+                RunKind::Ctx => out.push_str(&text),
+                RunKind::Del => {
+                    out.push_str("[-");
+                    out.push_str(&text);
+                    out.push(']');
+                }
+                RunKind::Add => {
+                    out.push_str("[+");
+                    out.push_str(&text);
+                    out.push(']');
+                }
+                RunKind::MovedSrc => {
+                    out.push_str("[<");
+                    out.push_str(&text);
+                    out.push(']');
+                }
+                RunKind::MovedTgt => {
+                    out.push_str("[>");
+                    out.push_str(&text);
+                    out.push(']');
+                }
+            }
+        }
+        out
+    };
+
+    assert_eq!(
+        format_new_line(510),
+        "[+                    ][>args.get(1)][+.requireReal(\"min\", call.col())]"
+    );
+    assert_eq!(format_new_line(511), "[+                ][>)][+)][>;]");
+    assert_eq!(
+        format_new_line(517),
+        "[+                    ][>args.get(1)][+.requireReal(\"max\", call.col())]"
+    );
+    assert_eq!(format_new_line(518), "[+                ][>)][+)][>;]");
+}

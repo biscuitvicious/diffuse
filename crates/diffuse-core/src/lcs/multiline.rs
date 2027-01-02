@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use diffuse_algo::UniversalDelimiterClassifier;
+use diffuse_algo::{DelimiterCategory, DelimiterClassifier, UniversalDelimiterClassifier};
 use diffuse_syntax::profile::LangProfile;
 use rustc_hash::FxHashMap;
 
@@ -286,7 +286,101 @@ pub(crate) fn align_lines_2d_with_comments<'a>(
         },
     );
 
+    rehome_mispaired_delimiters_2d(&old_side, &new_side, &classifier, &mut pairs, config);
+
     Some(MultiLineAlignment { old, new, pairs })
+}
+
+#[inline]
+fn is_asymmetric_delim(classifier: &UniversalDelimiterClassifier, tok: &str) -> bool {
+    matches!(
+        classifier.classify(&tok),
+        Some(DelimiterCategory::Open(_) | DelimiterCategory::Close(_))
+    )
+}
+
+/// 2D cascading Dyck partner rehoming pass over flattened multi-line token
+/// streams.
+///
+/// Re-homes matched asymmetric delimiters onto the true unmatched Dyck partner
+/// of their matched counterpart when 2D Gotoh LCS steals a closing (or opening)
+/// delimiter from an adjacent container. Unlike the 1D pass, this permits
+/// releasing a delimiter whose current partner is matched to a *different*
+/// token, allowing chained steals (e.g., `get(1)` stealing `Math.min(`'s `)`
+/// which in turn stole `Complex.real(`'s `)`) to cascade to a Dyck-consistent
+/// fixpoint. Respects `config.max_slot_distance` and strict monotonicity.
+fn rehome_mispaired_delimiters_2d(
+    old: &Side2D<'_>,
+    new: &Side2D<'_>,
+    classifier: &UniversalDelimiterClassifier,
+    pairs: &mut [(usize, usize)],
+    config: &MultiLineConfig,
+) {
+    let ot = old.tokens;
+    let nt = new.tokens;
+    if !pairs
+        .iter()
+        .any(|&(oi, _)| is_asymmetric_delim(classifier, ot[oi]))
+    {
+        return;
+    }
+
+    let p_old = diffuse_algo::compute_delimiter_partners(ot, classifier);
+    let p_new = diffuse_algo::compute_delimiter_partners(nt, classifier);
+    let mut old_to_new: Vec<Option<usize>> = vec![None; ot.len()];
+    let mut new_to_old: Vec<Option<usize>> = vec![None; nt.len()];
+    for &(oi, ni) in pairs.iter() {
+        old_to_new[oi] = Some(ni);
+        new_to_old[ni] = Some(oi);
+    }
+
+    loop {
+        let mut changed = false;
+        for idx in 0..pairs.len() {
+            let (oi, ni) = pairs[idx];
+            if !is_asymmetric_delim(classifier, ot[oi]) {
+                continue;
+            }
+            if let Some(po) = p_old[oi]
+                && let Some(pn_true) = old_to_new[po]
+                && let Some(n_true) = p_new[pn_true]
+                && n_true != ni
+                && nt[n_true] == ot[oi]
+                && new_to_old[n_true].is_none()
+                && old.slot_of_line[old.lines[oi]].abs_diff(new.slot_of_line[new.lines[n_true]])
+                    <= config.max_slot_distance
+                && (idx == 0 || pairs[idx - 1].1 < n_true)
+                && (idx + 1 == pairs.len() || n_true < pairs[idx + 1].1)
+            {
+                pairs[idx].1 = n_true;
+                old_to_new[oi] = Some(n_true);
+                new_to_old[ni] = None;
+                new_to_old[n_true] = Some(oi);
+                changed = true;
+                continue;
+            }
+            if let Some(pn) = p_new[ni]
+                && let Some(po_true) = new_to_old[pn]
+                && let Some(o_true) = p_old[po_true]
+                && o_true != oi
+                && ot[o_true] == nt[ni]
+                && old_to_new[o_true].is_none()
+                && old.slot_of_line[old.lines[o_true]].abs_diff(new.slot_of_line[new.lines[ni]])
+                    <= config.max_slot_distance
+                && (idx == 0 || pairs[idx - 1].0 < o_true)
+                && (idx + 1 == pairs.len() || o_true < pairs[idx + 1].0)
+            {
+                pairs[idx].0 = o_true;
+                new_to_old[ni] = Some(o_true);
+                old_to_new[oi] = None;
+                old_to_new[o_true] = Some(ni);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
 }
 
 /// Pins identical leading comment-marker tokens (`///`, `//!`, `//`, `/*`, `*`,
@@ -769,5 +863,175 @@ mod tests {
             }),
             "identical `///` prefix on paired Mod slot 1 must stay same-slot Ctx"
         );
+    }
+
+    #[test]
+    fn rehome_mispaired_delimiters_2d_cascades_and_respects_guards() {
+        let one_line = ["                yield Math.min(args.get(0), args.get(1));"];
+        let four_lines = [
+            "                yield Complex.real(Math.min(",
+            "                    args.get(0).requireReal(\"min\", call.col()),",
+            "                    args.get(1).requireReal(\"min\", call.col())",
+            "                ));",
+        ];
+
+        // Forward 1×4 cascade: `get(1)`'s `)` stays on line 2, `Math.min(`'s `)`
+        // claims the first `)` on line 3, and `Complex.real(`'s `)` stays unmatched.
+        let fwd = align_lines_2d(
+            &one_line,
+            &four_lines,
+            WindowSlotMap {
+                slot_of_old: &[0],
+                slot_of_new: &[0, 1, 2, 3],
+            },
+            None,
+            &MultiLineConfig::single_construct(),
+        )
+        .expect("within cap");
+        let close_lines_fwd: Vec<(usize, usize)> = fwd
+            .pairs
+            .iter()
+            .filter(|&&(oi, _)| fwd.old.tokens[oi].text == ")")
+            .map(|&(_, ni)| (fwd.new.tokens[ni].line, fwd.new.tokens[ni].byte_start))
+            .collect();
+        // Last two matched `)` tokens on the new side must sit on line 2 (`get(1)`)
+        // and at byte 16 (first `)`) of line 3 (`Math.min`), NOT byte 17 (`Complex.real`).
+        assert_eq!(close_lines_fwd.len(), 3);
+        assert_eq!(close_lines_fwd[1].0, 2);
+        assert_eq!(close_lines_fwd[2], (3, 16));
+
+        // Exact reverse 4×1 cascade.
+        let rev = align_lines_2d(
+            &four_lines,
+            &one_line,
+            WindowSlotMap {
+                slot_of_old: &[0, 1, 2, 3],
+                slot_of_new: &[0],
+            },
+            None,
+            &MultiLineConfig::single_construct(),
+        )
+        .expect("within cap");
+        let close_lines_rev: Vec<(usize, usize)> = rev
+            .pairs
+            .iter()
+            .filter(|&&(_, ni)| rev.new.tokens[ni].text == ")")
+            .map(|&(oi, _)| (rev.old.tokens[oi].line, rev.old.tokens[oi].byte_start))
+            .collect();
+        assert_eq!(close_lines_rev.len(), 3);
+        assert_eq!(close_lines_rev[1].0, 2);
+        assert_eq!(close_lines_rev[2], (3, 16));
+
+        // Direct guard tests for `rehome_mispaired_delimiters_2d`:
+        // 1. Bracket-free fast-return leaves pairs unchanged.
+        let plain_ot = ["foo", "bar"];
+        let plain_nt = ["foo", "bar"];
+        let r_plain = 0..2;
+        let plain_old = Side2D {
+            tokens: &plain_ot,
+            lines: &[0, 0],
+            line_ranges: std::slice::from_ref(&r_plain),
+            slot_of_line: &[0],
+            depths: &[0, 0],
+            containers: &[0, 0],
+        };
+        let plain_new = Side2D {
+            tokens: &plain_nt,
+            lines: &[0, 0],
+            line_ranges: std::slice::from_ref(&r_plain),
+            slot_of_line: &[0],
+            depths: &[0, 0],
+            containers: &[0, 0],
+        };
+        let mut plain_pairs = vec![(0, 0), (1, 1)];
+        rehome_mispaired_delimiters_2d(
+            &plain_old,
+            &plain_new,
+            &UniversalDelimiterClassifier,
+            &mut plain_pairs,
+            &MultiLineConfig::default(),
+        );
+        assert_eq!(plain_pairs, vec![(0, 0), (1, 1)]);
+
+        // 2. `max_slot_distance` guard blocks rehoming across slots beyond limit.
+        let o_toks = ["f", "(", "x", ")"];
+        let _n_toks = ["g", "(", "f", "(", "x", ")", ")"];
+        // New: `(` at 1, `f` at 2, `(` at 3, `x` at 4, `)` at 5 (slot 0), `)` at 6 (slot 5).
+        // Old: `f` at 0, `(` at 1, `x` at 2, `)` at 3 (all slot 0).
+        // Pair `)` at old 3 -> new 6 (wrong outer), target is new 5 (distance 0),
+        // test symmetric old-side target beyond max_slot_distance = 1:
+        let o_far = ["g", "(", "f", "(", "x", ")", ")"];
+        let o_far_lines = [0, 0, 0, 0, 0, 0, 1];
+        let n_far_lines = [0, 0, 0, 0];
+        let far_old = Side2D {
+            tokens: &o_far,
+            lines: &o_far_lines,
+            line_ranges: &[0..6, 6..7],
+            slot_of_line: &[0, 5],
+            depths: &[0, 0, 1, 1, 2, 1, 0],
+            containers: &[0, 1, 1, 1, 1, 1, 1],
+        };
+        let r_far_new = 0..4;
+        let far_new = Side2D {
+            tokens: &o_toks,
+            lines: &n_far_lines,
+            line_ranges: std::slice::from_ref(&r_far_new),
+            slot_of_line: &[0],
+            depths: &[0, 0, 1, 0],
+            containers: &[0, 1, 1, 1],
+        };
+        // Pair old `(`(3) -> new `(`(1) (true opener of `f`), old `)`(6, slot 5) -> new `)`(3, slot 0).
+        // Wait: target old `)`(5, slot 0) has dist 0; flip slots so target old `)`(5) is slot 5.
+        let mut far_pairs = vec![(2, 0), (3, 1), (4, 2), (6, 3)];
+        let far_old_blocked = Side2D {
+            slot_of_line: &[5, 0],
+            ..far_old
+        };
+        let cfg_tight = MultiLineConfig {
+            max_slot_distance: 1,
+            ..MultiLineConfig::default()
+        };
+        // Pair (3, 1) -> (6, 3) stays put because target old idx 5 is slot 5 (dist 5 > 1).
+        rehome_mispaired_delimiters_2d(
+            &far_old_blocked,
+            &far_new,
+            &UniversalDelimiterClassifier,
+            &mut far_pairs,
+            &cfg_tight,
+        );
+        assert_eq!(far_pairs[3], (6, 3));
+
+        // 3. Strict monotonicity guard blocks moving past an adjacent matched pair.
+        let m_old = ["(", "a", ")"];
+        let m_new = ["(", "b", ")", "a", ")"];
+        let r_m_old = 0..3;
+        let r_m_new = 0..5;
+        let m_old_side = Side2D {
+            tokens: &m_old,
+            lines: &[0, 0, 0],
+            line_ranges: std::slice::from_ref(&r_m_old),
+            slot_of_line: &[0],
+            depths: &[0, 1, 0],
+            containers: &[1, 1, 1],
+        };
+        let m_new_side = Side2D {
+            tokens: &m_new,
+            lines: &[0, 0, 0, 0, 0],
+            line_ranges: std::slice::from_ref(&r_m_new),
+            slot_of_line: &[0],
+            depths: &[0, 1, 0, 0, 0],
+            containers: &[1, 1, 1, 0, 0],
+        };
+        // Pair old `(`(0)->new `(`(0), old `a`(1)->new `a`(3), old `)`(2)->new `)`(4).
+        // True new partner of new `(`(0) is new `)`(2), which is BEFORE matched `a`(3) — blocked!
+        let mut m_pairs = vec![(0, 0), (1, 3), (2, 4)];
+        rehome_mispaired_delimiters_2d(
+            &m_old_side,
+            &m_new_side,
+            &UniversalDelimiterClassifier,
+            &mut m_pairs,
+            &MultiLineConfig::default(),
+        );
+        assert_eq!(m_pairs, vec![(0, 0), (1, 3), (2, 4)]);
     }
 }
