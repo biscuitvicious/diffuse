@@ -14,6 +14,7 @@ use super::{
     makefile::MakefileState,
     markdown::{for_each_markdown_token_dyn_with_header, for_each_markdown_token_with_header},
     markup::for_each_markup_token,
+    sql::for_each_sql_token,
     table::is_line_alignment_row,
 };
 use crate::{
@@ -980,6 +981,10 @@ fn for_each_classified_token_dyn<'a>(
     }
     if matches!(profile.name, "yaml" | "toml" | "json") {
         for_each_config_token(text, profile.name, f);
+        return;
+    }
+    if profile.name == "sql" {
+        for_each_sql_token(text, profile, f);
         return;
     }
     if profile.name == "jsx" {

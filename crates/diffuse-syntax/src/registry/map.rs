@@ -5,7 +5,7 @@ use std::{ffi::OsStr, path::Path, sync::LazyLock};
 
 use crate::{
     language::{
-        c_family, config, css, go, makefile, markdown, markup, perl, python, rust, shell, web,
+        c_family, config, css, go, makefile, markdown, markup, perl, python, rust, shell, sql, web,
     },
     profile::LangProfile,
 };
@@ -400,6 +400,8 @@ pub fn fence_lang_ext(tag: &str) -> &str {
             "vue" => return "vue",
             "svelte" => return "svelte",
             "astro" => return "astro",
+            "sql" | "postgres" | "postgresql" | "pgsql" | "plpgsql" | "sqlite" | "mysql"
+            | "tsql" => return "sql",
             "ignore" | "no_run" | "should_panic" | "compile_fail" => rust_implied = true,
             "text" | "txt" | "plaintext" | "console" | "log" => return "",
             _ if p.starts_with("edition") || p.starts_with("ignore_") => rust_implied = true,
@@ -470,10 +472,11 @@ pub const REGISTERED_EXTENSIONS: &[&str] = &[
     "vue",
     "svelte",
     "astro",
+    "sql",
 ];
 
 /// Returns all distinct language profiles registered in the syntax system.
-pub fn all_registered_profiles() -> [&'static LangProfile; 22] {
+pub fn all_registered_profiles() -> [&'static LangProfile; 23] {
     static RS: LazyLock<LangProfile> = LazyLock::new(rust::profile);
     static WEB: LazyLock<LangProfile> = LazyLock::new(web::profile);
     static JSX: LazyLock<LangProfile> = LazyLock::new(web::jsx_profile);
@@ -496,10 +499,11 @@ pub fn all_registered_profiles() -> [&'static LangProfile; 22] {
     static ASTRO: LazyLock<LangProfile> = LazyLock::new(markup::astro_profile);
     static SCSS: LazyLock<LangProfile> = LazyLock::new(css::scss_profile);
     static LESS: LazyLock<LangProfile> = LazyLock::new(css::less_profile);
+    static SQL: LazyLock<LangProfile> = LazyLock::new(sql::profile);
 
     [
         &*RS, &*WEB, &*JSX, &*PY, &*SH, &*C, &*CPP, &*GO, &*MD, &*TOML, &*YAML, &*JSON, &*MAKE,
-        &*PERL, &*HTML, &*XML, &*CSS, &*VUE, &*SVELTE, &*ASTRO, &*SCSS, &*LESS,
+        &*PERL, &*HTML, &*XML, &*CSS, &*VUE, &*SVELTE, &*ASTRO, &*SCSS, &*LESS, &*SQL,
     ]
 }
 
@@ -527,6 +531,7 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
         astro,
         scss,
         less,
+        sql,
     ] = all_registered_profiles();
 
     // Fence ids are LANGUAGE names (` ```rust `); the profiles are keyed by
@@ -556,6 +561,7 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
         "vue" => Some(vue),
         "svelte" => Some(svelte),
         "astro" => Some(astro),
+        "sql" => Some(sql),
         _ => None,
     }
 }

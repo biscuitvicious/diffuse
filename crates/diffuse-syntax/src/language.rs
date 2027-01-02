@@ -19,4 +19,5 @@ pub mod perl;
 pub mod python;
 pub mod rust;
 pub mod shell;
+pub mod sql;
 pub mod web;

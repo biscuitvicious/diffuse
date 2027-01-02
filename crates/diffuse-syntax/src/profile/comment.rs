@@ -976,6 +976,19 @@ pub(crate) fn scan_line_comment_state(
         }
 
         if in_str {
+            if profile.name == "sql" {
+                if b == str_char {
+                    if i + 1 < len && bytes[i + 1] == str_char {
+                        i += 2;
+                    } else {
+                        in_str = false;
+                        i += 1;
+                    }
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
             if escaped {
                 escaped = false;
                 i += 1;
@@ -996,7 +1009,9 @@ pub(crate) fn scan_line_comment_state(
             continue;
         }
 
-        if profile.line_comment && b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+        if (profile.line_comment && b == b'/' && i + 1 < len && bytes[i + 1] == b'/')
+            || (profile.name == "sql" && b == b'-' && i + 1 < len && bytes[i + 1] == b'-')
+        {
             saw_comment = true;
             break;
         }

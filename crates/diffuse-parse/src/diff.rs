@@ -116,6 +116,7 @@ impl DiffLineParser {
                 raw_hunks: Vec::new(),
                 no_content: false,
             });
+            return Ok(());
         } else if self.cur.is_none() {
             return Ok(());
         } else if self.opts.include_raw_text {
@@ -123,90 +124,8 @@ impl DiffLineParser {
             self.cur_raw.push('\n');
         }
 
-        if let Some(mode) = line.strip_prefix("old mode ") {
-            if let Some(c) = self.cur.as_mut() {
-                c.old_mode = Some(mode.trim().to_string());
-                if c.status == FileStatus::Modified {
-                    c.status = FileStatus::ModeChanged;
-                }
-            }
-        } else if let Some(mode) = line.strip_prefix("new mode ") {
-            if let Some(c) = self.cur.as_mut() {
-                c.new_mode = Some(mode.trim().to_string());
-                if c.status == FileStatus::Modified {
-                    c.status = FileStatus::ModeChanged;
-                }
-            }
-        } else if let Some(rest) = line.strip_prefix("mode change ") {
-            if let Some(c) = self.cur.as_mut() {
-                if let Some((old_m, new_m)) = rest.split_once("->") {
-                    c.old_mode = Some(old_m.trim().to_string());
-                    c.new_mode = Some(new_m.trim().to_string());
-                } else {
-                    c.new_mode = Some(rest.trim().to_string());
-                }
-                if c.status == FileStatus::Modified {
-                    c.status = FileStatus::ModeChanged;
-                }
-            }
-        } else if line.starts_with("new file mode ") {
-            if let Some(c) = self.cur.as_mut() {
-                c.status = FileStatus::Added;
-            }
-        } else if line.starts_with("deleted file mode ") {
-            if let Some(c) = self.cur.as_mut() {
-                c.status = FileStatus::Deleted;
-            }
-        } else if line.starts_with("untracked file mode") {
-            if let Some(c) = self.cur.as_mut() {
-                c.status = FileStatus::Untracked;
-            }
-        } else if line.starts_with("unmodified file mode") || line == "unmodified file" {
-            if let Some(c) = self.cur.as_mut() {
-                c.status = FileStatus::Unmodified;
-            }
-        } else if let Some(rest) = line.strip_prefix("rename from ") {
-            if let Some(c) = self.cur.as_mut() {
-                c.old_path = Some(unquote_git_path(rest));
-                c.status = FileStatus::Renamed;
-            }
-        } else if let Some(rest) = line.strip_prefix("rename to ") {
-            if let Some(c) = self.cur.as_mut() {
-                c.path = unquote_git_path(rest);
-                c.status = FileStatus::Renamed;
-            }
-        } else if line.starts_with("GIT binary patch")
-            || line.starts_with("Binary files ")
-            || line == "Binary files differ"
-        {
-            if let Some(c) = self.cur.as_mut() {
-                c.is_binary = true;
-                if line.contains(" /dev/null and ") {
-                    c.status = FileStatus::Added;
-                } else if line.contains(" and /dev/null differ") {
-                    c.status = FileStatus::Deleted;
-                }
-                c.hunks.clear(); // binary: nothing to review
-                c.raw_hunks.clear();
-            }
-        } else if line.starts_with("+++ ") || line.starts_with("--- ") {
-            if let Some(c) = self.cur.as_mut() {
-                c.has_file_headers = true;
-            }
-            let is_new = line.starts_with("+++ ");
-            let p = hunk_path(if is_new { "+++" } else { "---" }, line);
-            if is_new {
-                if let (Some(c), Some(p)) = (self.cur.as_mut(), p) {
-                    c.path = p;
-                }
-            } else if let (Some(c), Some(p)) = (self.cur.as_mut(), p) {
-                // Deleted files have `+++ /dev/null` (no new path) — the old
-                // path is the only path; renames carry it via `rename to`.
-                if path_is_empty(&c.path) {
-                    c.path = p;
-                }
-            }
-        } else if line.starts_with("@@ ") {
+        let in_hunks = self.cur.as_ref().is_some_and(|c| !c.hunks.is_empty());
+        if line.starts_with("@@ ") {
             if let Some((old_start, old_count, new_start, new_count, section_str)) =
                 parse_hunk_header(line)
             {
@@ -239,6 +158,91 @@ impl DiffLineParser {
                         above_ctx: 0,
                         below_ctx: 0,
                     });
+                }
+            }
+        } else if !in_hunks {
+            if let Some(mode) = line.strip_prefix("old mode ") {
+                if let Some(c) = self.cur.as_mut() {
+                    c.old_mode = Some(mode.trim().to_string());
+                    if c.status == FileStatus::Modified {
+                        c.status = FileStatus::ModeChanged;
+                    }
+                }
+            } else if let Some(mode) = line.strip_prefix("new mode ") {
+                if let Some(c) = self.cur.as_mut() {
+                    c.new_mode = Some(mode.trim().to_string());
+                    if c.status == FileStatus::Modified {
+                        c.status = FileStatus::ModeChanged;
+                    }
+                }
+            } else if let Some(rest) = line.strip_prefix("mode change ") {
+                if let Some(c) = self.cur.as_mut() {
+                    if let Some((old_m, new_m)) = rest.split_once("->") {
+                        c.old_mode = Some(old_m.trim().to_string());
+                        c.new_mode = Some(new_m.trim().to_string());
+                    } else {
+                        c.new_mode = Some(rest.trim().to_string());
+                    }
+                    if c.status == FileStatus::Modified {
+                        c.status = FileStatus::ModeChanged;
+                    }
+                }
+            } else if line.starts_with("new file mode ") {
+                if let Some(c) = self.cur.as_mut() {
+                    c.status = FileStatus::Added;
+                }
+            } else if line.starts_with("deleted file mode ") {
+                if let Some(c) = self.cur.as_mut() {
+                    c.status = FileStatus::Deleted;
+                }
+            } else if line.starts_with("untracked file mode") {
+                if let Some(c) = self.cur.as_mut() {
+                    c.status = FileStatus::Untracked;
+                }
+            } else if line.starts_with("unmodified file mode") || line == "unmodified file" {
+                if let Some(c) = self.cur.as_mut() {
+                    c.status = FileStatus::Unmodified;
+                }
+            } else if let Some(rest) = line.strip_prefix("rename from ") {
+                if let Some(c) = self.cur.as_mut() {
+                    c.old_path = Some(unquote_git_path(rest));
+                    c.status = FileStatus::Renamed;
+                }
+            } else if let Some(rest) = line.strip_prefix("rename to ") {
+                if let Some(c) = self.cur.as_mut() {
+                    c.path = unquote_git_path(rest);
+                    c.status = FileStatus::Renamed;
+                }
+            } else if line.starts_with("GIT binary patch")
+                || line.starts_with("Binary files ")
+                || line == "Binary files differ"
+            {
+                if let Some(c) = self.cur.as_mut() {
+                    c.is_binary = true;
+                    if line.contains(" /dev/null and ") {
+                        c.status = FileStatus::Added;
+                    } else if line.contains(" and /dev/null differ") {
+                        c.status = FileStatus::Deleted;
+                    }
+                    c.hunks.clear(); // binary: nothing to review
+                    c.raw_hunks.clear();
+                }
+            } else if line.starts_with("+++ ") || line.starts_with("--- ") {
+                if let Some(c) = self.cur.as_mut() {
+                    c.has_file_headers = true;
+                }
+                let is_new = line.starts_with("+++ ");
+                let p = hunk_path(if is_new { "+++" } else { "---" }, line);
+                if is_new {
+                    if let (Some(c), Some(p)) = (self.cur.as_mut(), p) {
+                        c.path = p;
+                    }
+                } else if let (Some(c), Some(p)) = (self.cur.as_mut(), p) {
+                    // Deleted files have `+++ /dev/null` (no new path) — the old
+                    // path is the only path; renames carry it via `rename to`.
+                    if path_is_empty(&c.path) {
+                        c.path = p;
+                    }
                 }
             }
         } else if let Some(c) = self.cur.as_mut() {
@@ -793,5 +797,36 @@ Binary files a/old.bin and b/new.bin differ
         // Git escaped tabs, quotes, and backslashes unquote losslessly.
         let unquoted = unquote_git_path(r#""dir/a\\b\t\"c\".rs""#);
         assert_eq!(unquoted, PathBuf::from("dir/a\\b\t\"c\".rs"));
+    }
+
+    #[test]
+    fn test_hunk_body_lines_starting_with_triple_dash_or_plus() {
+        let diff = "diff --git a/queries.sql b/queries.sql\n\
+index 111..222 100644\n\
+--- a/queries.sql\n\
++++ b/queries.sql\n\
+@@ -1,1 +1,1 @@\n\
+--- old comment\n\
++++ new counter\n";
+        let files = parse_diff(diff).expect("triple-dash/plus hunk lines must parse as rows");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, Path::new("queries.sql"));
+        assert_eq!(files[0].hunks.len(), 1);
+        let rows = &files[0].hunks[0].rows;
+        assert_eq!(rows.len(), 2);
+        match &rows[0] {
+            Row::Del { line, .. } => {
+                assert_eq!(line.num, 1);
+                assert_eq!(line.text, "-- old comment");
+            }
+            other => panic!("expected Row::Del, got: {other:?}"),
+        }
+        match &rows[1] {
+            Row::Add { line, .. } => {
+                assert_eq!(line.num, 1);
+                assert_eq!(line.text, "++ new counter");
+            }
+            other => panic!("expected Row::Add, got: {other:?}"),
+        }
     }
 }

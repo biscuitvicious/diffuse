@@ -2672,6 +2672,8 @@ corpus_tests!(web_solstice_scss_2, "web/solstice-scss-2", 6);
 corpus_tests!(web_solstice_scss_3, "web/solstice-scss-3", 5);
 corpus_tests!(web_solstice_react_2, "web/solstice-react-2", 7);
 corpus_tests!(web_solstice_react_3, "web/solstice-react-3", 8);
+corpus_tests!(data_sql_2, "data/sql-2", 4);
+corpus_tests!(data_sql_3, "data/sql-3", 4);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -6063,4 +6065,121 @@ fn test_web_solstice_react_tsx_and_jsx_highlighting() {
     let ty3_rows: Vec<&OutputRow> = types3.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(has_tok(&ty3_rows, TokenColor::Regex, r#"/["\n,]/g"#));
     assert!(has_tok(&ty3_rows, TokenColor::Regex, r#"/"/g"#));
+}
+
+#[test]
+fn test_data_sql_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let has_tok = |rows: &[&OutputRow], color: TokenColor, needle: &str| {
+        rows.iter().any(|r| {
+            r.runs
+                .iter()
+                .any(|run| run.color == color && run.text.trim() == needle)
+        })
+    };
+
+    // `data/sql-2`: recursive CTE, window frames, LATERAL JSONB, GIN index, generated column.
+    let (_, r2) = cached_pipeline_output("data/sql-2");
+    let q2 = r2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("data/sql/queries.sql"))
+        .expect("queries.sql in data/sql-2");
+    let q2_rows: Vec<&OutputRow> = q2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&q2_rows, TokenColor::Keyword, "WITH RECURSIVE"));
+    assert!(has_tok(
+        &q2_rows,
+        TokenColor::Keyword,
+        "PRECEDING AND CURRENT ROW"
+    ));
+    assert!(has_tok(&q2_rows, TokenColor::Keyword, "ARRAY"));
+    assert!(has_tok(
+        &q2_rows,
+        TokenColor::Function,
+        "jsonb_array_elements"
+    ));
+    assert!(has_tok(&q2_rows, TokenColor::Default, "band"));
+    assert!(!has_tok(&q2_rows, TokenColor::Function, "band"));
+    assert!(has_tok(&q2_rows, TokenColor::Operator, "->>"));
+    assert!(has_tok(&q2_rows, TokenColor::Operator, "@>"));
+    assert!(has_tok(&q2_rows, TokenColor::Operator, "!~*"));
+
+    let s2 = r2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("data/sql/schema.sql"))
+        .expect("schema.sql in data/sql-2");
+    let s2_rows: Vec<&OutputRow> = s2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(
+        &s2_rows,
+        TokenColor::Keyword,
+        "GENERATED ALWAYS AS"
+    ));
+    assert!(has_tok(&s2_rows, TokenColor::Keyword, "STORED"));
+    assert!(has_tok(
+        &s2_rows,
+        TokenColor::Keyword,
+        "CREATE MATERIALIZED VIEW"
+    ));
+    assert!(has_tok(&s2_rows, TokenColor::Default, "gin"));
+    assert!(!has_tok(&s2_rows, TokenColor::Function, "gin"));
+
+    // `data/sql-3`: `-- /* ... */` line comment, EXPLAIN (ANALYZE, BUFFERS), literals,
+    // partitioned rollup migration, PL/pgSQL `:=` and `$$` delimiters, and Function suppression.
+    let (_, r3) = cached_pipeline_output("data/sql-3");
+    let q3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("data/sql/queries.sql"))
+        .expect("queries.sql in data/sql-3");
+    let q3_rows: Vec<&OutputRow> = q3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(
+        &q3_rows,
+        TokenColor::Comment,
+        "/* not a block comment: recursive"
+    ));
+    assert!(has_tok(&q3_rows, TokenColor::Keyword, "ANALYZE"));
+    assert!(has_tok(&q3_rows, TokenColor::Keyword, "BUFFERS"));
+    assert!(has_tok(&q3_rows, TokenColor::Keyword, "SIMILAR TO"));
+    assert!(has_tok(&q3_rows, TokenColor::Number, "1e-4"));
+    assert!(has_tok(&q3_rows, TokenColor::Number, "0x1F"));
+    assert!(has_tok(&q3_rows, TokenColor::String, "'O''Brien Dome'"));
+    assert!(has_tok(&q3_rows, TokenColor::Default, "stations"));
+    assert!(!has_tok(&q3_rows, TokenColor::Function, "stations"));
+
+    let m3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("data/sql/migrations/002_partitioned_rollup.sql"))
+        .expect("002_partitioned_rollup.sql in data/sql-3");
+    let m3_rows: Vec<&OutputRow> = m3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&m3_rows, TokenColor::Keyword, "PARTITION BY RANGE"));
+    assert!(has_tok(&m3_rows, TokenColor::Keyword, "SAVEPOINT"));
+    assert!(has_tok(&m3_rows, TokenColor::Keyword, "DECLARE"));
+    assert!(has_tok(&m3_rows, TokenColor::Keyword, "CONSTANT"));
+    assert!(has_tok(&m3_rows, TokenColor::Keyword, "RAISE EXCEPTION"));
+    assert!(has_tok(&m3_rows, TokenColor::Operator, ":="));
+    assert!(has_tok(&m3_rows, TokenColor::Punctuation, "$$"));
+    assert!(has_tok(&m3_rows, TokenColor::Punctuation, "$$;"));
+    assert!(!has_tok(&m3_rows, TokenColor::String, "$$;"));
+    assert!(has_tok(
+        &m3_rows,
+        TokenColor::Default,
+        "observations_archive"
+    ));
+    assert!(!has_tok(
+        &m3_rows,
+        TokenColor::Function,
+        "observations_archive"
+    ));
+    assert!(has_tok(
+        &m3_rows,
+        TokenColor::Function,
+        "validate_observation"
+    ));
 }

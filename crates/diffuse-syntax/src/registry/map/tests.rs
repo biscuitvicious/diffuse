@@ -268,6 +268,7 @@ fn test_builtin_rules_and_custom_rule_overrides() {
         ("mod.cts", "web"),
         ("App.jsx", "jsx"),
         ("SolarDial.tsx", "jsx"),
+        ("migrations/001_init.sql", "sql"),
         ("src/foo.c", "c"),
         ("include/foo.h", "c"),
         ("src/foo.cc", "cpp"),
@@ -344,6 +345,14 @@ fn test_builtin_rules_and_custom_rule_overrides() {
         ("tsx", "jsx"),
         ("javascript", "web"),
         ("typescript", "web"),
+        ("sql", "sql"),
+        ("postgres", "sql"),
+        ("postgresql", "sql"),
+        ("pgsql", "sql"),
+        ("plpgsql", "sql"),
+        ("sqlite", "sql"),
+        ("mysql", "sql"),
+        ("tsql", "sql"),
     ] {
         assert_eq!(
             lang_profile(alias).map(|p| p.name),

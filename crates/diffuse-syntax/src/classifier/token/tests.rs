@@ -4697,3 +4697,319 @@ fn test_jsx_tsx_multiline_state_and_generic_components() {
         comment_toks[3]
     );
 }
+
+#[test]
+fn test_sql_syntax_highlighting() {
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let joined: String = toks.iter().map(|&(_, t)| t).collect();
+        assert_eq!(joined, line, "token stream must preserve exact input bytes");
+    };
+
+    let sql = lang_profile("sql").expect("sql profile registered");
+    assert_eq!(sql.name, "sql");
+
+    for (line, expected) in [
+        (
+            r#"Create TABLE "stations" (id UUID PRIMARY KEY, name varchar(64) NOT NULL, elev NUMERIC(10, 2) DEFAULT 0, active BOOLEAN DEFAULT TRUE, meta JSONB, ts TIMESTAMPTZ);"#,
+            vec![
+                (TokenColor::Keyword, "Create"),
+                (TokenColor::Keyword, "TABLE"),
+                (TokenColor::Default, "\"stations\""),
+                (TokenColor::Type, "UUID"),
+                (TokenColor::Keyword, "PRIMARY"),
+                (TokenColor::Keyword, "KEY"),
+                (TokenColor::Type, "varchar"),
+                (TokenColor::Keyword, "NOT"),
+                (TokenColor::Literal, "NULL"),
+                (TokenColor::Type, "NUMERIC"),
+                (TokenColor::Number, "10"),
+                (TokenColor::Number, "2"),
+                (TokenColor::Keyword, "DEFAULT"),
+                (TokenColor::Number, "0"),
+                (TokenColor::Type, "BOOLEAN"),
+                (TokenColor::Literal, "TRUE"),
+                (TokenColor::Type, "JSONB"),
+                (TokenColor::Type, "TIMESTAMPTZ"),
+            ],
+        ),
+        (
+            r#"INSERT INTO stations ("station_id", name) VALUES ($1, 'O''Brien') ON CONFLICT DO UPDATE SET name = :name RETURNING id;"#,
+            vec![
+                (TokenColor::Keyword, "INSERT"),
+                (TokenColor::Keyword, "INTO"),
+                (TokenColor::Default, "\"station_id\""),
+                (TokenColor::Keyword, "VALUES"),
+                (TokenColor::Type, "$1"),
+                (TokenColor::String, "'O''Brien'"),
+                (TokenColor::Keyword, "ON"),
+                (TokenColor::Keyword, "CONFLICT"),
+                (TokenColor::Keyword, "DO"),
+                (TokenColor::Keyword, "UPDATE"),
+                (TokenColor::Keyword, "SET"),
+                (TokenColor::Type, ":name"),
+                (TokenColor::Keyword, "RETURNING"),
+            ],
+        ),
+        (
+            r#"select COUNT(*), COALESCE(elev, 0), lower(name), "a""b" FROM stations LEFT JOIN obs ON obs.sid = stations.id WHERE elev >= 1e-5 AND status <> 'off' AND id IN (1, 2) AND EXISTS (SELECT 1) GROUP BY name HAVING COUNT(*) > 0 ORDER BY name DESC LIMIT 10;"#,
+            vec![
+                (TokenColor::Keyword, "select"),
+                (TokenColor::Function, "COUNT"),
+                (TokenColor::Function, "COALESCE"),
+                (TokenColor::Function, "lower"),
+                (TokenColor::Default, "\"a\"\"b\""),
+                (TokenColor::Keyword, "LEFT"),
+                (TokenColor::Keyword, "JOIN"),
+                (TokenColor::Operator, ">="),
+                (TokenColor::Number, "1e-5"),
+                (TokenColor::Keyword, "AND"),
+                (TokenColor::Operator, "<>"),
+                (TokenColor::Keyword, "IN"),
+                (TokenColor::Keyword, "EXISTS"),
+                (TokenColor::Keyword, "GROUP"),
+                (TokenColor::Keyword, "BY"),
+                (TokenColor::Keyword, "HAVING"),
+                (TokenColor::Keyword, "ORDER"),
+                (TokenColor::Keyword, "DESC"),
+                (TokenColor::Keyword, "LIMIT"),
+            ],
+        ),
+        (
+            "SELECT payload::jsonb->'a'->>'b', tags || 'x', meta @> '{}', 0x1F, 3.14, false, null, 'café' != 'x' AND a <= b;",
+            vec![
+                (TokenColor::Operator, "::"),
+                (TokenColor::Type, "jsonb"),
+                (TokenColor::Operator, "->"),
+                (TokenColor::Operator, "->>"),
+                (TokenColor::Operator, "||"),
+                (TokenColor::Operator, "@>"),
+                (TokenColor::Number, "0x1F"),
+                (TokenColor::Number, "3.14"),
+                (TokenColor::Literal, "false"),
+                (TokenColor::Literal, "null"),
+                (TokenColor::String, "'café'"),
+                (TokenColor::Operator, "!="),
+                (TokenColor::Operator, "<="),
+                (TokenColor::Punctuation, ";"),
+            ],
+        ),
+        (
+            "SELECT 'it''s -- not comment' -- trailing note",
+            vec![
+                (TokenColor::String, "'it''s -- not comment'"),
+                (TokenColor::Comment, "-- trailing note"),
+            ],
+        ),
+        (
+            "SELECT $$dollar quoted$$, E'esc\\n', `tick_id` FROM t; /* inline */",
+            vec![
+                (TokenColor::String, "$$dollar quoted$$"),
+                (TokenColor::String, "E'esc\\n'"),
+                (TokenColor::Default, "`tick_id`"),
+                (TokenColor::Comment, "/* inline */"),
+            ],
+        ),
+        (
+            "SELECT 'unterminated",
+            vec![
+                (TokenColor::Keyword, "SELECT"),
+                (TokenColor::String, "'unterminated"),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(sql));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "SQL: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // Ensure `varchar(64)` / `NUMERIC(10, 2)` are NOT misclassified as Function.
+    let type_toks = colors_of("varchar(64) NUMERIC(10, 2)", Some(sql));
+    assert!(!type_toks.iter().any(|&(c, _)| c == TokenColor::Function));
+    // Ensure double-quoted identifiers are NOT misclassified as String.
+    let ident_toks = colors_of(r#"SELECT "station_id" FROM t;"#, Some(sql));
+    assert!(!ident_toks.iter().any(|&(c, _)| c == TokenColor::String));
+    // Ensure `::jsonb` does NOT turn `:jsonb` into a bind parameter.
+    let cast_toks = colors_of("x::jsonb", Some(sql));
+    assert!(cast_toks.contains(&(TokenColor::Operator, "::")));
+    assert!(cast_toks.contains(&(TokenColor::Type, "jsonb")));
+
+    // Multi-line comment state: `-- /*` and `'it''s /*'` must NOT open a block comment.
+    let lines = [
+        "-- /* not a block comment",
+        "SELECT 'it''s /* not a comment';",
+        "/* real block",
+        "   SELECT not_a_keyword;",
+        "*/ SELECT 1;",
+    ];
+    let states = sql.compute_block_comment_states(&lines);
+    assert_eq!(states[1].depth, 0);
+    assert_eq!(states[2].depth, 0);
+    assert_eq!(states[3].depth, 1);
+    assert_eq!(states[4].depth, 1);
+    let line_toks: Vec<Vec<(TokenColor, &str)>> = lines
+        .iter()
+        .zip(states)
+        .map(|(&line, st)| {
+            let toks: Vec<(TokenColor, &str)> = classify_line_with_state(line, Some(sql), None, st)
+                .into_iter()
+                .map(|t| (t.color, t.text))
+                .collect();
+            assert_roundtrip(line, &toks);
+            toks
+        })
+        .collect();
+    assert!(
+        line_toks[3]
+            .iter()
+            .all(|&(c, t)| c == TokenColor::Comment || t.trim().is_empty())
+    );
+    assert!(line_toks[4].contains(&(TokenColor::Comment, "*/")));
+    assert!(line_toks[4].contains(&(TokenColor::Keyword, "SELECT")));
+    assert!(line_toks[4].contains(&(TokenColor::Number, "1")));
+
+    // Polish items 1–4: PostgreSQL / PL/pgSQL keywords, `:=`, multi-line `$$` delimiters,
+    // and `Function` suppression after `TABLE`, `REFERENCES`, `INTO`, `USING`, `AS`, `ON`.
+    for (line, expected) in [
+        (
+            "ROWS BETWEEN 6 PRECEDING AND CURRENT ROW; FETCH FIRST 10 ROWS ONLY; NULLS LAST; FOLLOWING UNBOUNDED",
+            vec![
+                (TokenColor::Keyword, "PRECEDING"),
+                (TokenColor::Keyword, "CURRENT"),
+                (TokenColor::Keyword, "FIRST"),
+                (TokenColor::Keyword, "ONLY"),
+                (TokenColor::Keyword, "LAST"),
+                (TokenColor::Keyword, "FOLLOWING"),
+                (TokenColor::Keyword, "UNBOUNDED"),
+            ],
+        ),
+        (
+            "SIMILAR ARRAY WITHIN MATERIALIZED GENERATED ALWAYS STORED PARTITION BY RANGE (observed_at) LIST HASH OF FOR",
+            vec![
+                (TokenColor::Keyword, "SIMILAR"),
+                (TokenColor::Keyword, "ARRAY"),
+                (TokenColor::Keyword, "WITHIN"),
+                (TokenColor::Keyword, "MATERIALIZED"),
+                (TokenColor::Keyword, "GENERATED"),
+                (TokenColor::Keyword, "ALWAYS"),
+                (TokenColor::Keyword, "STORED"),
+                (TokenColor::Keyword, "RANGE"),
+                (TokenColor::Keyword, "LIST"),
+                (TokenColor::Keyword, "HASH"),
+                (TokenColor::Keyword, "OF"),
+                (TokenColor::Keyword, "FOR"),
+            ],
+        ),
+        (
+            "RETURNS TRIGGER LANGUAGE plpgsql BEFORE AFTER INSTEAD EACH EXECUTE SAVEPOINT RELEASE EXPLAIN (ANALYZE, BUFFERS, VERBOSE)",
+            vec![
+                (TokenColor::Keyword, "RETURNS"),
+                (TokenColor::Keyword, "LANGUAGE"),
+                (TokenColor::Keyword, "BEFORE"),
+                (TokenColor::Keyword, "AFTER"),
+                (TokenColor::Keyword, "INSTEAD"),
+                (TokenColor::Keyword, "EACH"),
+                (TokenColor::Keyword, "EXECUTE"),
+                (TokenColor::Keyword, "SAVEPOINT"),
+                (TokenColor::Keyword, "RELEASE"),
+                (TokenColor::Keyword, "ANALYZE"),
+                (TokenColor::Keyword, "BUFFERS"),
+                (TokenColor::Keyword, "VERBOSE"),
+            ],
+        ),
+        (
+            "DECLARE max_allowed CONSTANT NUMERIC := 20.0; RAISE EXCEPTION NOTICE WARNING; RETURN ELSIF LOOP WHILE EXIT PERFORM;",
+            vec![
+                (TokenColor::Keyword, "DECLARE"),
+                (TokenColor::Keyword, "CONSTANT"),
+                (TokenColor::Type, "NUMERIC"),
+                (TokenColor::Operator, ":="),
+                (TokenColor::Keyword, "RAISE"),
+                (TokenColor::Keyword, "EXCEPTION"),
+                (TokenColor::Keyword, "NOTICE"),
+                (TokenColor::Keyword, "WARNING"),
+                (TokenColor::Keyword, "RETURN"),
+                (TokenColor::Keyword, "ELSIF"),
+                (TokenColor::Keyword, "LOOP"),
+                (TokenColor::Keyword, "WHILE"),
+                (TokenColor::Keyword, "EXIT"),
+                (TokenColor::Keyword, "PERFORM"),
+            ],
+        ),
+        (
+            "AS $$",
+            vec![(TokenColor::Keyword, "AS"), (TokenColor::Punctuation, "$$")],
+        ),
+        (
+            "$$;",
+            vec![
+                (TokenColor::Punctuation, "$$"),
+                (TokenColor::Punctuation, ";"),
+            ],
+        ),
+        (
+            "CREATE TABLE IF NOT EXISTS telemetry.observations_archive (id BIGINT) REFERENCES telemetry.stations (id) INSERT INTO telemetry.observations (id) USING gin (payload) AS band(entry) ON telemetry.observations (id)",
+            vec![
+                (TokenColor::Keyword, "TABLE"),
+                (TokenColor::Keyword, "IF"),
+                (TokenColor::Keyword, "NOT"),
+                (TokenColor::Keyword, "EXISTS"),
+                (TokenColor::Default, "observations_archive"),
+                (TokenColor::Keyword, "REFERENCES"),
+                (TokenColor::Default, "stations"),
+                (TokenColor::Keyword, "INTO"),
+                (TokenColor::Default, "observations"),
+                (TokenColor::Keyword, "USING"),
+                (TokenColor::Default, "gin"),
+                (TokenColor::Keyword, "AS"),
+                (TokenColor::Default, "band"),
+                (TokenColor::Keyword, "ON"),
+            ],
+        ),
+        (
+            "CREATE OR REPLACE FUNCTION telemetry.validate_observation() EXECUTE FUNCTION telemetry.validate_observation(); LEFT JOIN LATERAL jsonb_array_elements(o.payload->'bands') AS band(entry)",
+            vec![
+                (TokenColor::Function, "validate_observation"),
+                (TokenColor::Function, "jsonb_array_elements"),
+                (TokenColor::Default, "band"),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(sql));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "SQL polish: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // Explicitly verify `$$;` is never a single String token, and `validate_observation`
+    // is classified as Function at both definition and EXECUTE FUNCTION call sites.
+    let close_toks = colors_of("$$;", Some(sql));
+    assert!(!close_toks.iter().any(|&(c, _)| c == TokenColor::String));
+    let fn_sites = colors_of(
+        "CREATE OR REPLACE FUNCTION telemetry.validate_observation() EXECUTE FUNCTION telemetry.validate_observation();",
+        Some(sql),
+    );
+    assert_eq!(
+        fn_sites
+            .iter()
+            .filter(|&&tok| tok == (TokenColor::Function, "validate_observation"))
+            .count(),
+        2
+    );
+    let table_toks = colors_of(
+        "CREATE TABLE IF NOT EXISTS telemetry.observations_archive (id BIGINT) REFERENCES telemetry.stations (id) USING gin (payload) AS band(entry) ON telemetry.observations (id)",
+        Some(sql),
+    );
+    assert!(
+        !table_toks.iter().any(|&(c, _)| c == TokenColor::Function),
+        "table/alias/index names after SQL DDL/clause keywords must not be Function: {table_toks:?}"
+    );
+}
