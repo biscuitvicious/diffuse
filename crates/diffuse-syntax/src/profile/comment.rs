@@ -1335,7 +1335,7 @@ pub(crate) fn scan_line_comment_state(
     }
     let bytes = line.as_bytes();
     let len = bytes.len();
-    let nested = profile.name == "rust";
+    let nested = matches!(profile.name, "rust" | "kotlin");
     let mut depth = state_in.depth;
     let mut is_doc = if depth > 0 { state_in.is_doc } else { false };
     let mut saw_comment = state_in.depth > 0;
@@ -1347,7 +1347,8 @@ pub(crate) fn scan_line_comment_state(
     let mut raw_hashes: Option<usize> = None;
     let mut triple_quote = state_in.triple_quote;
     let mut php_out = PhpMultilineState::None;
-    let supports_triple_quote = profile.name == "java";
+    let supports_triple_quote = matches!(profile.name, "java" | "kotlin");
+    let triple_quote_escapes = profile.name != "kotlin";
     let mut i = 0;
 
     while i < len {
@@ -1355,7 +1356,7 @@ pub(crate) fn scan_line_comment_state(
 
         if triple_quote {
             has_code = true;
-            if b == b'\\' {
+            if triple_quote_escapes && b == b'\\' {
                 i = (i + 2).min(len);
                 continue;
             }
@@ -1694,7 +1695,7 @@ pub(crate) fn strip_trailing_comments<'a>(profile: &LangProfile, line: &'a str) 
     }
     let bytes = line.as_bytes();
     let len = bytes.len();
-    let nested = profile.name == "rust";
+    let nested = matches!(profile.name, "rust" | "kotlin");
     let mut in_str = false;
     let mut str_char = b'"';
     let mut escaped = false;

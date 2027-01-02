@@ -3,7 +3,7 @@
 ## Roadmap & Status
 
 - [x] **Step 1 (Action)** — [Java profile (`.java`) and Gradle `calcus` benchmark](#step-1-action--java-profile-java-and-gradle-calcus-benchmark)
-- [ ] **Step 2 (Action)** — [Kotlin profile (`.kt`, `.kts`) and Gradle Kotlin DSL `calcus` benchmark](#step-2-action--kotlin-profile-kt-kts-and-gradle-kotlin-dsl-calcus-benchmark)
+- [x] **Step 2 (Action)** — [Kotlin profile (`.kt`, `.kts`) and Gradle Kotlin DSL `calcus` benchmark](#step-2-action--kotlin-profile-kt-kts-and-gradle-kotlin-dsl-calcus-benchmark)
 - [ ] **Step 3 (Action)** — [C# profile (`.cs`) and .NET SDK `calcus` benchmark](#step-3-action--c-profile-cs-and-net-sdk-calcus-benchmark)
 - [ ] **Step 4 (Action)** — [ASP.NET Core Razor profile (`.cshtml`, `.razor`) and `web/solstice/razor` benchmark](#step-4-action--aspnet-core-razor-profile-cshtml-razor-and-websolsticerazor-benchmark)
 - [ ] **Step 5 (Action)** — [F# profile (`.fs`, `.fsi`, `.fsx`) and .NET SDK `calcus` benchmark](#step-5-action--f-profile-fs-fsi-fsx-and-net-sdk-calcus-benchmark)

@@ -5,8 +5,8 @@ use std::{ffi::OsStr, path::Path, sync::LazyLock};
 
 use crate::{
     language::{
-        c_family, config, css, go, graphql, java, makefile, markdown, markup, perl, php, python,
-        rust, shell, sql, web,
+        c_family, config, css, go, graphql, java, kotlin, makefile, markdown, markup, perl, php,
+        python, rust, shell, sql, web,
     },
     profile::LangProfile,
 };
@@ -409,6 +409,7 @@ pub fn fence_lang_ext(tag: &str) -> &str {
             "hbs" | "handlebars" | "mustache" => return "hbs",
             "gotmpl" | "gohtml" | "tmpl" => return "gotmpl",
             "java" => return "java",
+            "kt" | "kts" | "kotlin" => return "kt",
             "ignore" | "no_run" | "should_panic" | "compile_fail" => rust_implied = true,
             "text" | "txt" | "plaintext" | "console" | "log" => return "",
             _ if p.starts_with("edition") || p.starts_with("ignore_") => rust_implied = true,
@@ -444,6 +445,8 @@ pub const REGISTERED_EXTENSIONS: &[&str] = &[
     "hpp",
     "hxx",
     "java",
+    "kt",
+    "kts",
     "go",
     "md",
     "markdown",
@@ -498,7 +501,7 @@ pub const REGISTERED_EXTENSIONS: &[&str] = &[
 ];
 
 /// Returns all distinct language profiles registered in the syntax system.
-pub fn all_registered_profiles() -> [&'static LangProfile; 30] {
+pub fn all_registered_profiles() -> [&'static LangProfile; 31] {
     static RS: LazyLock<LangProfile> = LazyLock::new(rust::profile);
     static WEB: LazyLock<LangProfile> = LazyLock::new(web::profile);
     static JSX: LazyLock<LangProfile> = LazyLock::new(web::jsx_profile);
@@ -529,11 +532,12 @@ pub fn all_registered_profiles() -> [&'static LangProfile; 30] {
     static HBS: LazyLock<LangProfile> = LazyLock::new(markup::hbs_profile);
     static GOTMPL: LazyLock<LangProfile> = LazyLock::new(markup::gotmpl_profile);
     static JAVA: LazyLock<LangProfile> = LazyLock::new(java::profile);
+    static KOTLIN: LazyLock<LangProfile> = LazyLock::new(kotlin::profile);
 
     [
         &*RS, &*WEB, &*JSX, &*PY, &*SH, &*C, &*CPP, &*GO, &*MD, &*TOML, &*YAML, &*JSON, &*MAKE,
         &*PERL, &*HTML, &*XML, &*CSS, &*VUE, &*SVELTE, &*ASTRO, &*SCSS, &*LESS, &*SQL, &*GRAPHQL,
-        &*PHP, &*PHP_CODE, &*JINJA, &*HBS, &*GOTMPL, &*JAVA,
+        &*PHP, &*PHP_CODE, &*JINJA, &*HBS, &*GOTMPL, &*JAVA, &*KOTLIN,
     ]
 }
 
@@ -569,6 +573,7 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
         hbs,
         gotmpl,
         java,
+        kotlin,
     ] = all_registered_profiles();
 
     // Fence ids are LANGUAGE names (` ```rust `); the profiles are keyed by
@@ -583,6 +588,7 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
         "sh" | "bash" | "zsh" => Some(sh),
         "c" | "h" => Some(c),
         "java" => Some(java),
+        "kt" | "kts" => Some(kotlin),
         "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => Some(cpp),
         "go" => Some(go),
         "md" | "markdown" => Some(md),

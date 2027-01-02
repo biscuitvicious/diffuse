@@ -2670,6 +2670,11 @@ corpus_tests!(calcus_java_2, "calcus/java-2", 3);
 corpus_tests!(calcus_java_3, "calcus/java-3", 3);
 corpus_tests!(calcus_java_4, "calcus/java-4", 3);
 corpus_tests!(calcus_java_5, "calcus/java-5", 15);
+corpus_tests!(calcus_kotlin_1, "calcus/kotlin-1", 8);
+corpus_tests!(calcus_kotlin_2, "calcus/kotlin-2", 3);
+corpus_tests!(calcus_kotlin_3, "calcus/kotlin-3", 3);
+corpus_tests!(calcus_kotlin_4, "calcus/kotlin-4", 3);
+corpus_tests!(calcus_kotlin_5, "calcus/kotlin-5", 13);
 corpus_tests!(web_meridian_3, "web/meridian-3", 7);
 corpus_tests!(web_meridian_4, "web/meridian-4", 8);
 corpus_tests!(web_meridian_5, "web/meridian-5", 12);
@@ -7053,4 +7058,116 @@ fn test_calcus_java_4_depth_preserving_container_lift() {
         out,
         "                return new NumberExpr([+Complex.real(]tok.value()[+)]);"
     );
+}
+
+#[test]
+fn test_calcus_kotlin_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let has_run = |rows: &[&OutputRow], color: TokenColor, needle: &str| {
+        rows.iter().any(|r| {
+            r.runs
+                .iter()
+                .any(|run| run.color == color && run.text.contains(needle))
+        })
+    };
+
+    // `calcus/java-1`: Gradle Kotlin DSL (`.kts`).
+    let (_, j1) = cached_pipeline_output("calcus/java-1");
+    let gradle = j1
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/java/build.gradle.kts"))
+        .expect("build.gradle.kts in calcus/java-1");
+    let gradle_rows: Vec<&OutputRow> = gradle.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&gradle_rows, TokenColor::Keyword, "val"));
+    assert!(has_run(&gradle_rows, TokenColor::String, "Main"));
+    assert!(has_run(&gradle_rows, TokenColor::Function, "withType"));
+
+    // `calcus/kotlin-1`: Gradle Kotlin DSL (`.kts`) with Kotlin JVM plugin.
+    let (_, r1) = cached_pipeline_output("calcus/kotlin-1");
+    let k_gradle = r1
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/kotlin/build.gradle.kts"))
+        .expect("build.gradle.kts in calcus/kotlin-1");
+    let k_gradle_rows: Vec<&OutputRow> = k_gradle.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&k_gradle_rows, TokenColor::Keyword, "val"));
+    assert!(has_run(&k_gradle_rows, TokenColor::Function, "register"));
+    assert!(has_run(&k_gradle_rows, TokenColor::Type, "JavaExec"));
+    assert!(has_run(&k_gradle_rows, TokenColor::String, "unitTest"));
+    assert!(has_run(&k_gradle_rows, TokenColor::Number, "25"));
+    assert!(has_run(&k_gradle_rows, TokenColor::Literal, "true"));
+    let k_main1 = r1
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/kotlin/src/main/kotlin/calcus/Main.kt"))
+        .expect("Main.kt in calcus/kotlin-1");
+    let k_main1_rows: Vec<&OutputRow> = k_main1.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(
+        &k_main1_rows,
+        TokenColor::Function,
+        "mutableListOf"
+    ));
+
+    // `calcus/kotlin-3`: sealed interface, data class, nested block comment, KDoc.
+    let (_, r3) = cached_pipeline_output("calcus/kotlin-3");
+    let m3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/kotlin/src/main/kotlin/calcus/Main.kt"))
+        .expect("Main.kt in calcus/kotlin-3");
+    let m3_rows: Vec<&OutputRow> = m3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&m3_rows, TokenColor::Keyword, "sealed"));
+    assert!(has_run(&m3_rows, TokenColor::Keyword, "interface"));
+    assert!(has_run(&m3_rows, TokenColor::Keyword, "data"));
+    assert!(has_run(&m3_rows, TokenColor::Keyword, "fun"));
+    assert!(has_run(&m3_rows, TokenColor::Keyword, "when"));
+    assert!(has_run(
+        &m3_rows,
+        TokenColor::Comment,
+        "Nested block comment"
+    ));
+    assert!(has_run(&m3_rows, TokenColor::Attribute, "@param"));
+    assert!(has_run(&m3_rows, TokenColor::Attribute, "@return"));
+
+    // `calcus/kotlin-4`: `operator fun`, `companion object`, extension functions, `::`.
+    let (_, r4) = cached_pipeline_output("calcus/kotlin-4");
+    let m4 = r4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/kotlin/src/main/kotlin/calcus/Main.kt"))
+        .expect("Main.kt in calcus/kotlin-4");
+    let m4_rows: Vec<&OutputRow> = m4.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&m4_rows, TokenColor::Keyword, "operator"));
+    assert!(has_run(&m4_rows, TokenColor::Keyword, "companion"));
+    assert!(has_run(&m4_rows, TokenColor::Keyword, "object"));
+    assert!(has_run(&m4_rows, TokenColor::Type, "Complex"));
+    assert!(has_run(&m4_rows, TokenColor::Type, "Double"));
+
+    // `calcus/kotlin-5`: `@get:JvmName`, `@JvmStatic`, raw triple-quoted string with `$VERSION`.
+    let (_, r5) = cached_pipeline_output("calcus/kotlin-5");
+    let c5 = r5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/kotlin/src/main/kotlin/calcus/Complex.kt"))
+        .expect("Complex.kt in calcus/kotlin-5");
+    let c5_rows: Vec<&OutputRow> = c5.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&c5_rows, TokenColor::Attribute, "@get"));
+    assert!(has_run(&c5_rows, TokenColor::Punctuation, ":"));
+    assert!(has_run(&c5_rows, TokenColor::Attribute, "JvmName"));
+    assert!(has_run(&c5_rows, TokenColor::Attribute, "@JvmStatic"));
+
+    let cli5 = r5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/kotlin/src/main/kotlin/calcus/Cli.kt"))
+        .expect("Cli.kt in calcus/kotlin-5");
+    let cli5_rows: Vec<&OutputRow> = cli5.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&cli5_rows, TokenColor::String, "USAGE:"));
+    assert!(has_run(&cli5_rows, TokenColor::Default, "VERSION"));
 }

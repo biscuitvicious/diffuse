@@ -549,6 +549,28 @@ fn test_java_profile_registration() {
 }
 
 #[test]
+fn test_kotlin_profile_registration() {
+    assert_eq!(fence_lang_ext("kt"), "kt");
+    assert_eq!(fence_lang_ext("kts"), "kt");
+    assert_eq!(fence_lang_ext("kotlin"), "kt");
+    assert_eq!(lang_profile("kt").map(|p| p.name), Some("kotlin"));
+    assert_eq!(lang_profile("kts").map(|p| p.name), Some("kotlin"));
+    assert_eq!(lang_profile("kotlin").map(|p| p.name), Some("kotlin"));
+    assert_eq!(
+        lang_profile_for_path("src/Main.kt").map(|p| p.name),
+        Some("kotlin")
+    );
+    assert_eq!(
+        lang_profile_for_path("build.gradle.kts").map(|p| p.name),
+        Some("kotlin")
+    );
+    assert_eq!(
+        lang_profile_for_path("settings.gradle.kts").map(|p| p.name),
+        Some("kotlin")
+    );
+}
+
+#[test]
 fn test_html_template_profile_registration() {
     for (ext, expected) in [
         ("jinja", "jinja"),

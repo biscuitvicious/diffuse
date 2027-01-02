@@ -44,7 +44,13 @@ pub struct LangProfile {
     pub line_comment: bool,
     /// `/* ... */` block comment.
     pub block_comment: bool,
-    /// Capitalized identifiers are types (Rust/TS/C/Go...).
+    /// Capitalized identifiers classify uniformly as
+    /// [`crate::color::TokenColor::Type`] (Rust/TS/C/Go...), encompassing
+    /// types, enum variants, and uppercase named constants. A distinct constant
+    /// token class is intentionally omitted because stateless lexical
+    /// classification cannot reliably disambiguate single-letter symbols
+    /// (`I`, `E`, `T`), all-caps acronyms (`EOF`, `IO`, `URL`), and type
+    /// parameters.
     pub types_by_case: bool,
     /// The FENCE: a full-line pattern (the last capture group = the region
     /// language, possibly empty) that toggles a SYNTAX REGION — the span of

@@ -149,7 +149,7 @@ The engine emits compact semantic color codes defined in [`crates/diffuse-syntax
 | **`att`** | Syntax | Attributes, annotations, decorators, and compiler directives (`#[test]`, `[[nodiscard]]`, `@Override`, `//go:build`). |
 | **`kw`** | Syntax | Control flow, language keywords, and preprocessor directives (`fn`, `pub`, `match`, `#include`). |
 | **`fn`** | Syntax | Function, method, and macro identifiers. |
-| **`ty`** | Syntax | Type names, structs, traits, and primitive types. |
+| **`ty`** | Syntax | Type names, structs, traits, primitive types, and uppercase-initial named constants or enum variants (see note below). |
 | **`str`** | Syntax | String literals. |
 | **`chr`** | Syntax | Single-character literals (e.g. `'c'`, `'\n'`). |
 | **`rgx`** | Syntax | Regular expression literals (e.g. `/[a-z]+/gi`). |
@@ -169,6 +169,18 @@ The engine emits compact semantic color codes defined in [`crates/diffuse-syntax
 | **`lbd`** | Markdown | Markdown link formatting brackets (`[`, `]`, `(`, `)`). |
 | **`qbd`** | Markdown | Markdown blockquote vertical indent bars. |
 | **`fbd`** | Markdown | Fenced code block delimiters (```` ``` ````). |
+
+### Unified `ty` Classification for Types and Named Constants
+
+The wire contract intentionally omits a distinct token color for named constants. *diffuse* performs stateless, line-oriented lexical classification without a symbol table or type resolver; under language profiles with `types_by_case = true`, uppercase-initial identifiers are classified uniformly as `ty`, encompassing nominal types, enum variants, and named constants.
+
+Distinguishing types from constants purely from lexical form is inherently ambiguous:
+
+- Single-letter uppercase identifiers (`I`, `E`, `T`) serve both as mathematical or sentinel constants and as generic type parameters.
+- All-caps acronyms (`EOF`, `PI`, `IO`, `URL`, `AST`) collide across constants, enum variants, module identifiers, and type names.
+- Restricting a separate constant class to underscore-delimited `SCREAMING_SNAKE_CASE` would arbitrarily split closely related constants (for example, `PI` versus `MAX_PRECISION`), and declaration-site keywords (`const`, `static final`, `#define`) cannot propagate to use sites without semantic resolution.
+
+Unifying uppercase-initial identifiers under `ty` preserves cross-language consistency and keeps the semantic palette deterministic.
 
 ---
 

@@ -166,13 +166,17 @@ fn is_fn_decl_keyword(profile: &LangProfile, tok: &str) -> bool {
         "web" | "jsx" => tok == "function",
         "go" => tok == "func",
         "shell" => tok == "function",
+        "kotlin" => tok == "fun",
         _ => false,
     }
 }
 
 #[inline]
 fn supports_angle_generics(profile: &LangProfile) -> bool {
-    matches!(profile.name, "rust" | "cpp" | "web" | "jsx" | "c" | "java")
+    matches!(
+        profile.name,
+        "rust" | "cpp" | "web" | "jsx" | "c" | "java" | "kotlin"
+    )
 }
 
 #[inline]
@@ -345,7 +349,7 @@ fn scan_generic_angle_group(
     out: &mut Vec<(usize, usize)>,
 ) -> Option<usize> {
     let n = bytes.len();
-    let nested_block = profile.name == "rust";
+    let nested_block = matches!(profile.name, "rust" | "kotlin");
     let mut open_stack = vec![open_idx];
     let mut local_pairs = Vec::new();
     let mut paren_depth = 0usize;
@@ -446,7 +450,7 @@ fn find_generic_angle_brackets(text: &str, profile: &LangProfile) -> Vec<(usize,
     }
     let bytes = text.as_bytes();
     let n = bytes.len();
-    let nested_block = profile.name == "rust";
+    let nested_block = matches!(profile.name, "rust" | "kotlin");
     let mut out = Vec::new();
     let mut i = 0usize;
 
@@ -505,11 +509,16 @@ fn is_generic_call_after_ident(
         }
         return false;
     }
-    if matches!(profile.name, "cpp" | "web" | "jsx" | "c") {
+    if matches!(profile.name, "cpp" | "web" | "jsx" | "c" | "kotlin") {
         if bytes.get(end) == Some(&b'<')
             && let Some((_, gt)) = generic_pairs.iter().copied().find(|&(lt, _)| lt == end)
         {
-            return bytes.get(gt + 1) == Some(&b'(');
+            if bytes.get(gt + 1) == Some(&b'(') {
+                return true;
+            }
+            if profile.name == "kotlin" && skip_hws(&text[gt + 1..]).starts_with('{') {
+                return true;
+            }
         }
         return false;
     }
@@ -761,7 +770,7 @@ fn classify_attr_token(
             if *expect_ident && is_ident_token(tok) {
                 *expect_ident = false;
                 Some(TokenColor::Attribute)
-            } else if !*expect_ident && tok == "." {
+            } else if !*expect_ident && (tok == "." || tok == ":") {
                 *expect_ident = true;
                 Some(TokenColor::Punctuation)
             } else {
@@ -911,12 +920,13 @@ fn for_each_classified_token_dyn<'a>(
     let text = if profile.is_markup() {
         for_each_markup_token(text, profile.name, block_comment_state.markup, f);
         return;
-    } else if profile.name == "java" && block_comment_state.triple_quote {
+    } else if matches!(profile.name, "java" | "kotlin") && block_comment_state.triple_quote {
         let bytes = text.as_bytes();
+        let allow_escapes = profile.name == "java";
         let mut j = 0usize;
         let mut closed_at = None;
         while j < bytes.len() {
-            if bytes[j] == b'\\' {
+            if allow_escapes && bytes[j] == b'\\' {
                 j = (j + 2).min(bytes.len());
                 continue;
             }
@@ -927,14 +937,20 @@ fn for_each_classified_token_dyn<'a>(
             j += 1;
         }
         if let Some(end) = closed_at {
-            f(ClassifiedToken {
-                color: TokenColor::String,
-                sgr: None,
-                text: &text[..end],
-            });
+            if profile.name == "kotlin" {
+                emit_kotlin_string_literal(&text[..end], false, profile, header_hint, f);
+            } else {
+                f(ClassifiedToken {
+                    color: TokenColor::String,
+                    sgr: None,
+                    text: &text[..end],
+                });
+            }
             if end < text.len() {
                 for_each_code_token(&text[end..], profile, header_hint, f);
             }
+        } else if profile.name == "kotlin" {
+            emit_kotlin_string_literal(text, false, profile, header_hint, f);
         } else {
             f(ClassifiedToken {
                 color: TokenColor::String,
@@ -1017,7 +1033,7 @@ fn for_each_classified_token_dyn<'a>(
             }
         }
     } else if block_comment_state.depth > 0 && profile.block_comment {
-        let nested = profile.name == "rust";
+        let nested = matches!(profile.name, "rust" | "kotlin");
         let comment_end =
             scan_block_comment_continuation_end(text, block_comment_state.depth, nested);
         let comment_slice = &text[..comment_end];
@@ -1153,6 +1169,109 @@ fn emit_js_template_literal<'a>(
     }
 }
 
+/// Emit a Kotlin string literal (`"..."` or `"""..."""` / continuation),
+/// splitting `${...}` and `$ident` interpolations into `Punctuation`
+/// delimiters and classified inner tokens. Backslash escapes (`\$`) are only
+/// respected when `allow_escapes` is true (double-quoted strings).
+fn emit_kotlin_string_literal<'a>(
+    tok: &'a str,
+    allow_escapes: bool,
+    profile: &LangProfile,
+    header_hint: HeaderHint<'_>,
+    f: &mut dyn FnMut(ClassifiedToken<'a>),
+) {
+    let bytes = tok.as_bytes();
+    let n = bytes.len();
+    let (scan_start, scan_end) =
+        if allow_escapes && n >= 2 && bytes[0] == b'"' && bytes[n - 1] == b'"' {
+            (1usize, n - 1)
+        } else {
+            (0usize, n)
+        };
+    let mut seg_start = 0usize;
+    let mut i = scan_start;
+    while i < scan_end {
+        let b = bytes[i];
+        if allow_escapes && b == b'\\' {
+            let step = tok[i + 1..].chars().next().map_or(1, char::len_utf8);
+            i = (i + 1 + step).min(scan_end);
+            continue;
+        }
+        if b == b'$' {
+            if i + 1 < scan_end
+                && bytes[i + 1] == b'{'
+                && let Some(close) = find_js_template_expr_end_bytes(bytes, i + 1)
+                && close < scan_end
+            {
+                if i > seg_start {
+                    f(ClassifiedToken {
+                        color: TokenColor::String,
+                        sgr: None,
+                        text: &tok[seg_start..i],
+                    });
+                }
+                f(ClassifiedToken {
+                    color: TokenColor::Punctuation,
+                    sgr: None,
+                    text: &tok[i..i + 2],
+                });
+                let inner = &tok[i + 2..close];
+                if !inner.is_empty() {
+                    for_each_code_token(inner, profile, header_hint, f);
+                }
+                f(ClassifiedToken {
+                    color: TokenColor::Punctuation,
+                    sgr: None,
+                    text: &tok[close..close + 1],
+                });
+                i = close + 1;
+                seg_start = i;
+                continue;
+            }
+            if let Some(first) = tok[i + 1..scan_end].chars().next()
+                && (first.is_alphabetic() || first == '_')
+            {
+                let mut end = i + 1 + first.len_utf8();
+                while end < scan_end
+                    && let Some(ch) = tok[end..scan_end].chars().next()
+                    && (ch.is_alphanumeric() || ch == '_')
+                {
+                    end += ch.len_utf8();
+                }
+                if i > seg_start {
+                    f(ClassifiedToken {
+                        color: TokenColor::String,
+                        sgr: None,
+                        text: &tok[seg_start..i],
+                    });
+                }
+                f(ClassifiedToken {
+                    color: TokenColor::Punctuation,
+                    sgr: None,
+                    text: &tok[i..i + 1],
+                });
+                f(ClassifiedToken {
+                    color: TokenColor::Default,
+                    sgr: None,
+                    text: &tok[i + 1..end],
+                });
+                i = end;
+                seg_start = i;
+                continue;
+            }
+        }
+        let step = tok[i..].chars().next().map_or(1, char::len_utf8);
+        i += step;
+    }
+    if seg_start < n {
+        f(ClassifiedToken {
+            color: TokenColor::String,
+            sgr: None,
+            text: &tok[seg_start..],
+        });
+    }
+}
+
 pub(super) fn for_each_code_token<'a>(
     text: &'a str,
     profile: &LangProfile,
@@ -1250,6 +1369,13 @@ pub(super) fn for_each_code_token<'a>(
             return;
         }
 
+        if profile.name == "kotlin" && tok.starts_with('"') && tok.contains('$') {
+            let is_raw = tok.starts_with("\"\"\"");
+            emit_kotlin_string_literal(tok, !is_raw, profile, header_hint, f);
+            last = end;
+            return;
+        }
+
         let is_ws = tok.chars().all(char::is_whitespace);
         let color = if let Some(c) = make_state
             .as_mut()
@@ -1296,7 +1422,12 @@ pub(super) fn for_each_code_token<'a>(
             TokenColor::Attribute
         } else if has_at_attr
             && tok == "@"
-            && is_leading_hws(text, start)
+            && (is_leading_hws(text, start)
+                || (profile.name == "kotlin"
+                    && text[..start]
+                        .chars()
+                        .next_back()
+                        .is_none_or(|c| !c.is_alphanumeric() && c != '_')))
             && next.is_some_and(|c| c.is_alphabetic() || c == '_')
         {
             attr_state = Some(AttrState::At { expect_ident: true });

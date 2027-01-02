@@ -6229,3 +6229,318 @@ fn test_java_syntax_highlighting() {
         );
     }
 }
+
+#[test]
+fn test_kotlin_syntax_highlighting() {
+    let kt = lang_profile("kt").expect("kotlin profile registered");
+    assert_eq!(kt.name, "kotlin");
+
+    let assert_has = |line: &str, expected: &[(TokenColor, &str)]| {
+        let toks = colors_of(line, Some(kt));
+        let joined: String = toks.iter().map(|(_, s)| *s).collect();
+        assert_eq!(joined, line, "roundtrip mismatch for {line:?}");
+        for &(color, text) in expected {
+            assert!(
+                toks.contains(&(color, text)),
+                "expected ({color:?}, {text:?}) in {toks:?} for line {line:?}"
+            );
+        }
+    };
+
+    // Keywords, literals, builtin types, and `fun` declaration name highlighting.
+    assert_has(
+        "package calcus; import kotlin.math.PI",
+        &[
+            (TokenColor::Keyword, "package"),
+            (TokenColor::Keyword, "import"),
+        ],
+    );
+    assert_has(
+        "sealed interface Expr; data class Num(val v: Double) : Expr; object Empty",
+        &[
+            (TokenColor::Keyword, "sealed"),
+            (TokenColor::Keyword, "interface"),
+            (TokenColor::Keyword, "data"),
+            (TokenColor::Keyword, "class"),
+            (TokenColor::Keyword, "val"),
+            (TokenColor::Keyword, "object"),
+            (TokenColor::Type, "Expr"),
+            (TokenColor::Type, "Num"),
+            (TokenColor::Type, "Double"),
+            (TokenColor::Type, "Empty"),
+        ],
+    );
+    assert_has(
+        "companion object { suspend inline fun <reified T> parse(x: List<T>): T where T : Any { return x.first() } }",
+        &[
+            (TokenColor::Keyword, "companion"),
+            (TokenColor::Keyword, "suspend"),
+            (TokenColor::Keyword, "inline"),
+            (TokenColor::Keyword, "fun"),
+            (TokenColor::Keyword, "reified"),
+            (TokenColor::Keyword, "where"),
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Punctuation, ">"),
+            (TokenColor::Type, "List"),
+            (TokenColor::Type, "Any"),
+            (TokenColor::Function, "parse"),
+        ],
+    );
+    assert_has(
+        "override lateinit var name: String; typealias Fn = (Int) -> Unit; val ok = true && false && null != x",
+        &[
+            (TokenColor::Keyword, "override"),
+            (TokenColor::Keyword, "lateinit"),
+            (TokenColor::Keyword, "var"),
+            (TokenColor::Keyword, "typealias"),
+            (TokenColor::Type, "String"),
+            (TokenColor::Type, "Int"),
+            (TokenColor::Type, "Unit"),
+            (TokenColor::Literal, "true"),
+            (TokenColor::Literal, "false"),
+            (TokenColor::Literal, "null"),
+            (TokenColor::Operator, "-"),
+            (TokenColor::Operator, ">"),
+        ],
+    );
+    assert_has(
+        "fun evaluate(args: List<Double>): Double = when (val x = args.get(0)) { in 0..10 -> x; is Double -> x as Double; else -> by }",
+        &[
+            (TokenColor::Function, "evaluate"),
+            (TokenColor::Keyword, "when"),
+            (TokenColor::Function, "get"),
+            (TokenColor::Keyword, "in"),
+            (TokenColor::Keyword, "is"),
+            (TokenColor::Keyword, "as"),
+            (TokenColor::Keyword, "by"),
+            (TokenColor::Operator, "."),
+        ],
+    );
+
+    // Annotations including use-site targets and inline parameter annotations; labels are NOT attributes.
+    assert_has(
+        "@JvmStatic fun setup() {}",
+        &[
+            (TokenColor::Attribute, "@"),
+            (TokenColor::Attribute, "JvmStatic"),
+            (TokenColor::Function, "setup"),
+        ],
+    );
+    assert_has(
+        r#"@get:JvmName("getValue") val v: Int = 1"#,
+        &[
+            (TokenColor::Attribute, "@"),
+            (TokenColor::Attribute, "get"),
+            (TokenColor::Punctuation, ":"),
+            (TokenColor::Attribute, "JvmName"),
+            (TokenColor::String, r#""getValue""#),
+            (TokenColor::Keyword, "val"),
+        ],
+    );
+    assert_has(
+        r#"@file:Suppress("UNUSED")"#,
+        &[
+            (TokenColor::Attribute, "@"),
+            (TokenColor::Attribute, "file"),
+            (TokenColor::Punctuation, ":"),
+            (TokenColor::Attribute, "Suppress"),
+            (TokenColor::String, r#""UNUSED""#),
+        ],
+    );
+    assert_has(
+        r#"fun f(@Suppress("X") a: Int) = a"#,
+        &[
+            (TokenColor::Attribute, "@"),
+            (TokenColor::Attribute, "Suppress"),
+            (TokenColor::String, r#""X""#),
+            (TokenColor::Type, "Int"),
+        ],
+    );
+    let label_toks = colors_of("return@loop this@Outer", Some(kt));
+    assert!(
+        !label_toks.iter().any(|(c, _)| *c == TokenColor::Attribute),
+        "labels must not highlight as Attribute: {label_toks:?}"
+    );
+
+    // Nested block comments (single-line and multi-line).
+    assert_has(
+        "/* outer /* inner */ still comment */ val x = 1",
+        &[
+            (TokenColor::Comment, "/* outer /* inner */ still comment */"),
+            (TokenColor::Keyword, "val"),
+            (TokenColor::Number, "1"),
+        ],
+    );
+    let nc_lines = [
+        "/* outer",
+        "   /* inner */",
+        "   still comment */",
+        "val x = 1",
+    ];
+    let nc_states = kt.compute_block_comment_states(&nc_lines);
+    assert_eq!(nc_states[1].depth, 1);
+    assert_eq!(nc_states[2].depth, 1);
+    assert_eq!(nc_states[3].depth, 0);
+    assert_eq!(
+        classify_line_with_state(nc_lines[2], Some(kt), None, nc_states[2])
+            .into_iter()
+            .map(|t| (t.color, t.text))
+            .collect::<Vec<_>>(),
+        vec![
+            (TokenColor::Default, "   "),
+            (TokenColor::Comment, "still comment */"),
+        ]
+    );
+
+    // KDoc `@param` tags.
+    let doc_lines = ["/**", " * @param value Input value.", " */"];
+    let doc_states = kt.compute_block_comment_states(&doc_lines);
+    let doc_toks: Vec<(TokenColor, &str)> =
+        classify_line_with_state(doc_lines[1], Some(kt), None, doc_states[1])
+            .into_iter()
+            .map(|t| (t.color, t.text))
+            .collect();
+    assert!(doc_toks.contains(&(TokenColor::Attribute, "@param")));
+    assert!(doc_toks.contains(&(TokenColor::Default, "value")));
+
+    // Raw triple-quoted strings (literal backslashes + multi-line interpolation).
+    let raw_single = r#"val p = """\""" + 1"#;
+    assert_has(
+        raw_single,
+        &[
+            (TokenColor::String, r#""""\""""#),
+            (TokenColor::Operator, "+"),
+            (TokenColor::Number, "1"),
+        ],
+    );
+    let tb_lines = [
+        r#"val usage = """"#,
+        "usage: $name ${x + 1}",
+        r#"path C:\tmp\file"#,
+        r#"""".trimIndent()"#,
+        "val done = true",
+    ];
+    let tb_states = kt.compute_block_comment_states(&tb_lines);
+    assert!(!tb_states[0].triple_quote);
+    assert!(tb_states[1].triple_quote);
+    assert!(tb_states[2].triple_quote);
+    assert!(tb_states[3].triple_quote);
+    assert!(!tb_states[4].triple_quote);
+    let tb1: Vec<(TokenColor, &str)> =
+        classify_line_with_state(tb_lines[1], Some(kt), None, tb_states[1])
+            .into_iter()
+            .map(|t| (t.color, t.text))
+            .collect();
+    assert!(tb1.contains(&(TokenColor::Punctuation, "$")));
+    assert!(tb1.contains(&(TokenColor::Default, "name")));
+    assert!(tb1.contains(&(TokenColor::Punctuation, "${")));
+    assert!(tb1.contains(&(TokenColor::Number, "1")));
+    assert!(tb1.contains(&(TokenColor::Punctuation, "}")));
+    let tb3: Vec<(TokenColor, &str)> =
+        classify_line_with_state(tb_lines[3], Some(kt), None, tb_states[3])
+            .into_iter()
+            .map(|t| (t.color, t.text))
+            .collect();
+    assert!(tb3.contains(&(TokenColor::Function, "trimIndent")));
+
+    // Double-quoted string interpolation (including nested quotes inside `${...}` and `\$lit`).
+    assert_has(
+        r#"val s = "hello $name, ${a + map["k"]}, \$lit""#,
+        &[
+            (TokenColor::String, r#""hello "#),
+            (TokenColor::Punctuation, "$"),
+            (TokenColor::Default, "name"),
+            (TokenColor::Punctuation, "${"),
+            (TokenColor::String, r#""k""#),
+            (TokenColor::Punctuation, "}"),
+            (TokenColor::String, r#", \$lit""#),
+        ],
+    );
+
+    // Operators and numeric literals (ASCII and Unicode).
+    let op_toks = colors_of(
+        "val r = a?.b ?: c!!; val fnRef = ::parse; val eq = a === b || a !== b; val rng = 0..<n",
+        Some(kt),
+    );
+    for (op, expected_color) in [
+        ("?", TokenColor::Operator),
+        ("!", TokenColor::Operator),
+        ("=", TokenColor::Operator),
+        ("|", TokenColor::Operator),
+        (".", TokenColor::Operator),
+        ("<", TokenColor::Operator),
+    ] {
+        assert!(
+            op_toks.contains(&(expected_color, op)),
+            "expected ({expected_color:?}, {op:?}) in {op_toks:?}"
+        );
+    }
+    for line in [
+        "val a = 1_000_000L; val b = 0xFF_EC; val c = 0b1010_0101; val d = 1.5f; val e = 42u; val f = 42UL; val r = 1..10",
+        "val a = 1_000_000L; val b = 0xFF_EC; val c = 0b1010_0101; val d = 1.5f; val e = 42u; val f = 42UL; val r = 1..10 // café",
+    ] {
+        assert_has(
+            line,
+            &[
+                (TokenColor::Number, "1_000_000L"),
+                (TokenColor::Number, "0xFF_EC"),
+                (TokenColor::Number, "0b1010_0101"),
+                (TokenColor::Number, "1.5f"),
+                (TokenColor::Number, "42u"),
+                (TokenColor::Number, "42UL"),
+                (TokenColor::Number, "1"),
+                (TokenColor::Operator, "."),
+                (TokenColor::Number, "10"),
+            ],
+        );
+    }
+
+    // Generic function calls (including nested/nullable type args and trailing lambdas).
+    assert_has(
+        "val tokens = mutableListOf<Token>()",
+        &[
+            (TokenColor::Function, "mutableListOf"),
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Type, "Token"),
+            (TokenColor::Punctuation, ">"),
+        ],
+    );
+    assert_has(
+        r#"tasks.register<JavaExec>("unitTest")"#,
+        &[
+            (TokenColor::Function, "register"),
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Type, "JavaExec"),
+            (TokenColor::Punctuation, ">"),
+        ],
+    );
+    assert_has(
+        "val m = mutableMapOf<String, List<Token?>>()",
+        &[
+            (TokenColor::Function, "mutableMapOf"),
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Type, "String"),
+            (TokenColor::Type, "List"),
+            (TokenColor::Type, "Token"),
+            (TokenColor::Punctuation, ">"),
+        ],
+    );
+    assert_has(
+        r#"val xs = buildList<String> { add("a") }"#,
+        &[
+            (TokenColor::Function, "buildList"),
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Type, "String"),
+            (TokenColor::Punctuation, ">"),
+            (TokenColor::Function, "add"),
+        ],
+    );
+    assert_has(
+        "if (a < b && c > d) {",
+        &[
+            (TokenColor::Default, "a"),
+            (TokenColor::Operator, "<"),
+            (TokenColor::Operator, ">"),
+        ],
+    );
+}

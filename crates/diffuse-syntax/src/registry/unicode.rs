@@ -130,6 +130,31 @@ pub(super) fn scan_dstr(chars: &[(usize, char)], i: usize) -> usize {
     scan_quoted(chars, i, '"').unwrap_or(i + 1)
 }
 
+/// Kotlin double-quoted string with `${...}` interpolation support.
+pub(super) fn scan_kotlin_dstr(chars: &[(usize, char)], i: usize) -> usize {
+    let n = chars.len();
+    let mut j = i + 1;
+    while j < n {
+        let c = chars[j].1;
+        if c == '\\' {
+            j += 2;
+        } else if c == '$'
+            && j + 1 < n
+            && chars[j + 1].1 == '{'
+            && let Some(close) = find_js_template_expr_end(chars, j + 1)
+        {
+            j = close + 1;
+        } else if c == '"' {
+            return j + 1;
+        } else if c == '\n' {
+            return j;
+        } else {
+            j += 1;
+        }
+    }
+    n
+}
+
 /// Single-line triple-quoted Python string (`"""..."""` or `'''...'''`).
 /// Returns `None` if unterminated before end of line.
 pub(super) fn scan_triple_quoted(chars: &[(usize, char)], i: usize, quote: char) -> Option<usize> {
@@ -322,9 +347,10 @@ pub(super) fn scan_hex(chars: &[(usize, char)], i: usize) -> Option<usize> {
 /// before an ascii non-word char wins. If even the bare digit run fails the
 /// trailing `\b` (a word char immediately follows, e.g. `5x`), the whole
 /// num fails → the single digit is `.` (`RE_OTHER`).
-/// Scan a Java numeric literal (`0x`/`0X`, `0b`/`0B`, decimals, floats,
-/// exponents, `_` separators, and `l`/`L`/`f`/`F`/`d`/`D` suffixes) on Unicode lines.
-pub(super) fn scan_java_number(chars: &[(usize, char)], i: usize) -> usize {
+/// Scan a Java or Kotlin numeric literal (`0x`/`0X`, `0b`/`0B`, decimals,
+/// floats, exponents, `_` separators, and `l`/`L`/`f`/`F`/`d`/`D` suffixes;
+/// `u`/`U`/`uL`/`UL` unsigned suffixes when `allow_unsigned` is set) on Unicode lines.
+pub(super) fn scan_java_number(chars: &[(usize, char)], i: usize, allow_unsigned: bool) -> usize {
     let n = chars.len();
     if chars[i].1 == '0' && i + 1 < n {
         match chars[i + 1].1 {
@@ -334,6 +360,9 @@ pub(super) fn scan_java_number(chars: &[(usize, char)], i: usize) -> usize {
                     j += 1;
                 }
                 if j > i + 2 {
+                    if j < n && allow_unsigned && matches!(chars[j].1, 'u' | 'U') {
+                        j += 1;
+                    }
                     if j < n && matches!(chars[j].1, 'l' | 'L') {
                         j += 1;
                     }
@@ -349,6 +378,9 @@ pub(super) fn scan_java_number(chars: &[(usize, char)], i: usize) -> usize {
                     j += 1;
                 }
                 if j > i + 2 {
+                    if j < n && allow_unsigned && matches!(chars[j].1, 'u' | 'U') {
+                        j += 1;
+                    }
                     if j < n && matches!(chars[j].1, 'l' | 'L') {
                         j += 1;
                     }
@@ -392,8 +424,17 @@ pub(super) fn scan_java_number(chars: &[(usize, char)], i: usize) -> usize {
     }
     if end < n {
         let s = chars[end].1;
-        if matches!(s, 'f' | 'F' | 'd' | 'D') || (!is_float && matches!(s, 'l' | 'L')) {
+        if matches!(s, 'f' | 'F') || (!allow_unsigned && matches!(s, 'd' | 'D')) {
             end += 1;
+        } else if !is_float {
+            if allow_unsigned && matches!(s, 'u' | 'U') {
+                end += 1;
+                if end < n && matches!(chars[end].1, 'l' | 'L') {
+                    end += 1;
+                }
+            } else if matches!(s, 'l' | 'L') {
+                end += 1;
+            }
         }
     }
     if end >= n || !is_word_char(chars[end].1) {

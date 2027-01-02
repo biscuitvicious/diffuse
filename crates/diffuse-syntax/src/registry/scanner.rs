@@ -6,8 +6,8 @@ use crate::profile::{
 
 use super::unicode::{
     scan_block, scan_bt, scan_dstr, scan_hex, scan_ident, scan_java_number, scan_js_template,
-    scan_num_or_other, scan_python_prefixed_str, scan_quoted, scan_rust_raw, scan_single_quote,
-    scan_slash_regex, scan_to_eol, scan_triple_quoted, scan_ws,
+    scan_kotlin_dstr, scan_num_or_other, scan_python_prefixed_str, scan_quoted, scan_rust_raw,
+    scan_single_quote, scan_slash_regex, scan_to_eol, scan_triple_quoted, scan_ws,
 };
 
 #[inline]
@@ -64,7 +64,7 @@ pub fn for_each_syntax_token_span(
     profile: &LangProfile,
     mut f: impl FnMut(usize, usize),
 ) {
-    let nested = profile.name == "rust";
+    let nested = matches!(profile.name, "rust" | "kotlin");
     let is_web = matches!(profile.name, "web" | "jsx");
     let mut allow_regex = true;
     if text.is_ascii() {
@@ -117,18 +117,25 @@ pub fn for_each_syntax_token_span(
                 end
             } else if b == b'"' {
                 next_allow_regex = false;
-                if (profile.python_prefixed_strings || profile.name == "java")
+                if (profile.python_prefixed_strings || matches!(profile.name, "java" | "kotlin"))
                     && i + 2 < n
                     && bytes[i + 1] == b'"'
                     && bytes[i + 2] == b'"'
                 {
-                    scan_triple_quoted_bytes(bytes, i, b'"').unwrap_or_else(|| {
-                        if profile.name == "java" {
+                    let res = if profile.name == "kotlin" {
+                        scan_raw_triple_quoted_bytes(bytes, i, b'"')
+                    } else {
+                        scan_triple_quoted_bytes(bytes, i, b'"')
+                    };
+                    res.unwrap_or_else(|| {
+                        if matches!(profile.name, "java" | "kotlin") {
                             scan_to_eol_bytes(bytes, i)
                         } else {
                             scan_dstr_bytes(bytes, i)
                         }
                     })
+                } else if profile.name == "kotlin" {
+                    scan_kotlin_dstr_bytes(bytes, i)
                 } else {
                     scan_dstr_bytes(bytes, i)
                 }
@@ -151,9 +158,9 @@ pub fn for_each_syntax_token_span(
                 } else {
                     scan_bt_bytes(bytes, i)
                 }
-            } else if profile.name == "java" && b.is_ascii_digit() {
+            } else if matches!(profile.name, "java" | "kotlin") && b.is_ascii_digit() {
                 next_allow_regex = false;
-                scan_java_number_bytes(bytes, i)
+                scan_java_number_bytes(bytes, i, profile.name == "kotlin")
             } else if b == b'0' && i + 1 < n && bytes[i + 1] == b'x' {
                 next_allow_regex = false;
                 scan_hex_bytes(bytes, i + 2).unwrap_or_else(|| scan_num_or_other_bytes(bytes, i))
@@ -229,18 +236,25 @@ pub fn for_each_syntax_token_span(
                 end
             } else if c == '"' {
                 next_allow_regex = false;
-                if (profile.python_prefixed_strings || profile.name == "java")
+                if (profile.python_prefixed_strings || matches!(profile.name, "java" | "kotlin"))
                     && i + 2 < n
                     && chars[i + 1].1 == '"'
                     && chars[i + 2].1 == '"'
                 {
-                    scan_triple_quoted(&chars, i, '"').unwrap_or_else(|| {
-                        if profile.name == "java" {
+                    let res = if profile.name == "kotlin" {
+                        scan_raw_triple_quoted(&chars, i, '"')
+                    } else {
+                        scan_triple_quoted(&chars, i, '"')
+                    };
+                    res.unwrap_or_else(|| {
+                        if matches!(profile.name, "java" | "kotlin") {
                             scan_to_eol(&chars, i)
                         } else {
                             scan_dstr(&chars, i)
                         }
                     })
+                } else if profile.name == "kotlin" {
+                    scan_kotlin_dstr(&chars, i)
                 } else {
                     scan_dstr(&chars, i)
                 }
@@ -263,9 +277,9 @@ pub fn for_each_syntax_token_span(
                 } else {
                     scan_bt(&chars, i)
                 }
-            } else if profile.name == "java" && c.is_ascii_digit() {
+            } else if matches!(profile.name, "java" | "kotlin") && c.is_ascii_digit() {
                 next_allow_regex = false;
-                scan_java_number(&chars, i)
+                scan_java_number(&chars, i, profile.name == "kotlin")
             } else if c == '0' && i + 1 < n && chars[i + 1].1 == 'x' {
                 next_allow_regex = false;
                 scan_hex(&chars, i + 2).unwrap_or_else(|| scan_num_or_other(&chars, i))
@@ -450,6 +464,64 @@ fn scan_triple_quoted_bytes(bytes: &[u8], i: usize, quote: u8) -> Option<usize> 
 }
 
 #[inline(always)]
+fn scan_raw_triple_quoted_bytes(bytes: &[u8], i: usize, quote: u8) -> Option<usize> {
+    let n = bytes.len();
+    let mut j = i + 3;
+    while j + 2 < n {
+        let b = bytes[j];
+        if b == quote && bytes[j + 1] == quote && bytes[j + 2] == quote {
+            return Some(j + 3);
+        } else if b == b'\n' {
+            return None;
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
+#[inline(always)]
+fn scan_kotlin_dstr_bytes(bytes: &[u8], i: usize) -> usize {
+    let n = bytes.len();
+    let mut j = i + 1;
+    while j < n {
+        let b = bytes[j];
+        if b == b'\\' {
+            j += 2;
+        } else if b == b'$'
+            && j + 1 < n
+            && bytes[j + 1] == b'{'
+            && let Some(close) = find_js_template_expr_end_bytes(bytes, j + 1)
+        {
+            j = close + 1;
+        } else if b == b'"' {
+            return j + 1;
+        } else if b == b'\n' {
+            return j;
+        } else {
+            j += 1;
+        }
+    }
+    n
+}
+
+fn scan_raw_triple_quoted(chars: &[(usize, char)], i: usize, quote: char) -> Option<usize> {
+    let n = chars.len();
+    let mut j = i + 3;
+    while j + 2 < n {
+        let c = chars[j].1;
+        if c == quote && chars[j + 1].1 == quote && chars[j + 2].1 == quote {
+            return Some(j + 3);
+        } else if c == '\n' {
+            return None;
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
+#[inline(always)]
 fn scan_python_prefixed_str_bytes(bytes: &[u8], i: usize) -> Option<usize> {
     let n = bytes.len();
     let b0 = bytes[i].to_ascii_lowercase();
@@ -593,10 +665,11 @@ pub(crate) fn scan_js_template_bytes(bytes: &[u8], i: usize) -> Option<usize> {
     None
 }
 
-/// Scan a Java numeric literal (`0x`/`0X`, `0b`/`0B`, decimals, floats,
-/// exponents, `_` separators, and `l`/`L`/`f`/`F`/`d`/`D` suffixes).
+/// Scan a Java or Kotlin numeric literal (`0x`/`0X`, `0b`/`0B`, decimals,
+/// floats, exponents, `_` separators, and `l`/`L`/`f`/`F`/`d`/`D` suffixes;
+/// `u`/`U`/`uL`/`UL` unsigned suffixes when `allow_unsigned` is set).
 #[inline(always)]
-fn scan_java_number_bytes(bytes: &[u8], i: usize) -> usize {
+fn scan_java_number_bytes(bytes: &[u8], i: usize, allow_unsigned: bool) -> usize {
     let n = bytes.len();
     if bytes[i] == b'0' && i + 1 < n {
         match bytes[i + 1] {
@@ -606,6 +679,9 @@ fn scan_java_number_bytes(bytes: &[u8], i: usize) -> usize {
                     j += 1;
                 }
                 if j > i + 2 {
+                    if j < n && allow_unsigned && matches!(bytes[j], b'u' | b'U') {
+                        j += 1;
+                    }
                     if j < n && matches!(bytes[j], b'l' | b'L') {
                         j += 1;
                     }
@@ -621,6 +697,9 @@ fn scan_java_number_bytes(bytes: &[u8], i: usize) -> usize {
                     j += 1;
                 }
                 if j > i + 2 {
+                    if j < n && allow_unsigned && matches!(bytes[j], b'u' | b'U') {
+                        j += 1;
+                    }
                     if j < n && matches!(bytes[j], b'l' | b'L') {
                         j += 1;
                     }
@@ -665,8 +744,17 @@ fn scan_java_number_bytes(bytes: &[u8], i: usize) -> usize {
     }
     if end < n {
         let s = bytes[end];
-        if matches!(s, b'f' | b'F' | b'd' | b'D') || (!is_float && matches!(s, b'l' | b'L')) {
+        if matches!(s, b'f' | b'F') || (!allow_unsigned && matches!(s, b'd' | b'D')) {
             end += 1;
+        } else if !is_float {
+            if allow_unsigned && matches!(s, b'u' | b'U') {
+                end += 1;
+                if end < n && matches!(bytes[end], b'l' | b'L') {
+                    end += 1;
+                }
+            } else if matches!(s, b'l' | b'L') {
+                end += 1;
+            }
         }
     }
     if end >= n || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {

@@ -28,7 +28,14 @@ pub enum TokenColor {
     Keyword,
     /// Function / method (`fn`)
     Function,
-    /// Type / struct / enum (`ty`)
+    /// Type / struct / enum / uppercase-initial named constant (`ty`).
+    ///
+    /// Across `types_by_case` profiles, `ty` intentionally covers both type
+    /// identifiers and uppercase-initial named constants or enum variants.
+    /// Stateless lexical classification cannot reliably distinguish
+    /// single-letter symbols (`I`, `E`, `T`), all-caps acronyms (`EOF`, `PI`,
+    /// `IO`, `URL`, `AST`), and generic type parameters without symbol
+    /// resolution.
     Type,
     /// String literal (`str`)
     String,
