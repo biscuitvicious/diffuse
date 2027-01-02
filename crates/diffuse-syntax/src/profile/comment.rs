@@ -670,7 +670,11 @@ pub(crate) struct LineCommentState {
     pub(crate) saw_unmatched_close: bool,
 }
 
-fn scan_markup_line_state(line: &str, state_in: BlockCommentState) -> LineCommentState {
+fn scan_markup_line_state(
+    line: &str,
+    state_in: BlockCommentState,
+    allow_braces: bool,
+) -> LineCommentState {
     let bytes = line.as_bytes();
     let n = bytes.len();
     let mut state = state_in.markup;
@@ -680,6 +684,7 @@ fn scan_markup_line_state(line: &str, state_in: BlockCommentState) -> LineCommen
     let mut saw_unmatched_comment_end = false;
     let mut saw_unmatched_cdata_end = false;
     let mut in_quote: Option<u8> = None;
+    let mut brace_depth = 0usize;
     let mut i = 0usize;
 
     while i < n {
@@ -703,14 +708,24 @@ fn scan_markup_line_state(line: &str, state_in: BlockCommentState) -> LineCommen
             MarkupMultilineState::Tag => {
                 let b = bytes[i];
                 if let Some(q) = in_quote {
+                    if brace_depth > 0 && b == b'\\' {
+                        i = (i + 2).min(n);
+                        continue;
+                    }
                     if b == q {
                         in_quote = None;
                     }
                     i += 1;
-                } else if b == b'"' || b == b'\'' {
+                } else if b == b'"' || b == b'\'' || (brace_depth > 0 && b == b'`') {
                     in_quote = Some(b);
                     i += 1;
-                } else if b == b'>' {
+                } else if allow_braces && b == b'{' {
+                    brace_depth += 1;
+                    i += 1;
+                } else if allow_braces && b == b'}' {
+                    brace_depth = brace_depth.saturating_sub(1);
+                    i += 1;
+                } else if b == b'>' && brace_depth == 0 {
                     state = MarkupMultilineState::None;
                     i += 1;
                 } else {
@@ -778,8 +793,9 @@ pub(crate) fn scan_line_comment_state(
     if profile.name == "perl" {
         return scan_perl_line_state(line, state_in);
     }
-    if matches!(profile.name, "html" | "xml") {
-        return scan_markup_line_state(line, state_in);
+    if profile.is_markup() {
+        let allow_braces = matches!(profile.name, "svelte" | "astro");
+        return scan_markup_line_state(line, state_in, allow_braces);
     }
     let bytes = line.as_bytes();
     let len = bytes.len();
@@ -989,7 +1005,7 @@ fn scan_hunk_side_states<S: AsRef<str>>(
     profile: &LangProfile,
     lines: &[S],
 ) -> Vec<LineCommentState> {
-    if profile.name == "perl" || matches!(profile.name, "html" | "xml") {
+    if profile.name == "perl" || profile.is_markup() {
         let scan = |init: BlockCommentState| {
             let mut out = Vec::with_capacity(lines.len());
             let mut cur_state = init;

@@ -887,8 +887,8 @@ fn for_each_classified_token_dyn<'a>(
         });
         return;
     }
-    let text = if matches!(profile.name, "html" | "xml") {
-        for_each_markup_token(text, block_comment_state.markup, f);
+    let text = if profile.is_markup() {
+        for_each_markup_token(text, profile.name, block_comment_state.markup, f);
         return;
     } else if profile.name == "perl" {
         match block_comment_state.perl {

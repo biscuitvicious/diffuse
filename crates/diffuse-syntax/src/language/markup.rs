@@ -10,6 +10,18 @@ pub fn xml_profile() -> LangProfile {
     base_markup_profile("xml")
 }
 
+pub fn vue_profile() -> LangProfile {
+    base_markup_profile("vue")
+}
+
+pub fn svelte_profile() -> LangProfile {
+    base_markup_profile("svelte")
+}
+
+pub fn astro_profile() -> LangProfile {
+    base_markup_profile("astro")
+}
+
 fn base_markup_profile(name: &'static str) -> LangProfile {
     LangProfile {
         name,

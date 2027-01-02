@@ -102,11 +102,131 @@ fn is_name_byte(b: u8) -> bool {
 
 /// Emit attributes and closing delimiters inside an open tag (`<tag ...>`,
 /// `<?xml ...?>`, `<!DOCTYPE ...>`), returning the byte offset right after the
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MarkupFlavor {
+    Standard,
+    Vue,
+    Svelte,
+    Astro,
+}
+
+impl MarkupFlavor {
+    fn from_profile(name: &str) -> Self {
+        match name {
+            "vue" => Self::Vue,
+            "svelte" => Self::Svelte,
+            "astro" => Self::Astro,
+            _ => Self::Standard,
+        }
+    }
+}
+
+fn is_vue_js_directive(name: &str) -> bool {
+    if name.starts_with('@') || name.starts_with(':') {
+        return name.len() > 1;
+    }
+    name.starts_with("v-on:")
+        || name.starts_with("v-bind:")
+        || name.starts_with("v-model:")
+        || matches!(
+            name,
+            "v-if" | "v-else-if" | "v-show" | "v-for" | "v-model" | "v-text" | "v-html"
+        )
+}
+
+const SVELTE_BLOCK_KEYWORDS: &[&str] = &[
+    "await", "catch", "const", "debug", "each", "else", "html", "if", "key", "render", "snippet",
+    "then",
+];
+
+/// Find the byte index of the matching `}` for an opening `{` at `open_idx`,
+/// tracking nested braces and quoted strings (`"`, `'`, `` ` ``).
+fn find_balanced_brace(text: &str, open_idx: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut i = open_idx + 1;
+    let mut depth = 1usize;
+    let mut in_quote: Option<u8> = None;
+
+    while i < n {
+        let b = bytes[i];
+        if let Some(q) = in_quote {
+            if b == b'\\' {
+                i = (i + 2).min(n);
+                continue;
+            }
+            if b == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' | b'`' => {
+                in_quote = Some(b);
+                i += 1;
+            }
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    None
+}
+
+fn emit_svelte_brace_inner<'a>(inner: &'a str, mut f: &mut dyn FnMut(ClassifiedToken<'a>)) {
+    let bytes = inner.as_bytes();
+    if let Some(&sigil) = bytes.first()
+        && matches!(sigil, b'#' | b':' | b'/' | b'@')
+    {
+        let mut end = 1usize;
+        while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
+            end += 1;
+        }
+        let kw = &inner[1..end];
+        if SVELTE_BLOCK_KEYWORDS.binary_search(&kw).is_ok() {
+            emit(&inner[..end], TokenColor::Keyword, f);
+            let mut rest = &inner[end..];
+            if sigil == b':' && kw == "else" {
+                let ws_len = rest.bytes().take_while(u8::is_ascii_whitespace).count();
+                let after_ws = &rest[ws_len..];
+                if after_ws.starts_with("if")
+                    && after_ws
+                        .as_bytes()
+                        .get(2)
+                        .is_none_or(|b| !b.is_ascii_alphanumeric())
+                {
+                    emit(&rest[..ws_len], TokenColor::Default, f);
+                    emit(&after_ws[..2], TokenColor::Keyword, f);
+                    rest = &after_ws[2..];
+                }
+            }
+            if !rest.is_empty() {
+                for_each_classified_token(rest, lang_profile("ts"), &mut f);
+            }
+            return;
+        }
+    }
+    for_each_classified_token(inner, lang_profile("ts"), &mut f);
+}
+
 /// closing delimiter (or `text.len()` if the tag continues onto the next line).
 fn emit_tag_body<'a>(
     text: &'a str,
     mut i: usize,
     is_doctype: bool,
+    flavor: MarkupFlavor,
     mut f: &mut dyn FnMut(ClassifiedToken<'a>),
 ) -> TagBodyEnd {
     let bytes = text.as_bytes();
@@ -146,6 +266,21 @@ fn emit_tag_body<'a>(
             i += 1;
             continue;
         }
+        if matches!(flavor, MarkupFlavor::Svelte | MarkupFlavor::Astro)
+            && b == b'{'
+            && let Some(close) = find_balanced_brace(text, i)
+        {
+            emit(&text[i..i + 1], TokenColor::Punctuation, f);
+            let inner = &text[i + 1..close];
+            if !inner.is_empty() {
+                for_each_classified_token(inner, lang_profile("ts"), &mut f);
+            }
+            emit(&text[close..close + 1], TokenColor::Punctuation, f);
+            last_attr = None;
+            after_eq = false;
+            i = close + 1;
+            continue;
+        }
         if b == b'"' || b == b'\'' {
             let q = b;
             let start = i;
@@ -172,9 +307,16 @@ fn emit_tag_body<'a>(
                     after_eq = false;
                     continue;
                 }
-                if is_html_event_handler_attr(attr) {
+                if is_html_event_handler_attr(attr)
+                    || (flavor == MarkupFlavor::Vue && is_vue_js_directive(attr))
+                {
+                    let lang = if flavor == MarkupFlavor::Vue {
+                        "ts"
+                    } else {
+                        "js"
+                    };
                     emit(&text[start..start + 1], TokenColor::String, f);
-                    for_each_classified_token(inner, lang_profile("js"), &mut f);
+                    for_each_classified_token(inner, lang_profile(lang), &mut f);
                     emit(&text[i - 1..i], TokenColor::String, f);
                     last_attr = None;
                     after_eq = false;
@@ -186,7 +328,15 @@ fn emit_tag_body<'a>(
             after_eq = false;
             continue;
         }
-        if b.is_ascii_alphabetic() || b == b'_' || b == b':' {
+        if b.is_ascii_alphabetic()
+            || b == b'_'
+            || b == b':'
+            || (flavor == MarkupFlavor::Vue
+                && matches!(b, b'@' | b'#')
+                && bytes
+                    .get(i + 1)
+                    .is_some_and(|nb| nb.is_ascii_alphabetic() || *nb == b'_'))
+        {
             let start = i;
             i += 1;
             while i < n && is_name_byte(bytes[i]) {
@@ -262,13 +412,28 @@ fn match_entity_len(bytes: &[u8]) -> Option<usize> {
     None
 }
 
-/// Stream semantic tokens for a single HTML or XML line given incoming
+/// Stream semantic tokens for a single HTML, XML, or SFC line given incoming
 /// multi-line markup state.
 pub(super) fn for_each_markup_token<'a>(
     text: &'a str,
+    profile_name: &str,
     state: MarkupMultilineState,
-    f: &mut dyn FnMut(ClassifiedToken<'a>),
+    mut f: &mut dyn FnMut(ClassifiedToken<'a>),
 ) {
+    let flavor = MarkupFlavor::from_profile(profile_name);
+    if flavor == MarkupFlavor::Astro && state == MarkupMultilineState::None && text.trim() == "---"
+    {
+        let trimmed_start = text.len() - text.trim_start().len();
+        let trimmed_end = trimmed_start + 3;
+        emit(&text[..trimmed_start], TokenColor::Default, f);
+        emit(
+            &text[trimmed_start..trimmed_end],
+            TokenColor::FenceBorder,
+            f,
+        );
+        emit(&text[trimmed_end..], TokenColor::Default, f);
+        return;
+    }
     let bytes = text.as_bytes();
     let n = bytes.len();
     let mut i = 0usize;
@@ -295,7 +460,7 @@ pub(super) fn for_each_markup_token<'a>(
             }
         }
         MarkupMultilineState::Tag => {
-            i = emit_tag_body(text, 0, false, f).next;
+            i = emit_tag_body(text, 0, false, flavor, f).next;
         }
         MarkupMultilineState::None => {}
     }
@@ -337,7 +502,7 @@ pub(super) fn for_each_markup_token<'a>(
                 i += 1;
             }
             emit(&text[name_start..i], TokenColor::Keyword, f);
-            i = emit_tag_body(text, i, false, f).next;
+            i = emit_tag_body(text, i, false, flavor, f).next;
             plain_start = i;
             continue;
         }
@@ -352,7 +517,7 @@ pub(super) fn for_each_markup_token<'a>(
             let name = &text[name_start..i];
             emit(name, TokenColor::Keyword, f);
             let is_doctype = name.eq_ignore_ascii_case("DOCTYPE");
-            i = emit_tag_body(text, i, is_doctype, f).next;
+            i = emit_tag_body(text, i, is_doctype, flavor, f).next;
             plain_start = i;
             continue;
         }
@@ -367,7 +532,7 @@ pub(super) fn for_each_markup_token<'a>(
                 i += 1;
             }
             emit(&text[name_start..i], TokenColor::Keyword, f);
-            i = emit_tag_body(text, i, false, f).next;
+            i = emit_tag_body(text, i, false, flavor, f).next;
             plain_start = i;
             continue;
         }
@@ -386,7 +551,7 @@ pub(super) fn for_each_markup_token<'a>(
             let tag_name = &text[name_start..i];
             emit(tag_name, TokenColor::Keyword, f);
             let attrs_start = i;
-            let end = emit_tag_body(text, i, false, f);
+            let end = emit_tag_body(text, i, false, flavor, f);
             i = end.next;
             plain_start = i;
             if end.closed
@@ -403,6 +568,41 @@ pub(super) fn for_each_markup_token<'a>(
                     return;
                 }
             }
+            continue;
+        }
+        if flavor == MarkupFlavor::Vue
+            && bytes[i..].starts_with(b"{{")
+            && let Some(rel) = text[i + 2..].find("}}")
+        {
+            emit(&text[plain_start..i], TokenColor::Default, f);
+            emit(&text[i..i + 2], TokenColor::Punctuation, f);
+            let inner = &text[i + 2..i + 2 + rel];
+            if !inner.is_empty() {
+                for_each_classified_token(inner, lang_profile("ts"), &mut f);
+            }
+            let end = i + 2 + rel + 2;
+            emit(&text[i + 2 + rel..end], TokenColor::Punctuation, f);
+            i = end;
+            plain_start = i;
+            continue;
+        }
+        if matches!(flavor, MarkupFlavor::Svelte | MarkupFlavor::Astro)
+            && bytes[i] == b'{'
+            && let Some(close) = find_balanced_brace(text, i)
+        {
+            emit(&text[plain_start..i], TokenColor::Default, f);
+            emit(&text[i..i + 1], TokenColor::Punctuation, f);
+            let inner = &text[i + 1..close];
+            if !inner.is_empty() {
+                if flavor == MarkupFlavor::Svelte {
+                    emit_svelte_brace_inner(inner, f);
+                } else {
+                    for_each_classified_token(inner, lang_profile("ts"), &mut f);
+                }
+            }
+            emit(&text[close..close + 1], TokenColor::Punctuation, f);
+            i = close + 1;
+            plain_start = i;
             continue;
         }
         if bytes[i] == b'&'

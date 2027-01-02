@@ -3334,3 +3334,178 @@ fn test_html_inline_embedded_languages_and_attributes() {
         }
     }
 }
+
+#[test]
+fn test_sfc_vue_svelte_astro_and_frontmatter_highlighting() {
+    use crate::fence::{block_comment_states, fence_regions, region_at};
+
+    let vue = lang_profile("vue").expect("vue profile");
+    let svelte = lang_profile("svelte").expect("svelte profile");
+    let astro = lang_profile("astro").expect("astro profile");
+
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let rebuilt: String = toks.iter().map(|t| t.1).collect();
+        assert_eq!(rebuilt, line, "text roundtrip mismatch: {toks:?}");
+    };
+
+    // Vue: directive shorthands, JS/TS directive values, mustache interpolation,
+    // plain attributes, and single-line `<script lang="ts">` / `<style lang="scss">`.
+    for (line, expected) in [
+        (
+            "<button @click=\"increment(1)\" @submit.prevent=\"save()\" :class=\"{ active: isReady }\" v-if=\"items.length > 0\" v-for=\"item in items\" #header>Go</button>",
+            vec![
+                (TokenColor::Attribute, "@click"),
+                (TokenColor::Function, "increment"),
+                (TokenColor::Number, "1"),
+                (TokenColor::Attribute, "@submit.prevent"),
+                (TokenColor::Function, "save"),
+                (TokenColor::Attribute, ":class"),
+                (TokenColor::Attribute, "v-if"),
+                (TokenColor::Number, "0"),
+                (TokenColor::Attribute, "v-for"),
+                (TokenColor::Keyword, "in"),
+                (TokenColor::Attribute, "#header"),
+            ],
+        ),
+        (
+            "<div class=\"card\" v-cloak></div>",
+            vec![
+                (TokenColor::Attribute, "class"),
+                (TokenColor::String, "\"card\""),
+                (TokenColor::Attribute, "v-cloak"),
+            ],
+        ),
+        (
+            "<p>Total: {{ count + 1 }}</p>",
+            vec![
+                (TokenColor::Punctuation, "{{"),
+                (TokenColor::Operator, "+"),
+                (TokenColor::Number, "1"),
+                (TokenColor::Punctuation, "}}"),
+            ],
+        ),
+        (
+            "<script lang=\"ts\">const n: number = 1;</script>",
+            vec![(TokenColor::Keyword, "const"), (TokenColor::Number, "1")],
+        ),
+        (
+            "<style lang=\"scss\">.box { color: #fff; }</style>",
+            vec![
+                (TokenColor::Type, "box"),
+                (TokenColor::Attribute, "color"),
+                (TokenColor::Literal, "#fff"),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(vue));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "Vue: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // Svelte: directives, braced attribute expressions, template blocks, inline expressions.
+    for (line, expected) in [
+        (
+            "<button on:click={() => count += 1} class:active={isActive} {disabled}>Go</button>",
+            vec![
+                (TokenColor::Attribute, "on:click"),
+                (TokenColor::Punctuation, "{"),
+                (TokenColor::Operator, "="),
+                (TokenColor::Operator, ">"),
+                (TokenColor::Operator, "+"),
+                (TokenColor::Number, "1"),
+                (TokenColor::Attribute, "class:active"),
+                (TokenColor::Punctuation, "}"),
+            ],
+        ),
+        (
+            "{#if count > 0}",
+            vec![(TokenColor::Keyword, "#if"), (TokenColor::Number, "0")],
+        ),
+        (
+            "{:else if count === 0}",
+            vec![
+                (TokenColor::Keyword, ":else"),
+                (TokenColor::Keyword, "if"),
+                (TokenColor::Operator, "="),
+                (TokenColor::Number, "0"),
+            ],
+        ),
+        ("{:else}", vec![(TokenColor::Keyword, ":else")]),
+        ("{/if}", vec![(TokenColor::Keyword, "/if")]),
+        (
+            "{#each items as item (item.id)}",
+            vec![(TokenColor::Keyword, "#each")],
+        ),
+        ("{/each}", vec![(TokenColor::Keyword, "/each")]),
+        ("{@html rendered}", vec![(TokenColor::Keyword, "@html")]),
+        (
+            "{@const doubled = count * 2}",
+            vec![(TokenColor::Keyword, "@const"), (TokenColor::Number, "2")],
+        ),
+        (
+            "<p>{count + 1}</p>",
+            vec![
+                (TokenColor::Punctuation, "{"),
+                (TokenColor::Operator, "+"),
+                (TokenColor::Number, "1"),
+                (TokenColor::Punctuation, "}"),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(svelte));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "Svelte: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    // Astro: end-to-end frontmatter + template expressions + `<style is:global>` / `<script>`.
+    let astro_doc = [
+        "---",
+        "interface Props { title: string; }",
+        "const { title } = Astro.props;",
+        "---",
+        "<Layout title={title}>",
+        "  <h1>{title.toUpperCase()}</h1>",
+        "</Layout>",
+        "<style is:global>",
+        "  h1 { color: #f6f4ee; }",
+        "</style>",
+        "<script>",
+        "  const ready = true;",
+        "</script>",
+    ];
+    let regions = fence_regions(&astro_doc, Some(astro));
+    let states = block_comment_states(&astro_doc, Some(astro), &regions);
+    let classify_astro = |idx: usize| -> Vec<(TokenColor, &str)> {
+        let line = astro_doc[idx];
+        let rg = region_at(&regions, (idx + 1) as u32);
+        let mut out = Vec::new();
+        for_each_line_classified_token_with_context(
+            line,
+            astro_doc.get(idx + 1).copied(),
+            Some(astro),
+            rg,
+            states.get(idx).copied().unwrap_or_default(),
+            |t| out.push((t.color, t.text)),
+        );
+        assert_roundtrip(line, &out);
+        out
+    };
+    assert_eq!(classify_astro(0), vec![(TokenColor::FenceBorder, "---")]);
+    assert!(classify_astro(1).contains(&(TokenColor::Keyword, "interface")));
+    assert!(classify_astro(2).contains(&(TokenColor::Keyword, "const")));
+    assert_eq!(classify_astro(3), vec![(TokenColor::FenceBorder, "---")]);
+    assert!(classify_astro(4).contains(&(TokenColor::Punctuation, "{")));
+    assert!(classify_astro(5).contains(&(TokenColor::Function, "toUpperCase")));
+    assert!(classify_astro(8).contains(&(TokenColor::Literal, "#f6f4ee")));
+    assert!(classify_astro(11).contains(&(TokenColor::Keyword, "const")));
+}

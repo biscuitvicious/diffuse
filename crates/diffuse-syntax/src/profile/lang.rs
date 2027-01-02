@@ -578,12 +578,19 @@ impl LangProfile {
         comment::compute_hunk_side_comment_info(self, lines)
     }
 
+    /// Whether this profile uses the HTML/XML/SFC markup lexer (HTML, XML/SVG,
+    /// Vue, Svelte, Astro).
+    #[inline]
+    pub fn is_markup(&self) -> bool {
+        matches!(self.name, "html" | "xml" | "vue" | "svelte" | "astro")
+    }
+
     /// Whether this language carries multi-line lexical state across lines
     /// (`/* ... */` block comments, Perl POD / `qw(...)` / heredocs, or
-    /// HTML/XML comments, CDATA, and multi-line tags).
+    /// HTML/XML/SFC comments, CDATA, and multi-line tags).
     #[inline]
     pub fn has_multiline_lex_state(&self) -> bool {
-        self.block_comment || matches!(self.name, "perl" | "html" | "xml")
+        self.block_comment || self.name == "perl" || self.is_markup()
     }
 
     /// Advances the incoming `/* ... */` block-comment state across `line`.

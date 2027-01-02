@@ -31,17 +31,24 @@ pub fn fence_regions<S: AsRef<str>>(
     let Some(profile) = profile else {
         return Vec::new();
     };
-    if matches!(profile.name, "html" | "xml") {
-        return markup_fence_regions(lines);
+    if profile.is_markup() {
+        return markup_fence_regions(lines, profile.name == "astro");
     }
     let Some(fence) = profile.fence.as_ref() else {
         return Vec::new();
     };
     let mut regions: Vec<FenceRegion> = Vec::new();
+    let mut start_idx = 0usize;
+    if profile.markdown
+        && let Some((fm_region, next_idx)) = detect_markdown_frontmatter(lines)
+    {
+        regions.push(fm_region);
+        start_idx = next_idx;
+    }
     // None = closed; Some(None) = open (plain); Some(Some(lang)) = open.
     let mut state: Option<Option<String>> = None;
     let mut region_start: u32 = 0;
-    for (i, line) in lines.iter().enumerate() {
+    for (i, line) in lines.iter().enumerate().skip(start_idx) {
         let line = line.as_ref();
         let n = (i + 1) as u32;
         if fence.is_match(line) {
@@ -121,6 +128,7 @@ pub(crate) fn embedded_markup_lang(tag_name: &str, attrs: &str) -> Option<Option
 
     let mut has_src = false;
     let mut type_val: Option<&str> = None;
+    let mut lang_val: Option<&str> = None;
 
     let bytes = attrs.as_bytes();
     let n = bytes.len();
@@ -175,12 +183,24 @@ pub(crate) fn embedded_markup_lang(tag_name: &str, attrs: &str) -> Option<Option
             has_src = true;
         } else if name.eq_ignore_ascii_case("type") {
             type_val = val;
+        } else if name.eq_ignore_ascii_case("lang") {
+            lang_val = val;
         }
     }
 
     if is_script {
         if has_src {
             return None;
+        }
+        if let Some(raw_lang) = lang_val {
+            let lang = raw_lang.trim().to_ascii_lowercase();
+            return match lang.as_str() {
+                "" => Some(Some("js")),
+                "ts" | "tsx" | "typescript" => Some(Some("ts")),
+                "js" | "jsx" | "javascript" => Some(Some("js")),
+                "json" => Some(Some("json")),
+                _ => Some(None),
+            };
         }
         let Some(raw) = type_val else {
             return Some(Some("js"));
@@ -212,6 +232,13 @@ pub(crate) fn embedded_markup_lang(tag_name: &str, attrs: &str) -> Option<Option
             Some(None)
         }
     } else {
+        if let Some(raw_lang) = lang_val {
+            let lang = raw_lang.trim().to_ascii_lowercase();
+            return match lang.as_str() {
+                "" | "css" | "postcss" | "scss" | "sass" | "less" => Some(Some("css")),
+                _ => Some(None),
+            };
+        }
         let Some(raw) = type_val else {
             return Some(Some("css"));
         };
@@ -302,16 +329,70 @@ struct PendingMarkupOpener {
     attrs: String,
 }
 
-/// Walk HTML or XML lines and detect multi-line `<style>` / `<script>` regions
-/// while respecting `<!-- ... -->` comments and `<![CDATA[...]]>` sections.
-fn markup_fence_regions<S: AsRef<str>>(lines: &[S]) -> Vec<FenceRegion> {
+/// Detect leading YAML (`---` ... `---`/`...`) or TOML (`+++` ... `+++`)
+/// frontmatter at line 1 of a Markdown document. Requires a closing delimiter
+/// and at least one key/value separator (`:` for YAML, `=` for TOML) so
+/// horizontal rules separated by prose are not misclassified.
+fn detect_markdown_frontmatter<S: AsRef<str>>(lines: &[S]) -> Option<(FenceRegion, usize)> {
+    let first = lines.first()?.as_ref().trim();
+    let (lang, closes, sep) = match first {
+        "---" => ("yaml", ["---", "..."], ':'),
+        "+++" => ("toml", ["+++", "+++"], '='),
+        _ => return None,
+    };
+    let mut saw_kv = false;
+    for (idx, line) in lines.iter().enumerate().skip(1) {
+        let t = line.as_ref().trim();
+        if closes.contains(&t) {
+            if !saw_kv || idx <= 1 {
+                return None;
+            }
+            return Some((
+                FenceRegion {
+                    start: 2,
+                    end: idx as u32,
+                    lang: Some(lang.to_string()),
+                },
+                idx + 1,
+            ));
+        }
+        if !t.is_empty() && !t.starts_with('#') && t.contains(sep) {
+            saw_kv = true;
+        }
+    }
+    None
+}
+
+/// Walk HTML, XML, or SFC lines and detect multi-line `<style>` / `<script>`
+/// regions (plus leading `---` TS frontmatter for Astro) while respecting
+/// `<!-- ... -->` comments and `<![CDATA[...]]>` sections.
+fn markup_fence_regions<S: AsRef<str>>(lines: &[S], allow_frontmatter: bool) -> Vec<FenceRegion> {
     let mut regions: Vec<FenceRegion> = Vec::new();
+    let mut start_idx = 0usize;
+    if allow_frontmatter
+        && lines.first().is_some_and(|l| l.as_ref().trim() == "---")
+        && let Some(close_idx) = lines
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find_map(|(idx, l)| (l.as_ref().trim() == "---").then_some(idx))
+    {
+        if close_idx > 1 {
+            regions.push(FenceRegion {
+                start: 2,
+                end: close_idx as u32,
+                lang: Some("ts".to_string()),
+            });
+        }
+        start_idx = close_idx + 1;
+    }
+
     let mut in_comment = false;
     let mut in_cdata = false;
     let mut active: Option<ActiveMarkupRegion> = None;
     let mut pending: Option<PendingMarkupOpener> = None;
 
-    for (idx, line) in lines.iter().enumerate() {
+    for (idx, line) in lines.iter().enumerate().skip(start_idx) {
         let line = line.as_ref();
         let line_num = (idx + 1) as u32;
         let bytes = line.as_bytes();
@@ -954,5 +1035,182 @@ mod tests {
                 lang: Some("css".to_string()),
             }]
         );
+    }
+
+    #[test]
+    fn sfc_and_frontmatter_fence_regions() {
+        let md = lang_profile("md").unwrap();
+        let vue = lang_profile("vue").expect("vue profile");
+        let svelte = lang_profile("svelte").expect("svelte profile");
+        let astro = lang_profile("astro").expect("astro profile");
+
+        // Vue SFC: `<script setup lang="ts">`, `<script lang="js">`, `<style scoped lang="scss">`,
+        // `<style module lang="css">`, unknown `<style lang="stylus">`, and `<template>`.
+        let vue_doc = lines(&[
+            "<script setup lang=\"ts\">",
+            "/**",
+            " * Vue script doc",
+            " */",
+            "const count = ref<number>(0);",
+            "</script>",
+            "<script lang=\"js\" data-lang=\"ts\">",
+            "export default {};",
+            "</script>",
+            "<template>",
+            "  <div class=\"card\">{{ count }}</div>",
+            "</template>",
+            "<style scoped lang=\"scss\">",
+            "  .card { color: #fff; }",
+            "</style>",
+            "<style module lang=\"css\">",
+            "  .mod { display: grid; }",
+            "</style>",
+            "<style lang=\"stylus\">",
+            "  .card",
+            "    color red",
+            "</style>",
+        ]);
+        let vue_regions = fence_regions(&vue_doc, Some(vue));
+        let vue_summary: Vec<_> = vue_regions
+            .iter()
+            .map(|r| (r.start, r.end, r.lang.as_deref()))
+            .collect();
+        assert_eq!(
+            vue_summary,
+            vec![
+                (2, 5, Some("ts")),
+                (8, 8, Some("js")),
+                (14, 14, Some("css")),
+                (17, 17, Some("css")),
+                (20, 21, None),
+            ],
+            "unexpected Vue fence regions: {vue_summary:?}"
+        );
+        let vue_states = block_comment_states(&vue_doc, Some(vue), &vue_regions);
+        assert_eq!(vue_states[2], BlockCommentState::doc(1));
+        assert_eq!(vue_states[3], BlockCommentState::doc(1));
+        assert_eq!(vue_states[4], BlockCommentState::default());
+
+        // Svelte SFC: `<script context="module" lang="ts">`, `<script>`, `<style lang="scss">`,
+        // plus braced `>` inside an opening tag must not break `MarkupMultilineState::Tag`.
+        let svelte_doc = lines(&[
+            "<script context=\"module\" lang=\"ts\">",
+            "  export const prerender = true;",
+            "</script>",
+            "<script>",
+            "  let count = 0;",
+            "</script>",
+            "<Button",
+            "  on:click={() => count > 1}",
+            "  class=\"primary\"",
+            ">",
+            "  Click",
+            "</Button>",
+            "<style lang=\"scss\">",
+            "  button { color: #09f; }",
+            "</style>",
+        ]);
+        let svelte_summary: Vec<_> = fence_regions(&svelte_doc, Some(svelte))
+            .into_iter()
+            .map(|r| (r.start, r.end, r.lang))
+            .collect();
+        assert_eq!(
+            svelte_summary,
+            vec![
+                (2, 2, Some("ts".to_string())),
+                (5, 5, Some("js".to_string())),
+                (14, 14, Some("css".to_string())),
+            ]
+        );
+        let svelte_states = block_comment_states(&svelte_doc, Some(svelte), &[]);
+        assert_eq!(
+            svelte_states[7].markup,
+            crate::profile::MarkupMultilineState::Tag
+        );
+        assert_eq!(
+            svelte_states[8].markup,
+            crate::profile::MarkupMultilineState::Tag
+        );
+        assert_eq!(
+            svelte_states[10].markup,
+            crate::profile::MarkupMultilineState::None
+        );
+
+        // Astro: leading `---` TS frontmatter, `<style is:global>`, `<script>`,
+        // and a later `---` in the template body must NOT open a second region.
+        let astro_doc = lines(&[
+            "---",
+            "/* frontmatter",
+            "   note */",
+            "const title: string = \"Solstice\";",
+            "---",
+            "<Layout title={title}>",
+            "  ---",
+            "  <p>body</p>",
+            "</Layout>",
+            "<style is:global>",
+            "  h1 { color: #fff; }",
+            "</style>",
+            "<script>",
+            "  console.log(\"ok\");",
+            "</script>",
+        ]);
+        let astro_regions = fence_regions(&astro_doc, Some(astro));
+        let astro_summary: Vec<_> = astro_regions
+            .iter()
+            .map(|r| (r.start, r.end, r.lang.as_deref()))
+            .collect();
+        assert_eq!(
+            astro_summary,
+            vec![
+                (2, 4, Some("ts")),
+                (11, 11, Some("css")),
+                (14, 14, Some("js")),
+            ]
+        );
+        let astro_states = block_comment_states(&astro_doc, Some(astro), &astro_regions);
+        assert_eq!(astro_states[2], BlockCommentState::plain(1));
+        assert_eq!(astro_states[3], BlockCommentState::default());
+
+        // Unterminated Astro `---` does NOT swallow the file.
+        let unclosed_astro = lines(&["---", "const a = 1;", "<p>hi</p>"]);
+        assert!(fence_regions(&unclosed_astro, Some(astro)).is_empty());
+
+        // Markdown YAML frontmatter + subsequent Rust code fence.
+        let md_yaml = lines(&[
+            "---",
+            "title: Solstice",
+            "draft: false",
+            "---",
+            "# Heading",
+            "```rust",
+            "let x = 1;",
+            "```",
+        ]);
+        let md_yaml_summary: Vec<_> = fence_regions(&md_yaml, Some(md))
+            .into_iter()
+            .map(|r| (r.start, r.end, r.lang))
+            .collect();
+        assert_eq!(
+            md_yaml_summary,
+            vec![
+                (2, 3, Some("yaml".to_string())),
+                (7, 7, Some("rust".to_string())),
+            ]
+        );
+
+        // Markdown TOML frontmatter (`+++`).
+        let md_toml = lines(&["+++", "title = \"Notes\"", "+++", "Body"]);
+        let md_toml_summary: Vec<_> = fence_regions(&md_toml, Some(md))
+            .into_iter()
+            .map(|r| (r.start, r.end, r.lang))
+            .collect();
+        assert_eq!(md_toml_summary, vec![(2, 2, Some("toml".to_string()))]);
+
+        // Horizontal rules without key-value pairs or closing fence are NOT frontmatter.
+        let hr_only = lines(&["---", "Just prose without colons", "---"]);
+        assert!(fence_regions(&hr_only, Some(md)).is_empty());
+        let hr_unclosed = lines(&["---", "title: nope"]);
+        assert!(fence_regions(&hr_unclosed, Some(md)).is_empty());
     }
 }
