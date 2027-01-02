@@ -612,6 +612,212 @@ fn is_python_type_alias_keyword(
 }
 
 #[inline]
+fn is_kotlin_decl_modifier(word: &str) -> bool {
+    matches!(
+        word,
+        "abstract"
+            | "actual"
+            | "annotation"
+            | "companion"
+            | "const"
+            | "data"
+            | "enum"
+            | "expect"
+            | "external"
+            | "final"
+            | "infix"
+            | "inline"
+            | "inner"
+            | "internal"
+            | "lateinit"
+            | "open"
+            | "operator"
+            | "override"
+            | "private"
+            | "protected"
+            | "public"
+            | "sealed"
+            | "suspend"
+            | "tailrec"
+            | "value"
+    )
+}
+
+#[inline]
+fn is_kotlin_decl_head(word: &str) -> bool {
+    matches!(
+        word,
+        "class"
+            | "interface"
+            | "object"
+            | "fun"
+            | "val"
+            | "var"
+            | "constructor"
+            | "typealias"
+            | "get"
+            | "set"
+    )
+}
+
+#[inline]
+fn is_kotlin_accessor_modifier(word: &str) -> bool {
+    matches!(
+        word,
+        "private"
+            | "protected"
+            | "internal"
+            | "public"
+            | "override"
+            | "final"
+            | "open"
+            | "abstract"
+            | "inline"
+            | "external"
+    )
+}
+
+fn kotlin_prev_ident(before_trimmed: &str) -> Option<&str> {
+    let bytes = before_trimmed.as_bytes();
+    let end = bytes.len();
+    if end == 0 || !(bytes[end - 1].is_ascii_alphanumeric() || bytes[end - 1] == b'_') {
+        return None;
+    }
+    let mut start = end;
+    while start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
+        start -= 1;
+    }
+    Some(&before_trimmed[start..end])
+}
+
+fn kotlin_leading_ident(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+        return None;
+    }
+    let len = bytes
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+        .count();
+    Some(&text[..len])
+}
+
+fn kotlin_has_paren_accessor_body(after_trimmed: &str) -> bool {
+    let bytes = after_trimmed.as_bytes();
+    if bytes.first() != Some(&b'(') {
+        return false;
+    }
+    let mut depth = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return matches!(
+                        skip_hws(&after_trimmed[i + 1..]).as_bytes().first(),
+                        Some(b'=' | b'{')
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn is_kotlin_contextual_keyword(text: &str, start: usize, end: usize) -> bool {
+    let tok = &text[start..end];
+    let before_trimmed = text[..start].trim_end_matches([' ', '\t']);
+    if before_trimmed.ends_with('.') || before_trimmed.ends_with("::") {
+        return false;
+    }
+    let prev_word = kotlin_prev_ident(before_trimmed);
+    if matches!(prev_word, Some("val" | "var" | "fun")) {
+        return false;
+    }
+    let after = &text[end..];
+    let after_trimmed = skip_hws(after);
+    let has_hws = after_trimmed.len() < after.len();
+    let next_word = kotlin_leading_ident(after_trimmed);
+
+    let is_general_decl_mod = || {
+        has_hws
+            && (after_trimmed.starts_with('@')
+                || next_word.is_some_and(|w| is_kotlin_decl_modifier(w) || is_kotlin_decl_head(w)))
+    };
+
+    match tok {
+        "abstract" | "actual" | "const" | "expect" | "external" | "final" | "infix" | "inline"
+        | "internal" | "lateinit" | "open" | "operator" | "override" | "private" | "protected"
+        | "public" | "sealed" | "tailrec" => is_general_decl_mod(),
+        "suspend" => {
+            is_general_decl_mod()
+                || (has_hws
+                    && (after_trimmed.starts_with('(')
+                        || after_trimmed.starts_with('{')
+                        || next_word.is_some_and(|w| w.as_bytes()[0].is_ascii_uppercase())))
+        }
+        "data" => {
+            has_hws
+                && next_word
+                    .is_some_and(|w| matches!(w, "class" | "object") || is_kotlin_decl_modifier(w))
+        }
+        "value" | "inner" | "enum" | "annotation" => {
+            has_hws && next_word.is_some_and(|w| w == "class" || is_kotlin_decl_modifier(w))
+        }
+        "companion" => {
+            has_hws && next_word.is_some_and(|w| w == "object" || is_kotlin_decl_modifier(w))
+        }
+        "crossinline" | "noinline" | "reified" | "vararg" => {
+            has_hws
+                && (after_trimmed.starts_with('@')
+                    || next_word.is_some_and(|w| !matches!(w, "as" | "in" | "is")))
+        }
+        "out" => {
+            before_trimmed.ends_with(['<', ','])
+                && has_hws
+                && (after_trimmed.starts_with('@')
+                    || next_word.is_some_and(|w| !matches!(w, "as" | "in" | "is")))
+        }
+        "init" => after_trimmed.starts_with('{'),
+        "constructor" => after_trimmed.starts_with('('),
+        "get" => {
+            (after_trimmed.starts_with("()")
+                && matches!(
+                    skip_hws(&after_trimmed[2..]).as_bytes().first(),
+                    Some(b'=' | b'{')
+                ))
+                || (prev_word.is_some_and(is_kotlin_accessor_modifier)
+                    && matches!(
+                        after_trimmed.as_bytes().first(),
+                        None | Some(b';' | b'(' | b'=' | b'{')
+                    ))
+        }
+        "set" => {
+            kotlin_has_paren_accessor_body(after_trimmed)
+                || (prev_word.is_some_and(is_kotlin_accessor_modifier)
+                    && matches!(
+                        after_trimmed.as_bytes().first(),
+                        None | Some(b';' | b'(' | b'=' | b'{')
+                    ))
+        }
+        "by" => {
+            !before_trimmed.is_empty()
+                && !before_trimmed.ends_with(['(', ',', '=', ':', '{', ';'])
+                && !before_trimmed.ends_with("->")
+                && has_hws
+                && next_word.is_some_and(|w| !matches!(w, "as" | "in" | "is"))
+        }
+        "where" => {
+            has_hws
+                && next_word.is_some_and(|w| skip_hws(&after_trimmed[w.len()..]).starts_with(':'))
+        }
+        _ => false,
+    }
+}
+
+#[inline]
 fn skip_hws(text: &str) -> &str {
     text.trim_start_matches([' ', '\t'])
 }
@@ -1494,6 +1700,7 @@ pub(super) fn for_each_code_token<'a>(
                 || (profile.python_prefixed_strings
                     && tok == "type"
                     && is_python_type_alias_keyword(text, start, end, profile))
+                || (profile.name == "kotlin" && is_kotlin_contextual_keyword(text, start, end))
             {
                 if !in_go_recv {
                     fn_expect = if profile.name == "rust" && tok == "macro_rules" {

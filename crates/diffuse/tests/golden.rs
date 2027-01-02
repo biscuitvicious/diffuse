@@ -7102,6 +7102,15 @@ fn test_calcus_kotlin_highlighting() {
     assert!(has_run(&k_gradle_rows, TokenColor::String, "unitTest"));
     assert!(has_run(&k_gradle_rows, TokenColor::Number, "25"));
     assert!(has_run(&k_gradle_rows, TokenColor::Literal, "true"));
+    assert!(has_run(&k_gradle_rows, TokenColor::Function, "set"));
+    let k_test1 = r1
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/kotlin/src/test/kotlin/calcus/CalcusTest.kt"))
+        .expect("CalcusTest.kt in calcus/kotlin-1");
+    let k_test1_rows: Vec<&OutputRow> = k_test1.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&k_test1_rows, TokenColor::Default, "actual"));
+    assert!(!has_run(&k_test1_rows, TokenColor::Keyword, "actual"));
     let k_main1 = r1
         .files
         .iter()
@@ -7161,6 +7170,18 @@ fn test_calcus_kotlin_highlighting() {
     assert!(has_run(&c5_rows, TokenColor::Punctuation, ":"));
     assert!(has_run(&c5_rows, TokenColor::Attribute, "JvmName"));
     assert!(has_run(&c5_rows, TokenColor::Attribute, "@JvmStatic"));
+    assert!(has_run(&c5_rows, TokenColor::Keyword, "get"));
+
+    let p5 = r5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/kotlin/src/main/kotlin/calcus/Parser.kt"))
+        .expect("Parser.kt in calcus/kotlin-5");
+    let p5_rows: Vec<&OutputRow> = p5.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&p5_rows, TokenColor::Default, "open"));
+    assert!(!has_run(&p5_rows, TokenColor::Keyword, "open"));
+    assert!(has_run(&p5_rows, TokenColor::Default, "inner"));
+    assert!(!has_run(&p5_rows, TokenColor::Keyword, "inner"));
 
     let cli5 = r5
         .files

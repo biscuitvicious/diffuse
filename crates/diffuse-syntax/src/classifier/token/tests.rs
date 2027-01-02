@@ -6312,9 +6312,14 @@ fn test_kotlin_syntax_highlighting() {
             (TokenColor::Keyword, "in"),
             (TokenColor::Keyword, "is"),
             (TokenColor::Keyword, "as"),
-            (TokenColor::Keyword, "by"),
+            (TokenColor::Default, "by"),
             (TokenColor::Operator, "."),
         ],
+    );
+    assert_has("val x by lazy { 1 }", &[(TokenColor::Keyword, "by")]);
+    assert_has(
+        "class Impl(b: Base) : List<Int> by b",
+        &[(TokenColor::Keyword, "by"), (TokenColor::Type, "List")],
     );
 
     // Annotations including use-site targets and inline parameter annotations; labels are NOT attributes.
@@ -6542,5 +6547,168 @@ fn test_kotlin_syntax_highlighting() {
             (TokenColor::Operator, "<"),
             (TokenColor::Operator, ">"),
         ],
+    );
+
+    // Contextual / modifier / soft keywords vs. identifiers.
+    assert_has(
+        "val open = advance(); val inner = parseExpr(); val actual = expected; val data = open.col",
+        &[
+            (TokenColor::Default, "open"),
+            (TokenColor::Default, "inner"),
+            (TokenColor::Default, "actual"),
+            (TokenColor::Default, "data"),
+        ],
+    );
+    assert_has(
+        "open in set; data as Int; value is Double",
+        &[
+            (TokenColor::Default, "open"),
+            (TokenColor::Keyword, "in"),
+            (TokenColor::Default, "data"),
+            (TokenColor::Keyword, "as"),
+            (TokenColor::Default, "value"),
+            (TokenColor::Keyword, "is"),
+        ],
+    );
+    assert_has(
+        "open class Base; inner class Node; actual fun now() = 1; expect class Clock; data object Empty; enum class Kind; annotation class Tag; private const val X = 1",
+        &[
+            (TokenColor::Keyword, "open"),
+            (TokenColor::Keyword, "inner"),
+            (TokenColor::Keyword, "actual"),
+            (TokenColor::Keyword, "expect"),
+            (TokenColor::Keyword, "data"),
+            (TokenColor::Keyword, "enum"),
+            (TokenColor::Keyword, "annotation"),
+            (TokenColor::Keyword, "private"),
+            (TokenColor::Keyword, "const"),
+        ],
+    );
+    // Soft keyword `value`: modifier before `class`, identifier inside primary constructor.
+    let value_toks: Vec<(TokenColor, &str)> =
+        colors_of("@JvmInline value class Meter(val value: Double)", Some(kt))
+            .into_iter()
+            .filter(|&(_, t)| t == "value")
+            .collect();
+    assert_eq!(
+        value_toks,
+        vec![
+            (TokenColor::Keyword, "value"),
+            (TokenColor::Default, "value"),
+        ]
+    );
+    // Soft keywords `get` and `set`: property accessors vs. calls/declarations/variables.
+    assert_has(
+        "val isFinite: Boolean get() = re.isFinite()",
+        &[(TokenColor::Keyword, "get")],
+    );
+    assert_has("get() { return x }", &[(TokenColor::Keyword, "get")]);
+    assert_has("set(v) { count = v }", &[(TokenColor::Keyword, "set")]);
+    assert_has("private set", &[(TokenColor::Keyword, "set")]);
+    assert_has("private get", &[(TokenColor::Keyword, "get")]);
+    assert_has(
+        "args.get(0); allWarningsAsErrors.set(true); val x = get(); fun get() = 1; fun set(v: Int) = v; val get = 1; val set = 2",
+        &[
+            (TokenColor::Function, "get"),
+            (TokenColor::Function, "set"),
+            (TokenColor::Default, "get"),
+            (TokenColor::Default, "set"),
+        ],
+    );
+    for neg in [
+        "args.get(0)",
+        "allWarningsAsErrors.set(true)",
+        "val x = get()",
+        "fun get() = 1",
+        "fun set(v: Int) = v",
+        "val get = 1; val set = 2",
+    ] {
+        let toks = colors_of(neg, Some(kt));
+        assert!(
+            !toks
+                .iter()
+                .any(|&(c, t)| c == TokenColor::Keyword && (t == "get" || t == "set")),
+            "expected no Keyword get/set in {neg:?}, got {toks:?}"
+        );
+    }
+    // `init` and `constructor`.
+    assert_has("init { setup() }", &[(TokenColor::Keyword, "init")]);
+    assert_has(
+        "class Foo private constructor(val x: Int)",
+        &[
+            (TokenColor::Keyword, "private"),
+            (TokenColor::Keyword, "constructor"),
+        ],
+    );
+    assert_has(
+        "fun init() {}; val init = 0; val constructor = 1; obj.constructor()",
+        &[
+            (TokenColor::Function, "init"),
+            (TokenColor::Default, "init"),
+            (TokenColor::Default, "constructor"),
+            (TokenColor::Function, "constructor"),
+        ],
+    );
+    // Variance `out`.
+    assert_has(
+        "interface Box<out T>; fun f(a: Map<String, out Any>)",
+        &[(TokenColor::Keyword, "out")],
+    );
+    let out_neg = colors_of("val out = 1; System.out; foo(a, out)", Some(kt));
+    assert!(
+        !out_neg
+            .iter()
+            .any(|&(c, t)| c == TokenColor::Keyword && t == "out"),
+        "expected out as non-keyword in {out_neg:?}"
+    );
+    // `suspend` function types and lambdas vs. identifier/call.
+    assert_has(
+        "val fn: suspend () -> Unit; val s: suspend CoroutineScope.() -> Unit; val l = suspend { 1 }",
+        &[(TokenColor::Keyword, "suspend")],
+    );
+    assert_eq!(
+        colors_of("val suspend = true; job.suspend()", Some(kt))
+            .into_iter()
+            .filter(|&(_, t)| t == "suspend")
+            .collect::<Vec<_>>(),
+        vec![
+            (TokenColor::Default, "suspend"),
+            (TokenColor::Function, "suspend"),
+        ]
+    );
+    // Parameter/type-parameter modifiers `vararg`, `noinline`, `crossinline`, `reified`.
+    assert_has(
+        "inline fun <reified T> f(crossinline a: () -> Unit, noinline b: () -> Unit, vararg c: T)",
+        &[
+            (TokenColor::Keyword, "reified"),
+            (TokenColor::Keyword, "crossinline"),
+            (TokenColor::Keyword, "noinline"),
+            (TokenColor::Keyword, "vararg"),
+        ],
+    );
+    assert_eq!(
+        colors_of("val vararg = 1; foo.reified", Some(kt))
+            .into_iter()
+            .filter(|&(_, t)| t == "vararg" || t == "reified")
+            .collect::<Vec<_>>(),
+        vec![
+            (TokenColor::Default, "vararg"),
+            (TokenColor::Default, "reified"),
+        ]
+    );
+    // `where`.
+    assert_has(
+        "fun <T> f(x: T) where T : Any",
+        &[(TokenColor::Keyword, "where")],
+    );
+    assert_eq!(
+        colors_of("val where = 1; where.isEmpty()", Some(kt))
+            .into_iter()
+            .filter(|&(_, t)| t == "where")
+            .collect::<Vec<_>>(),
+        vec![
+            (TokenColor::Default, "where"),
+            (TokenColor::Default, "where"),
+        ]
     );
 }
