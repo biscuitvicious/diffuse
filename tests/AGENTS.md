@@ -74,6 +74,8 @@ discipline for any change in golden output.
 | `web/solstice-astro-3` | ✅ | ✅ | 0% validated | `web/solstice/astro` stage 3: Vue `v-model`/`v-show`/keyboard handlers, Svelte `{#await}`/`:then`/`{#key}`, Astro JSON-LD & `@media print`, and Markdown TOML frontmatter + fenced Svelte/Astro |
 | `web/solstice-scss-2` | ✅ | ✅ | 0% validated | `web/solstice/scss` stage 2: modular `@use`/`@forward` split, `@mixin`/`@include`/`@function`/`@return`/`@if`, `!default`, `//` comments vs URL `https://`, and Less `@{...}` interpolation |
 | `web/solstice-scss-3` | ✅ | ✅ | 0% validated | `web/solstice/scss` stage 3: `!global`, `$themes` map (`@each`), `@for` tick loop with `#{...}`, `@media print`, `!important`, and Less dark mode tokens |
+| `web/solstice-react-2` | ✅ | ✅ | 0% validated | `web/solstice/react` stage 2: generic `<DataTable<Station>`, multi-line JSX attrs, compound `SolarDial.Legend`/`StatusBadge.Group`, fragments `<>`/`</>`, arrow generics, and template literals |
+| `web/solstice-react-3` | ✅ | ✅ | 0% validated | `web/solstice/react` stage 3: bare nested multi-line JSX tags, hyphenated/keyword attrs (`type`, `aria-live`, `aria-pressed`, `aria-sort`, `data-active`), child prose, HTML entities (`&mdash;`, `&#176;`), and CSV regex literal |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`,

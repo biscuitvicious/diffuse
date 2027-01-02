@@ -113,9 +113,9 @@ pub const OPERATOR_KEYWORDS: &[&str] = &[
     "typeof",
 ];
 
-pub fn profile() -> LangProfile {
+fn base_profile(name: &'static str) -> LangProfile {
     LangProfile {
-        name: "web",
+        name,
         keywords: KEYWORDS,
         literals: LITERALS,
         builtin_types: BUILTIN_TYPES,
@@ -242,4 +242,12 @@ pub fn profile() -> LangProfile {
         non_salient: Default::default(),
     }
     .finalize_non_salient()
+}
+
+pub fn profile() -> LangProfile {
+    base_profile("web")
+}
+
+pub fn jsx_profile() -> LangProfile {
+    base_profile("jsx")
 }

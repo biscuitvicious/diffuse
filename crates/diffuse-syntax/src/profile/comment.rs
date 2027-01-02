@@ -58,14 +58,112 @@ pub enum MarkupMultilineState {
     Tag,
 }
 
+/// Maximum nesting depth of the multi-line JSX/TSX lexical frame stack.
+const MAX_JSX_STACK: usize = 12;
+
+/// One frame in the multi-line JSX/TSX lexical state stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsxFrame {
+    /// Inside JSX element children (`depth >= 1` nested open elements).
+    Children(u8),
+    /// Inside a multi-line JSX opening tag (`brace_depth == 0` = attributes;
+    /// `brace_depth > 0` = inside a multi-line `{...}` prop expression).
+    Tag(u8),
+    /// Inside a `{...}` JS/TS expression within JSX children (`brace_depth >= 1`).
+    Expr(u8),
+}
+
+/// Compact `Copy` stack tracking multi-line JSX/TSX opening tags, child text,
+/// and embedded `{...}` expressions across lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JsxMultilineState {
+    frames: [Option<JsxFrame>; MAX_JSX_STACK],
+    len: u8,
+}
+
+impl JsxMultilineState {
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    pub fn top(&self) -> Option<JsxFrame> {
+        if self.len == 0 {
+            None
+        } else {
+            self.frames[(self.len - 1) as usize]
+        }
+    }
+
+    #[inline]
+    pub fn top_mut(&mut self) -> Option<&mut JsxFrame> {
+        if self.len == 0 {
+            None
+        } else {
+            self.frames[(self.len - 1) as usize].as_mut()
+        }
+    }
+
+    #[inline]
+    pub fn push(&mut self, frame: JsxFrame) {
+        if (self.len as usize) < MAX_JSX_STACK {
+            self.frames[self.len as usize] = Some(frame);
+            self.len += 1;
+        }
+    }
+
+    #[inline]
+    pub fn pop(&mut self) -> Option<JsxFrame> {
+        if self.len == 0 {
+            None
+        } else {
+            self.len -= 1;
+            self.frames[self.len as usize].take()
+        }
+    }
+
+    #[inline]
+    pub fn push_child(&mut self) {
+        if let Some(JsxFrame::Children(depth)) = self.top_mut() {
+            *depth = depth.saturating_add(1);
+        } else {
+            self.push(JsxFrame::Children(1));
+        }
+    }
+
+    #[inline]
+    pub fn pop_child(&mut self) {
+        if let Some(JsxFrame::Children(depth)) = self.top_mut() {
+            if *depth <= 1 {
+                self.pop();
+            } else {
+                *depth -= 1;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn in_children(&self) -> bool {
+        matches!(self.top(), Some(JsxFrame::Children(_)))
+    }
+
+    #[inline]
+    pub fn in_tag_attrs(&self) -> bool {
+        matches!(self.top(), Some(JsxFrame::Tag(0)))
+    }
+}
+
 /// Incoming or outgoing nesting depth, doc-comment kind for `/* ... */`
-/// block comments, Perl multi-line construct state, and HTML/XML markup state.
+/// block comments, Perl multi-line construct state, HTML/XML markup state,
+/// and JSX/TSX multi-line frame state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlockCommentState {
     pub depth: usize,
     pub is_doc: bool,
     pub perl: PerlMultilineState,
     pub markup: MarkupMultilineState,
+    pub jsx: JsxMultilineState,
 }
 
 impl BlockCommentState {
@@ -77,6 +175,10 @@ impl BlockCommentState {
             is_doc: false,
             perl: PerlMultilineState::None,
             markup: MarkupMultilineState::None,
+            jsx: JsxMultilineState {
+                frames: [None; MAX_JSX_STACK],
+                len: 0,
+            },
         }
     }
 
@@ -88,6 +190,10 @@ impl BlockCommentState {
             is_doc: depth > 0,
             perl: PerlMultilineState::None,
             markup: MarkupMultilineState::None,
+            jsx: JsxMultilineState {
+                frames: [None; MAX_JSX_STACK],
+                len: 0,
+            },
         }
     }
 
@@ -99,6 +205,10 @@ impl BlockCommentState {
             is_doc: false,
             perl: PerlMultilineState::Pod,
             markup: MarkupMultilineState::None,
+            jsx: JsxMultilineState {
+                frames: [None; MAX_JSX_STACK],
+                len: 0,
+            },
         }
     }
 
@@ -114,6 +224,10 @@ impl BlockCommentState {
                 depth,
             },
             markup: MarkupMultilineState::None,
+            jsx: JsxMultilineState {
+                frames: [None; MAX_JSX_STACK],
+                len: 0,
+            },
         }
     }
 
@@ -135,6 +249,10 @@ impl BlockCommentState {
                 indented,
             },
             markup: MarkupMultilineState::None,
+            jsx: JsxMultilineState {
+                frames: [None; MAX_JSX_STACK],
+                len: 0,
+            },
         })
     }
 
@@ -146,6 +264,10 @@ impl BlockCommentState {
             is_doc: false,
             perl: PerlMultilineState::None,
             markup: MarkupMultilineState::Comment,
+            jsx: JsxMultilineState {
+                frames: [None; MAX_JSX_STACK],
+                len: 0,
+            },
         }
     }
 
@@ -157,6 +279,10 @@ impl BlockCommentState {
             is_doc: false,
             perl: PerlMultilineState::None,
             markup: MarkupMultilineState::Cdata,
+            jsx: JsxMultilineState {
+                frames: [None; MAX_JSX_STACK],
+                len: 0,
+            },
         }
     }
 
@@ -168,6 +294,10 @@ impl BlockCommentState {
             is_doc: false,
             perl: PerlMultilineState::None,
             markup: MarkupMultilineState::Tag,
+            jsx: JsxMultilineState {
+                frames: [None; MAX_JSX_STACK],
+                len: 0,
+            },
         }
     }
 }
@@ -797,6 +927,9 @@ pub(crate) fn scan_line_comment_state(
         let allow_braces = matches!(profile.name, "svelte" | "astro");
         return scan_markup_line_state(line, state_in, allow_braces);
     }
+    if profile.name == "jsx" {
+        return crate::classifier::jsx::scan_jsx_line_state(line, state_in);
+    }
     let bytes = line.as_bytes();
     let len = bytes.len();
     let nested = profile.name == "rust";
@@ -936,6 +1069,7 @@ pub(crate) fn scan_line_comment_state(
             is_doc,
             perl: PerlMultilineState::None,
             markup: MarkupMultilineState::None,
+            jsx: JsxMultilineState::default(),
         },
         is_comment_only,
         saw_unmatched_close,

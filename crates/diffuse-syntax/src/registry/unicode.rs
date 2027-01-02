@@ -229,6 +229,67 @@ pub(super) fn scan_bt(chars: &[(usize, char)], i: usize) -> usize {
     scan_quoted(chars, i, '`').unwrap_or(i + 1)
 }
 
+fn find_js_template_expr_end(chars: &[(usize, char)], open_brace: usize) -> Option<usize> {
+    let n = chars.len();
+    let mut j = open_brace + 1;
+    let mut depth = 1usize;
+    while j < n {
+        let c = chars[j].1;
+        match c {
+            '\n' => return None,
+            '{' => {
+                depth += 1;
+                j += 1;
+            }
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(j);
+                }
+                j += 1;
+            }
+            '"' | '\'' => {
+                j = scan_quoted(chars, j, c)?;
+            }
+            '`' => {
+                j = scan_js_template(chars, j)?;
+            }
+            '/' if j + 1 < n && chars[j + 1].1 == '*' => {
+                let end = scan_block(chars, j, false);
+                if chars[j..end].iter().any(|&(_, ch)| ch == '\n') {
+                    return None;
+                }
+                j = end;
+            }
+            _ => {
+                j += 1;
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn scan_js_template(chars: &[(usize, char)], i: usize) -> Option<usize> {
+    let n = chars.len();
+    let mut j = i + 1;
+    while j < n {
+        let c = chars[j].1;
+        if c == '\\' {
+            j += 2;
+        } else if c == '`' {
+            return Some(j + 1);
+        } else if c == '\n' {
+            return None;
+        } else if c == '$' && j + 1 < n && chars[j + 1].1 == '{' {
+            let close = find_js_template_expr_end(chars, j + 1)?;
+            j = close + 1;
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
 /// `[0-9a-fA-F_]+` then `\b`: trailing word boundary. None if no hex digit
 /// or the trailing char is an ascii_word char (the `+` needs ≥1 hex digit, and
 /// the `\b` needs an ascii non-word after — a trailing ascii_word char fails

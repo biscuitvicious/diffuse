@@ -10,6 +10,7 @@ use regex::Regex;
 use super::{
     config::for_each_config_token,
     css::for_each_css_token,
+    jsx::for_each_jsx_token_with_state,
     makefile::MakefileState,
     markdown::{for_each_markdown_token_dyn_with_header, for_each_markdown_token_with_header},
     markup::for_each_markup_token,
@@ -25,7 +26,9 @@ use crate::{
             scan_perl_qw_continuation_end,
         },
     },
-    registry::{for_each_syntax_token_span, lang_profile},
+    registry::{
+        for_each_syntax_token_span, lang_profile, scanner::find_js_template_expr_end_bytes,
+    },
 };
 
 /// A classified token: the semantic color name + its text (+ an optional
@@ -47,7 +50,7 @@ pub fn for_each_classified_token<'a>(
 }
 
 #[derive(Clone, Copy)]
-enum HeaderHint<'a> {
+pub(super) enum HeaderHint<'a> {
     Known(bool),
     Lazy(Option<&'a str>),
 }
@@ -147,12 +150,17 @@ fn is_rust_macro_invocation(text: &str, end: usize) -> bool {
 }
 
 #[inline]
+pub(super) fn is_web_profile(profile: &LangProfile) -> bool {
+    matches!(profile.name, "web" | "jsx")
+}
+
+#[inline]
 fn is_fn_decl_keyword(profile: &LangProfile, tok: &str) -> bool {
     match profile.name {
         "rust" => tok == "fn",
         "perl" => matches!(tok, "sub" | "method"),
         "python" => tok == "def",
-        "web" => tok == "function",
+        "web" | "jsx" => tok == "function",
         "go" => tok == "func",
         "shell" => tok == "function",
         _ => false,
@@ -161,7 +169,7 @@ fn is_fn_decl_keyword(profile: &LangProfile, tok: &str) -> bool {
 
 #[inline]
 fn supports_angle_generics(profile: &LangProfile) -> bool {
-    matches!(profile.name, "rust" | "cpp" | "web" | "c")
+    matches!(profile.name, "rust" | "cpp" | "web" | "jsx" | "c")
 }
 
 #[inline]
@@ -485,7 +493,7 @@ fn is_generic_call_after_ident(
         }
         return false;
     }
-    if matches!(profile.name, "cpp" | "web" | "c") {
+    if matches!(profile.name, "cpp" | "web" | "jsx" | "c") {
         if bytes.get(end) == Some(&b'<')
             && let Some((_, gt)) = generic_pairs.iter().copied().find(|&(lt, _)| lt == end)
         {
@@ -974,6 +982,90 @@ fn for_each_classified_token_dyn<'a>(
         for_each_config_token(text, profile.name, f);
         return;
     }
+    if profile.name == "jsx" {
+        for_each_jsx_token_with_state(text, profile, header_hint, block_comment_state.jsx, f);
+        return;
+    }
+    for_each_code_token(text, profile, header_hint, f);
+}
+
+/// Emit a JS/TS backtick template literal, splitting `${...}` interpolations
+/// into `Punctuation` delimiters and recursively classified inner tokens.
+fn emit_js_template_literal<'a>(
+    tok: &'a str,
+    profile: &LangProfile,
+    header_hint: HeaderHint<'_>,
+    mut f: &mut dyn FnMut(ClassifiedToken<'a>),
+) {
+    let bytes = tok.as_bytes();
+    let n = bytes.len();
+    let mut seg_start = 0usize;
+    let mut i = 1usize;
+    while i + 1 < n {
+        let b = bytes[i];
+        if b == b'\\' {
+            let step = tok[i + 1..].chars().next().map_or(1, char::len_utf8);
+            i += 1 + step;
+            continue;
+        }
+        if b == b'$'
+            && bytes[i + 1] == b'{'
+            && let Some(close) = find_js_template_expr_end_bytes(bytes, i + 1)
+            && close < n - 1
+        {
+            if i > seg_start {
+                f(ClassifiedToken {
+                    color: TokenColor::String,
+                    sgr: None,
+                    text: &tok[seg_start..i],
+                });
+            }
+            f(ClassifiedToken {
+                color: TokenColor::Punctuation,
+                sgr: None,
+                text: &tok[i..i + 2],
+            });
+            let inner = &tok[i + 2..close];
+            if !inner.is_empty() {
+                if profile.name == "jsx" {
+                    for_each_jsx_token_with_state(
+                        inner,
+                        profile,
+                        header_hint,
+                        crate::profile::JsxMultilineState::default(),
+                        &mut f,
+                    );
+                } else {
+                    for_each_code_token(inner, profile, header_hint, &mut f);
+                }
+            }
+            f(ClassifiedToken {
+                color: TokenColor::Punctuation,
+                sgr: None,
+                text: &tok[close..close + 1],
+            });
+            i = close + 1;
+            seg_start = i;
+            continue;
+        }
+        let step = tok[i..].chars().next().map_or(1, char::len_utf8);
+        i += step;
+    }
+    if seg_start < n {
+        f(ClassifiedToken {
+            color: TokenColor::String,
+            sgr: None,
+            text: &tok[seg_start..],
+        });
+    }
+}
+
+pub(super) fn for_each_code_token<'a>(
+    text: &'a str,
+    profile: &LangProfile,
+    mut header_hint: HeaderHint<'_>,
+    f: &mut dyn FnMut(ClassifiedToken<'a>),
+) {
     let has_go_attr = profile.attribute_prefixes.contains(&"//go:");
     let has_rust_attr = profile.attribute_prefixes.contains(&"#[");
     let has_double_bracket_attr = profile.attribute_prefixes.contains(&"[[");
@@ -1055,6 +1147,12 @@ fn for_each_classified_token_dyn<'a>(
                     text: &rest[cp..cp + 1],
                 });
             }
+            last = end;
+            return;
+        }
+
+        if is_web_profile(profile) && tok.starts_with('`') && tok.len() >= 2 && tok.ends_with('`') {
+            emit_js_template_literal(tok, profile, header_hint, f);
             last = end;
             return;
         }
@@ -1226,7 +1324,7 @@ fn for_each_classified_token_dyn<'a>(
         } else {
             match fn_expect {
                 FnDeclExpect::Name => {
-                    if profile.name == "web" && tok == "*" {
+                    if is_web_profile(profile) && tok == "*" {
                         // Keep `FnDeclExpect::Name` for generator `function* gen()`.
                     } else if profile.name == "go" && tok == "(" {
                         fn_expect = FnDeclExpect::GoReceiver { paren_depth: 1 };

@@ -382,8 +382,9 @@ pub fn fence_lang_ext(tag: &str) -> &str {
         let p = part.trim();
         match p {
             "rust" => return "rs",
-            "javascript" | "jsx" => return "js",
-            "typescript" | "tsx" => return "ts",
+            "javascript" => return "js",
+            "typescript" => return "ts",
+            "jsx" | "tsx" => return "jsx",
             "python" => return "py",
             "shell" | "bash" | "zsh" => return "sh",
             "c++" | "cpp" => return "cpp",
@@ -472,9 +473,10 @@ pub const REGISTERED_EXTENSIONS: &[&str] = &[
 ];
 
 /// Returns all distinct language profiles registered in the syntax system.
-pub fn all_registered_profiles() -> [&'static LangProfile; 21] {
+pub fn all_registered_profiles() -> [&'static LangProfile; 22] {
     static RS: LazyLock<LangProfile> = LazyLock::new(rust::profile);
     static WEB: LazyLock<LangProfile> = LazyLock::new(web::profile);
+    static JSX: LazyLock<LangProfile> = LazyLock::new(web::jsx_profile);
     static PY: LazyLock<LangProfile> = LazyLock::new(python::profile);
     static SH: LazyLock<LangProfile> = LazyLock::new(shell::profile);
     static C: LazyLock<LangProfile> = LazyLock::new(c_family::c_profile);
@@ -496,8 +498,8 @@ pub fn all_registered_profiles() -> [&'static LangProfile; 21] {
     static LESS: LazyLock<LangProfile> = LazyLock::new(css::less_profile);
 
     [
-        &*RS, &*WEB, &*PY, &*SH, &*C, &*CPP, &*GO, &*MD, &*TOML, &*YAML, &*JSON, &*MAKE, &*PERL,
-        &*HTML, &*XML, &*CSS, &*VUE, &*SVELTE, &*ASTRO, &*SCSS, &*LESS,
+        &*RS, &*WEB, &*JSX, &*PY, &*SH, &*C, &*CPP, &*GO, &*MD, &*TOML, &*YAML, &*JSON, &*MAKE,
+        &*PERL, &*HTML, &*XML, &*CSS, &*VUE, &*SVELTE, &*ASTRO, &*SCSS, &*LESS,
     ]
 }
 
@@ -505,6 +507,7 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
     let [
         rs,
         web,
+        jsx,
         py,
         sh,
         c,
@@ -532,7 +535,8 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
     let ext = fence_lang_ext(ext);
     match ext {
         "rs" => Some(rs),
-        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(web),
+        "ts" | "mts" | "cts" | "js" | "mjs" | "cjs" => Some(web),
+        "jsx" | "tsx" => Some(jsx),
         "py" | "pyi" | "bzl" => Some(py),
         "sh" | "bash" | "zsh" => Some(sh),
         "c" | "h" | "java" => Some(c),

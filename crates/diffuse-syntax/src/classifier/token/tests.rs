@@ -4179,3 +4179,521 @@ fn test_yaml_toml_json_key_and_header_highlighting() {
         "JSON must not treat single quotes as String: {single_q:?}"
     );
 }
+
+#[test]
+fn test_js_template_literal_interpolation() {
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let joined: String = toks.iter().map(|&(_, t)| t).collect();
+        assert_eq!(joined, line, "token stream must preserve exact input bytes");
+    };
+
+    let js = lang_profile("js").expect("js profile");
+    let ts = lang_profile("ts").expect("ts profile");
+    let go = lang_profile("go").expect("go profile");
+
+    // Basic interpolation with property access, function call, and arithmetic.
+    let basic = "const msg = `telemetry: ${station.id} (${count + 1})`;";
+    let basic_toks = colors_of(basic, Some(js));
+    assert_roundtrip(basic, &basic_toks);
+    for want in [
+        (TokenColor::Keyword, "const"),
+        (TokenColor::String, "`telemetry: "),
+        (TokenColor::Punctuation, "${"),
+        (TokenColor::Default, "station"),
+        (TokenColor::Punctuation, "."),
+        (TokenColor::Default, "id"),
+        (TokenColor::Punctuation, "}"),
+        (TokenColor::String, " ("),
+        (TokenColor::Default, "count"),
+        (TokenColor::Operator, "+"),
+        (TokenColor::Number, "1"),
+        (TokenColor::String, ")`"),
+    ] {
+        assert!(
+            basic_toks.contains(&want),
+            "basic template: expected {want:?}, got {basic_toks:?}"
+        );
+    }
+
+    // Nested template literal inside `${...}` and function call.
+    let nested = "const s = `outer ${wrap(`inner ${x}`)} end`;";
+    let nested_toks = colors_of(nested, Some(ts));
+    assert_roundtrip(nested, &nested_toks);
+    for want in [
+        (TokenColor::String, "`outer "),
+        (TokenColor::Function, "wrap"),
+        (TokenColor::String, "`inner "),
+        (TokenColor::Default, "x"),
+        (TokenColor::String, "`"),
+        (TokenColor::String, " end`"),
+    ] {
+        assert!(
+            nested_toks.contains(&want),
+            "nested template: expected {want:?}, got {nested_toks:?}"
+        );
+    }
+
+    // Nested object braces and `}` inside a quoted string must not close `${...}` early.
+    let braced = r#"const s = `val=${({ a: "}" }).a}`;"#;
+    let braced_toks = colors_of(braced, Some(js));
+    assert_roundtrip(braced, &braced_toks);
+    for want in [
+        (TokenColor::String, "`val="),
+        (TokenColor::String, "\"}\""),
+        (TokenColor::Default, "a"),
+        (TokenColor::String, "`"),
+    ] {
+        assert!(
+            braced_toks.contains(&want),
+            "braced template: expected {want:?}, got {braced_toks:?}"
+        );
+    }
+
+    // Escaped `${` and escaped backtick stay a single flat String token.
+    let escaped = r#"const s = `literal \${not_expr} and \`tick\``;"#;
+    let escaped_toks = colors_of(escaped, Some(js));
+    assert_roundtrip(escaped, &escaped_toks);
+    assert!(
+        escaped_toks.contains(&(TokenColor::String, r#"`literal \${not_expr} and \`tick\``"#)),
+        "escaped template must stay single String: {escaped_toks:?}"
+    );
+
+    // Plain backtick without interpolation stays a single String token.
+    let plain = "const s = `plain`;";
+    let plain_toks = colors_of(plain, Some(js));
+    assert_roundtrip(plain, &plain_toks);
+    assert!(plain_toks.contains(&(TokenColor::String, "`plain`")));
+
+    // Unclosed template literal roundtrips cleanly without panicking.
+    let unclosed = "const s = `hello ${x}";
+    let unclosed_toks = colors_of(unclosed, Some(js));
+    assert_roundtrip(unclosed, &unclosed_toks);
+
+    // Non-ASCII Unicode inside template literal and interpolation.
+    let unicode = "const s = `λ=${α + 1}°`;";
+    let unicode_toks = colors_of(unicode, Some(ts));
+    assert_roundtrip(unicode, &unicode_toks);
+    for want in [
+        (TokenColor::String, "`λ="),
+        (TokenColor::Punctuation, "${"),
+        (TokenColor::Default, "α"),
+        (TokenColor::Operator, "+"),
+        (TokenColor::Number, "1"),
+        (TokenColor::Punctuation, "}"),
+        (TokenColor::String, "°`"),
+    ] {
+        assert!(
+            unicode_toks.contains(&want),
+            "unicode template: expected {want:?}, got {unicode_toks:?}"
+        );
+    }
+
+    // Go raw backtick string has NO `${...}` interpolation.
+    let go_raw = "s := `hello ${not_interp}`";
+    let go_toks = colors_of(go_raw, Some(go));
+    assert_roundtrip(go_raw, &go_toks);
+    assert!(
+        go_toks.contains(&(TokenColor::String, "`hello ${not_interp}`")),
+        "Go raw string must NOT interpolate: {go_toks:?}"
+    );
+}
+
+#[test]
+fn test_jsx_tsx_markup_highlighting() {
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let joined: String = toks.iter().map(|&(_, t)| t).collect();
+        assert_eq!(joined, line, "token stream must preserve exact input bytes");
+    };
+
+    let jsx = lang_profile("jsx").expect("jsx profile");
+    let tsx = lang_profile("tsx").expect("tsx profile");
+    let ts = lang_profile("ts").expect("ts profile");
+    assert_eq!(jsx.name, "jsx");
+    assert_eq!(tsx.name, "jsx");
+    assert_eq!(ts.name, "web");
+
+    // Opening tag with string, braced expression, and boolean attributes.
+    let open = r#"return <Button className="primary" onClick={handleClick} disabled>;"#;
+    let open_toks = colors_of(open, Some(tsx));
+    assert_roundtrip(open, &open_toks);
+    for want in [
+        (TokenColor::Keyword, "return"),
+        (TokenColor::Punctuation, "<"),
+        (TokenColor::Keyword, "Button"),
+        (TokenColor::Attribute, "className"),
+        (TokenColor::Operator, "="),
+        (TokenColor::String, "\"primary\""),
+        (TokenColor::Attribute, "onClick"),
+        (TokenColor::Punctuation, "{"),
+        (TokenColor::Default, "handleClick"),
+        (TokenColor::Punctuation, "}"),
+        (TokenColor::Attribute, "disabled"),
+        (TokenColor::Punctuation, ">"),
+    ] {
+        assert!(
+            open_toks.contains(&want),
+            "JSX opening tag: expected {want:?}, got {open_toks:?}"
+        );
+    }
+
+    // Self-closing dotted component with spread and nested object literal.
+    let self_close = r##"<SolarDial.Header {...props} style={{ color: "#fff" }} />"##;
+    let sc_toks = colors_of(self_close, Some(jsx));
+    assert_roundtrip(self_close, &sc_toks);
+    for want in [
+        (TokenColor::Punctuation, "<"),
+        (TokenColor::Keyword, "SolarDial.Header"),
+        (TokenColor::Punctuation, "{"),
+        (TokenColor::Operator, "."),
+        (TokenColor::Default, "props"),
+        (TokenColor::Punctuation, "}"),
+        (TokenColor::Attribute, "style"),
+        (TokenColor::String, "\"#fff\""),
+        (TokenColor::Punctuation, "/>"),
+    ] {
+        assert!(
+            sc_toks.contains(&want),
+            "JSX self-closing: expected {want:?}, got {sc_toks:?}"
+        );
+    }
+
+    // Fragments, nested tags, HTML entities, and child expression.
+    let frag = "<><span>Station &mdash; {count + 1}</span></>";
+    let frag_toks = colors_of(frag, Some(tsx));
+    assert_roundtrip(frag, &frag_toks);
+    for want in [
+        (TokenColor::Punctuation, "<>"),
+        (TokenColor::Keyword, "span"),
+        (TokenColor::Literal, "&mdash;"),
+        (TokenColor::Punctuation, "{"),
+        (TokenColor::Default, "count"),
+        (TokenColor::Operator, "+"),
+        (TokenColor::Number, "1"),
+        (TokenColor::Punctuation, "}"),
+        (TokenColor::Punctuation, "</>"),
+    ] {
+        assert!(
+            frag_toks.contains(&want),
+            "JSX fragment: expected {want:?}, got {frag_toks:?}"
+        );
+    }
+
+    // Recursive JSX inside `{...}` expression.
+    let mapped = "{items.map((item) => <li key={item.id}>{item.name}</li>)}";
+    let map_toks = colors_of(mapped, Some(tsx));
+    assert_roundtrip(mapped, &map_toks);
+    for want in [
+        (TokenColor::Function, "map"),
+        (TokenColor::Operator, "="),
+        (TokenColor::Operator, ">"),
+        (TokenColor::Keyword, "li"),
+        (TokenColor::Attribute, "key"),
+    ] {
+        assert!(
+            map_toks.contains(&want),
+            "JSX recursive map: expected {want:?}, got {map_toks:?}"
+        );
+    }
+
+    // JSX comment inside braces.
+    let jsx_comment = "{/* Render dial */}";
+    let jc_toks = colors_of(jsx_comment, Some(tsx));
+    assert_roundtrip(jsx_comment, &jc_toks);
+    assert_eq!(
+        jc_toks,
+        vec![
+            (TokenColor::Punctuation, "{"),
+            (TokenColor::Comment, "/* Render dial */"),
+            (TokenColor::Punctuation, "}"),
+        ]
+    );
+
+    // Multi-line opening tag head (unclosed at EOL).
+    let ml_head = r#"<Button className="primary""#;
+    let ml_toks = colors_of(ml_head, Some(tsx));
+    assert_roundtrip(ml_head, &ml_toks);
+    for want in [
+        (TokenColor::Punctuation, "<"),
+        (TokenColor::Keyword, "Button"),
+        (TokenColor::Attribute, "className"),
+        (TokenColor::String, "\"primary\""),
+    ] {
+        assert!(
+            ml_toks.contains(&want),
+            "JSX multiline head: expected {want:?}, got {ml_toks:?}"
+        );
+    }
+
+    // TSX generic & comparison disambiguation (must NOT classify as JSX tags).
+    let use_state = "const [count, setCount] = useState<number>(0);";
+    let us_toks = colors_of(use_state, Some(tsx));
+    assert_roundtrip(use_state, &us_toks);
+    for want in [
+        (TokenColor::Function, "useState"),
+        (TokenColor::Punctuation, "<"),
+        (TokenColor::Type, "number"),
+        (TokenColor::Punctuation, ">"),
+    ] {
+        assert!(
+            us_toks.contains(&want),
+            "TSX generic call: expected {want:?}, got {us_toks:?}"
+        );
+    }
+
+    let record = "const table: Record<string, User> = {};";
+    let rec_toks = colors_of(record, Some(tsx));
+    assert_roundtrip(record, &rec_toks);
+    for want in [
+        (TokenColor::Type, "Record"),
+        (TokenColor::Punctuation, "<"),
+        (TokenColor::Type, "string"),
+        (TokenColor::Type, "User"),
+        (TokenColor::Punctuation, ">"),
+    ] {
+        assert!(
+            rec_toks.contains(&want),
+            "TSX generic type: expected {want:?}, got {rec_toks:?}"
+        );
+    }
+
+    for generic_arrow in [
+        "const id = <T extends object>(x: T) => x;",
+        "const id2 = <T,>(x: T) => x;",
+        "const id3 = <T>(x: T) => x;",
+    ] {
+        let toks = colors_of(generic_arrow, Some(tsx));
+        assert_roundtrip(generic_arrow, &toks);
+        assert!(
+            !toks
+                .iter()
+                .any(|&(c, t)| c == TokenColor::Keyword && t == "T"),
+            "TSX arrow generic must NOT classify `T` as JSX tag in {generic_arrow:?}: {toks:?}"
+        );
+    }
+
+    for cmp in [
+        "if (a < b && c > d) return a;",
+        "const ok = x < y || z > w;",
+    ] {
+        let toks = colors_of(cmp, Some(tsx));
+        assert_roundtrip(cmp, &toks);
+        let angles: Vec<_> = toks
+            .iter()
+            .filter(|&&(_, t)| t == "<" || t == ">")
+            .collect();
+        assert!(
+            !angles.is_empty() && angles.iter().all(|&&(c, _)| c == TokenColor::Operator),
+            "comparisons must stay Operator in {cmp:?}: {toks:?}"
+        );
+    }
+
+    // Comments, strings, template literals, and regexes must not trigger JSX.
+    assert!(
+        colors_of("// <NotATag />", Some(tsx)).contains(&(TokenColor::Comment, "// <NotATag />"))
+    );
+    assert!(
+        colors_of(r#"const s = "<NotATag />";"#, Some(tsx))
+            .contains(&(TokenColor::String, "\"<NotATag />\""))
+    );
+    let tpl_not_jsx = "const s = `<NotATag ${x} />`;";
+    let tpl_toks = colors_of(tpl_not_jsx, Some(tsx));
+    assert_roundtrip(tpl_not_jsx, &tpl_toks);
+    assert!(tpl_toks.contains(&(TokenColor::String, "`<NotATag ")));
+    let regex_not_jsx = "const re = /<tag>/g;";
+    let re_toks = colors_of(regex_not_jsx, Some(tsx));
+    assert_roundtrip(regex_not_jsx, &re_toks);
+    assert!(re_toks.contains(&(TokenColor::Regex, "/<tag>/g")));
+
+    // `.ts` (web profile) must NOT interpret `<Button>` as JSX markup.
+    let ts_angle = colors_of("return <Button>x;", Some(ts));
+    assert!(
+        !ts_angle
+            .iter()
+            .any(|&(c, t)| c == TokenColor::Keyword && t == "Button"),
+        ".ts profile must NOT classify <Button> as JSX: {ts_angle:?}"
+    );
+}
+
+#[test]
+fn test_jsx_tsx_multiline_state_and_generic_components() {
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let joined: String = toks.iter().map(|&(_, t)| t).collect();
+        assert_eq!(joined, line, "token stream must preserve exact input bytes");
+    };
+
+    let tsx = lang_profile("tsx").expect("tsx profile");
+    let classify_lines = |lines: &[&'static str]| -> Vec<Vec<(TokenColor, &'static str)>> {
+        let states = tsx.compute_block_comment_states(lines);
+        assert_eq!(states.len(), lines.len());
+        lines
+            .iter()
+            .zip(states)
+            .map(|(&line, st)| {
+                let toks: Vec<(TokenColor, &'static str)> =
+                    classify_line_with_state(line, Some(tsx), None, st)
+                        .into_iter()
+                        .map(|t| (t.color, t.text))
+                        .collect();
+                assert_roundtrip(line, &toks);
+                toks
+            })
+            .collect()
+    };
+
+    // 1. Generic JSX component calls (unclosed head and self-closing nested generic).
+    let gen_head = "<DataTable<Station>";
+    let gen_head_toks = colors_of(gen_head, Some(tsx));
+    assert_roundtrip(gen_head, &gen_head_toks);
+    for want in [
+        (TokenColor::Punctuation, "<"),
+        (TokenColor::Keyword, "DataTable"),
+        (TokenColor::Type, "Station"),
+        (TokenColor::Punctuation, ">"),
+    ] {
+        assert!(
+            gen_head_toks.contains(&want),
+            "generic JSX head: expected {want:?}, got {gen_head_toks:?}"
+        );
+    }
+
+    let gen_sc = "<DataTable<Record<string, User>> rows={xs} />";
+    let gen_sc_toks = colors_of(gen_sc, Some(tsx));
+    assert_roundtrip(gen_sc, &gen_sc_toks);
+    for want in [
+        (TokenColor::Punctuation, "<"),
+        (TokenColor::Keyword, "DataTable"),
+        (TokenColor::Type, "Record"),
+        (TokenColor::Type, "string"),
+        (TokenColor::Type, "User"),
+        (TokenColor::Attribute, "rows"),
+        (TokenColor::Punctuation, "/>"),
+    ] {
+        assert!(
+            gen_sc_toks.contains(&want),
+            "generic JSX self-close: expected {want:?}, got {gen_sc_toks:?}"
+        );
+    }
+
+    // 2. Multi-line opening tag with keyword-named, hyphenated, boolean, and braced attrs,
+    //    followed by multi-line JSX child prose and closing tag.
+    let tag_lines = [
+        "<span",
+        "  {...rest}",
+        r#"  type="button""#,
+        r#"  aria-live="polite""#,
+        r#"  data-active={isOn ? "true" : "false"}"#,
+        "  compact",
+        "  style={{",
+        r#"    display: "inline-flex","#,
+        r#"    padding: compact ? "0.1rem" : "0.2rem","#,
+        "  }}",
+        ">",
+        "  No matching observatories from the default catalog in this view.",
+        "</span>",
+    ];
+    let tag_toks = classify_lines(&tag_lines);
+    assert!(tag_toks[2].contains(&(TokenColor::Attribute, "type")));
+    assert!(!tag_toks[2].contains(&(TokenColor::Keyword, "type")));
+    assert!(tag_toks[3].contains(&(TokenColor::Attribute, "aria-live")));
+    assert!(!tag_toks[3].contains(&(TokenColor::Operator, "-")));
+    assert!(tag_toks[4].contains(&(TokenColor::Attribute, "data-active")));
+    assert!(!tag_toks[4].contains(&(TokenColor::Operator, "-")));
+    assert!(tag_toks[5].contains(&(TokenColor::Attribute, "compact")));
+    assert!(tag_toks[6].contains(&(TokenColor::Attribute, "style")));
+    assert!(tag_toks[7].contains(&(TokenColor::String, "\"inline-flex\"")));
+    assert!(tag_toks[7].contains(&(TokenColor::Punctuation, ":")));
+    assert!(tag_toks[8].contains(&(TokenColor::Operator, "?")));
+    assert!(tag_toks[10].contains(&(TokenColor::Punctuation, ">")));
+    assert!(
+        tag_toks[11].iter().all(|&(c, _)| c == TokenColor::Default),
+        "JSX child prose must stay Default: {:?}",
+        tag_toks[11]
+    );
+    assert_eq!(
+        tag_toks[12],
+        vec![
+            (TokenColor::Punctuation, "</"),
+            (TokenColor::Keyword, "span"),
+            (TokenColor::Punctuation, ">"),
+        ]
+    );
+
+    // 3. Multi-line JSX children with HTML entities, inline expressions, and nested `.map`.
+    let nested_lines = [
+        "<svg>",
+        "  <desc>",
+        "    Solar altitude arc &mdash; current elevation {reading.elevation.toFixed(1)}&#176;",
+        "  </desc>",
+        "  <button",
+        r#"    type="button""#,
+        r#"    className="sort-header""#,
+        "  >",
+        "    Export CSV",
+        "  </button>",
+        "  {ZENITH_TICKS.map((deg) => {",
+        "    const rad = (deg * Math.PI) / 180;",
+        "    return (",
+        "      <line",
+        "        key={deg}",
+        "        x1={x1.toFixed(1)}",
+        "      />",
+        "    );",
+        "  })}",
+        "</svg>",
+    ];
+    let nested_toks = classify_lines(&nested_lines);
+    for want in [
+        (TokenColor::Literal, "&mdash;"),
+        (TokenColor::Literal, "&#176;"),
+        (TokenColor::Function, "toFixed"),
+        (TokenColor::Number, "1"),
+    ] {
+        assert!(
+            nested_toks[2].contains(&want),
+            "JSX child entity/expr line: expected {want:?}, got {:?}",
+            nested_toks[2]
+        );
+    }
+    assert!(
+        !nested_toks[2]
+            .iter()
+            .any(|&(c, t)| c == TokenColor::Type && t.trim() == "Solar"),
+        "JSX child prose word `Solar` must not be Type: {:?}",
+        nested_toks[2]
+    );
+    assert!(nested_toks[4].contains(&(TokenColor::Keyword, "button")));
+    assert!(nested_toks[5].contains(&(TokenColor::Attribute, "type")));
+    assert!(nested_toks[6].contains(&(TokenColor::Attribute, "className")));
+    assert!(
+        nested_toks[8]
+            .iter()
+            .all(|&(c, _)| c == TokenColor::Default)
+    );
+    assert!(nested_toks[11].contains(&(TokenColor::Keyword, "const")));
+    assert!(nested_toks[14].contains(&(TokenColor::Attribute, "key")));
+    assert!(nested_toks[15].contains(&(TokenColor::Attribute, "x1")));
+
+    // 4. Multi-line JSX block comment `{/* ... \n ... */}` returns to Children state.
+    let comment_lines = [
+        "<div>",
+        "  {/* First comment line",
+        "      second comment line */}",
+        "  Plain text from catalog",
+        "</div>",
+    ];
+    let comment_toks = classify_lines(&comment_lines);
+    assert!(
+        comment_toks[2]
+            .iter()
+            .any(|&(c, t)| c == TokenColor::Comment && t.contains("second comment line")),
+        "multi-line JSX comment interior must be Comment: {:?}",
+        comment_toks[2]
+    );
+    assert!(
+        comment_toks[3]
+            .iter()
+            .all(|&(c, _)| c == TokenColor::Default),
+        "JSX child prose after multi-line comment must stay Default: {:?}",
+        comment_toks[3]
+    );
+}

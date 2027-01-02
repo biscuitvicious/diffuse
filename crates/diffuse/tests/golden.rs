@@ -2670,6 +2670,8 @@ corpus_tests!(web_solstice_astro_2, "web/solstice-astro-2", 9);
 corpus_tests!(web_solstice_astro_3, "web/solstice-astro-3", 9);
 corpus_tests!(web_solstice_scss_2, "web/solstice-scss-2", 6);
 corpus_tests!(web_solstice_scss_3, "web/solstice-scss-3", 5);
+corpus_tests!(web_solstice_react_2, "web/solstice-react-2", 7);
+corpus_tests!(web_solstice_react_3, "web/solstice-react-3", 8);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -5942,4 +5944,123 @@ fn test_web_solstice_scss_and_less_highlighting() {
         TokenColor::Comment,
         "// Dark surface token"
     ));
+}
+
+#[test]
+fn test_web_solstice_react_tsx_and_jsx_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let has_tok = |rows: &[&OutputRow], color: TokenColor, needle: &str| {
+        rows.iter().any(|r| {
+            r.runs
+                .iter()
+                .any(|run| run.color == color && run.text.trim() == needle)
+        })
+    };
+
+    // `web/solstice-react-2`: generic `<DataTable<Station>`, multi-line JSX attrs,
+    // compound components (`SolarDial.Legend`, `StatusBadge.Group`), fragments (`<>`, `</>`).
+    let (_, r2) = cached_pipeline_output("web/solstice-react-2");
+    let app2 = r2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/react/src/App.tsx"))
+        .expect("App.tsx in web/solstice-react-2");
+    let a2_rows: Vec<&OutputRow> = app2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&a2_rows, TokenColor::Punctuation, "<>"));
+    assert!(has_tok(&a2_rows, TokenColor::Punctuation, "</>"));
+    assert!(has_tok(&a2_rows, TokenColor::Keyword, "StatusBadge.Group"));
+    assert!(has_tok(&a2_rows, TokenColor::Keyword, "SolarDial.Legend"));
+    assert!(has_tok(&a2_rows, TokenColor::Keyword, "DataTable"));
+    assert!(has_tok(&a2_rows, TokenColor::Type, "Station"));
+    assert!(has_tok(&a2_rows, TokenColor::Attribute, "rows"));
+    assert!(has_tok(&a2_rows, TokenColor::Attribute, "columns"));
+    assert!(has_tok(&a2_rows, TokenColor::Attribute, "selectedId"));
+
+    let badge2 = r2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/react/src/components/StatusBadge.jsx"))
+        .expect("StatusBadge.jsx in web/solstice-react-2");
+    let b2_rows: Vec<&OutputRow> = badge2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&b2_rows, TokenColor::Attribute, "aria-label"));
+    assert!(has_tok(&b2_rows, TokenColor::Attribute, "role"));
+    assert!(has_tok(&b2_rows, TokenColor::Attribute, "style"));
+    assert!(has_tok(&b2_rows, TokenColor::Punctuation, "${"));
+
+    // `web/solstice-react-3`: bare nested multi-line tags (`<button`, `<StatusBadge`),
+    // keyword-named/hyphenated attrs (`type`, `aria-live`, `aria-pressed`, `aria-sort`,
+    // `data-active`), child prose without false Keywords/Types, HTML entities, and regex.
+    let (_, r3) = cached_pipeline_output("web/solstice-react-3");
+    let app3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/react/src/App.tsx"))
+        .expect("App.tsx in web/solstice-react-3");
+    let a3_rows: Vec<&OutputRow> = app3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&a3_rows, TokenColor::Attribute, "type"));
+    assert!(has_tok(&a3_rows, TokenColor::Attribute, "aria-pressed"));
+    assert!(has_tok(&a3_rows, TokenColor::Attribute, "sortKey"));
+    assert!(has_tok(&a3_rows, TokenColor::Attribute, "onSort"));
+    assert!(has_tok(&a3_rows, TokenColor::Literal, "&mdash;"));
+
+    let table3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/react/src/components/DataTable.tsx"))
+        .expect("DataTable.tsx in web/solstice-react-3");
+    let t3_rows: Vec<&OutputRow> = table3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&t3_rows, TokenColor::Attribute, "aria-sort"));
+    assert!(has_tok(&t3_rows, TokenColor::Attribute, "data-active"));
+    assert!(has_tok(&t3_rows, TokenColor::Attribute, "type"));
+    let empty_prose_row = t3_rows
+        .iter()
+        .find(|r| {
+            r.runs
+                .iter()
+                .map(|run| run.text.as_str())
+                .collect::<String>()
+                .contains("No matching observatories")
+        })
+        .expect("empty prose row in DataTable.tsx");
+    assert!(
+        empty_prose_row
+            .runs
+            .iter()
+            .all(|run| run.color == TokenColor::Default),
+        "JSX empty-state prose must stay Default: {:?}",
+        empty_prose_row.runs
+    );
+
+    let dial3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/react/src/components/SolarDial.tsx"))
+        .expect("SolarDial.tsx in web/solstice-react-3");
+    let d3_rows: Vec<&OutputRow> = dial3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&d3_rows, TokenColor::Literal, "&mdash;"));
+    assert!(has_tok(&d3_rows, TokenColor::Literal, "&#176;"));
+    assert!(has_tok(&d3_rows, TokenColor::Attribute, "x1"));
+
+    let badge3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/react/src/components/StatusBadge.jsx"))
+        .expect("StatusBadge.jsx in web/solstice-react-3");
+    let b3_rows: Vec<&OutputRow> = badge3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&b3_rows, TokenColor::Attribute, "aria-live"));
+    assert!(has_tok(&b3_rows, TokenColor::Attribute, "role"));
+
+    let types3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/react/src/types.ts"))
+        .expect("types.ts in web/solstice-react-3");
+    let ty3_rows: Vec<&OutputRow> = types3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&ty3_rows, TokenColor::Regex, r#"/["\n,]/g"#));
+    assert!(has_tok(&ty3_rows, TokenColor::Regex, r#"/"/g"#));
 }

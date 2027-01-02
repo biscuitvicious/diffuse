@@ -5,7 +5,7 @@ use crate::profile::{
 };
 
 use super::unicode::{
-    scan_block, scan_bt, scan_dstr, scan_hex, scan_ident, scan_num_or_other,
+    scan_block, scan_bt, scan_dstr, scan_hex, scan_ident, scan_js_template, scan_num_or_other,
     scan_python_prefixed_str, scan_quoted, scan_rust_raw, scan_single_quote, scan_slash_regex,
     scan_to_eol, scan_triple_quoted, scan_ws,
 };
@@ -65,6 +65,7 @@ pub fn for_each_syntax_token_span(
     mut f: impl FnMut(usize, usize),
 ) {
     let nested = profile.name == "rust";
+    let is_web = matches!(profile.name, "web" | "jsx");
     let mut allow_regex = true;
     if text.is_ascii() {
         let bytes = text.as_bytes();
@@ -140,7 +141,11 @@ pub fn for_each_syntax_token_span(
                 }
             } else if b == b'`' {
                 next_allow_regex = false;
-                scan_bt_bytes(bytes, i)
+                if is_web {
+                    scan_js_template_bytes(bytes, i).unwrap_or(i + 1)
+                } else {
+                    scan_bt_bytes(bytes, i)
+                }
             } else if b == b'0' && i + 1 < n && bytes[i + 1] == b'x' {
                 next_allow_regex = false;
                 scan_hex_bytes(bytes, i + 2).unwrap_or_else(|| scan_num_or_other_bytes(bytes, i))
@@ -239,7 +244,11 @@ pub fn for_each_syntax_token_span(
                 }
             } else if c == '`' {
                 next_allow_regex = false;
-                scan_bt(&chars, i)
+                if is_web {
+                    scan_js_template(&chars, i).unwrap_or(i + 1)
+                } else {
+                    scan_bt(&chars, i)
+                }
             } else if c == '0' && i + 1 < n && chars[i + 1].1 == 'x' {
                 next_allow_regex = false;
                 scan_hex(&chars, i + 2).unwrap_or_else(|| scan_num_or_other(&chars, i))
@@ -498,6 +507,73 @@ fn scan_single_quote_bytes(bytes: &[u8], i: usize, profile: &LangProfile) -> usi
 #[inline(always)]
 fn scan_bt_bytes(bytes: &[u8], i: usize) -> usize {
     scan_quoted_bytes(bytes, i, b'`').unwrap_or(i + 1)
+}
+
+/// Find the byte index of the closing `}` matching an opening `{` at
+/// `open_brace` inside a JS/TS `${...}` template interpolation (respecting
+/// nested `{...}`, `'...'`, `"..."`, `/* ... */`, and nested `` `...` ``).
+pub(crate) fn find_js_template_expr_end_bytes(bytes: &[u8], open_brace: usize) -> Option<usize> {
+    let n = bytes.len();
+    let mut j = open_brace + 1;
+    let mut depth = 1usize;
+    while j < n {
+        let b = bytes[j];
+        match b {
+            b'\n' => return None,
+            b'{' => {
+                depth += 1;
+                j += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(j);
+                }
+                j += 1;
+            }
+            b'"' | b'\'' => {
+                j = scan_quoted_bytes(bytes, j, b)?;
+            }
+            b'`' => {
+                j = scan_js_template_bytes(bytes, j)?;
+            }
+            b'/' if j + 1 < n && bytes[j + 1] == b'*' => {
+                let end = scan_block_bytes(bytes, j, false);
+                if bytes[j..end].contains(&b'\n') {
+                    return None;
+                }
+                j = end;
+            }
+            _ => {
+                j += 1;
+            }
+        }
+    }
+    None
+}
+
+/// Scan a JS/TS backtick template literal starting at `i` (where
+/// `bytes[i] == b'`'`), tracking escapes and balanced `${...}` interpolations
+/// including nested template literals.
+pub(crate) fn scan_js_template_bytes(bytes: &[u8], i: usize) -> Option<usize> {
+    let n = bytes.len();
+    let mut j = i + 1;
+    while j < n {
+        let b = bytes[j];
+        if b == b'\\' {
+            j += 2;
+        } else if b == b'`' {
+            return Some(j + 1);
+        } else if b == b'\n' {
+            return None;
+        } else if b == b'$' && j + 1 < n && bytes[j + 1] == b'{' {
+            let close = find_js_template_expr_end_bytes(bytes, j + 1)?;
+            j = close + 1;
+        } else {
+            j += 1;
+        }
+    }
+    None
 }
 
 #[inline(always)]

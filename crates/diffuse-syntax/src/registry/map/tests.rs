@@ -266,6 +266,8 @@ fn test_builtin_rules_and_custom_rule_overrides() {
         ("config.cjs", "web"),
         ("mod.mts", "web"),
         ("mod.cts", "web"),
+        ("App.jsx", "jsx"),
+        ("SolarDial.tsx", "jsx"),
         ("src/foo.c", "c"),
         ("include/foo.h", "c"),
         ("src/foo.cc", "cpp"),
@@ -338,6 +340,10 @@ fn test_builtin_rules_and_custom_rule_overrides() {
         ("scss", "scss"),
         ("sass", "scss"),
         ("less", "less"),
+        ("jsx", "jsx"),
+        ("tsx", "jsx"),
+        ("javascript", "web"),
+        ("typescript", "web"),
     ] {
         assert_eq!(
             lang_profile(alias).map(|p| p.name),

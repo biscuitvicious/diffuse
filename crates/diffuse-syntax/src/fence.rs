@@ -196,8 +196,9 @@ pub(crate) fn embedded_markup_lang(tag_name: &str, attrs: &str) -> Option<Option
             let lang = raw_lang.trim().to_ascii_lowercase();
             return match lang.as_str() {
                 "" => Some(Some("js")),
-                "ts" | "tsx" | "typescript" => Some(Some("ts")),
-                "js" | "jsx" | "javascript" => Some(Some("js")),
+                "ts" | "typescript" => Some(Some("ts")),
+                "js" | "javascript" => Some(Some("js")),
+                "jsx" | "tsx" => Some(Some("jsx")),
                 "json" => Some(Some("json")),
                 _ => Some(None),
             };
@@ -1237,6 +1238,25 @@ mod tests {
         assert_eq!(
             block_comment_states(&comment_doc, Some(less), &[]),
             vec![none, none, none, BlockCommentState::plain(1), none]
+        );
+
+        // `<script lang="tsx">` and `<script lang="jsx">` resolve to the JSX profile,
+        // while `ts`/`js` remain on the standard web profile.
+        assert_eq!(
+            embedded_markup_lang("script", r#" lang="tsx""#),
+            Some(Some("jsx"))
+        );
+        assert_eq!(
+            embedded_markup_lang("script", r#" lang="jsx""#),
+            Some(Some("jsx"))
+        );
+        assert_eq!(
+            embedded_markup_lang("script", r#" lang="ts""#),
+            Some(Some("ts"))
+        );
+        assert_eq!(
+            embedded_markup_lang("script", r#" lang="js""#),
+            Some(Some("js"))
         );
     }
 }
