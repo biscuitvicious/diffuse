@@ -2665,6 +2665,9 @@ corpus_tests!(calcus_php_2, "calcus/php-2", 3);
 corpus_tests!(calcus_php_3, "calcus/php-3", 3);
 corpus_tests!(calcus_php_4, "calcus/php-4", 3);
 corpus_tests!(calcus_php_5, "calcus/php-5", 14);
+corpus_tests!(calcus_java_3, "calcus/java-3", 3);
+corpus_tests!(calcus_java_4, "calcus/java-4", 3);
+corpus_tests!(calcus_java_5, "calcus/java-5", 15);
 corpus_tests!(web_meridian_3, "web/meridian-3", 7);
 corpus_tests!(web_meridian_4, "web/meridian-4", 8);
 corpus_tests!(web_meridian_5, "web/meridian-5", 12);
@@ -6685,4 +6688,113 @@ fn test_web_solstice_templates_highlighting() {
     assert!(has_run(&g3_rows, TokenColor::Keyword, "template"));
     assert!(has_run(&g3_rows, TokenColor::Keyword, "script"));
     assert!(has_run(&g3_rows, TokenColor::Keyword, "const"));
+}
+
+#[test]
+fn test_calcus_java_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let has_run = |rows: &[&OutputRow], color: TokenColor, needle: &str| {
+        rows.iter().any(|r| {
+            r.runs
+                .iter()
+                .any(|run| run.color == color && run.text.contains(needle))
+        })
+    };
+
+    // `calcus/java-3`: sealed interface, record AST, pattern switch, Javadoc `@param`/`@return`.
+    let (_, r3) = cached_pipeline_output("calcus/java-3");
+    let m3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/java/src/main/java/calcus/Main.java"))
+        .expect("Main.java in calcus/java-3");
+    let m3_rows: Vec<&OutputRow> = m3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&m3_rows, TokenColor::Keyword, "sealed"));
+    assert!(has_run(&m3_rows, TokenColor::Keyword, "interface"));
+    assert!(has_run(&m3_rows, TokenColor::Keyword, "permits"));
+    assert!(has_run(&m3_rows, TokenColor::Keyword, "record"));
+    assert!(has_run(&m3_rows, TokenColor::Keyword, "switch"));
+    assert!(has_run(&m3_rows, TokenColor::Keyword, "yield"));
+    assert!(has_run(&m3_rows, TokenColor::Attribute, "@param"));
+    assert!(has_run(&m3_rows, TokenColor::Attribute, "@return"));
+    assert!(has_run(&m3_rows, TokenColor::Punctuation, "<"));
+    assert!(has_run(&m3_rows, TokenColor::Punctuation, ">"));
+    assert!(m3_rows.iter().any(|r| {
+        let joined: String = r.runs.iter().map(|run| run.text.as_str()).collect();
+        joined.contains("new ArrayList<>")
+            && r.runs
+                .iter()
+                .any(|run| run.color == TokenColor::Punctuation && run.text.contains('<'))
+    }));
+
+    // `calcus/java-4`: `record Complex`, primitive `double`, `Math`, `null`, numbers.
+    let (_, r4) = cached_pipeline_output("calcus/java-4");
+    let m4 = r4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/java/src/main/java/calcus/Main.java"))
+        .expect("Main.java in calcus/java-4");
+    let m4_rows: Vec<&OutputRow> = m4.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&m4_rows, TokenColor::Keyword, "record"));
+    assert!(has_run(&m4_rows, TokenColor::Type, "Complex"));
+    assert!(has_run(&m4_rows, TokenColor::Type, "double"));
+    assert!(has_run(&m4_rows, TokenColor::Type, "Math"));
+    assert!(has_run(&m4_rows, TokenColor::Number, "0.5"));
+
+    // `calcus/java-5`: package split (`@FunctionalInterface`, `Complex::ln`, `"""` text block).
+    let (_, r5) = cached_pipeline_output("calcus/java-5");
+    let ev5 = r5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/java/src/main/java/calcus/Evaluator.java"))
+        .expect("Evaluator.java in calcus/java-5");
+    let ev5_rows: Vec<&OutputRow> = ev5.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&ev5_rows, TokenColor::Keyword, "package"));
+    assert!(has_run(&ev5_rows, TokenColor::Keyword, "import"));
+    assert!(has_run(
+        &ev5_rows,
+        TokenColor::Attribute,
+        "FunctionalInterface"
+    ));
+    assert!(has_run(&ev5_rows, TokenColor::Type, "Complex"));
+    assert!(has_run(&ev5_rows, TokenColor::Punctuation, "::"));
+
+    let cli5 = r5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/java/src/main/java/calcus/Cli.java"))
+        .expect("Cli.java in calcus/java-5");
+    let cli5_rows: Vec<&OutputRow> = cli5.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(
+        &cli5_rows,
+        TokenColor::String,
+        "usage: calcus [OPTIONS] [--] <EXPR>..."
+    ));
+    assert!(has_run(
+        &cli5_rows,
+        TokenColor::String,
+        "--deg              Use degrees"
+    ));
+
+    let expr5 = r5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/java/src/main/java/calcus/Expr.java"))
+        .expect("Expr.java in calcus/java-5");
+    let expr5_rows: Vec<&OutputRow> = expr5.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&expr5_rows, TokenColor::Keyword, "sealed"));
+    assert!(has_run(&expr5_rows, TokenColor::Keyword, "permits"));
+
+    let exc5 = r5
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/java/src/main/java/calcus/CalcException.java"))
+        .expect("CalcException.java in calcus/java-5");
+    let exc5_rows: Vec<&OutputRow> = exc5.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&exc5_rows, TokenColor::Number, "1L"));
 }

@@ -203,7 +203,7 @@ pub enum PhpMultilineState {
 /// Incoming or outgoing nesting depth, doc-comment kind for `/* ... */`
 /// block comments, Perl multi-line construct state, HTML/XML markup state,
 /// JSX/TSX multi-line frame state, GraphQL `"""..."""` block-string state,
-/// and PHP heredoc/nowdoc state.
+/// PHP heredoc/nowdoc state, and triple-quoted text-block state (`"""..."""`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlockCommentState {
     pub depth: usize,
@@ -213,6 +213,7 @@ pub struct BlockCommentState {
     pub jsx: JsxMultilineState,
     pub graphql: GraphqlBlockStringState,
     pub php: PhpMultilineState,
+    pub triple_quote: bool,
 }
 
 impl BlockCommentState {
@@ -230,6 +231,7 @@ impl BlockCommentState {
             },
             graphql: GraphqlBlockStringState::None,
             php: PhpMultilineState::None,
+            triple_quote: false,
         }
     }
 
@@ -247,6 +249,7 @@ impl BlockCommentState {
             },
             graphql: GraphqlBlockStringState::None,
             php: PhpMultilineState::None,
+            triple_quote: false,
         }
     }
 
@@ -264,6 +267,7 @@ impl BlockCommentState {
             },
             graphql: GraphqlBlockStringState::None,
             php: PhpMultilineState::None,
+            triple_quote: false,
         }
     }
 
@@ -285,6 +289,7 @@ impl BlockCommentState {
             },
             graphql: GraphqlBlockStringState::None,
             php: PhpMultilineState::None,
+            triple_quote: false,
         }
     }
 
@@ -312,6 +317,7 @@ impl BlockCommentState {
             },
             graphql: GraphqlBlockStringState::None,
             php: PhpMultilineState::None,
+            triple_quote: false,
         })
     }
 
@@ -329,6 +335,7 @@ impl BlockCommentState {
             },
             graphql: GraphqlBlockStringState::None,
             php: PhpMultilineState::None,
+            triple_quote: false,
         }
     }
 
@@ -346,6 +353,7 @@ impl BlockCommentState {
             },
             graphql: GraphqlBlockStringState::None,
             php: PhpMultilineState::None,
+            triple_quote: false,
         }
     }
 
@@ -369,6 +377,7 @@ impl BlockCommentState {
             },
             graphql: GraphqlBlockStringState::None,
             php: PhpMultilineState::None,
+            triple_quote: false,
         }
     }
 }
@@ -1336,11 +1345,28 @@ pub(crate) fn scan_line_comment_state(
     let mut str_char = b'"';
     let mut escaped = false;
     let mut raw_hashes: Option<usize> = None;
+    let mut triple_quote = state_in.triple_quote;
     let mut php_out = PhpMultilineState::None;
+    let supports_triple_quote = profile.name == "java";
     let mut i = 0;
 
     while i < len {
         let b = bytes[i];
+
+        if triple_quote {
+            has_code = true;
+            if b == b'\\' {
+                i = (i + 2).min(len);
+                continue;
+            }
+            if bytes[i..].starts_with(b"\"\"\"") {
+                triple_quote = false;
+                i += 3;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
 
         if depth > 0 {
             if nested && profile.block_comment && b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
@@ -1452,6 +1478,12 @@ pub(crate) fn scan_line_comment_state(
             continue;
         }
 
+        if supports_triple_quote && bytes[i..].starts_with(b"\"\"\"") {
+            triple_quote = true;
+            i += 3;
+            continue;
+        }
+
         if b == b'"' || b == b'`' {
             in_str = true;
             str_char = b;
@@ -1493,6 +1525,7 @@ pub(crate) fn scan_line_comment_state(
             jsx: JsxMultilineState::default(),
             graphql: GraphqlBlockStringState::None,
             php: php_out,
+            triple_quote,
         },
         is_comment_only,
         saw_unmatched_close,

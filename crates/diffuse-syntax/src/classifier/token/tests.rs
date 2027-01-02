@@ -6035,3 +6035,197 @@ fn test_html_template_syntax_highlighting() {
         );
     }
 }
+
+#[test]
+fn test_java_syntax_highlighting() {
+    let java = lang_profile("java").expect("java profile registered");
+    assert_eq!(java.name, "java");
+
+    let assert_has = |line: &str, want: &[(TokenColor, &str)]| {
+        let toks = colors_of(line, Some(java));
+        let joined: String = toks.iter().map(|(_, s)| *s).collect();
+        assert_eq!(joined, line, "roundtrip mismatch for {line:?}");
+        for item in want {
+            assert!(
+                toks.contains(item),
+                "expected {item:?} in {line:?}, got {toks:?}"
+            );
+        }
+    };
+
+    assert_has(
+        "package calcus; import java.util.Map;",
+        &[
+            (TokenColor::Keyword, "package"),
+            (TokenColor::Keyword, "import"),
+            (TokenColor::Type, "Map"),
+        ],
+    );
+    assert_has(
+        "public sealed interface Expr permits NumberExpr, CallExpr {}",
+        &[
+            (TokenColor::Keyword, "public"),
+            (TokenColor::Keyword, "sealed"),
+            (TokenColor::Keyword, "interface"),
+            (TokenColor::Type, "Expr"),
+            (TokenColor::Keyword, "permits"),
+            (TokenColor::Type, "NumberExpr"),
+            (TokenColor::Type, "CallExpr"),
+        ],
+    );
+    assert_has(
+        "public record Complex(double re, double im) {}",
+        &[
+            (TokenColor::Keyword, "public"),
+            (TokenColor::Keyword, "record"),
+            (TokenColor::Type, "Complex"),
+            (TokenColor::Type, "double"),
+        ],
+    );
+    assert_has(
+        "try { var x = switch (expr) { case NumberExpr n when n.value() == 0 -> null; default -> true; }; } catch (Exception e) { return false; } finally {}",
+        &[
+            (TokenColor::Keyword, "try"),
+            (TokenColor::Keyword, "var"),
+            (TokenColor::Keyword, "switch"),
+            (TokenColor::Keyword, "case"),
+            (TokenColor::Keyword, "when"),
+            (TokenColor::Operator, "-"),
+            (TokenColor::Operator, ">"),
+            (TokenColor::Literal, "null"),
+            (TokenColor::Keyword, "default"),
+            (TokenColor::Literal, "true"),
+            (TokenColor::Keyword, "catch"),
+            (TokenColor::Type, "Exception"),
+            (TokenColor::Keyword, "return"),
+            (TokenColor::Literal, "false"),
+            (TokenColor::Keyword, "finally"),
+        ],
+    );
+    assert_has(
+        "@SuppressWarnings(\"unchecked\")",
+        &[
+            (TokenColor::Attribute, "SuppressWarnings"),
+            (TokenColor::String, "\"unchecked\""),
+        ],
+    );
+    assert_has(
+        "    @Override public String toString()",
+        &[
+            (TokenColor::Attribute, "Override"),
+            (TokenColor::Keyword, "public"),
+            (TokenColor::Type, "String"),
+            (TokenColor::Function, "toString"),
+        ],
+    );
+    assert_has(
+        "boolean ok = x instanceof String && n == 1_000 || h == 0xFF;",
+        &[
+            (TokenColor::Type, "boolean"),
+            (TokenColor::Keyword, "instanceof"),
+            (TokenColor::Type, "String"),
+            (TokenColor::Number, "1_000"),
+            (TokenColor::Number, "0xFF"),
+        ],
+    );
+    assert_has(
+        "char ch = '\\n'; int s = a >>> 1; var fn = Math::sqrt;",
+        &[
+            (TokenColor::Type, "char"),
+            (TokenColor::CharLiteral, "'\\n'"),
+            (TokenColor::Type, "int"),
+            (TokenColor::Operator, ">"),
+            (TokenColor::Punctuation, ":"),
+        ],
+    );
+
+    // Javadoc `@param` and `@return`.
+    let doc_lines = [
+        "/**",
+        " * @param value Input value.",
+        " * @return Formatted text.",
+        " */",
+    ];
+    let doc_states = java.compute_block_comment_states(&doc_lines);
+    let p_toks: Vec<(TokenColor, &str)> =
+        classify_line_with_state(doc_lines[1], Some(java), None, doc_states[1])
+            .into_iter()
+            .map(|t| (t.color, t.text))
+            .collect();
+    assert!(p_toks.contains(&(TokenColor::Attribute, "@param")));
+    assert!(p_toks.contains(&(TokenColor::Default, "value")));
+
+    // Multi-line Java `"""..."""` text block (including escaped `\"""`).
+    let tb_lines = [
+        r#"        String usage = """"#,
+        "usage: calcus [OPTIONS] <EXPR>...",
+        r#"escaped \""" stays inside"#,
+        r#"            """;"#,
+        "        return usage;",
+    ];
+    let tb_states = java.compute_block_comment_states(&tb_lines);
+    assert!(!tb_states[0].triple_quote);
+    assert!(tb_states[1].triple_quote);
+    assert!(tb_states[2].triple_quote);
+    assert!(tb_states[3].triple_quote);
+    assert!(!tb_states[4].triple_quote);
+    let tb_toks: Vec<Vec<(TokenColor, &str)>> = tb_lines
+        .iter()
+        .zip(tb_states)
+        .map(|(&line, st)| {
+            let toks: Vec<(TokenColor, &str)> =
+                classify_line_with_state(line, Some(java), None, st)
+                    .into_iter()
+                    .map(|t| (t.color, t.text))
+                    .collect();
+            let joined: String = toks.iter().map(|(_, s)| *s).collect();
+            assert_eq!(joined, line, "roundtrip mismatch for {line:?}");
+            toks
+        })
+        .collect();
+    assert!(tb_toks[0].contains(&(TokenColor::String, r#"""""#)));
+    assert_eq!(tb_toks[1], vec![(TokenColor::String, tb_lines[1])]);
+    assert_eq!(tb_toks[2], vec![(TokenColor::String, tb_lines[2])]);
+    assert!(tb_toks[3].contains(&(TokenColor::String, r#"            """"#)));
+    assert!(tb_toks[3].contains(&(TokenColor::Punctuation, ";")));
+    assert!(tb_toks[4].contains(&(TokenColor::Keyword, "return")));
+
+    // Single-line text block stays String and does not leak state.
+    let single_tb = [r#"String s = """hello""";"#, "return s;"];
+    let single_states = java.compute_block_comment_states(&single_tb);
+    assert!(!single_states[1].triple_quote);
+    assert_has(single_tb[0], &[(TokenColor::String, r#""""hello""""#)]);
+
+    // Generics `<...>` and diamond operator `<>` are Punctuation; relational `<`/`>` stay Operator.
+    assert_has(
+        "List<Expr> items = new ArrayList<>(); Map<String, List<Complex>> m;",
+        &[
+            (TokenColor::Type, "List"),
+            (TokenColor::Punctuation, "<"),
+            (TokenColor::Punctuation, ">"),
+            (TokenColor::Type, "ArrayList"),
+            (TokenColor::Type, "Map"),
+            (TokenColor::Type, "Complex"),
+        ],
+    );
+    let rel_toks = colors_of("if (a < b && c > d)", Some(java));
+    assert!(rel_toks.contains(&(TokenColor::Operator, "<")));
+    assert!(rel_toks.contains(&(TokenColor::Operator, ">")));
+
+    // Java numeric suffixes (`d`/`f`/`L`) and `0b` / `0x` literals (ASCII and Unicode paths).
+    for line in [
+        "double a = 0.5d; float b = 3.14f; long c = 42L; int d = 0b1010_0101; long e = 0xFF_ABL;",
+        "double a = 0.5d; float b = 3.14f; long c = 42L; int d = 0b1010_0101; long e = 0xFF_ABL; // café",
+    ] {
+        assert_has(
+            line,
+            &[
+                (TokenColor::Number, "0.5d"),
+                (TokenColor::Number, "3.14f"),
+                (TokenColor::Number, "42L"),
+                (TokenColor::Number, "0b1010_0101"),
+                (TokenColor::Number, "0xFF_ABL"),
+            ],
+        );
+    }
+}

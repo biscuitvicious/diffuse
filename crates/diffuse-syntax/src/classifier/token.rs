@@ -172,7 +172,7 @@ fn is_fn_decl_keyword(profile: &LangProfile, tok: &str) -> bool {
 
 #[inline]
 fn supports_angle_generics(profile: &LangProfile) -> bool {
-    matches!(profile.name, "rust" | "cpp" | "web" | "jsx" | "c")
+    matches!(profile.name, "rust" | "cpp" | "web" | "jsx" | "c" | "java")
 }
 
 #[inline]
@@ -464,6 +464,15 @@ fn find_generic_angle_brackets(text: &str, profile: &LangProfile) -> Vec<(usize,
         }
         if let Some(lit_end) = skip_literal_bytes(bytes, i, profile) {
             i = lit_end;
+            continue;
+        }
+        if profile.name == "java"
+            && b == b'<'
+            && bytes.get(i + 1) == Some(&b'>')
+            && is_valid_generic_opener(bytes, i, profile)
+        {
+            out.push((i, i + 1));
+            i += 2;
             continue;
         }
         if b == b'<'
@@ -901,6 +910,38 @@ fn for_each_classified_token_dyn<'a>(
     }
     let text = if profile.is_markup() {
         for_each_markup_token(text, profile.name, block_comment_state.markup, f);
+        return;
+    } else if profile.name == "java" && block_comment_state.triple_quote {
+        let bytes = text.as_bytes();
+        let mut j = 0usize;
+        let mut closed_at = None;
+        while j < bytes.len() {
+            if bytes[j] == b'\\' {
+                j = (j + 2).min(bytes.len());
+                continue;
+            }
+            if bytes[j..].starts_with(b"\"\"\"") {
+                closed_at = Some(j + 3);
+                break;
+            }
+            j += 1;
+        }
+        if let Some(end) = closed_at {
+            f(ClassifiedToken {
+                color: TokenColor::String,
+                sgr: None,
+                text: &text[..end],
+            });
+            if end < text.len() {
+                for_each_code_token(&text[end..], profile, header_hint, f);
+            }
+        } else {
+            f(ClassifiedToken {
+                color: TokenColor::String,
+                sgr: None,
+                text,
+            });
+        }
         return;
     } else if profile.name == "php_code"
         && let PhpMultilineState::Heredoc { delim, len } = block_comment_state.php

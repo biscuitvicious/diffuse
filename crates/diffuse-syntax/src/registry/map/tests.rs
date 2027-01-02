@@ -538,6 +538,17 @@ fn test_php_profile_registration() {
 }
 
 #[test]
+fn test_java_profile_registration() {
+    assert_eq!(fence_lang_ext("java"), "java");
+    assert_eq!(lang_profile("java").map(|p| p.name), Some("java"));
+    assert_eq!(
+        lang_profile_for_path("src/Main.java").map(|p| p.name),
+        Some("java")
+    );
+    assert_eq!(lang_profile("c").map(|p| p.name), Some("c"));
+}
+
+#[test]
 fn test_html_template_profile_registration() {
     for (ext, expected) in [
         ("jinja", "jinja"),

@@ -5,9 +5,9 @@ use crate::profile::{
 };
 
 use super::unicode::{
-    scan_block, scan_bt, scan_dstr, scan_hex, scan_ident, scan_js_template, scan_num_or_other,
-    scan_python_prefixed_str, scan_quoted, scan_rust_raw, scan_single_quote, scan_slash_regex,
-    scan_to_eol, scan_triple_quoted, scan_ws,
+    scan_block, scan_bt, scan_dstr, scan_hex, scan_ident, scan_java_number, scan_js_template,
+    scan_num_or_other, scan_python_prefixed_str, scan_quoted, scan_rust_raw, scan_single_quote,
+    scan_slash_regex, scan_to_eol, scan_triple_quoted, scan_ws,
 };
 
 #[inline]
@@ -117,13 +117,18 @@ pub fn for_each_syntax_token_span(
                 end
             } else if b == b'"' {
                 next_allow_regex = false;
-                if profile.python_prefixed_strings
+                if (profile.python_prefixed_strings || profile.name == "java")
                     && i + 2 < n
                     && bytes[i + 1] == b'"'
                     && bytes[i + 2] == b'"'
                 {
-                    scan_triple_quoted_bytes(bytes, i, b'"')
-                        .unwrap_or_else(|| scan_dstr_bytes(bytes, i))
+                    scan_triple_quoted_bytes(bytes, i, b'"').unwrap_or_else(|| {
+                        if profile.name == "java" {
+                            scan_to_eol_bytes(bytes, i)
+                        } else {
+                            scan_dstr_bytes(bytes, i)
+                        }
+                    })
                 } else {
                     scan_dstr_bytes(bytes, i)
                 }
@@ -146,6 +151,9 @@ pub fn for_each_syntax_token_span(
                 } else {
                     scan_bt_bytes(bytes, i)
                 }
+            } else if profile.name == "java" && b.is_ascii_digit() {
+                next_allow_regex = false;
+                scan_java_number_bytes(bytes, i)
             } else if b == b'0' && i + 1 < n && bytes[i + 1] == b'x' {
                 next_allow_regex = false;
                 scan_hex_bytes(bytes, i + 2).unwrap_or_else(|| scan_num_or_other_bytes(bytes, i))
@@ -221,12 +229,18 @@ pub fn for_each_syntax_token_span(
                 end
             } else if c == '"' {
                 next_allow_regex = false;
-                if profile.python_prefixed_strings
+                if (profile.python_prefixed_strings || profile.name == "java")
                     && i + 2 < n
                     && chars[i + 1].1 == '"'
                     && chars[i + 2].1 == '"'
                 {
-                    scan_triple_quoted(&chars, i, '"').unwrap_or_else(|| scan_dstr(&chars, i))
+                    scan_triple_quoted(&chars, i, '"').unwrap_or_else(|| {
+                        if profile.name == "java" {
+                            scan_to_eol(&chars, i)
+                        } else {
+                            scan_dstr(&chars, i)
+                        }
+                    })
                 } else {
                     scan_dstr(&chars, i)
                 }
@@ -249,6 +263,9 @@ pub fn for_each_syntax_token_span(
                 } else {
                     scan_bt(&chars, i)
                 }
+            } else if profile.name == "java" && c.is_ascii_digit() {
+                next_allow_regex = false;
+                scan_java_number(&chars, i)
             } else if c == '0' && i + 1 < n && chars[i + 1].1 == 'x' {
                 next_allow_regex = false;
                 scan_hex(&chars, i + 2).unwrap_or_else(|| scan_num_or_other(&chars, i))
@@ -574,6 +591,89 @@ pub(crate) fn scan_js_template_bytes(bytes: &[u8], i: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// Scan a Java numeric literal (`0x`/`0X`, `0b`/`0B`, decimals, floats,
+/// exponents, `_` separators, and `l`/`L`/`f`/`F`/`d`/`D` suffixes).
+#[inline(always)]
+fn scan_java_number_bytes(bytes: &[u8], i: usize) -> usize {
+    let n = bytes.len();
+    if bytes[i] == b'0' && i + 1 < n {
+        match bytes[i + 1] {
+            b'x' | b'X' => {
+                let mut j = i + 2;
+                while j < n && (bytes[j].is_ascii_hexdigit() || bytes[j] == b'_') {
+                    j += 1;
+                }
+                if j > i + 2 {
+                    if j < n && matches!(bytes[j], b'l' | b'L') {
+                        j += 1;
+                    }
+                    if j >= n || !(bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                        return j;
+                    }
+                    return i + 1;
+                }
+            }
+            b'b' | b'B' => {
+                let mut j = i + 2;
+                while j < n && matches!(bytes[j], b'0' | b'1' | b'_') {
+                    j += 1;
+                }
+                if j > i + 2 {
+                    if j < n && matches!(bytes[j], b'l' | b'L') {
+                        j += 1;
+                    }
+                    if j >= n || !(bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                        return j;
+                    }
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut digits_end = i;
+    while digits_end < n && (bytes[digits_end].is_ascii_digit() || bytes[digits_end] == b'_') {
+        digits_end += 1;
+    }
+    let mut end = digits_end;
+    let mut is_float = false;
+    if end < n && bytes[end] == b'.' {
+        let mut j = end + 1;
+        while j < n && (bytes[j].is_ascii_digit() || bytes[j] == b'_') {
+            j += 1;
+        }
+        if j > end + 1 {
+            end = j;
+            is_float = true;
+        }
+    }
+    if end < n && matches!(bytes[end], b'e' | b'E') {
+        let mut j = end + 1;
+        if j < n && matches!(bytes[j], b'+' | b'-') {
+            j += 1;
+        }
+        let d_start = j;
+        while j < n && (bytes[j].is_ascii_digit() || bytes[j] == b'_') {
+            j += 1;
+        }
+        if j > d_start {
+            end = j;
+            is_float = true;
+        }
+    }
+    if end < n {
+        let s = bytes[end];
+        if matches!(s, b'f' | b'F' | b'd' | b'D') || (!is_float && matches!(s, b'l' | b'L')) {
+            end += 1;
+        }
+    }
+    if end >= n || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+        end
+    } else {
+        i + 1
+    }
 }
 
 #[inline(always)]

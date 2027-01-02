@@ -322,6 +322,87 @@ pub(super) fn scan_hex(chars: &[(usize, char)], i: usize) -> Option<usize> {
 /// before an ascii non-word char wins. If even the bare digit run fails the
 /// trailing `\b` (a word char immediately follows, e.g. `5x`), the whole
 /// num fails → the single digit is `.` (`RE_OTHER`).
+/// Scan a Java numeric literal (`0x`/`0X`, `0b`/`0B`, decimals, floats,
+/// exponents, `_` separators, and `l`/`L`/`f`/`F`/`d`/`D` suffixes) on Unicode lines.
+pub(super) fn scan_java_number(chars: &[(usize, char)], i: usize) -> usize {
+    let n = chars.len();
+    if chars[i].1 == '0' && i + 1 < n {
+        match chars[i + 1].1 {
+            'x' | 'X' => {
+                let mut j = i + 2;
+                while j < n && (chars[j].1.is_ascii_hexdigit() || chars[j].1 == '_') {
+                    j += 1;
+                }
+                if j > i + 2 {
+                    if j < n && matches!(chars[j].1, 'l' | 'L') {
+                        j += 1;
+                    }
+                    if j >= n || !is_word_char(chars[j].1) {
+                        return j;
+                    }
+                    return i + 1;
+                }
+            }
+            'b' | 'B' => {
+                let mut j = i + 2;
+                while j < n && matches!(chars[j].1, '0' | '1' | '_') {
+                    j += 1;
+                }
+                if j > i + 2 {
+                    if j < n && matches!(chars[j].1, 'l' | 'L') {
+                        j += 1;
+                    }
+                    if j >= n || !is_word_char(chars[j].1) {
+                        return j;
+                    }
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut end = i;
+    while end < n && (chars[end].1.is_ascii_digit() || chars[end].1 == '_') {
+        end += 1;
+    }
+    let mut is_float = false;
+    if end < n && chars[end].1 == '.' {
+        let mut j = end + 1;
+        while j < n && (chars[j].1.is_ascii_digit() || chars[j].1 == '_') {
+            j += 1;
+        }
+        if j > end + 1 {
+            end = j;
+            is_float = true;
+        }
+    }
+    if end < n && matches!(chars[end].1, 'e' | 'E') {
+        let mut j = end + 1;
+        if j < n && matches!(chars[j].1, '+' | '-') {
+            j += 1;
+        }
+        let d_start = j;
+        while j < n && (chars[j].1.is_ascii_digit() || chars[j].1 == '_') {
+            j += 1;
+        }
+        if j > d_start {
+            end = j;
+            is_float = true;
+        }
+    }
+    if end < n {
+        let s = chars[end].1;
+        if matches!(s, 'f' | 'F' | 'd' | 'D') || (!is_float && matches!(s, 'l' | 'L')) {
+            end += 1;
+        }
+    }
+    if end >= n || !is_word_char(chars[end].1) {
+        end
+    } else {
+        i + 1
+    }
+}
+
 pub(super) fn scan_num_or_other(chars: &[(usize, char)], i: usize) -> usize {
     let n = chars.len();
     // bare digit run `\d[\d_]*`
