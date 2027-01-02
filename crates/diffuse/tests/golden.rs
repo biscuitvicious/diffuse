@@ -2683,6 +2683,8 @@ corpus_tests!(data_graphql_2, "data/graphql-2", 4);
 corpus_tests!(data_graphql_3, "data/graphql-3", 5);
 corpus_tests!(web_solstice_php_2, "web/solstice-php-2", 5);
 corpus_tests!(web_solstice_php_3, "web/solstice-php-3", 6);
+corpus_tests!(web_solstice_templates_2, "web/solstice-templates-2", 4);
+corpus_tests!(web_solstice_templates_3, "web/solstice-templates-3", 6);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -6573,4 +6575,114 @@ fn test_calcus_php_highlighting() {
     let cli5_rows: Vec<&OutputRow> = cli5.hunks.iter().flat_map(|h| &h.rows).collect();
     assert!(has_run(&cli5_rows, TokenColor::String, "USAGE"));
     assert!(has_run(&cli5_rows, TokenColor::String, "usage: calcus"));
+}
+
+#[test]
+fn test_web_solstice_templates_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let has_run = |rows: &[&OutputRow], color: TokenColor, needle: &str| {
+        rows.iter().any(|r| {
+            r.runs
+                .iter()
+                .any(|run| run.color == color && run.text.contains(needle))
+        })
+    };
+
+    // `web/solstice-templates-2`: multi-line template comments, filters, macros/partials,
+    // Handlebars subexpressions & hash args, Go pipelines & `$var` sigils, inline tag/attr tags.
+    let (_, r2) = cached_pipeline_output("web/solstice-templates-2");
+    let j2 = r2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/templates/jinja/dashboard.html.j2"))
+        .expect("dashboard.html.j2 in web/solstice-templates-2");
+    let j2_rows: Vec<&OutputRow> = j2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(
+        &j2_rows,
+        TokenColor::Comment,
+        "Solstice Jinja2 observatory dashboard."
+    ));
+    assert!(has_run(&j2_rows, TokenColor::Keyword, "macro"));
+    assert!(has_run(&j2_rows, TokenColor::Function, "status_badge"));
+    assert!(has_run(&j2_rows, TokenColor::Function, "round"));
+    assert!(has_run(&j2_rows, TokenColor::Function, "default"));
+    assert!(has_run(&j2_rows, TokenColor::Keyword, "option"));
+
+    let h2 = r2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/templates/hbs/station_card.hbs"))
+        .expect("station_card.hbs in web/solstice-templates-2");
+    let h2_rows: Vec<&OutputRow> = h2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(
+        &h2_rows,
+        TokenColor::Comment,
+        "Handlebars station cards partial."
+    ));
+    assert!(has_run(&h2_rows, TokenColor::Keyword, "#each"));
+    assert!(has_run(&h2_rows, TokenColor::Function, "badge"));
+    assert!(has_run(&h2_rows, TokenColor::Attribute, "label"));
+    assert!(has_run(&h2_rows, TokenColor::Attribute, "@index"));
+    assert!(has_run(&h2_rows, TokenColor::Function, "gt"));
+    assert!(has_run(&h2_rows, TokenColor::Keyword, "this"));
+
+    let g2 = r2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/templates/go/almanac.gohtml"))
+        .expect("almanac.gohtml in web/solstice-templates-2");
+    let g2_rows: Vec<&OutputRow> = g2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(
+        &g2_rows,
+        TokenColor::Comment,
+        "Go html/template almanac view."
+    ));
+    assert!(has_run(&g2_rows, TokenColor::Keyword, "range"));
+    assert!(has_run(&g2_rows, TokenColor::Punctuation, "$"));
+    assert!(has_run(&g2_rows, TokenColor::Operator, ":="));
+    assert!(has_run(&g2_rows, TokenColor::Function, "printf"));
+    assert!(has_run(&g2_rows, TokenColor::Function, "and"));
+    assert!(has_run(&g2_rows, TokenColor::Function, "gt"));
+
+    // `web/solstice-templates-3`: trim markers, raw `{{{ }}}`, define/template/with,
+    // and embedded `<style>` / `<script>` regions.
+    let (_, r3) = cached_pipeline_output("web/solstice-templates-3");
+    let j3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/templates/jinja/dashboard.html.j2"))
+        .expect("dashboard.html.j2 in web/solstice-templates-3");
+    let j3_rows: Vec<&OutputRow> = j3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&j3_rows, TokenColor::Punctuation, "%-"));
+    assert!(has_run(&j3_rows, TokenColor::Keyword, "style"));
+    assert!(has_run(&j3_rows, TokenColor::Keyword, "script"));
+    assert!(has_run(&j3_rows, TokenColor::Keyword, "const"));
+
+    let h3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/templates/hbs/station_card.hbs"))
+        .expect("station_card.hbs in web/solstice-templates-3");
+    let h3_rows: Vec<&OutputRow> = h3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&h3_rows, TokenColor::Punctuation, "{{{"));
+    assert!(has_run(&h3_rows, TokenColor::Punctuation, "~"));
+    assert!(has_run(&h3_rows, TokenColor::Keyword, "style"));
+
+    let g3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/solstice/templates/go/almanac.gohtml"))
+        .expect("almanac.gohtml in web/solstice-templates-3");
+    let g3_rows: Vec<&OutputRow> = g3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&g3_rows, TokenColor::Punctuation, "{{-"));
+    assert!(has_run(&g3_rows, TokenColor::Keyword, "define"));
+    assert!(has_run(&g3_rows, TokenColor::Keyword, "with"));
+    assert!(has_run(&g3_rows, TokenColor::Keyword, "template"));
+    assert!(has_run(&g3_rows, TokenColor::Keyword, "script"));
+    assert!(has_run(&g3_rows, TokenColor::Keyword, "const"));
 }

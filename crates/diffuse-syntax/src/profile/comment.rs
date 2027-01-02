@@ -45,7 +45,7 @@ pub enum PerlMultilineState {
     },
 }
 
-/// Multi-line lexical state tracked across lines for HTML/XML markup files.
+/// Multi-line lexical state tracked across lines for HTML/XML/template markup files.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MarkupMultilineState {
     #[default]
@@ -56,6 +56,29 @@ pub enum MarkupMultilineState {
     Cdata,
     /// Inside a multi-line opening `<tag ...` (or `<!DOCTYPE ...` / `<?...`).
     Tag,
+    /// Inside a Jinja2/Nunjucks/Twig `{# ... #}` comment block.
+    JinjaComment,
+    /// Inside a Handlebars `{{!-- ... --}}` block comment.
+    HbsBlockComment,
+    /// Inside a Handlebars `{{! ... }}` comment.
+    HbsComment,
+    /// Inside a Go template `{{/* ... */}}` (or `{{- /* ... */ -}}`) comment.
+    GoTplComment,
+}
+
+impl MarkupMultilineState {
+    /// Whether this state represents a multi-line markup or template comment.
+    #[inline]
+    pub const fn is_comment(self) -> bool {
+        matches!(
+            self,
+            Self::Comment
+                | Self::JinjaComment
+                | Self::HbsBlockComment
+                | Self::HbsComment
+                | Self::GoTplComment
+        )
+    }
 }
 
 /// Maximum nesting depth of the multi-line JSX/TSX lexical frame stack.
@@ -329,11 +352,17 @@ impl BlockCommentState {
     /// HTML/XML multi-line opening tag state.
     #[inline]
     pub const fn markup_tag() -> Self {
+        Self::with_markup(MarkupMultilineState::Tag)
+    }
+
+    /// Construct a default state carrying the given markup sub-state.
+    #[inline]
+    pub const fn with_markup(markup: MarkupMultilineState) -> Self {
         Self {
             depth: 0,
             is_doc: false,
             perl: PerlMultilineState::None,
-            markup: MarkupMultilineState::Tag,
+            markup,
             jsx: JsxMultilineState {
                 frames: [None; MAX_JSX_STACK],
                 len: 0,
@@ -842,16 +871,78 @@ pub(crate) struct LineCommentState {
     pub(crate) saw_unmatched_close: bool,
 }
 
+/// Return the byte offset immediately after a Go template comment close
+/// (`*/` + optional horizontal whitespace + optional `-` + `}}`), if present.
+fn find_gotmpl_comment_close(bytes: &[u8], mut i: usize) -> Option<usize> {
+    let n = bytes.len();
+    while i + 1 < n {
+        if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+            let mut j = i + 2;
+            while j < n && matches!(bytes[j], b' ' | b'\t') {
+                j += 1;
+            }
+            if j < n && bytes[j] == b'-' {
+                j += 1;
+            }
+            if bytes[j..].starts_with(b"}}") {
+                return Some(j + 2);
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Skip a single-line template tag body starting after the opener, respecting
+/// quoted strings, returning the byte offset right after the closing delimiter.
+fn skip_template_tag_end(bytes: &[u8], mut i: usize, close: &[u8]) -> Option<usize> {
+    let n = bytes.len();
+    let mut in_q: Option<u8> = None;
+    while i < n {
+        let b = bytes[i];
+        if let Some(q) = in_q {
+            if b == b'\\' && q != b'`' {
+                i = (i + 2).min(n);
+                continue;
+            }
+            if b == q {
+                in_q = None;
+            }
+            i += 1;
+            continue;
+        }
+        if matches!(b, b'"' | b'\'' | b'`') {
+            in_q = Some(b);
+            i += 1;
+            continue;
+        }
+        if bytes[i..].starts_with(close) {
+            return Some(i + close.len());
+        }
+        i += 1;
+    }
+    None
+}
+
 fn scan_markup_line_state(
     line: &str,
     state_in: BlockCommentState,
-    allow_braces: bool,
-    is_php: bool,
+    profile_name: &str,
 ) -> LineCommentState {
+    let allow_braces = matches!(
+        profile_name,
+        "svelte" | "astro" | "jinja" | "hbs" | "gotmpl"
+    );
+    let is_php = profile_name == "php";
+    let is_jinja = profile_name == "jinja";
+    let is_hbs = profile_name == "hbs";
+    let is_gotmpl = profile_name == "gotmpl";
     let bytes = line.as_bytes();
     let n = bytes.len();
     let mut state = state_in.markup;
-    let mut saw_comment = state == MarkupMultilineState::Comment;
+    let mut saw_comment = state.is_comment();
     let mut has_content =
         state == MarkupMultilineState::Cdata || state == MarkupMultilineState::Tag;
     let mut saw_unmatched_comment_end = false;
@@ -868,6 +959,38 @@ fn scan_markup_line_state(
                     i += 3;
                 } else {
                     i += 1;
+                }
+            }
+            MarkupMultilineState::JinjaComment => {
+                if bytes[i..].starts_with(b"#}") {
+                    state = MarkupMultilineState::None;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            MarkupMultilineState::HbsBlockComment => {
+                if bytes[i..].starts_with(b"--}}") {
+                    state = MarkupMultilineState::None;
+                    i += 4;
+                } else {
+                    i += 1;
+                }
+            }
+            MarkupMultilineState::HbsComment => {
+                if bytes[i..].starts_with(b"}}") {
+                    state = MarkupMultilineState::None;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            MarkupMultilineState::GoTplComment => {
+                if let Some(end) = find_gotmpl_comment_close(bytes, i) {
+                    state = MarkupMultilineState::None;
+                    i = end;
+                } else {
+                    break;
                 }
             }
             MarkupMultilineState::Cdata => {
@@ -924,6 +1047,46 @@ fn scan_markup_line_state(
                     has_content = true;
                     saw_unmatched_cdata_end = true;
                     i += 3;
+                } else if is_jinja && bytes[i..].starts_with(b"{#") {
+                    saw_comment = true;
+                    state = MarkupMultilineState::JinjaComment;
+                    i += 2;
+                } else if is_jinja && bytes[i..].starts_with(b"{%") {
+                    has_content = true;
+                    i = skip_template_tag_end(bytes, i + 2, b"%}").unwrap_or(n);
+                } else if is_jinja && bytes[i..].starts_with(b"{{") {
+                    has_content = true;
+                    i = skip_template_tag_end(bytes, i + 2, b"}}").unwrap_or(n);
+                } else if is_hbs && bytes[i..].starts_with(b"{{!--") {
+                    saw_comment = true;
+                    state = MarkupMultilineState::HbsBlockComment;
+                    i += 5;
+                } else if is_hbs && bytes[i..].starts_with(b"{{!") {
+                    saw_comment = true;
+                    state = MarkupMultilineState::HbsComment;
+                    i += 3;
+                } else if is_hbs && bytes[i..].starts_with(b"{{{") {
+                    has_content = true;
+                    i = skip_template_tag_end(bytes, i + 3, b"}}}").unwrap_or(n);
+                } else if is_hbs && bytes[i..].starts_with(b"{{") {
+                    has_content = true;
+                    i = skip_template_tag_end(bytes, i + 2, b"}}").unwrap_or(n);
+                } else if is_gotmpl && bytes[i..].starts_with(b"{{") {
+                    let mut j = i + 2;
+                    if j < n && bytes[j] == b'-' {
+                        j += 1;
+                    }
+                    while j < n && matches!(bytes[j], b' ' | b'\t') {
+                        j += 1;
+                    }
+                    if bytes[j..].starts_with(b"/*") {
+                        saw_comment = true;
+                        state = MarkupMultilineState::GoTplComment;
+                        i = j + 2;
+                    } else {
+                        has_content = true;
+                        i = skip_template_tag_end(bytes, i + 2, b"}}").unwrap_or(n);
+                    }
                 } else if is_php
                     && bytes[i] == b'<'
                     && let Some(tag_len) = crate::classifier::php::match_php_open_tag(&bytes[i..])
@@ -974,12 +1137,7 @@ fn scan_markup_line_state(
         }
     }
 
-    let state_out = match state {
-        MarkupMultilineState::None => BlockCommentState::default(),
-        MarkupMultilineState::Comment => BlockCommentState::markup_comment(),
-        MarkupMultilineState::Cdata => BlockCommentState::markup_cdata(),
-        MarkupMultilineState::Tag => BlockCommentState::markup_tag(),
-    };
+    let state_out = BlockCommentState::with_markup(state);
     let is_comment_only = saw_comment && !has_content && !line.trim().is_empty();
     let _ = saw_unmatched_cdata_end;
     LineCommentState {
@@ -1161,8 +1319,7 @@ pub(crate) fn scan_line_comment_state(
         return scan_graphql_line_state(line, state_in);
     }
     if profile.is_markup() {
-        let allow_braces = matches!(profile.name, "svelte" | "astro");
-        return scan_markup_line_state(line, state_in, allow_braces, profile.name == "php");
+        return scan_markup_line_state(line, state_in, profile.name);
     }
     if profile.name == "jsx" {
         return crate::classifier::jsx::scan_jsx_line_state(line, state_in);
@@ -1355,7 +1512,7 @@ pub(crate) fn compute_line_comment_info(
         out.push(LineCommentInfo {
             in_block_comment: state.state_in.depth > 0
                 || state.state_in.perl == PerlMultilineState::Pod
-                || state.state_in.markup == MarkupMultilineState::Comment
+                || state.state_in.markup.is_comment()
                 || state.state_in.graphql == GraphqlBlockStringState::Doc,
             is_comment_only: state.is_comment_only,
         });
@@ -1471,7 +1628,7 @@ pub(crate) fn compute_hunk_side_comment_info(
         .map(|state| LineCommentInfo {
             in_block_comment: state.state_in.depth > 0
                 || state.state_in.perl == PerlMultilineState::Pod
-                || state.state_in.markup == MarkupMultilineState::Comment
+                || state.state_in.markup.is_comment()
                 || state.state_in.graphql == GraphqlBlockStringState::Doc,
             is_comment_only: state.is_comment_only,
         })

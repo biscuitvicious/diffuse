@@ -26,6 +26,18 @@ pub fn php_profile() -> LangProfile {
     base_markup_profile("php")
 }
 
+pub fn jinja_profile() -> LangProfile {
+    base_markup_profile("jinja")
+}
+
+pub fn hbs_profile() -> LangProfile {
+    base_markup_profile("hbs")
+}
+
+pub fn gotmpl_profile() -> LangProfile {
+    base_markup_profile("gotmpl")
+}
+
 fn base_markup_profile(name: &'static str) -> LangProfile {
     LangProfile {
         name,

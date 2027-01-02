@@ -536,3 +536,37 @@ fn test_php_profile_registration() {
         Some("php")
     );
 }
+
+#[test]
+fn test_html_template_profile_registration() {
+    for (ext, expected) in [
+        ("jinja", "jinja"),
+        ("jinja2", "jinja"),
+        ("j2", "jinja"),
+        ("njk", "jinja"),
+        ("twig", "jinja"),
+        ("hbs", "hbs"),
+        ("handlebars", "hbs"),
+        ("mustache", "hbs"),
+        ("tmpl", "gotmpl"),
+        ("gotmpl", "gotmpl"),
+        ("gohtml", "gotmpl"),
+    ] {
+        assert_eq!(lang_profile(ext).map(|p| p.name), Some(expected));
+        assert_eq!(
+            lang_profile_for_path(&format!("view.{ext}")).map(|p| p.name),
+            Some(expected)
+        );
+    }
+    for (alias, expected) in [
+        ("django", "jinja"),
+        ("nunjucks", "jinja"),
+        ("twig", "jinja"),
+        ("handlebars", "hbs"),
+        ("mustache", "hbs"),
+        ("gohtml", "gotmpl"),
+        ("gotmpl", "gotmpl"),
+    ] {
+        assert_eq!(fence_lang_ext(alias), expected);
+    }
+}

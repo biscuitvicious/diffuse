@@ -16,6 +16,10 @@ use crate::{
 use super::{
     css::{for_each_css_inline_declarations, for_each_css_token},
     php::{for_each_php_token, match_php_open_tag},
+    template::{
+        TemplateFlavor, find_multiline_template_comment_end, find_template_span_end,
+        try_emit_template_span,
+    },
     token::{ClassifiedToken, for_each_classified_token},
 };
 
@@ -110,6 +114,9 @@ enum MarkupFlavor {
     Svelte,
     Astro,
     Php,
+    Jinja,
+    Hbs,
+    GoTpl,
 }
 
 impl MarkupFlavor {
@@ -119,7 +126,19 @@ impl MarkupFlavor {
             "svelte" => Self::Svelte,
             "astro" => Self::Astro,
             "php" => Self::Php,
+            "jinja" => Self::Jinja,
+            "hbs" => Self::Hbs,
+            "gotmpl" => Self::GoTpl,
             _ => Self::Standard,
+        }
+    }
+
+    fn template_flavor(self) -> Option<TemplateFlavor> {
+        match self {
+            Self::Jinja => Some(TemplateFlavor::Jinja),
+            Self::Hbs => Some(TemplateFlavor::Hbs),
+            Self::GoTpl => Some(TemplateFlavor::GoTpl),
+            _ => None,
         }
     }
 }
@@ -347,6 +366,15 @@ fn emit_tag_body<'a>(
             i = emit_inline_php_span(text, i, tag_len, f);
             continue;
         }
+        if let Some(tf) = flavor.template_flavor()
+            && b == b'{'
+            && let Some(next) = try_emit_template_span(text, i, tf, f)
+        {
+            last_attr = None;
+            after_eq = false;
+            i = next;
+            continue;
+        }
         if matches!(flavor, MarkupFlavor::Svelte | MarkupFlavor::Astro)
             && b == b'{'
             && let Some(close) = find_balanced_brace(text, i)
@@ -367,6 +395,8 @@ fn emit_tag_body<'a>(
             let start = i;
             i += 1;
             let mut has_php = false;
+            let mut has_template = false;
+            let tpl_flavor = flavor.template_flavor();
             while i < n && bytes[i] != q {
                 if flavor == MarkupFlavor::Php
                     && bytes[i] == b'<'
@@ -380,12 +410,50 @@ fn emit_tag_body<'a>(
                     i = n;
                     break;
                 }
+                if let Some(tf) = tpl_flavor
+                    && bytes[i] == b'{'
+                    && let Some(end) = find_template_span_end(text, i, tf)
+                {
+                    has_template = true;
+                    i = end;
+                    continue;
+                }
                 i += 1;
             }
             let has_close = i < n;
             let inner = &text[start + 1..i];
             if has_close {
                 i += 1;
+            }
+            if has_template && let Some(tf) = tpl_flavor {
+                emit(&text[start..start + 1], TokenColor::String, f);
+                let mut pos = 0usize;
+                let inner_bytes = inner.as_bytes();
+                while pos < inner_bytes.len() {
+                    if inner_bytes[pos] == b'{'
+                        && let Some(next) = try_emit_template_span(inner, pos, tf, f)
+                    {
+                        pos = next;
+                        continue;
+                    }
+                    if inner_bytes[pos] != b'{' {
+                        let start_plain = pos;
+                        while pos < inner_bytes.len() && inner_bytes[pos] != b'{' {
+                            pos += inner[pos..].chars().next().map_or(1, char::len_utf8);
+                        }
+                        emit(&inner[start_plain..pos], TokenColor::String, f);
+                    } else {
+                        let ch_len = inner[pos..].chars().next().map_or(1, char::len_utf8);
+                        emit(&inner[pos..pos + ch_len], TokenColor::String, f);
+                        pos += ch_len;
+                    }
+                }
+                if has_close {
+                    emit(&text[i - 1..i], TokenColor::String, f);
+                }
+                last_attr = None;
+                after_eq = false;
+                continue;
             }
             if has_php {
                 emit(&text[start..start + 1], TokenColor::String, f);
@@ -582,6 +650,18 @@ pub(super) fn for_each_markup_token<'a>(
                 return;
             }
         }
+        MarkupMultilineState::JinjaComment
+        | MarkupMultilineState::HbsBlockComment
+        | MarkupMultilineState::HbsComment
+        | MarkupMultilineState::GoTplComment => {
+            if let Some(end) = find_multiline_template_comment_end(text, state) {
+                emit(&text[..end], TokenColor::Comment, f);
+                i = end;
+            } else {
+                emit(text, TokenColor::Comment, f);
+                return;
+            }
+        }
         MarkupMultilineState::Tag => {
             i = emit_tag_body(text, 0, false, flavor, f).next;
         }
@@ -701,6 +781,18 @@ pub(super) fn for_each_markup_token<'a>(
                 }
             }
             continue;
+        }
+        if let Some(tf) = flavor.template_flavor()
+            && bytes[i] == b'{'
+            && find_template_span_end(text, i, tf).is_some()
+        {
+            emit(&text[plain_start..i], TokenColor::Default, f);
+            plain_start = i;
+            if let Some(next) = try_emit_template_span(text, i, tf, f) {
+                i = next;
+                plain_start = i;
+                continue;
+            }
         }
         if flavor == MarkupFlavor::Vue
             && bytes[i..].starts_with(b"{{")

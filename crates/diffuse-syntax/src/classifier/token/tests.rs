@@ -5738,3 +5738,300 @@ fn test_php_syntax_highlighting() {
         );
     }
 }
+
+#[test]
+fn test_html_template_syntax_highlighting() {
+    use crate::profile::MarkupMultilineState;
+
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let joined: String = toks.iter().map(|(_, s)| *s).collect();
+        assert_eq!(joined, line, "roundtrip mismatch for {line:?}");
+    };
+    let assert_has =
+        |line: &str, prof: Option<&crate::profile::LangProfile>, want: &[(TokenColor, &str)]| {
+            let toks = colors_of(line, prof);
+            assert_roundtrip(line, &toks);
+            for item in want {
+                assert!(
+                    toks.contains(item),
+                    "expected {item:?} in {line:?} ({:?}), got {toks:?}",
+                    prof.map(|p| p.name)
+                );
+            }
+        };
+
+    // --- Jinja2 / Django / Nunjucks / Twig ---
+    let jinja = lang_profile("jinja").expect("jinja profile registered");
+    assert_has(
+        "{% extends 'base.html' %}",
+        Some(jinja),
+        &[
+            (TokenColor::Punctuation, "{%"),
+            (TokenColor::Keyword, "extends"),
+            (TokenColor::String, "'base.html'"),
+            (TokenColor::Punctuation, "%}"),
+        ],
+    );
+    assert_has(
+        "{% if s.elev > 1500 and not s.hidden %}",
+        Some(jinja),
+        &[
+            (TokenColor::Keyword, "if"),
+            (TokenColor::Operator, ">"),
+            (TokenColor::Number, "1500"),
+            (TokenColor::Keyword, "and"),
+            (TokenColor::Keyword, "not"),
+        ],
+    );
+    assert_has(
+        "{{ s.elev | round(1) | default('n/a') }}",
+        Some(jinja),
+        &[
+            (TokenColor::Punctuation, "{{"),
+            (TokenColor::Operator, "|"),
+            (TokenColor::Function, "round"),
+            (TokenColor::Number, "1"),
+            (TokenColor::Function, "default"),
+            (TokenColor::String, "'n/a'"),
+            (TokenColor::Punctuation, "}}"),
+        ],
+    );
+    assert_has(
+        "{%- macro badge(text) -%}{{- text -}}{%- endmacro -%}",
+        Some(jinja),
+        &[
+            (TokenColor::Punctuation, "{%-"),
+            (TokenColor::Keyword, "macro"),
+            (TokenColor::Function, "badge"),
+            (TokenColor::Punctuation, "-%}"),
+            (TokenColor::Punctuation, "{{-"),
+            (TokenColor::Punctuation, "-}}"),
+            (TokenColor::Keyword, "endmacro"),
+        ],
+    );
+    assert_has(
+        r#"<option value="{{ s.code }}" {% if sel %}selected{% endif %}>"#,
+        Some(jinja),
+        &[
+            (TokenColor::Keyword, "option"),
+            (TokenColor::Attribute, "value"),
+            (TokenColor::Punctuation, "{{"),
+            (TokenColor::Punctuation, "}}"),
+            (TokenColor::Punctuation, "{%"),
+            (TokenColor::Keyword, "if"),
+            (TokenColor::Keyword, "endif"),
+        ],
+    );
+    // Multi-line Jinja comment state.
+    let jinja_lines = ["{# opening comment", "still comment", "end #}<div>ok</div>"];
+    let j_states = jinja.compute_block_comment_states(&jinja_lines);
+    assert_eq!(j_states[1].markup, MarkupMultilineState::JinjaComment);
+    assert_eq!(j_states[2].markup, MarkupMultilineState::JinjaComment);
+    let j2_toks: Vec<(TokenColor, &str)> =
+        classify_line_with_state(jinja_lines[2], Some(jinja), None, j_states[2])
+            .into_iter()
+            .map(|t| (t.color, t.text))
+            .collect();
+    assert_roundtrip(jinja_lines[2], &j2_toks);
+    assert!(j2_toks.contains(&(TokenColor::Comment, "end #}")));
+    assert!(j2_toks.contains(&(TokenColor::Keyword, "div")));
+
+    // Embedded `<style>` / `<script>` fence regions work in Jinja templates.
+    let j_fence_lines = [
+        "<style>",
+        ".dial { color: #fff; }",
+        "</style>",
+        "<script>",
+        "const x = 1;",
+        "</script>",
+    ];
+    let j_fences = crate::fence::fence_regions(&j_fence_lines, Some(jinja));
+    assert_eq!(j_fences.len(), 2);
+    assert_eq!(j_fences[0].lang.as_deref(), Some("css"));
+    assert_eq!(j_fences[1].lang.as_deref(), Some("js"));
+
+    // --- Handlebars / Mustache ---
+    let hbs = lang_profile("hbs").expect("hbs profile registered");
+    assert_has(
+        "{{! inline comment }}",
+        Some(hbs),
+        &[(TokenColor::Comment, "{{! inline comment }}")],
+    );
+    assert_has(
+        "{{#each stations as |station|}}",
+        Some(hbs),
+        &[
+            (TokenColor::Punctuation, "{{"),
+            (TokenColor::Keyword, "#each"),
+            (TokenColor::Keyword, "as"),
+            (TokenColor::Punctuation, "|"),
+            (TokenColor::Punctuation, "}}"),
+        ],
+    );
+    assert_has(
+        "{{#if (gt station.elev 1500)}}{{else}}{{/if}}",
+        Some(hbs),
+        &[
+            (TokenColor::Keyword, "#if"),
+            (TokenColor::Function, "gt"),
+            (TokenColor::Number, "1500"),
+            (TokenColor::Keyword, "else"),
+            (TokenColor::Keyword, "/if"),
+        ],
+    );
+    assert_has(
+        "{{> badge label=station.region idx=@index self=this.name}}",
+        Some(hbs),
+        &[
+            (TokenColor::Punctuation, ">"),
+            (TokenColor::Function, "badge"),
+            (TokenColor::Attribute, "label"),
+            (TokenColor::Operator, "="),
+            (TokenColor::Attribute, "@index"),
+            (TokenColor::Keyword, "this"),
+        ],
+    );
+    assert_has(
+        "{{{ rawHtml }}}",
+        Some(hbs),
+        &[
+            (TokenColor::Punctuation, "{{{"),
+            (TokenColor::Punctuation, "}}}"),
+        ],
+    );
+    assert_has(
+        r#"<button class="btn {{#if active}}is-on{{/if}}" {{#if disabled}}disabled{{/if}}>go</button>"#,
+        Some(hbs),
+        &[
+            (TokenColor::Keyword, "button"),
+            (TokenColor::Attribute, "class"),
+            (TokenColor::Keyword, "#if"),
+            (TokenColor::Keyword, "/if"),
+        ],
+    );
+    // Multi-line Handlebars block comment `{{!-- ... --}}` ignores inner `}}`.
+    let hbs_lines = [
+        "{{!-- block comment",
+        "still }} inside",
+        "done --}}<span>hi</span>",
+    ];
+    let h_states = hbs.compute_block_comment_states(&hbs_lines);
+    assert_eq!(h_states[1].markup, MarkupMultilineState::HbsBlockComment);
+    assert_eq!(h_states[2].markup, MarkupMultilineState::HbsBlockComment);
+    let h2_toks: Vec<(TokenColor, &str)> =
+        classify_line_with_state(hbs_lines[2], Some(hbs), None, h_states[2])
+            .into_iter()
+            .map(|t| (t.color, t.text))
+            .collect();
+    assert_roundtrip(hbs_lines[2], &h2_toks);
+    assert!(h2_toks.contains(&(TokenColor::Comment, "done --}}")));
+    assert!(h2_toks.contains(&(TokenColor::Keyword, "span")));
+
+    // --- Go html/template ---
+    let gotmpl = lang_profile("gotmpl").expect("gotmpl profile registered");
+    assert_has(
+        r#"{{- define "almanac" -}}"#,
+        Some(gotmpl),
+        &[
+            (TokenColor::Punctuation, "{{-"),
+            (TokenColor::Keyword, "define"),
+            (TokenColor::String, r#""almanac""#),
+            (TokenColor::Punctuation, "-}}"),
+        ],
+    );
+    assert_has(
+        "      {{range .Stations}}",
+        Some(gotmpl),
+        &[
+            (TokenColor::Default, "      "),
+            (TokenColor::Punctuation, "{{"),
+            (TokenColor::Keyword, "range"),
+            (TokenColor::Punctuation, "."),
+            (TokenColor::Default, "Stations"),
+            (TokenColor::Punctuation, "}}"),
+        ],
+    );
+    assert_has(
+        "    <p>Elevation: {{station.elev}} m</p>",
+        Some(hbs),
+        &[
+            (TokenColor::Default, "Elevation: "),
+            (TokenColor::Punctuation, "{{"),
+            (TokenColor::Punctuation, "}}"),
+            (TokenColor::Default, " m"),
+        ],
+    );
+    assert_has(
+        "{{range $i, $s := .Stations}}",
+        Some(gotmpl),
+        &[
+            (TokenColor::Keyword, "range"),
+            (TokenColor::Punctuation, "$"),
+            (TokenColor::Default, "i"),
+            (TokenColor::Default, "s"),
+            (TokenColor::Operator, ":="),
+            (TokenColor::Punctuation, "."),
+            (TokenColor::Default, "Stations"),
+        ],
+    );
+    assert_has(
+        "{{if and $s.Active (gt $s.Elev 0)}}",
+        Some(gotmpl),
+        &[
+            (TokenColor::Keyword, "if"),
+            (TokenColor::Function, "and"),
+            (TokenColor::Function, "gt"),
+            (TokenColor::Number, "0"),
+        ],
+    );
+    assert_has(
+        r#"{{$s.Elev | printf "%.1f"}}"#,
+        Some(gotmpl),
+        &[
+            (TokenColor::Punctuation, "$"),
+            (TokenColor::Operator, "|"),
+            (TokenColor::Function, "printf"),
+            (TokenColor::String, r#""%.1f""#),
+        ],
+    );
+    assert_has(
+        r#"{{template "footer" .}}"#,
+        Some(gotmpl),
+        &[
+            (TokenColor::Keyword, "template"),
+            (TokenColor::String, r#""footer""#),
+        ],
+    );
+    assert_has(
+        r#"<option value="{{.Code}}" {{if .Selected}}selected{{end}}>"#,
+        Some(gotmpl),
+        &[
+            (TokenColor::Keyword, "option"),
+            (TokenColor::Attribute, "value"),
+            (TokenColor::Keyword, "if"),
+            (TokenColor::Keyword, "end"),
+        ],
+    );
+    // Multi-line Go template comment `{{/* ... */}}`.
+    let go_lines = ["{{/* opening", "middle", "close */ -}}<div>ok</div>"];
+    let g_states = gotmpl.compute_block_comment_states(&go_lines);
+    assert_eq!(g_states[1].markup, MarkupMultilineState::GoTplComment);
+    assert_eq!(g_states[2].markup, MarkupMultilineState::GoTplComment);
+    let g2_toks: Vec<(TokenColor, &str)> =
+        classify_line_with_state(go_lines[2], Some(gotmpl), None, g_states[2])
+            .into_iter()
+            .map(|t| (t.color, t.text))
+            .collect();
+    assert_roundtrip(go_lines[2], &g2_toks);
+    assert!(g2_toks.contains(&(TokenColor::Comment, "close */ -}}")));
+    assert!(g2_toks.contains(&(TokenColor::Keyword, "div")));
+
+    // Standard HTML profile must NOT treat template delimiters as template tags.
+    let html = lang_profile("html").expect("html profile registered");
+    for plain in ["{{ x }}", "{% if a %}", "{# comment #}"] {
+        assert_eq!(
+            colors_of(plain, Some(html)),
+            vec![(TokenColor::Default, plain)]
+        );
+    }
+}

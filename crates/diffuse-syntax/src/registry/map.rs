@@ -405,6 +405,9 @@ pub fn fence_lang_ext(tag: &str) -> &str {
             | "tsql" => return "sql",
             "graphql" | "gql" => return "graphql",
             "php" | "phtml" => return "php",
+            "jinja" | "jinja2" | "j2" | "django" | "nunjucks" | "njk" | "twig" => return "jinja",
+            "hbs" | "handlebars" | "mustache" => return "hbs",
+            "gotmpl" | "gohtml" | "tmpl" => return "gotmpl",
             "ignore" | "no_run" | "should_panic" | "compile_fail" => rust_implied = true,
             "text" | "txt" | "plaintext" | "console" | "log" => return "",
             _ if p.starts_with("edition") || p.starts_with("ignore_") => rust_implied = true,
@@ -480,10 +483,21 @@ pub const REGISTERED_EXTENSIONS: &[&str] = &[
     "gql",
     "php",
     "phtml",
+    "jinja",
+    "jinja2",
+    "j2",
+    "njk",
+    "twig",
+    "hbs",
+    "handlebars",
+    "mustache",
+    "tmpl",
+    "gotmpl",
+    "gohtml",
 ];
 
 /// Returns all distinct language profiles registered in the syntax system.
-pub fn all_registered_profiles() -> [&'static LangProfile; 26] {
+pub fn all_registered_profiles() -> [&'static LangProfile; 29] {
     static RS: LazyLock<LangProfile> = LazyLock::new(rust::profile);
     static WEB: LazyLock<LangProfile> = LazyLock::new(web::profile);
     static JSX: LazyLock<LangProfile> = LazyLock::new(web::jsx_profile);
@@ -510,11 +524,14 @@ pub fn all_registered_profiles() -> [&'static LangProfile; 26] {
     static GRAPHQL: LazyLock<LangProfile> = LazyLock::new(graphql::profile);
     static PHP: LazyLock<LangProfile> = LazyLock::new(markup::php_profile);
     static PHP_CODE: LazyLock<LangProfile> = LazyLock::new(php::php_code_profile);
+    static JINJA: LazyLock<LangProfile> = LazyLock::new(markup::jinja_profile);
+    static HBS: LazyLock<LangProfile> = LazyLock::new(markup::hbs_profile);
+    static GOTMPL: LazyLock<LangProfile> = LazyLock::new(markup::gotmpl_profile);
 
     [
         &*RS, &*WEB, &*JSX, &*PY, &*SH, &*C, &*CPP, &*GO, &*MD, &*TOML, &*YAML, &*JSON, &*MAKE,
         &*PERL, &*HTML, &*XML, &*CSS, &*VUE, &*SVELTE, &*ASTRO, &*SCSS, &*LESS, &*SQL, &*GRAPHQL,
-        &*PHP, &*PHP_CODE,
+        &*PHP, &*PHP_CODE, &*JINJA, &*HBS, &*GOTMPL,
     ]
 }
 
@@ -546,6 +563,9 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
         graphql,
         php,
         php_code,
+        jinja,
+        hbs,
+        gotmpl,
     ] = all_registered_profiles();
 
     // Fence ids are LANGUAGE names (` ```rust `); the profiles are keyed by
@@ -579,6 +599,9 @@ pub fn lang_profile(ext: &str) -> Option<&'static LangProfile> {
         "graphql" | "gql" => Some(graphql),
         "php" | "phtml" => Some(php),
         "php_code" => Some(php_code),
+        "jinja" | "jinja2" | "j2" | "njk" | "twig" => Some(jinja),
+        "hbs" | "handlebars" | "mustache" => Some(hbs),
+        "tmpl" | "gotmpl" | "gohtml" => Some(gotmpl),
         _ => None,
     }
 }

@@ -6,7 +6,7 @@
 - [x] **Step 2 (Action)** — [SCSS and Less stylesheet profiles](#step-2-action--scss-and-less-stylesheet-profiles)
 - [x] **Step 3 (Action)** — [Config and data key highlighting (YAML, TOML, JSON)](#step-3-action--config-and-data-key-highlighting-yaml-toml-json)
 - [x] **Step 4 (Action)** — [JS/TS template literal interpolation and JSX/TSX markup](#step-4-action--jsts-template-literal-interpolation-and-jsxtsx-markup)
-- [·] **Step 5 (Action)** — [HTML templates, PHP, GraphQL, and SQL profiles](#step-5-action--html-templates-php-graphql-and-sql-profiles)
+- [x] **Step 5 (Action)** — [HTML templates, PHP, GraphQL, and SQL profiles](#step-5-action--html-templates-php-graphql-and-sql-profiles)
 
 ## Executive Summary
 
@@ -17,7 +17,7 @@ HTML and XML/SVG already support multi-line `<style>` and `<script>` embedded re
 1. **Zero pipeline duplication**: Multi-line embedded regions (`.vue` / `.svelte` `<script lang="ts">`, `.astro` and Markdown frontmatter, `<?php ... ?>`) flow through `fence_regions`, `block_comment_states`, and `for_each_line_classified_token_with_context`.
 2. **Exact byte-for-byte text preservation**: Every inline delimiter, attribute quote, brace expression, and template block preserves exact input bytes (`sum(tok.text.len()) == line.len()`).
 3. **Host boundary integrity**: Host-language boundaries (HTML/XML tags such as `<style>`, `<script>`, `</style>`, `</script>`) retain host markup highlighting rather than being dimmed as `TokenColor::FenceBorder`; non-tag fences (Markdown `` ``` `` and Astro `---`) retain `FenceBorder`.
-4. **No golden regressions**: Every step preserves all existing golden corpora unless a deliberate visual improvement is reviewed and approved per [`tests/AGENTS.md`](../tests/AGENTS.md).
+4. **No golden regressions**: Every step preserves all existing golden corpora unless a deliberate visual improvement is reviewed and approved per [`tests/AGENTS.md`](../../tests/AGENTS.md).
 
 ---
 

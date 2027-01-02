@@ -578,13 +578,13 @@ impl LangProfile {
         comment::compute_hunk_side_comment_info(self, lines)
     }
 
-    /// Whether this profile uses the HTML/XML/SFC markup lexer (HTML, XML/SVG,
-    /// Vue, Svelte, Astro, PHP).
+    /// Whether this profile uses the HTML/XML/SFC/template markup lexer
+    /// (HTML, XML/SVG, Vue, Svelte, Astro, PHP, Jinja, Handlebars, Go templates).
     #[inline]
     pub fn is_markup(&self) -> bool {
         matches!(
             self.name,
-            "html" | "xml" | "vue" | "svelte" | "astro" | "php"
+            "html" | "xml" | "vue" | "svelte" | "astro" | "php" | "jinja" | "hbs" | "gotmpl"
         )
     }
 

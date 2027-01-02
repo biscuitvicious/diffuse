@@ -17,6 +17,7 @@ pub mod php;
 pub mod sql;
 pub mod style;
 pub mod table;
+pub mod template;
 pub mod token;
 
 pub use markdown::{
