@@ -33,17 +33,27 @@ fn is_asymmetric_delim(classifier: &diffuse_algo::UniversalDelimiterClassifier, 
     )
 }
 
-/// Dyck Partner Rehoming pass.
+/// Dyck Partner Rehoming + Depth-Preserving Outward Container Lift pass.
 ///
-/// Re-homes a matched asymmetric delimiter `(oi, ni)` onto the true unmatched
-/// Dyck partner of its matched counterpart when LCS accidentally stole the
-/// closing (or opening) delimiter from an adjacent pure-edit container (e.g.,
-/// `Complex.real(args.get(0).re())` matching `get(0)`'s `)` to `.re()`'s `)`).
+/// 1. Re-homes a matched asymmetric delimiter `(oi, ni)` onto the true
+///    unmatched Dyck partner of its matched counterpart when LCS accidentally
+///    stole the closing (or opening) delimiter from an adjacent pure-edit
+///    container (e.g., `Complex.real(args.get(0).re())` matching `get(0)`'s
+///    `)` to `.re()`'s `)`).
+/// 2. Lifts a matched balanced container pair `(o_open, n_open)` / `(o_close,
+///    n_close)` outward onto an enclosing unmatched balanced pair on the
+///    deeper side when doing so strictly reduces Dyck depth discordance while
+///    keeping both outer endpoints flush against the adjacent matched
+///    boundaries (zero new edit gaps — e.g., `new NumberExpr(tok.value());`
+///    -> `new NumberExpr(Complex.real(tok.value()));`).
+///
 /// Preserves strict monotonicity of `sorted_pairs` and never breaks an
 /// already-consistent matched delimiter pair.
-fn rehome_mispaired_delimiters(
+fn rehome_and_lift_delimiters(
     ot: &[&str],
     nt: &[&str],
+    d_old: &[u16],
+    d_new: &[u16],
     classifier: &diffuse_algo::UniversalDelimiterClassifier,
     sorted_pairs: &mut [(usize, usize)],
 ) {
@@ -137,6 +147,116 @@ fn rehome_mispaired_delimiters(
                 new_to_old[ni] = Some(o_true);
                 old_to_new[oi] = None;
                 old_to_new[o_true] = Some(ni);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Paired-delimiter depth-preserving outward lift.
+    loop {
+        let mut changed = false;
+        for open_idx in 0..sorted_pairs.len() {
+            let (o_open, n_open) = sorted_pairs[open_idx];
+            if !matches!(
+                classifier.classify(&ot[o_open]),
+                Some(diffuse_algo::DelimiterCategory::Open(_))
+            ) {
+                continue;
+            }
+            let (Some(o_close), Some(n_close)) = (p_old[o_open], p_new[n_open]) else {
+                continue;
+            };
+            if old_to_new[o_close] != Some(n_close) {
+                continue;
+            }
+            let cur_diff = d_old[o_open].abs_diff(d_new[n_open]);
+            if cur_diff == 0 {
+                continue;
+            }
+            let Ok(close_idx) = sorted_pairs.binary_search_by_key(&o_close, |&(o, _)| o) else {
+                continue;
+            };
+
+            if d_new[n_open] > d_old[o_open] {
+                let left_bound = if open_idx == 0 {
+                    0
+                } else {
+                    sorted_pairs[open_idx - 1].1 + 1
+                };
+                let right_bound = if close_idx + 1 == sorted_pairs.len() {
+                    nt.len()
+                } else {
+                    sorted_pairs[close_idx + 1].1
+                };
+                let Some(cand_open) = (left_bound..n_open).find(|&k| !token_is_ws(nt[k])) else {
+                    continue;
+                };
+                if nt[cand_open] != ot[o_open] {
+                    continue;
+                }
+                let Some(cand_close) = p_new[cand_open] else {
+                    continue;
+                };
+                if cand_close <= n_close
+                    || cand_close >= right_bound
+                    || nt[cand_close] != ot[o_close]
+                    || new_to_old[cand_open].is_some()
+                    || new_to_old[cand_close].is_some()
+                    || (cand_close + 1..right_bound).any(|k| !token_is_ws(nt[k]))
+                    || d_old[o_open].abs_diff(d_new[cand_open]) >= cur_diff
+                {
+                    continue;
+                }
+                sorted_pairs[open_idx].1 = cand_open;
+                sorted_pairs[close_idx].1 = cand_close;
+                old_to_new[o_open] = Some(cand_open);
+                old_to_new[o_close] = Some(cand_close);
+                new_to_old[n_open] = None;
+                new_to_old[n_close] = None;
+                new_to_old[cand_open] = Some(o_open);
+                new_to_old[cand_close] = Some(o_close);
+                changed = true;
+            } else {
+                let left_bound = if open_idx == 0 {
+                    0
+                } else {
+                    sorted_pairs[open_idx - 1].0 + 1
+                };
+                let right_bound = if close_idx + 1 == sorted_pairs.len() {
+                    ot.len()
+                } else {
+                    sorted_pairs[close_idx + 1].0
+                };
+                let Some(cand_open) = (left_bound..o_open).find(|&k| !token_is_ws(ot[k])) else {
+                    continue;
+                };
+                if ot[cand_open] != nt[n_open] {
+                    continue;
+                }
+                let Some(cand_close) = p_old[cand_open] else {
+                    continue;
+                };
+                if cand_close <= o_close
+                    || cand_close >= right_bound
+                    || ot[cand_close] != nt[n_close]
+                    || old_to_new[cand_open].is_some()
+                    || old_to_new[cand_close].is_some()
+                    || (cand_close + 1..right_bound).any(|k| !token_is_ws(ot[k]))
+                    || d_old[cand_open].abs_diff(d_new[n_open]) >= cur_diff
+                {
+                    continue;
+                }
+                sorted_pairs[open_idx].0 = cand_open;
+                sorted_pairs[close_idx].0 = cand_close;
+                new_to_old[n_open] = Some(cand_open);
+                new_to_old[n_close] = Some(cand_close);
+                old_to_new[o_open] = None;
+                old_to_new[o_close] = None;
+                old_to_new[cand_open] = Some(n_open);
+                old_to_new[cand_close] = Some(n_close);
                 changed = true;
             }
         }
@@ -819,7 +939,7 @@ impl<'a> AlignmentTape<'a> {
         );
 
         if coarsen_mode == crate::tape::mdl::CoarsenMode::RescueAndPolish {
-            rehome_mispaired_delimiters(&ot, &nt, &classifier, &mut sorted_pairs);
+            rehome_and_lift_delimiters(&ot, &nt, d_old, d_new, &classifier, &mut sorted_pairs);
         }
 
         let token_weight = |tokens: &[&str], idx: usize| -> f64 {

@@ -858,3 +858,96 @@ fn test_rehome_mispaired_delimiters_branches() {
     let plain = AlignmentTape::from_texts("alpha beta gamma", "alpha delta gamma", None);
     assert_eq!(fmt_runs(&plain), "alpha [-beta][+delta] gamma");
 }
+
+#[test]
+fn test_lift_depth_discordant_containers_branches() {
+    let fmt_runs = |tape: &AlignmentTape<'_>| -> String {
+        let mut out = String::new();
+        for run in tape.to_merged_runs() {
+            match run.kind {
+                RunKind::Ctx => out.push_str(run.text),
+                RunKind::Del | RunKind::MovedSrc => {
+                    out.push_str("[-");
+                    out.push_str(run.text);
+                    out.push(']');
+                }
+                RunKind::Add | RunKind::MovedTgt => {
+                    out.push_str("[+");
+                    out.push_str(run.text);
+                    out.push(']');
+                }
+            }
+        }
+        out
+    };
+
+    // Forward lift.
+    let fwd = AlignmentTape::from_texts(
+        "return new NumberExpr(tok.value());",
+        "return new NumberExpr(Complex.real(tok.value()));",
+        None,
+    );
+    assert_eq!(
+        fmt_runs(&fwd),
+        "return new NumberExpr([+Complex.real(]tok.value()[+)]);"
+    );
+
+    // Exact reverse lift (symmetric `old` side branch).
+    let rev = AlignmentTape::from_texts(
+        "return new NumberExpr(Complex.real(tok.value()));",
+        "return new NumberExpr(tok.value());",
+        None,
+    );
+    assert_eq!(
+        fmt_runs(&rev),
+        "return new NumberExpr([-Complex.real(]tok.value()[-)]);"
+    );
+
+    // Multi-level wrapping.
+    let multi = AlignmentTape::from_texts("foo(x)", "foo(a(b(x)))", None);
+    assert_eq!(fmt_runs(&multi), "foo([+a(b(]x[+))])");
+
+    // Sibling edits inside the wrapper.
+    let sib_r = AlignmentTape::from_texts("foo(x)", "foo(bar(x) + 1)", None);
+    assert_eq!(fmt_runs(&sib_r), "foo([+bar(]x[+) + 1])");
+    let sib_l = AlignmentTape::from_texts("foo(x)", "foo(1 + bar(x))", None);
+    assert_eq!(fmt_runs(&sib_l), "foo([+1 + bar(]x[+)])");
+
+    // Zero-gap-increase guard blocks non-flush outer wrapper (when inner
+    // `(tok.value())` is matched as a balanced pair, `foo` before `foo(`
+    // prevents splitting the insertion gap).
+    let non_flush = AlignmentTape::from_texts(
+        "let x = (tok.value());",
+        "let x = foo((tok.value()));",
+        None,
+    );
+    assert_eq!(fmt_runs(&non_flush), "let x = [+foo(](tok.value())[+)];");
+
+    // Monotonicity guard blocks outer wrapper around matched callee.
+    let mono = AlignmentTape::from_texts("let x = a(b(c));", "let x = d(a(b(c)));", None);
+    assert_eq!(fmt_runs(&mono), "let x = [+d(]a(b(c))[+)];");
+
+    // Evidence mode (`RescueOnly`) must NOT lift.
+    let ev = AlignmentTape::from_texts_for_evidence(
+        "return new NumberExpr(tok.value());",
+        "return new NumberExpr(Complex.real(tok.value()));",
+        None,
+        DEFAULT_TOKEN_PRODUCT_CAP,
+    );
+    assert_eq!(
+        fmt_runs(&ev),
+        "return new NumberExpr[+(Complex.real](tok.value())[+)];"
+    );
+
+    // Long line (> 64 tokens on both sides) exercises Vec heap fallback path.
+    let pad: String = (0..40).map(|i| format!("w{i} ")).collect();
+    let long_old = format!("{pad}return new NumberExpr(tok.value());");
+    let long_new = format!("{pad}return new NumberExpr(Complex.real(tok.value()));");
+    assert!(tokenize_line(&long_old).count() > 64);
+    assert!(tokenize_line(&long_new).count() > 64);
+    let long_tape = AlignmentTape::from_texts(&long_old, &long_new, None);
+    assert_eq!(
+        fmt_runs(&long_tape),
+        format!("{pad}return new NumberExpr([+Complex.real(]tok.value()[+)]);")
+    );
+}

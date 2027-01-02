@@ -7002,3 +7002,55 @@ fn test_calcus_java_4_2d_cascading_dyck_rehoming() {
     );
     assert_eq!(format_new_line(518), "[+                ][>)][+)][>;]");
 }
+
+#[test]
+fn test_calcus_java_4_depth_preserving_container_lift() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let (_, r4) = cached_pipeline_output("calcus/java-4");
+    let main = r4
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("calcus/java/src/main/java/calcus/Main.java"))
+        .expect("Main.java in calcus/java-4");
+    let row = main
+        .hunks
+        .iter()
+        .flat_map(|h| &h.rows)
+        .find(|r| r.old_line == Some(210) && r.new_line == Some(362))
+        .expect("row 210->362 in Main.java of calcus/java-4");
+    assert_eq!(row.kind, RowKind::Mod);
+
+    let mut merged: Vec<(RunKind, String)> = Vec::new();
+    for run in &row.runs {
+        if let Some((kind, text)) = merged.last_mut()
+            && *kind == run.kind
+        {
+            text.push_str(&run.text);
+        } else {
+            merged.push((run.kind, run.text.to_string()));
+        }
+    }
+    let mut out = String::new();
+    for (kind, text) in merged {
+        match kind {
+            RunKind::Ctx => out.push_str(&text),
+            RunKind::Del | RunKind::MovedSrc => {
+                out.push_str("[-");
+                out.push_str(&text);
+                out.push(']');
+            }
+            RunKind::Add | RunKind::MovedTgt => {
+                out.push_str("[+");
+                out.push_str(&text);
+                out.push(']');
+            }
+        }
+    }
+    assert_eq!(
+        out,
+        "                return new NumberExpr([+Complex.real(]tok.value()[+)]);"
+    );
+}
