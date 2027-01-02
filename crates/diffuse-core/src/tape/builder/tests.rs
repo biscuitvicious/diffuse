@@ -765,3 +765,96 @@ fn test_purge_partner_discordant_delimiters_branches() {
         format!("{pad}yield [-Math.exp(]args.get(0)[-)][+.exp()];")
     );
 }
+
+#[test]
+fn test_rehome_mispaired_delimiters_branches() {
+    let fmt_runs = |tape: &AlignmentTape<'_>| -> String {
+        let mut out = String::new();
+        for run in tape.to_merged_runs() {
+            match run.kind {
+                RunKind::Ctx => out.push_str(run.text),
+                RunKind::Del | RunKind::MovedSrc => {
+                    out.push_str("[-");
+                    out.push_str(run.text);
+                    out.push(']');
+                }
+                RunKind::Add | RunKind::MovedTgt => {
+                    out.push_str("[+");
+                    out.push_str(run.text);
+                    out.push(']');
+                }
+            }
+        }
+        out
+    };
+
+    // Forward closing-delimiter rehoming.
+    let fwd = AlignmentTape::from_texts(
+        "yield Math.ceil(args.get(0));",
+        "yield Complex.real(args.get(0).re());",
+        None,
+    );
+    assert_eq!(
+        fmt_runs(&fwd),
+        "yield [-Math.ceil][+Complex.real](args.get(0)[+.re()]);"
+    );
+
+    // Exact reverse closing-delimiter rehoming.
+    let rev = AlignmentTape::from_texts(
+        "yield Complex.real(args.get(0).re());",
+        "yield Math.ceil(args.get(0));",
+        None,
+    );
+    assert_eq!(
+        fmt_runs(&rev),
+        "yield [-Complex.real][+Math.ceil](args.get(0)[-.re()]);"
+    );
+
+    // Opening-delimiter rehoming (symmetric branch).
+    let open = AlignmentTape::from_texts(
+        "format_real(-0.0)",
+        "format_complex(Complex(-0.0, -0.0))",
+        None,
+    );
+    assert_eq!(
+        fmt_runs(&open),
+        "format_[-real][+complex]([+Complex(]-0.0[+, -0.0)])"
+    );
+    let open_rev = AlignmentTape::from_texts(
+        "format_complex(Complex(-0.0, -0.0))",
+        "format_real(-0.0)",
+        None,
+    );
+    assert_eq!(
+        fmt_runs(&open_rev),
+        "format_[-complex][+real]([-Complex(]-0.0[-, -0.0)])"
+    );
+
+    // Evidence mode (`RescueOnly`) must NOT rehome.
+    let ev = AlignmentTape::from_texts_for_evidence(
+        "yield Math.ceil(args.get(0));",
+        "yield Complex.real(args.get(0).re());",
+        None,
+        DEFAULT_TOKEN_PRODUCT_CAP,
+    );
+    assert_eq!(
+        fmt_runs(&ev),
+        "yield [-Math.ceil][+Complex.real](args.get(0[+).re(]));"
+    );
+
+    // Long line (> 64 tokens on both sides) exercises Vec heap fallback path.
+    let pad: String = (0..40).map(|i| format!("w{i} ")).collect();
+    let long_old = format!("{pad}yield Math.ceil(args.get(0));");
+    let long_new = format!("{pad}yield Complex.real(args.get(0).re());");
+    assert!(tokenize_line(&long_old).count() > 64);
+    assert!(tokenize_line(&long_new).count() > 64);
+    let long_tape = AlignmentTape::from_texts(&long_old, &long_new, None);
+    assert_eq!(
+        fmt_runs(&long_tape),
+        format!("{pad}yield [-Math.ceil][+Complex.real](args.get(0)[+.re()]);")
+    );
+
+    // Bracket-free line fast-return.
+    let plain = AlignmentTape::from_texts("alpha beta gamma", "alpha delta gamma", None);
+    assert_eq!(fmt_runs(&plain), "alpha [-beta][+delta] gamma");
+}

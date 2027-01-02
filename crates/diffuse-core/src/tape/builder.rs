@@ -25,6 +25,127 @@ fn truncate_for_trace(s: &str, max_len: usize) -> &str {
     }
 }
 
+#[inline]
+fn is_asymmetric_delim(classifier: &diffuse_algo::UniversalDelimiterClassifier, tok: &str) -> bool {
+    matches!(
+        classifier.classify(&tok),
+        Some(diffuse_algo::DelimiterCategory::Open(_) | diffuse_algo::DelimiterCategory::Close(_))
+    )
+}
+
+/// Dyck Partner Rehoming pass.
+///
+/// Re-homes a matched asymmetric delimiter `(oi, ni)` onto the true unmatched
+/// Dyck partner of its matched counterpart when LCS accidentally stole the
+/// closing (or opening) delimiter from an adjacent pure-edit container (e.g.,
+/// `Complex.real(args.get(0).re())` matching `get(0)`'s `)` to `.re()`'s `)`).
+/// Preserves strict monotonicity of `sorted_pairs` and never breaks an
+/// already-consistent matched delimiter pair.
+fn rehome_mispaired_delimiters(
+    ot: &[&str],
+    nt: &[&str],
+    classifier: &diffuse_algo::UniversalDelimiterClassifier,
+    sorted_pairs: &mut [(usize, usize)],
+) {
+    if !sorted_pairs
+        .iter()
+        .any(|&(oi, _)| is_asymmetric_delim(classifier, ot[oi]))
+    {
+        return;
+    }
+
+    let mut p_old_stack = [None; 64];
+    let mut p_old_vec = Vec::new();
+    let p_old: &[Option<usize>] = if ot.len() <= 64 {
+        diffuse_algo::compute_delimiter_partners_into(ot, classifier, &mut p_old_stack[..ot.len()]);
+        &p_old_stack[..ot.len()]
+    } else {
+        p_old_vec.resize(ot.len(), None);
+        diffuse_algo::compute_delimiter_partners_into(ot, classifier, &mut p_old_vec);
+        &p_old_vec
+    };
+
+    let mut p_new_stack = [None; 64];
+    let mut p_new_vec = Vec::new();
+    let p_new: &[Option<usize>] = if nt.len() <= 64 {
+        diffuse_algo::compute_delimiter_partners_into(nt, classifier, &mut p_new_stack[..nt.len()]);
+        &p_new_stack[..nt.len()]
+    } else {
+        p_new_vec.resize(nt.len(), None);
+        diffuse_algo::compute_delimiter_partners_into(nt, classifier, &mut p_new_vec);
+        &p_new_vec
+    };
+
+    let mut old_m_stack = [None; 64];
+    let mut old_m_vec = Vec::new();
+    let old_to_new: &mut [Option<usize>] = if ot.len() <= 64 {
+        &mut old_m_stack[..ot.len()]
+    } else {
+        old_m_vec.resize(ot.len(), None);
+        &mut old_m_vec
+    };
+
+    let mut new_m_stack = [None; 64];
+    let mut new_m_vec = Vec::new();
+    let new_to_old: &mut [Option<usize>] = if nt.len() <= 64 {
+        &mut new_m_stack[..nt.len()]
+    } else {
+        new_m_vec.resize(nt.len(), None);
+        &mut new_m_vec
+    };
+
+    for &(oi, ni) in sorted_pairs.iter() {
+        old_to_new[oi] = Some(ni);
+        new_to_old[ni] = Some(oi);
+    }
+
+    loop {
+        let mut changed = false;
+        for idx in 0..sorted_pairs.len() {
+            let (oi, ni) = sorted_pairs[idx];
+            if !is_asymmetric_delim(classifier, ot[oi]) {
+                continue;
+            }
+            if let Some(po) = p_old[oi]
+                && let Some(pn_true) = old_to_new[po]
+                && let Some(n_true) = p_new[pn_true]
+                && n_true != ni
+                && nt[n_true] == ot[oi]
+                && new_to_old[n_true].is_none()
+                && !p_new[ni].is_some_and(|pn_cur| new_to_old[pn_cur].is_some())
+                && (idx == 0 || sorted_pairs[idx - 1].1 < n_true)
+                && (idx + 1 == sorted_pairs.len() || n_true < sorted_pairs[idx + 1].1)
+            {
+                sorted_pairs[idx].1 = n_true;
+                old_to_new[oi] = Some(n_true);
+                new_to_old[ni] = None;
+                new_to_old[n_true] = Some(oi);
+                changed = true;
+                continue;
+            }
+            if let Some(pn) = p_new[ni]
+                && let Some(po_true) = new_to_old[pn]
+                && let Some(o_true) = p_old[po_true]
+                && o_true != oi
+                && ot[o_true] == nt[ni]
+                && old_to_new[o_true].is_none()
+                && !p_old[oi].is_some_and(|po_cur| old_to_new[po_cur].is_some())
+                && (idx == 0 || sorted_pairs[idx - 1].0 < o_true)
+                && (idx + 1 == sorted_pairs.len() || o_true < sorted_pairs[idx + 1].0)
+            {
+                sorted_pairs[idx].0 = o_true;
+                new_to_old[ni] = Some(o_true);
+                old_to_new[oi] = None;
+                old_to_new[o_true] = Some(ni);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
 /// Dyck Partner Homomorphism + Pure-Edit Container Closure gate.
 ///
 /// Purges matched asymmetric delimiters (`(`, `)`, `[`, `]`, `{`, `}`, etc.)
@@ -38,18 +159,9 @@ fn purge_partner_discordant_delimiters(
     classifier: &diffuse_algo::UniversalDelimiterClassifier,
     sorted_pairs: &mut Vec<(usize, usize)>,
 ) -> Vec<usize> {
-    let is_asymmetric_delim = |tok: &str| {
-        matches!(
-            classifier.classify(&tok),
-            Some(
-                diffuse_algo::DelimiterCategory::Open(_)
-                    | diffuse_algo::DelimiterCategory::Close(_)
-            )
-        )
-    };
     if !sorted_pairs
         .iter()
-        .any(|&(oi, _)| is_asymmetric_delim(ot[oi]))
+        .any(|&(oi, _)| is_asymmetric_delim(classifier, ot[oi]))
     {
         return Vec::new();
     }
@@ -104,7 +216,7 @@ fn purge_partner_discordant_delimiters(
     loop {
         to_remove.clear();
         for (idx, &(oi, ni)) in sorted_pairs.iter().enumerate() {
-            if !is_asymmetric_delim(ot[oi]) {
+            if !is_asymmetric_delim(classifier, ot[oi]) {
                 continue;
             }
             let (Some(po), Some(pn)) = (p_old[oi], p_new[ni]) else {
@@ -705,6 +817,10 @@ impl<'a> AlignmentTape<'a> {
             &mut sorted_pairs,
             coarsen_mode,
         );
+
+        if coarsen_mode == crate::tape::mdl::CoarsenMode::RescueAndPolish {
+            rehome_mispaired_delimiters(&ot, &nt, &classifier, &mut sorted_pairs);
+        }
 
         let token_weight = |tokens: &[&str], idx: usize| -> f64 {
             let t = tokens[idx];

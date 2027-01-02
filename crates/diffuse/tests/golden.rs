@@ -6863,3 +6863,72 @@ fn test_calcus_java_4_dyck_partner_closure() {
         "        if (![-Double.isFinite(]result[-)][+.isFinite()]) {"
     );
 }
+
+#[test]
+fn test_calcus_java_4_dyck_partner_rehoming() {
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let (_, r4) = cached_pipeline_output("calcus/java-4");
+    let format_file_row_runs = |rel_path: &str, old_line: u32, new_line: u32| -> String {
+        let file = r4
+            .files
+            .iter()
+            .find(|f| f.path == Path::new(rel_path))
+            .unwrap_or_else(|| panic!("missing file {rel_path} in calcus/java-4"));
+        let row = file
+            .hunks
+            .iter()
+            .flat_map(|h| &h.rows)
+            .find(|r| r.old_line == Some(old_line) && r.new_line == Some(new_line))
+            .unwrap_or_else(|| {
+                panic!("missing row {old_line}->{new_line} in {rel_path} of calcus/java-4")
+            });
+        assert_eq!(row.kind, RowKind::Mod);
+        let mut merged: Vec<(RunKind, String)> = Vec::new();
+        for run in &row.runs {
+            if let Some((kind, text)) = merged.last_mut()
+                && *kind == run.kind
+            {
+                text.push_str(&run.text);
+            } else {
+                merged.push((run.kind, run.text.to_string()));
+            }
+        }
+        let mut out = String::new();
+        for (kind, text) in merged {
+            match kind {
+                RunKind::Ctx => out.push_str(&text),
+                RunKind::Del | RunKind::MovedSrc => {
+                    out.push_str("[-");
+                    out.push_str(&text);
+                    out.push(']');
+                }
+                RunKind::Add | RunKind::MovedTgt => {
+                    out.push_str("[+");
+                    out.push_str(&text);
+                    out.push(']');
+                }
+            }
+        }
+        out
+    };
+
+    assert_eq!(
+        format_file_row_runs("calcus/java/src/main/java/calcus/Main.java", 313, 463),
+        "                yield [-Math.abs][+Complex.real](args.get(0)[+.modulus()]);"
+    );
+    assert_eq!(
+        format_file_row_runs("calcus/java/src/main/java/calcus/Main.java", 321, 471),
+        "                yield [-Math.ceil][+Complex.real](args.get(0)[+.re()]);"
+    );
+    assert_eq!(
+        format_file_row_runs("calcus/java/src/test/java/calcus/CalcusTest.java", 49, 56),
+        "        assertEq([-0.0][+\"0\"], Main.[+formatComplex(Main.]evaluate(\"log10(1)\")[+, 9)], \"log10(1)\");"
+    );
+    assert_eq!(
+        format_file_row_runs("calcus/java/src/test/java/calcus/CalcusTest.java", 50, 57),
+        "        assertEq([-1.0][+\"1\"], Main.[+formatComplex(Main.]evaluate(\"exp(0)\")[+, 9)], \"exp(0)\");"
+    );
+}
