@@ -702,31 +702,175 @@ fn kotlin_leading_ident(text: &str) -> Option<&str> {
     Some(&text[..len])
 }
 
-fn kotlin_has_paren_accessor_body(after_trimmed: &str) -> bool {
+fn kotlin_accessor_body_opener(tok: &str, after: &str) -> Option<(u8, usize)> {
+    let after_trimmed = skip_hws(after);
+    let lead = after.len() - after_trimmed.len();
     let bytes = after_trimmed.as_bytes();
-    if bytes.first() != Some(&b'(') {
-        return false;
-    }
-    let mut depth = 0usize;
-    for (i, &b) in bytes.iter().enumerate() {
-        match b {
-            b'(' => depth += 1,
-            b')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return matches!(
-                        skip_hws(&after_trimmed[i + 1..]).as_bytes().first(),
-                        Some(b'=' | b'{')
-                    );
+    let close_after = match tok {
+        "get" => after_trimmed.starts_with("()").then_some(2)?,
+        "set" => {
+            if bytes.first() != Some(&b'(') {
+                return None;
+            }
+            let mut depth = 0usize;
+            let mut close = None;
+            for (i, &b) in bytes.iter().enumerate() {
+                match b {
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close = Some(i + 1);
+                            break;
+                        }
+                    }
+                    _ => {}
                 }
             }
-            _ => {}
+            close?
         }
+        _ => return None,
+    };
+    let rest = &after_trimmed[close_after..];
+    let body = skip_hws(rest);
+    let op = *body.as_bytes().first()?;
+    if matches!(op, b'=' | b'{') {
+        Some((op, lead + close_after + (rest.len() - body.len())))
+    } else {
+        None
+    }
+}
+
+fn kotlin_in_single_line_accessor_body(text: &str, start: usize, profile: &LangProfile) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < start {
+        let b = bytes[i];
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            break;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            let Some(rest) = text.get(i..) else {
+                break;
+            };
+            i += scan_block_comment_continuation_end(rest, 1, true);
+            continue;
+        }
+        if let Some(lit_end) = skip_literal_bytes(bytes, i, profile) {
+            i = lit_end;
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let word_start = i;
+            i += 1;
+            while i < start && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let word = &text[word_start..i];
+            if !matches!(word, "get" | "set") {
+                continue;
+            }
+            let before_trimmed = text[..word_start].trim_end_matches([' ', '\t']);
+            if before_trimmed.ends_with('.')
+                || before_trimmed.ends_with("::")
+                || matches!(
+                    kotlin_prev_ident(before_trimmed),
+                    Some("val" | "var" | "fun")
+                )
+            {
+                continue;
+            }
+            let Some((opener, rel_pos)) = kotlin_accessor_body_opener(word, &text[i..]) else {
+                continue;
+            };
+            let body_abs = i + rel_pos;
+            if body_abs >= start {
+                continue;
+            }
+            let mut j = body_abs + 1;
+            let mut brace_depth = usize::from(opener == b'{');
+            let mut paren_depth = 0usize;
+            let mut bracket_depth = 0usize;
+            let mut terminated = false;
+            while j < start {
+                let c = bytes[j];
+                if c == b'/' && bytes.get(j + 1) == Some(&b'/') {
+                    terminated = true;
+                    break;
+                }
+                if c == b'/' && bytes.get(j + 1) == Some(&b'*') {
+                    let Some(rest) = text.get(j..) else {
+                        terminated = true;
+                        break;
+                    };
+                    j += scan_block_comment_continuation_end(rest, 1, true);
+                    continue;
+                }
+                if let Some(lit_end) = skip_literal_bytes(bytes, j, profile) {
+                    j = lit_end;
+                    continue;
+                }
+                match c {
+                    b'{' => brace_depth += 1,
+                    b'}' => {
+                        if opener == b'{' && brace_depth == 1 {
+                            terminated = true;
+                            break;
+                        }
+                        brace_depth = brace_depth.saturating_sub(1);
+                    }
+                    b'(' => paren_depth += 1,
+                    b')' => paren_depth = paren_depth.saturating_sub(1),
+                    b'[' => bracket_depth += 1,
+                    b']' => bracket_depth = bracket_depth.saturating_sub(1),
+                    b';' if opener == b'='
+                        && brace_depth == 0
+                        && paren_depth == 0
+                        && bracket_depth == 0 =>
+                    {
+                        terminated = true;
+                        break;
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            if !terminated {
+                return true;
+            }
+            i = j + 1;
+            continue;
+        }
+        i += 1;
     }
     false
 }
 
-fn is_kotlin_contextual_keyword(text: &str, start: usize, end: usize) -> bool {
+fn is_kotlin_dynamic_type(text: &str, start: usize, generic_pairs: &[(usize, usize)]) -> bool {
+    let before_trimmed = text[..start].trim_end_matches([' ', '\t']);
+    if before_trimmed.ends_with('.') || before_trimmed.ends_with("::") {
+        return false;
+    }
+    let prev_word = kotlin_prev_ident(before_trimmed);
+    if matches!(prev_word, Some("val" | "var" | "fun")) {
+        return false;
+    }
+    (before_trimmed.ends_with(':') && !before_trimmed.ends_with("?:"))
+        || prev_word == Some("as")
+        || before_trimmed
+            .strip_suffix('?')
+            .is_some_and(|s| kotlin_prev_ident(s.trim_end_matches([' ', '\t'])) == Some("as"))
+        || generic_pairs
+            .iter()
+            .any(|&(lt, gt)| lt < start && start < gt)
+}
+
+fn is_kotlin_contextual_keyword(
+    text: &str,
+    start: usize,
+    end: usize,
+    profile: &LangProfile,
+) -> bool {
     let tok = &text[start..end];
     let before_trimmed = text[..start].trim_end_matches([' ', '\t']);
     if before_trimmed.ends_with('.') || before_trimmed.ends_with("::") {
@@ -782,26 +926,15 @@ fn is_kotlin_contextual_keyword(text: &str, start: usize, end: usize) -> bool {
         }
         "init" => after_trimmed.starts_with('{'),
         "constructor" => after_trimmed.starts_with('('),
-        "get" => {
-            (after_trimmed.starts_with("()")
-                && matches!(
-                    skip_hws(&after_trimmed[2..]).as_bytes().first(),
-                    Some(b'=' | b'{')
-                ))
+        "get" | "set" => {
+            kotlin_accessor_body_opener(tok, after).is_some()
                 || (prev_word.is_some_and(is_kotlin_accessor_modifier)
                     && matches!(
                         after_trimmed.as_bytes().first(),
                         None | Some(b';' | b'(' | b'=' | b'{')
                     ))
         }
-        "set" => {
-            kotlin_has_paren_accessor_body(after_trimmed)
-                || (prev_word.is_some_and(is_kotlin_accessor_modifier)
-                    && matches!(
-                        after_trimmed.as_bytes().first(),
-                        None | Some(b';' | b'(' | b'=' | b'{')
-                    ))
-        }
+        "field" => kotlin_in_single_line_accessor_body(text, start, profile),
         "by" => {
             !before_trimmed.is_empty()
                 && !before_trimmed.ends_with(['(', ',', '=', ':', '{', ';'])
@@ -1690,7 +1823,11 @@ pub(super) fn for_each_code_token<'a>(
                     fn_expect = FnDeclExpect::None;
                 }
                 TokenColor::Default
-            } else if profile.is_builtin_type(tok) {
+            } else if profile.is_builtin_type(tok)
+                || (profile.name == "kotlin"
+                    && tok == "dynamic"
+                    && is_kotlin_dynamic_type(text, start, &generic_pairs))
+            {
                 if !in_go_recv {
                     fn_expect = FnDeclExpect::None;
                 }
@@ -1700,7 +1837,8 @@ pub(super) fn for_each_code_token<'a>(
                 || (profile.python_prefixed_strings
                     && tok == "type"
                     && is_python_type_alias_keyword(text, start, end, profile))
-                || (profile.name == "kotlin" && is_kotlin_contextual_keyword(text, start, end))
+                || (profile.name == "kotlin"
+                    && is_kotlin_contextual_keyword(text, start, end, profile))
             {
                 if !in_go_recv {
                     fn_expect = if profile.name == "rust" && tok == "macro_rules" {

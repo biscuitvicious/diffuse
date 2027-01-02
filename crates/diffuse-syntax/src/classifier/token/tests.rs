@@ -6711,4 +6711,112 @@ fn test_kotlin_syntax_highlighting() {
             (TokenColor::Default, "where"),
         ]
     );
+
+    // Kotlin/JS `dynamic` type in type positions vs. regular identifier/member/call.
+    for line in [
+        r#"val x: dynamic = js("1")"#,
+        "fun f(a: dynamic): dynamic?",
+        "val y = x as dynamic",
+        "val z = x as? dynamic",
+        "val xs: Array<dynamic>",
+        "val m: Map<String, out dynamic>",
+    ] {
+        let dyn_toks: Vec<(TokenColor, &str)> = colors_of(line, Some(kt))
+            .into_iter()
+            .filter(|&(_, t)| t == "dynamic")
+            .collect();
+        assert!(
+            !dyn_toks.is_empty() && dyn_toks.iter().all(|&(c, _)| c == TokenColor::Type),
+            "expected all `dynamic` as Type in {line:?}, got {dyn_toks:?}"
+        );
+    }
+    for line in [
+        "val dynamic = true",
+        "fun dynamic() = 1",
+        "obj.dynamic",
+        "Foo::dynamic",
+        "val x = a ?: dynamic",
+        "foo(dynamic)",
+        "if (a < dynamic && dynamic > b) {}",
+    ] {
+        let dyn_toks: Vec<(TokenColor, &str)> = colors_of(line, Some(kt))
+            .into_iter()
+            .filter(|&(_, t)| t == "dynamic")
+            .collect();
+        assert!(
+            !dyn_toks.is_empty()
+                && dyn_toks
+                    .iter()
+                    .all(|&(c, _)| !matches!(c, TokenColor::Type | TokenColor::Keyword)),
+            "expected `dynamic` as non-Type/non-Keyword in {line:?}, got {dyn_toks:?}"
+        );
+    }
+    assert_eq!(
+        colors_of("var x: dynamic = dynamic", Some(kt))
+            .into_iter()
+            .filter(|&(_, t)| t == "dynamic")
+            .collect::<Vec<_>>(),
+        vec![
+            (TokenColor::Type, "dynamic"),
+            (TokenColor::Default, "dynamic"),
+        ]
+    );
+
+    // Single-line property accessor backing `field` keyword vs. regular identifier.
+    for line in [
+        "val x: Int get() = field + 1",
+        "val x: String get() = field.trim()",
+        "var x: Int = 0; set(v) { if (v >= 0) field = v }",
+        "set(v) { field = v }",
+    ] {
+        let field_toks: Vec<(TokenColor, &str)> = colors_of(line, Some(kt))
+            .into_iter()
+            .filter(|&(_, t)| t == "field")
+            .collect();
+        assert_eq!(
+            field_toks,
+            vec![(TokenColor::Keyword, "field")],
+            "expected `field` as Keyword in {line:?}, got {field_toks:?}"
+        );
+    }
+    for line in [
+        "val field = 1",
+        "fun f() { field = 2 }",
+        "get() = obj.field",
+        "set(field) { this.x = 1 }",
+        r#"val s = "get() = " + field"#,
+        "args.get(0); field = 1",
+    ] {
+        let field_toks: Vec<(TokenColor, &str)> = colors_of(line, Some(kt))
+            .into_iter()
+            .filter(|&(_, t)| t == "field")
+            .collect();
+        assert!(
+            !field_toks.is_empty() && field_toks.iter().all(|&(c, _)| c == TokenColor::Default),
+            "expected `field` as Default in {line:?}, got {field_toks:?}"
+        );
+    }
+    assert_eq!(
+        colors_of(
+            "var x: Int = 0; set(v) { field = v }; val y = field",
+            Some(kt)
+        )
+        .into_iter()
+        .filter(|&(_, t)| t == "field")
+        .collect::<Vec<_>>(),
+        vec![
+            (TokenColor::Keyword, "field"),
+            (TokenColor::Default, "field"),
+        ]
+    );
+    assert_eq!(
+        colors_of("val x: Int get() = field; val y = field", Some(kt))
+            .into_iter()
+            .filter(|&(_, t)| t == "field")
+            .collect::<Vec<_>>(),
+        vec![
+            (TokenColor::Keyword, "field"),
+            (TokenColor::Default, "field"),
+        ]
+    );
 }
