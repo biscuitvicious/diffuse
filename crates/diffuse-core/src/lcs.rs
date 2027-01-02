@@ -17,6 +17,7 @@ pub use multiline::{
 };
 pub(crate) use pairs::{
     TokenContainerContext, filter_container_and_subword_pairs, lcs_pairs_anchored_vec_with_ctx,
+    lcs_pairs_anchored_vec_with_ctx_capped,
 };
 pub use pairs::{
     lcs_matched_chars_ids, lcs_pairs, lcs_pairs_anchored, lcs_pairs_ids, lcs_pairs_recursive,

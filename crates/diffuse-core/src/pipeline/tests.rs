@@ -715,6 +715,47 @@ fn test_pipeline_options_token_product_cap_controls_subword_granularity() {
 }
 
 #[test]
+fn test_long_markdown_table_row_pairs_as_mod_past_token_product_cap() {
+    let prefix = "shared_token ".repeat(260);
+    let suffix = " trailing_token".repeat(25);
+    let old_row =
+        format!("| `ProcessEnvironment` | `process_env.rs` | {prefix}old_clause{suffix} |");
+    let new_row =
+        format!("| `ProcessEnvironment` | `process_env.rs` | {prefix}new_clause{suffix} |");
+    assert!(
+        crate::lcs::tokenize_line(&old_row).count() * crate::lcs::tokenize_line(&new_row).count()
+            > crate::lcs::DEFAULT_TOKEN_PRODUCT_CAP
+    );
+    let diff = format!(
+        "diff --git a/AGENTS.md b/AGENTS.md\n--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1,1 +1,1 @@\n-{old_row}\n+{new_row}\n"
+    );
+    let out = run_pipeline_full(&diff, None, None, PipelineOptions::default());
+    let rows = &out.files[0].hunks[0].rows;
+    assert_eq!(
+        rows.len(),
+        1,
+        "long edited Markdown table row must pair into a single Mod row, got {} rows",
+        rows.len()
+    );
+    assert_eq!(rows[0].kind, crate::parse::RowKind::Mod);
+
+    // Genuinely unrelated long lines still stay pure Del + Add.
+    let old_unrel: String = (0..280).map(|i| format!("oldword{i} ")).collect();
+    let new_unrel: String = (0..280).map(|i| format!("newword{i} ")).collect();
+    let unrel_diff = format!(
+        "diff --git a/AGENTS.md b/AGENTS.md\n--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1,1 +1,1 @@\n-{old_unrel}\n+{new_unrel}\n"
+    );
+    let out_unrel = run_pipeline_full(&unrel_diff, None, None, PipelineOptions::default());
+    assert!(
+        out_unrel.files[0].hunks[0]
+            .rows
+            .iter()
+            .all(|r| r.kind == crate::parse::RowKind::Del || r.kind == crate::parse::RowKind::Add),
+        "unrelated long lines past cap must stay Del + Add"
+    );
+}
+
+#[test]
 fn test_pipeline_options_cluster_product_cap_controls_wholesale_fallback() {
     let mut diff = String::from(
         "diff --git a/test.rs b/test.rs\n--- a/test.rs\n+++ b/test.rs\n@@ -1,15 +1,15 @@\n",

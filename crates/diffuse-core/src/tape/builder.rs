@@ -7,7 +7,8 @@ use crate::{
     lcs::{
         DEFAULT_TOKEN_PRODUCT_CAP, PrecomputedLcsContext, TokenContainerContext, char_len,
         char_slice, filter_container_and_subword_pairs, lcs_pairs_anchored_vec_with_ctx,
-        raw_lcs_pairs_into_with_ctx, token_is_ws, tokenize_line,
+        lcs_pairs_anchored_vec_with_ctx_capped, raw_lcs_pairs_into_with_ctx, token_is_ws,
+        tokenize_line,
     },
     tape::{AlignmentTape, TapeChunk},
     token::{
@@ -96,16 +97,7 @@ impl<'a> AlignmentTape<'a> {
 
         let ot: Vec<&str> = tokenize_line(old_text).collect();
         let nt: Vec<&str> = tokenize_line(new_text).collect();
-
-        if ot.len() * nt.len() > cap {
-            if !old_text.is_empty() {
-                tape.push(TapeChunk::Strike(old_text));
-            }
-            if !new_text.is_empty() {
-                tape.push(TapeChunk::Fill(new_text));
-            }
-            return tape;
-        }
+        let full_exceeds_cap = ot.len().saturating_mul(nt.len()) > cap;
 
         let mut prefix = 0usize;
         while prefix < ot.len() && prefix < nt.len() && ot[prefix] == nt[prefix] {
@@ -238,6 +230,101 @@ impl<'a> AlignmentTape<'a> {
                 pairs.push((ot.len() - suffix + k, nt.len() - suffix + k));
             }
             pairs
+        } else if full_exceeds_cap {
+            let old_mid_end = ot.len() - suffix;
+            let new_mid_end = nt.len() - suffix;
+            let mid_old = old_mid_end - prefix;
+            let mid_new = new_mid_end - prefix;
+            if mid_old == 0 || mid_new == 0 {
+                span.record("strategy", "trimmed_affix");
+                let mut pairs = Vec::with_capacity(prefix + suffix);
+                for i in 0..prefix {
+                    pairs.push((i, i));
+                }
+                for k in 0..suffix {
+                    pairs.push((old_mid_end + k, new_mid_end + k));
+                }
+                pairs
+            } else {
+                let mid_ot = &ot[prefix..old_mid_end];
+                let mid_nt = &nt[prefix..new_mid_end];
+                let mut ids_old = TokenIdBuf::new();
+                let mut ids_new = TokenIdBuf::new();
+                let computed = entropy_anchors_with_dyck_and_ids(
+                    mid_ot,
+                    mid_nt,
+                    profile,
+                    &d_old[prefix..old_mid_end],
+                    &c_old[prefix..old_mid_end],
+                    &d_new[prefix..new_mid_end],
+                    &c_new[prefix..new_mid_end],
+                    &mut ids_old,
+                    &mut ids_new,
+                );
+                let ctx = PrecomputedLcsContext {
+                    depth_a: &d_old[prefix..old_mid_end],
+                    depth_b: &d_new[prefix..new_mid_end],
+                    container_a: &c_old[prefix..old_mid_end],
+                    container_b: &c_new[prefix..new_mid_end],
+                    ids_a: &ids_old,
+                    ids_b: &ids_new,
+                };
+                let mid_pairs = if !computed.is_empty() {
+                    span.record("anchors", tracing::field::debug(&computed));
+                    span.record("strategy", "trimmed_anchored");
+                    lcs_pairs_anchored_vec_with_ctx_capped(
+                        mid_ot,
+                        mid_nt,
+                        &computed,
+                        Some(ctx),
+                        cap,
+                    )
+                } else if mid_old.saturating_mul(mid_new) <= cap {
+                    span.record("strategy", "trimmed_raw");
+                    let mut v = Vec::with_capacity(mid_old.min(mid_new));
+                    raw_lcs_pairs_into_with_ctx(
+                        mid_ot,
+                        mid_nt,
+                        &ot[..prefix],
+                        &nt[..prefix],
+                        ot.get(old_mid_end).copied(),
+                        nt.get(new_mid_end).copied(),
+                        Some(ctx),
+                        0,
+                        0,
+                        &mut v,
+                    );
+                    Some(v)
+                } else {
+                    None
+                };
+                let Some(mid_pairs) = mid_pairs else {
+                    if !old_text.is_empty() {
+                        tape.push(TapeChunk::Strike(old_text));
+                    }
+                    if !new_text.is_empty() {
+                        tape.push(TapeChunk::Fill(new_text));
+                    }
+                    return tape;
+                };
+                let mut pairs = Vec::with_capacity(prefix + mid_pairs.len() + suffix);
+                for i in 0..prefix {
+                    pairs.push((i, i));
+                }
+                for (mi, mj) in mid_pairs {
+                    pairs.push((mi + prefix, mj + prefix));
+                }
+                for k in 0..suffix {
+                    pairs.push((old_mid_end + k, new_mid_end + k));
+                }
+                anchors = Some(
+                    computed
+                        .into_iter()
+                        .map(|(ai, bi)| (ai + prefix, bi + prefix))
+                        .collect(),
+                );
+                pairs
+            }
         } else {
             let mut ids_old = TokenIdBuf::new();
             let mut ids_new = TokenIdBuf::new();

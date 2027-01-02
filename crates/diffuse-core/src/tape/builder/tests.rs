@@ -554,3 +554,114 @@ fn test_line_722_chunks() {
         vec![TapeChunk::Strike(old), TapeChunk::Fill(new)]
     );
 }
+
+#[test]
+fn test_long_lines_exceeding_raw_token_product_cap_align_via_trimmed_middle_and_anchors() {
+    // 1. Single mid-line edit past cap (>500 tokens on both sides, so ot*nt > 250_000).
+    let prefix = "word ".repeat(280);
+    let suffix = " tail".repeat(25);
+    let old_mid = format!("| `Env` | {prefix}alpha_old{suffix} |");
+    let new_mid = format!("| `Env` | {prefix}beta_new_token{suffix} |");
+    assert!(
+        tokenize_line(&old_mid).count() * tokenize_line(&new_mid).count()
+            > DEFAULT_TOKEN_PRODUCT_CAP
+    );
+    let tape_mid = AlignmentTape::from_texts(&old_mid, &new_mid, None);
+    assert_eq!(tape_mid.project_old(), old_mid);
+    assert_eq!(tape_mid.project_new(), new_mid);
+    assert!(
+        tape_mid
+            .chunks
+            .iter()
+            .any(|c| matches!(c, TapeChunk::Keep(_))),
+        "single mid-line edit past cap must preserve Keep prefix/suffix: {:?}",
+        tape_mid.chunks
+    );
+    assert!(
+        tape_mid
+            .chunks
+            .iter()
+            .any(|c| matches!(c, TapeChunk::Strike(s) if *s == "alpha_old")),
+        "expected localized Strike(\"alpha_old\"), got {:?}",
+        tape_mid.chunks
+    );
+    assert!(
+        tape_mid
+            .chunks
+            .iter()
+            .any(|c| matches!(c, TapeChunk::Fill(s) if *s == "beta_new_token")),
+        "expected localized Fill(\"beta_new_token\"), got {:?}",
+        tape_mid.chunks
+    );
+
+    // 2. Pure mid-line insertion past cap (mid_old == 0, mid_new > 0).
+    let suffix_ins = "tail ".repeat(25);
+    let old_ins = format!("| `Pid` | {prefix}{suffix_ins}|");
+    let new_ins = format!("| `Pid` | {prefix}inserted_clause {suffix_ins}|");
+    assert!(
+        tokenize_line(&old_ins).count() * tokenize_line(&new_ins).count()
+            > DEFAULT_TOKEN_PRODUCT_CAP
+    );
+    let tape_ins = AlignmentTape::from_texts(&old_ins, &new_ins, None);
+    assert_eq!(tape_ins.project_old(), old_ins);
+    assert_eq!(tape_ins.project_new(), new_ins);
+    assert!(
+        !tape_ins
+            .chunks
+            .iter()
+            .any(|c| matches!(c, TapeChunk::Strike(_))),
+        "pure mid-line insertion past cap must have zero Strike chunks: {:?}",
+        tape_ins.chunks
+    );
+    assert!(
+        tape_ins
+            .chunks
+            .iter()
+            .any(|c| matches!(c, TapeChunk::Fill(s) if *s == "inserted_clause ")),
+        "expected localized Fill(\"inserted_clause \"), got {:?}",
+        tape_ins.chunks
+    );
+
+    // 3. Two localized edits near both ends of a long line with unique anchors in
+    //    between so even `mid_old * mid_new > cap`, yet each gap stays small.
+    let middle: String = (0..260)
+        .map(|i| {
+            let a = (b'a' + ((i / 26) % 26) as u8) as char;
+            let b = (b'a' + (i % 26) as u8) as char;
+            format!("term{a}{b} ")
+        })
+        .collect();
+    let old_ends = format!("start_old {middle}end_old");
+    let new_ends = format!("start_new {middle}end_new");
+    let ot_e = tokenize_line(&old_ends).count();
+    let nt_e = tokenize_line(&new_ends).count();
+    assert!(
+        ot_e * nt_e > DEFAULT_TOKEN_PRODUCT_CAP,
+        "test setup must exceed cap: {ot_e} * {nt_e}"
+    );
+    let tape_ends = AlignmentTape::from_texts(&old_ends, &new_ends, None);
+    assert_eq!(tape_ends.project_old(), old_ends);
+    assert_eq!(tape_ends.project_new(), new_ends);
+    assert!(
+        tape_ends
+            .chunks
+            .iter()
+            .any(|c| matches!(c, TapeChunk::Keep(s) if s.contains("termdw"))),
+        "anchored gaps past cap must align unchanged middle: {:?}",
+        tape_ends.chunks
+    );
+
+    // 4. Genuinely unrelated long lines exceeding cap still fall back wholesale.
+    let old_unrel: String = (0..280).map(|i| format!("oldtok{i} ")).collect();
+    let new_unrel: String = (0..280).map(|i| format!("newtok{i} ")).collect();
+    assert!(
+        tokenize_line(&old_unrel).count() * tokenize_line(&new_unrel).count()
+            > DEFAULT_TOKEN_PRODUCT_CAP
+    );
+    let tape_unrel = AlignmentTape::from_texts(&old_unrel, &new_unrel, None);
+    assert_eq!(
+        tape_unrel.chunks,
+        vec![TapeChunk::Strike(&old_unrel), TapeChunk::Fill(&new_unrel)],
+        "unrelated long lines past cap must still fall back wholesale"
+    );
+}

@@ -116,9 +116,34 @@ pub(crate) fn lcs_pairs_anchored_vec_with_ctx(
     anchors: &[(usize, usize)],
     precomputed: Option<PrecomputedLcsContext<'_>>,
 ) -> Vec<(usize, usize)> {
+    lcs_pairs_anchored_vec_impl(a, b, anchors, precomputed, None)
+        .expect("uncapped anchored LCS never overflows budget")
+}
+
+/// Anchored LCS alignment bounded by `gap_product_cap` across all
+/// inter-anchor DP gaps. Returns `None` if cumulative `gap_a * gap_b` exceeds
+/// `gap_product_cap`.
+pub(crate) fn lcs_pairs_anchored_vec_with_ctx_capped(
+    a: &[&str],
+    b: &[&str],
+    anchors: &[(usize, usize)],
+    precomputed: Option<PrecomputedLcsContext<'_>>,
+    gap_product_cap: usize,
+) -> Option<Vec<(usize, usize)>> {
+    lcs_pairs_anchored_vec_impl(a, b, anchors, precomputed, Some(gap_product_cap))
+}
+
+fn lcs_pairs_anchored_vec_impl(
+    a: &[&str],
+    b: &[&str],
+    anchors: &[(usize, usize)],
+    precomputed: Option<PrecomputedLcsContext<'_>>,
+    gap_product_cap: Option<usize>,
+) -> Option<Vec<(usize, usize)>> {
     let mut pairs = Vec::with_capacity(a.len().min(b.len()));
     let mut a_prev = 0;
     let mut b_prev = 0;
+    let mut budget_used = 0usize;
     for (anchor_idx, &(ai, bi)) in anchors.iter().enumerate() {
         let next_bounds = anchors
             .get(anchor_idx + 1)
@@ -128,6 +153,13 @@ pub(crate) fn lcs_pairs_anchored_vec_with_ctx(
             expand_anchor_span(a, b, None, None, (ai, bi), (a_prev, b_prev), next_bounds);
 
         if back_a > a_prev && back_b > b_prev {
+            if let Some(cap) = gap_product_cap {
+                let prod = (back_a - a_prev).saturating_mul(back_b - b_prev);
+                budget_used = budget_used.saturating_add(prod);
+                if budget_used > cap {
+                    return None;
+                }
+            }
             let sub_ctx = precomputed.map(|ctx| ctx.slice(a_prev..back_a, b_prev..back_b));
             raw_lcs_pairs_into_with_ctx(
                 &a[a_prev..back_a],
@@ -150,6 +182,13 @@ pub(crate) fn lcs_pairs_anchored_vec_with_ctx(
         b_prev = fwd_b + 1;
     }
     if a_prev < a.len() && b_prev < b.len() {
+        if let Some(cap) = gap_product_cap {
+            let prod = (a.len() - a_prev).saturating_mul(b.len() - b_prev);
+            budget_used = budget_used.saturating_add(prod);
+            if budget_used > cap {
+                return None;
+            }
+        }
         let sub_ctx = precomputed.map(|ctx| ctx.slice(a_prev..a.len(), b_prev..b.len()));
         raw_lcs_pairs_into_with_ctx(
             &a[a_prev..],
@@ -164,7 +203,7 @@ pub(crate) fn lcs_pairs_anchored_vec_with_ctx(
             &mut pairs,
         );
     }
-    pairs
+    Some(pairs)
 }
 
 /// The LCS over INTERNED token ids — the pairing's hot inner loop (D×A

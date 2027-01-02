@@ -443,13 +443,12 @@ fn test_long_json_record_subline_highlighting_with_raised_cap() {
     let old_line = "{\"t\":\"line\",\"kind\":\"mod\",\"newLine\":170,\"oldLine\":164,\"text\":\"      rewrites). Break only for syntax (no `undefined`, no dynamic typing)\",\"delText\":\"  Break only for syntax (no `undefined`, no dynamic typing) and naming\",\"spans\":{\"del\":[[0,2],[59,70]],\"add\":[[0,17]]},\"runs\":[{\"kind\":\"del\",\"text\":\"  \"},{\"kind\":\"add\",\"color\":\"text\",\"text\":\"      rewrites). \"},{\"kind\":\"common\",\"color\":\"text\",\"text\":\"Break only for syntax (no `undefined`, no dynamic typing)\"},{\"kind\":\"del\",\"text\":\" and naming\"}]}";
     let new_line = "{\"t\":\"line\",\"kind\":\"mod\",\"newLine\":170,\"oldLine\":164,\"text\":\"      rewrites). Break only for syntax (no `undefined`, no dynamic typing)\",\"delText\":\"  Break only for syntax (no `undefined`, no dynamic typing) and naming\",\"spans\":{\"del\":[[0,2],[59,70]],\"add\":[[0,17]]},\"runs\":[{\"kind\":\"add\",\"color\":\"text\",\"text\":\"    \"},{\"kind\":\"common\",\"color\":\"text\",\"text\":\"  \"},{\"kind\":\"add\",\"color\":\"text\",\"text\":\"rewrites). \"},{\"kind\":\"common\",\"color\":\"text\",\"text\":\"Break only for syntax (no `undefined`, no dynamic typing)\"},{\"kind\":\"del\",\"text\":\" and naming\"}]}";
 
-    // With old cap of 40,000: falls back to whole-line strike/fill:
+    // With cap of 40,000, prefix/suffix trimming keeps the differing middle
+    // well under budget and matches the 250,000-cap result:
     let ws_old_cap = word_spans_with_profile_and_cap(old_line, new_line, None, 40_000);
-    assert_eq!(ws_old_cap.del, vec![(0, old_line.chars().count())]);
-    assert_eq!(ws_old_cap.add, vec![(0, new_line.chars().count())]);
-
-    // With new cap of 250,000: produces granular subline spans:
     let ws_new_cap = word_spans_with_profile_and_cap(old_line, new_line, None, 250_000);
+    assert_eq!(ws_old_cap.del, ws_new_cap.del);
+    assert_eq!(ws_old_cap.add, ws_new_cap.add);
     assert_ne!(ws_new_cap.del, vec![(0, old_line.chars().count())]);
     assert_ne!(ws_new_cap.add, vec![(0, new_line.chars().count())]);
     assert!(!ws_new_cap.del.is_empty());
