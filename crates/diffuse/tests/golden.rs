@@ -2666,6 +2666,8 @@ corpus_tests!(web_meridian_5, "web/meridian-5", 12);
 corpus_tests!(web_solstice_2, "web/solstice-2", 5);
 corpus_tests!(web_solstice_3, "web/solstice-3", 6);
 corpus_tests!(web_solstice_4, "web/solstice-4", 6);
+corpus_tests!(web_dial_2, "web/dial-2", 9);
+corpus_tests!(web_dial_3, "web/dial-3", 9);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -5680,4 +5682,143 @@ fn test_web_solstice_inline_languages_and_svg_highlighting() {
     assert!(has_tok(&i4_rows, TokenColor::Keyword, "!important"));
     assert!(has_tok(&i4_rows, TokenColor::Attribute, "onfocus"));
     assert!(has_tok(&i4_rows, TokenColor::Function, "exportCatalog"));
+}
+
+#[test]
+fn test_web_dial_sfc_and_frontmatter_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let has_tok = |rows: &[&OutputRow], color: TokenColor, needle: &str| {
+        rows.iter().any(|r| {
+            r.runs
+                .iter()
+                .any(|run| run.color == color && run.text.trim() == needle)
+        })
+    };
+    let no_fbd = |rows: &[&OutputRow], label: &str| {
+        assert!(
+            !rows.iter().any(|r| r
+                .runs
+                .iter()
+                .any(|run| run.color == TokenColor::FenceBorder)),
+            "{label} must not dim markup tag boundaries as FenceBorder"
+        );
+    };
+
+    // `web/dial-2`: Vue directives/mustache, Svelte module script + control blocks,
+    // Astro frontmatter + dark/dusk theme CSS, Markdown YAML frontmatter + fenced Vue.
+    let (_, d2) = cached_pipeline_output("web/dial-2");
+    let vue2 = d2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/dial/src/components/SolarDial.vue"))
+        .expect("SolarDial.vue in web/dial-2");
+    let v2_rows: Vec<&OutputRow> = vue2.hunks.iter().flat_map(|h| &h.rows).collect();
+    no_fbd(&v2_rows, "web/dial-2 SolarDial.vue");
+    for attr in ["@click", ":class", "v-for", "#caption"] {
+        assert!(
+            has_tok(&v2_rows, TokenColor::Attribute, attr),
+            "expected `{attr}` Attribute in web/dial-2 SolarDial.vue"
+        );
+    }
+    assert!(has_tok(&v2_rows, TokenColor::Punctuation, "{{"));
+
+    let sv2 = d2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/dial/src/components/StationPanel.svelte"))
+        .expect("StationPanel.svelte in web/dial-2");
+    let s2_rows: Vec<&OutputRow> = sv2.hunks.iter().flat_map(|h| &h.rows).collect();
+    no_fbd(&s2_rows, "web/dial-2 StationPanel.svelte");
+    assert!(has_tok(&s2_rows, TokenColor::Keyword, "export const"));
+    for kw in ["#if", ":else if", "@const", "@html"] {
+        assert!(
+            has_tok(&s2_rows, TokenColor::Keyword, kw),
+            "expected `{kw}` Keyword in web/dial-2 StationPanel.svelte"
+        );
+    }
+
+    let layout2 = d2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/dial/src/layouts/Layout.astro"))
+        .expect("Layout.astro in web/dial-2");
+    let l2_rows: Vec<&OutputRow> = layout2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&l2_rows, TokenColor::FenceBorder, "---"));
+    assert!(has_tok(&l2_rows, TokenColor::Keyword, "@supports"));
+    assert!(has_tok(&l2_rows, TokenColor::Function, "oklch"));
+
+    let alm2 = d2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/dial/src/content/almanac.md"))
+        .expect("almanac.md in web/dial-2");
+    assert!(
+        alm2.fences.iter().any(|fg| fg.lang == "yaml"),
+        "expected YAML frontmatter fence in almanac.md: {:?}",
+        alm2.fences
+    );
+    assert!(
+        alm2.fences.iter().any(|fg| fg.lang == "vue"),
+        "expected Vue code fence in almanac.md: {:?}",
+        alm2.fences
+    );
+
+    // `web/dial-3`: Vue v-model/v-show, Svelte #await/:then/#key, Astro JSON-LD & @media print,
+    // Markdown TOML frontmatter + fenced Svelte/Astro.
+    let (_, d3) = cached_pipeline_output("web/dial-3");
+    let vue3 = d3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/dial/src/components/SolarDial.vue"))
+        .expect("SolarDial.vue in web/dial-3");
+    let v3_rows: Vec<&OutputRow> = vue3.hunks.iter().flat_map(|h| &h.rows).collect();
+    no_fbd(&v3_rows, "web/dial-3 SolarDial.vue");
+    assert!(has_tok(&v3_rows, TokenColor::Attribute, "v-model"));
+    assert!(has_tok(&v3_rows, TokenColor::Attribute, "v-show"));
+
+    let sv3 = d3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/dial/src/components/StationPanel.svelte"))
+        .expect("StationPanel.svelte in web/dial-3");
+    let s3_rows: Vec<&OutputRow> = sv3.hunks.iter().flat_map(|h| &h.rows).collect();
+    no_fbd(&s3_rows, "web/dial-3 StationPanel.svelte");
+    for kw in ["#await", ":then", "#key"] {
+        assert!(
+            has_tok(&s3_rows, TokenColor::Keyword, kw),
+            "expected `{kw}` Keyword in web/dial-3 StationPanel.svelte"
+        );
+    }
+
+    let layout3 = d3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/dial/src/layouts/Layout.astro"))
+        .expect("Layout.astro in web/dial-3");
+    let l3_rows: Vec<&OutputRow> = layout3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_tok(&l3_rows, TokenColor::Keyword, "@media print"));
+    assert!(has_tok(&l3_rows, TokenColor::String, "\"@context\""));
+    assert!(
+        layout3.fences.iter().any(|fg| fg.lang == "json"),
+        "expected JSON-LD fence in Layout.astro: {:?}",
+        layout3.fences
+    );
+
+    let notes3 = d3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("web/dial/src/content/notes.md"))
+        .expect("notes.md in web/dial-3");
+    for lang in ["toml", "svelte", "astro"] {
+        assert!(
+            notes3.fences.iter().any(|fg| fg.lang == lang),
+            "expected `{lang}` fence in notes.md: {:?}",
+            notes3.fences
+        );
+    }
 }
