@@ -12,6 +12,7 @@ pub mod c_family;
 pub mod config;
 pub mod css;
 pub mod go;
+pub mod graphql;
 pub mod makefile;
 pub mod markdown;
 pub mod markup;

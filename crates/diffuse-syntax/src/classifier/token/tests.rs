@@ -5013,3 +5013,278 @@ fn test_sql_syntax_highlighting() {
         "table/alias/index names after SQL DDL/clause keywords must not be Function: {table_toks:?}"
     );
 }
+
+#[test]
+fn test_graphql_syntax_highlighting() {
+    let assert_roundtrip = |line: &str, toks: &[(TokenColor, &str)]| {
+        let joined: String = toks.iter().map(|&(_, t)| t).collect();
+        assert_eq!(joined, line, "token stream must preserve exact input bytes");
+    };
+
+    let gql = lang_profile("graphql").expect("graphql profile registered");
+    assert_eq!(gql.name, "graphql");
+
+    for (line, expected) in [
+        (
+            "schema { query: Query mutation: Mutation subscription: Subscription }",
+            vec![
+                (TokenColor::Keyword, "schema"),
+                (TokenColor::Punctuation, "{"),
+                (TokenColor::Keyword, "query"),
+                (TokenColor::Punctuation, ":"),
+                (TokenColor::Type, "Query"),
+                (TokenColor::Keyword, "mutation"),
+                (TokenColor::Type, "Mutation"),
+                (TokenColor::Keyword, "subscription"),
+                (TokenColor::Type, "Subscription"),
+                (TokenColor::Punctuation, "}"),
+            ],
+        ),
+        (
+            "type Station implements Node & Timestamped @key(fields: \"id\") { id: ID! type: StationKind! input: RecordObservationInput! on: Boolean }",
+            vec![
+                (TokenColor::Keyword, "type"),
+                (TokenColor::Type, "Station"),
+                (TokenColor::Keyword, "implements"),
+                (TokenColor::Type, "Node"),
+                (TokenColor::Operator, "&"),
+                (TokenColor::Type, "Timestamped"),
+                (TokenColor::Attribute, "@key"),
+                (TokenColor::String, "\"id\""),
+                (TokenColor::Type, "ID"),
+                (TokenColor::Operator, "!"),
+                (TokenColor::Default, "type"),
+                (TokenColor::Type, "StationKind"),
+                (TokenColor::Default, "input"),
+                (TokenColor::Type, "RecordObservationInput"),
+                (TokenColor::Default, "on"),
+                (TokenColor::Type, "Boolean"),
+            ],
+        ),
+        (
+            "scalar UUID @specifiedBy(url: \"https://example.com\")",
+            vec![
+                (TokenColor::Keyword, "scalar"),
+                (TokenColor::Type, "UUID"),
+                (TokenColor::Attribute, "@specifiedBy"),
+                (TokenColor::String, "\"https://example.com\""),
+            ],
+        ),
+        (
+            "interface Node { id: ID! } union Event = A | B enum Sky { CLEAR @deprecated(reason: \"old\") } input Filter @oneOf { id: ID }",
+            vec![
+                (TokenColor::Keyword, "interface"),
+                (TokenColor::Keyword, "union"),
+                (TokenColor::Operator, "|"),
+                (TokenColor::Keyword, "enum"),
+                (TokenColor::Literal, "CLEAR"),
+                (TokenColor::Attribute, "@deprecated"),
+                (TokenColor::Keyword, "input"),
+                (TokenColor::Attribute, "@oneOf"),
+            ],
+        ),
+        (
+            "directive @rateLimit(maxCalls: Int! = 60) repeatable on FIELD_DEFINITION | OBJECT | INPUT_OBJECT",
+            vec![
+                (TokenColor::Keyword, "directive"),
+                (TokenColor::Attribute, "@rateLimit"),
+                (TokenColor::Type, "Int"),
+                (TokenColor::Operator, "="),
+                (TokenColor::Number, "60"),
+                (TokenColor::Keyword, "repeatable"),
+                (TokenColor::Keyword, "on"),
+                (TokenColor::Literal, "FIELD_DEFINITION"),
+                (TokenColor::Literal, "OBJECT"),
+                (TokenColor::Literal, "INPUT_OBJECT"),
+            ],
+        ),
+        (
+            "extend schema @link(url: \"https://specs.apollo.dev/federation/v2.9\", import: [\"@key\"])",
+            vec![
+                (TokenColor::Keyword, "extend"),
+                (TokenColor::Keyword, "schema"),
+                (TokenColor::Attribute, "@link"),
+                (TokenColor::Punctuation, "["),
+                (TokenColor::Punctuation, "]"),
+            ],
+        ),
+        (
+            "query StationOverview($region: RegionCode!, $limit: Int = 25, $after: String) { observations(first: $limit, direction: DESC) { ...StationCore ... on OpticalReading @defer(if: true) @stream(initialCount: 3) { id } } }",
+            vec![
+                (TokenColor::Keyword, "query"),
+                (TokenColor::Function, "StationOverview"),
+                (TokenColor::Type, "$region"),
+                (TokenColor::Type, "RegionCode"),
+                (TokenColor::Type, "$limit"),
+                (TokenColor::Number, "25"),
+                (TokenColor::Type, "$after"),
+                (TokenColor::Type, "String"),
+                (TokenColor::Function, "observations"),
+                (TokenColor::Literal, "DESC"),
+                (TokenColor::Operator, "..."),
+                (TokenColor::Type, "StationCore"),
+                (TokenColor::Keyword, "on"),
+                (TokenColor::Type, "OpticalReading"),
+                (TokenColor::Attribute, "@defer"),
+                (TokenColor::Literal, "true"),
+                (TokenColor::Attribute, "@stream"),
+                (TokenColor::Number, "3"),
+            ],
+        ),
+        (
+            "query Ping { check(lat: -32.3801, drift: 1.25e-3, ok: false, empty: null) } # trailing comment",
+            vec![
+                (TokenColor::Keyword, "query"),
+                (TokenColor::Function, "Ping"),
+                (TokenColor::Number, "-32.3801"),
+                (TokenColor::Number, "1.25e-3"),
+                (TokenColor::Literal, "false"),
+                (TokenColor::Literal, "null"),
+                (TokenColor::Comment, "# trailing comment"),
+            ],
+        ),
+        (
+            "fragment Core on Station { label: \"a\\\"b\", desc: \"\"\"hi \\\"\"\" there\"\"\" }",
+            vec![
+                (TokenColor::Keyword, "fragment"),
+                (TokenColor::Type, "Core"),
+                (TokenColor::Keyword, "on"),
+                (TokenColor::Type, "Station"),
+                (TokenColor::String, "\"a\\\"b\""),
+                (TokenColor::String, "\"\"\"hi \\\"\"\" there\"\"\""),
+            ],
+        ),
+    ] {
+        let toks = colors_of(line, Some(gql));
+        assert_roundtrip(line, &toks);
+        for want in expected {
+            assert!(
+                toks.contains(&want),
+                "GraphQL: expected {want:?} in {line:?}, got {toks:?}"
+            );
+        }
+    }
+
+    use crate::profile::GraphqlBlockStringState;
+
+    // Single-line standalone description renders CommonMark Markdown with GraphQL code spans.
+    let single_doc = r#""""Tracks **stations** via `@key` and [spec](https://graphql.org).""""#;
+    let doc_toks = colors_of(single_doc, Some(gql));
+    assert_roundtrip(single_doc, &doc_toks);
+    assert_eq!(doc_toks[0], (TokenColor::Comment, r#"""""#));
+    assert_eq!(
+        doc_toks[doc_toks.len() - 1],
+        (TokenColor::Comment, r#"""""#)
+    );
+    assert!(
+        doc_toks.contains(&(TokenColor::Bold, "stations")),
+        "{doc_toks:?}"
+    );
+    assert!(
+        doc_toks.contains(&(TokenColor::Attribute, "@key")),
+        "{doc_toks:?}"
+    );
+    assert!(
+        doc_toks.contains(&(TokenColor::Link, "spec")),
+        "{doc_toks:?}"
+    );
+    assert!(
+        doc_toks.contains(&(TokenColor::Url, "https://graphql.org")),
+        "{doc_toks:?}"
+    );
+
+    // Multi-line standalone `"""..."""` descriptions track `GraphqlBlockStringState::Doc`
+    // and render CommonMark Markdown with GraphQL inline code spans.
+    let doc_lines = [
+        r#""""opening description"#,
+        "# Overview",
+        "**bold** and `TelemetryEvent`",
+        "type NotKeyword",
+        r#"end with escaped \""" still doc"#,
+        r#"""" type Station { id: ID! }"#,
+    ];
+    let doc_states = gql.compute_block_comment_states(&doc_lines);
+    assert_eq!(doc_states[0].graphql, GraphqlBlockStringState::None);
+    assert_eq!(doc_states[1].graphql, GraphqlBlockStringState::Doc);
+    assert_eq!(doc_states[2].graphql, GraphqlBlockStringState::Doc);
+    assert_eq!(doc_states[3].graphql, GraphqlBlockStringState::Doc);
+    assert_eq!(doc_states[4].graphql, GraphqlBlockStringState::Doc);
+    assert_eq!(doc_states[5].graphql, GraphqlBlockStringState::Doc);
+    let doc_line_toks: Vec<Vec<(TokenColor, &str)>> = doc_lines
+        .iter()
+        .zip(doc_states)
+        .map(|(&line, st)| {
+            let toks: Vec<(TokenColor, &str)> = classify_line_with_state(line, Some(gql), None, st)
+                .into_iter()
+                .map(|t| (t.color, t.text))
+                .collect();
+            assert_roundtrip(line, &toks);
+            toks
+        })
+        .collect();
+    assert_eq!(doc_line_toks[0][0], (TokenColor::Comment, r#"""""#));
+    assert!(
+        doc_line_toks[1]
+            .iter()
+            .any(|&(c, _)| c != TokenColor::String),
+        "doc heading line must render as Markdown/Comment, got {:?}",
+        doc_line_toks[1]
+    );
+    assert!(
+        doc_line_toks[2].contains(&(TokenColor::Bold, "bold")),
+        "{:?}",
+        doc_line_toks[2]
+    );
+    assert!(
+        doc_line_toks[2].contains(&(TokenColor::Type, "TelemetryEvent")),
+        "{:?}",
+        doc_line_toks[2]
+    );
+    assert!(
+        doc_line_toks[3]
+            .iter()
+            .all(|&(c, t)| c == TokenColor::Comment || t.trim().is_empty()),
+        "prose keyword inside GraphQL doc must stay Comment: {:?}",
+        doc_line_toks[3]
+    );
+    assert!(
+        doc_line_toks[4]
+            .iter()
+            .all(|&(c, t)| c == TokenColor::Comment || t.trim().is_empty()),
+        "escaped triple-quote must not close GraphQL doc: {:?}",
+        doc_line_toks[4]
+    );
+    assert!(doc_line_toks[5].contains(&(TokenColor::Comment, r#"""""#)));
+    assert!(doc_line_toks[5].contains(&(TokenColor::Keyword, "type")));
+    assert!(doc_line_toks[5].contains(&(TokenColor::Type, "Station")));
+    assert!(doc_line_toks[5].contains(&(TokenColor::Type, "ID")));
+
+    // Value block strings (`notes: """`) track `GraphqlBlockStringState::Value` and stay String.
+    let val_lines = [
+        r#"  notes: """"#,
+        "# not a heading",
+        "**not bold** and `not code`",
+        r#"  """"#,
+    ];
+    let val_states = gql.compute_block_comment_states(&val_lines);
+    assert_eq!(val_states[0].graphql, GraphqlBlockStringState::None);
+    assert_eq!(val_states[1].graphql, GraphqlBlockStringState::Value);
+    assert_eq!(val_states[2].graphql, GraphqlBlockStringState::Value);
+    assert_eq!(val_states[3].graphql, GraphqlBlockStringState::Value);
+    let val_line_toks: Vec<Vec<(TokenColor, &str)>> = val_lines
+        .iter()
+        .zip(val_states)
+        .map(|(&line, st)| {
+            let toks: Vec<(TokenColor, &str)> = classify_line_with_state(line, Some(gql), None, st)
+                .into_iter()
+                .map(|t| (t.color, t.text))
+                .collect();
+            assert_roundtrip(line, &toks);
+            toks
+        })
+        .collect();
+    assert!(val_line_toks[0].contains(&(TokenColor::String, r#"""""#)));
+    assert_eq!(val_line_toks[1], vec![(TokenColor::String, val_lines[1])]);
+    assert_eq!(val_line_toks[2], vec![(TokenColor::String, val_lines[2])]);
+    assert_eq!(val_line_toks[3], vec![(TokenColor::String, val_lines[3])]);
+}

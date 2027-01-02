@@ -78,6 +78,8 @@ discipline for any change in golden output.
 | `web/solstice-react-3` | ✅ | ✅ | 0% validated | `web/solstice/react` stage 3: bare nested multi-line JSX tags, hyphenated/keyword attrs (`type`, `aria-live`, `aria-pressed`, `aria-sort`, `data-active`), child prose, HTML entities (`&mdash;`, `&#176;`), and CSV regex literal |
 | `data/sql-2` | ✅ | ✅ | 0% validated | `data/sql` stage 2: recursive station tree CTE, sliding window frames (`PRECEDING`, `CURRENT ROW`), `LATERAL` JSONB expansion, `FILTER` aggregates, generated column, GIN index, and materialized view |
 | `data/sql-3` | ✅ | ✅ | 0% validated | `data/sql` stage 3: `-- /* ... */` line comment, `EXPLAIN (ANALYZE, BUFFERS)`, `SIMILAR TO`, range-partitioned rollup table, PL/pgSQL `$$` trigger function (`:=`, `RAISE EXCEPTION`), and staged CTE upsert |
+| `data/graphql-2` | ✅ | ✅ | 0% validated | `data/graphql` stage 2: `TelemetryEvent` union, `Calibrated` interface, repeatable `@rateLimit`/`@auth` directives, `@oneOf` input, `@defer`/`@stream`, inline fragments, multi-line block strings, and `Subscription` root |
+| `data/graphql-3` | ✅ | ✅ | 0% validated | `data/graphql` stage 3: Apollo Federation v2 `federation.graphql` (`@link`, composite `@key`, `@shareable`, `@requires`, `@provides`, `@interfaceObject`, `@composeDirective`), composed fragments, introspection, and batch mutation |
 
 The terminal render walk in [`crates/diffuse/tests/golden.rs`](../crates/diffuse/tests/golden.rs) (`terminal_render_golden_walk`)
 covers the corpora; it locks `.pager.render.dark.txt`, `.pager.render.light.txt`,

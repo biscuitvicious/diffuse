@@ -154,9 +154,20 @@ impl JsxMultilineState {
     }
 }
 
+/// Multi-line `"""..."""` block-string state tracked across lines for GraphQL.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GraphqlBlockStringState {
+    #[default]
+    None,
+    /// Inside a value block string (preceded by code on its opening line, e.g. `notes: """`).
+    Value,
+    /// Inside a standalone SDL description block string (rendered as CommonMark Markdown).
+    Doc,
+}
+
 /// Incoming or outgoing nesting depth, doc-comment kind for `/* ... */`
 /// block comments, Perl multi-line construct state, HTML/XML markup state,
-/// and JSX/TSX multi-line frame state.
+/// JSX/TSX multi-line frame state, and GraphQL `"""..."""` block-string state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlockCommentState {
     pub depth: usize,
@@ -164,6 +175,7 @@ pub struct BlockCommentState {
     pub perl: PerlMultilineState,
     pub markup: MarkupMultilineState,
     pub jsx: JsxMultilineState,
+    pub graphql: GraphqlBlockStringState,
 }
 
 impl BlockCommentState {
@@ -179,6 +191,7 @@ impl BlockCommentState {
                 frames: [None; MAX_JSX_STACK],
                 len: 0,
             },
+            graphql: GraphqlBlockStringState::None,
         }
     }
 
@@ -194,6 +207,7 @@ impl BlockCommentState {
                 frames: [None; MAX_JSX_STACK],
                 len: 0,
             },
+            graphql: GraphqlBlockStringState::None,
         }
     }
 
@@ -209,6 +223,7 @@ impl BlockCommentState {
                 frames: [None; MAX_JSX_STACK],
                 len: 0,
             },
+            graphql: GraphqlBlockStringState::None,
         }
     }
 
@@ -228,6 +243,7 @@ impl BlockCommentState {
                 frames: [None; MAX_JSX_STACK],
                 len: 0,
             },
+            graphql: GraphqlBlockStringState::None,
         }
     }
 
@@ -253,6 +269,7 @@ impl BlockCommentState {
                 frames: [None; MAX_JSX_STACK],
                 len: 0,
             },
+            graphql: GraphqlBlockStringState::None,
         })
     }
 
@@ -268,6 +285,7 @@ impl BlockCommentState {
                 frames: [None; MAX_JSX_STACK],
                 len: 0,
             },
+            graphql: GraphqlBlockStringState::None,
         }
     }
 
@@ -283,6 +301,7 @@ impl BlockCommentState {
                 frames: [None; MAX_JSX_STACK],
                 len: 0,
             },
+            graphql: GraphqlBlockStringState::None,
         }
     }
 
@@ -298,6 +317,7 @@ impl BlockCommentState {
                 frames: [None; MAX_JSX_STACK],
                 len: 0,
             },
+            graphql: GraphqlBlockStringState::None,
         }
     }
 }
@@ -914,6 +934,83 @@ fn scan_markup_line_state(
     }
 }
 
+/// Advance GraphQL multi-line `"""..."""` block-string state across one line.
+fn scan_graphql_line_state(line: &str, state_in: BlockCommentState) -> LineCommentState {
+    let bytes = line.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut state = state_in.graphql;
+    let mut saw_doc_or_comment = state == GraphqlBlockStringState::Doc;
+    let mut has_code = false;
+
+    while i < len {
+        let b = bytes[i];
+        if state != GraphqlBlockStringState::None {
+            if state == GraphqlBlockStringState::Value {
+                has_code = true;
+            }
+            if b == b'\\' && i + 3 < len && &bytes[i + 1..i + 4] == b"\"\"\"" {
+                i += 4;
+                continue;
+            }
+            if i + 2 < len && &bytes[i..i + 3] == b"\"\"\"" {
+                state = GraphqlBlockStringState::None;
+                i += 3;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b == b'#' {
+            saw_doc_or_comment = true;
+            break;
+        }
+        if b == b'"' && i + 2 < len && &bytes[i..i + 3] == b"\"\"\"" {
+            if !has_code {
+                state = GraphqlBlockStringState::Doc;
+                saw_doc_or_comment = true;
+            } else {
+                state = GraphqlBlockStringState::Value;
+                has_code = true;
+            }
+            i += 3;
+            continue;
+        }
+        has_code = true;
+        if b == b'"' {
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(len);
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        i += 1;
+    }
+
+    let is_comment_only = saw_doc_or_comment && !has_code && !line.trim().is_empty();
+    LineCommentState {
+        state_in,
+        state_out: BlockCommentState {
+            graphql: state,
+            ..BlockCommentState::default()
+        },
+        is_comment_only,
+        saw_unmatched_close: false,
+    }
+}
+
 /// Scans one line's lexical comment state starting at `state_in`.
 pub(crate) fn scan_line_comment_state(
     profile: &LangProfile,
@@ -922,6 +1019,9 @@ pub(crate) fn scan_line_comment_state(
 ) -> LineCommentState {
     if profile.name == "perl" {
         return scan_perl_line_state(line, state_in);
+    }
+    if profile.name == "graphql" {
+        return scan_graphql_line_state(line, state_in);
     }
     if profile.is_markup() {
         let allow_braces = matches!(profile.name, "svelte" | "astro");
@@ -1085,6 +1185,7 @@ pub(crate) fn scan_line_comment_state(
             perl: PerlMultilineState::None,
             markup: MarkupMultilineState::None,
             jsx: JsxMultilineState::default(),
+            graphql: GraphqlBlockStringState::None,
         },
         is_comment_only,
         saw_unmatched_close,
@@ -1104,7 +1205,8 @@ pub(crate) fn compute_line_comment_info(
         out.push(LineCommentInfo {
             in_block_comment: state.state_in.depth > 0
                 || state.state_in.perl == PerlMultilineState::Pod
-                || state.state_in.markup == MarkupMultilineState::Comment,
+                || state.state_in.markup == MarkupMultilineState::Comment
+                || state.state_in.graphql == GraphqlBlockStringState::Doc,
             is_comment_only: state.is_comment_only,
         });
         state_in = state.state_out;
@@ -1219,7 +1321,8 @@ pub(crate) fn compute_hunk_side_comment_info(
         .map(|state| LineCommentInfo {
             in_block_comment: state.state_in.depth > 0
                 || state.state_in.perl == PerlMultilineState::Pod
-                || state.state_in.markup == MarkupMultilineState::Comment,
+                || state.state_in.markup == MarkupMultilineState::Comment
+                || state.state_in.graphql == GraphqlBlockStringState::Doc,
             is_comment_only: state.is_comment_only,
         })
         .collect()

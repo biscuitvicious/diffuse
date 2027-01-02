@@ -10,6 +10,7 @@ use regex::Regex;
 use super::{
     config::for_each_config_token,
     css::for_each_css_token,
+    graphql::for_each_graphql_token,
     jsx::for_each_jsx_token_with_state,
     makefile::MakefileState,
     markdown::{for_each_markdown_token_dyn_with_header, for_each_markdown_token_with_header},
@@ -985,6 +986,18 @@ fn for_each_classified_token_dyn<'a>(
     }
     if profile.name == "sql" {
         for_each_sql_token(text, profile, f);
+        return;
+    }
+    if profile.name == "graphql" {
+        let needs_header = block_comment_state.graphql
+            == crate::profile::GraphqlBlockStringState::Doc
+            || text.trim_start().starts_with("\"\"\"");
+        let is_header = if needs_header {
+            header_hint.resolve()
+        } else {
+            false
+        };
+        for_each_graphql_token(text, profile, is_header, block_comment_state.graphql, f);
         return;
     }
     if profile.name == "jsx" {

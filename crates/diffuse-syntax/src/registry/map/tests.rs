@@ -504,3 +504,19 @@ fn test_registered_extensions_resolve() {
         );
     }
 }
+
+#[test]
+fn test_graphql_profile_registration() {
+    assert_eq!(fence_lang_ext("graphql"), "graphql");
+    assert_eq!(fence_lang_ext("gql"), "graphql");
+    assert_eq!(lang_profile("graphql").map(|p| p.name), Some("graphql"));
+    assert_eq!(lang_profile("gql").map(|p| p.name), Some("graphql"));
+    assert_eq!(
+        lang_profile_for_path("schema.graphql").map(|p| p.name),
+        Some("graphql")
+    );
+    assert_eq!(
+        lang_profile_for_path("operations.gql").map(|p| p.name),
+        Some("graphql")
+    );
+}

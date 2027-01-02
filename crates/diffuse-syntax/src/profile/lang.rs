@@ -586,11 +586,12 @@ impl LangProfile {
     }
 
     /// Whether this language carries multi-line lexical state across lines
-    /// (`/* ... */` block comments, Perl POD / `qw(...)` / heredocs, or
-    /// HTML/XML/SFC comments, CDATA, and multi-line tags).
+    /// (`/* ... */` block comments, Perl POD / `qw(...)` / heredocs,
+    /// HTML/XML/SFC comments, CDATA, and multi-line tags, or GraphQL
+    /// `"""..."""` block strings).
     #[inline]
     pub fn has_multiline_lex_state(&self) -> bool {
-        self.block_comment || self.name == "perl" || self.is_markup()
+        self.block_comment || matches!(self.name, "perl" | "graphql") || self.is_markup()
     }
 
     /// Advances the incoming `/* ... */` block-comment state across `line`.

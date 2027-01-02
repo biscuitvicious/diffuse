@@ -2674,6 +2674,8 @@ corpus_tests!(web_solstice_react_2, "web/solstice-react-2", 7);
 corpus_tests!(web_solstice_react_3, "web/solstice-react-3", 8);
 corpus_tests!(data_sql_2, "data/sql-2", 4);
 corpus_tests!(data_sql_3, "data/sql-3", 4);
+corpus_tests!(data_graphql_2, "data/graphql-2", 4);
+corpus_tests!(data_graphql_3, "data/graphql-3", 5);
 
 #[test]
 fn test_scrollbar_grab_drag_dispatch_hunk_2_not_collapsed() {
@@ -6182,4 +6184,128 @@ fn test_data_sql_highlighting() {
         TokenColor::Function,
         "validate_observation"
     ));
+}
+
+#[test]
+fn test_data_graphql_highlighting() {
+    use diffuse::syntax::color::TokenColor;
+
+    if !is_golden_initialized() {
+        return;
+    }
+
+    let has_run = |rows: &[&OutputRow], color: TokenColor, needle: &str| {
+        rows.iter().any(|r| {
+            r.runs
+                .iter()
+                .any(|run| run.color == color && run.text.contains(needle))
+        })
+    };
+
+    // `data/graphql-2`: union, Calibrated interface, repeatable directives, @oneOf,
+    // @defer/@stream, inline fragments, multi-line block string, signed/scientific numbers.
+    let (_, r2) = cached_pipeline_output("data/graphql-2");
+    let s2 = r2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("data/graphql/schema.graphql"))
+        .expect("schema.graphql in data/graphql-2");
+    let s2_rows: Vec<&OutputRow> = s2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&s2_rows, TokenColor::Keyword, "directive"));
+    assert!(has_run(&s2_rows, TokenColor::Attribute, "@rateLimit"));
+    assert!(has_run(&s2_rows, TokenColor::Attribute, "@auth"));
+    assert!(has_run(&s2_rows, TokenColor::Attribute, "@oneOf"));
+    assert!(has_run(&s2_rows, TokenColor::Literal, "FIELD_DEFINITION"));
+    assert!(has_run(&s2_rows, TokenColor::Keyword, "union"));
+    assert!(has_run(&s2_rows, TokenColor::Type, "TelemetryEvent"));
+    let on_arg_row = s2_rows
+        .iter()
+        .find(|r| {
+            r.runs
+                .iter()
+                .map(|run| run.text.as_str())
+                .collect::<String>()
+                .contains("on: Boolean")
+        })
+        .expect("on: Boolean row in data/graphql-2 schema.graphql");
+    assert!(
+        on_arg_row
+            .runs
+            .iter()
+            .any(|run| run.color == TokenColor::Default && run.text.trim() == "on")
+    );
+
+    let o2 = r2
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("data/graphql/operations.gql"))
+        .expect("operations.gql in data/graphql-2");
+    let o2_rows: Vec<&OutputRow> = o2.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&o2_rows, TokenColor::Attribute, "@defer"));
+    assert!(has_run(&o2_rows, TokenColor::Attribute, "@stream"));
+    assert!(has_run(&o2_rows, TokenColor::Attribute, "@include"));
+    assert!(has_run(&o2_rows, TokenColor::Attribute, "@skip"));
+    assert!(has_run(&o2_rows, TokenColor::Operator, "..."));
+    assert!(has_run(&o2_rows, TokenColor::Number, "-32.3801"));
+    assert!(has_run(&o2_rows, TokenColor::Number, "20.8106"));
+    assert!(has_run(&o2_rows, TokenColor::String, "1.25e-3"));
+    assert!(has_run(&o2_rows, TokenColor::Literal, "null"));
+    assert!(has_run(
+        &o2_rows,
+        TokenColor::String,
+        "# Keep raw azimuth marker in note text; do not parse as comment."
+    ));
+    assert!(has_run(&o2_rows, TokenColor::Function, "LiveTelemetry"));
+
+    // `data/graphql-3`: Apollo Federation v2 overlay, composed fragments, introspection.
+    let (_, r3) = cached_pipeline_output("data/graphql-3");
+    let f3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("data/graphql/federation.graphql"))
+        .expect("federation.graphql in data/graphql-3");
+    let f3_rows: Vec<&OutputRow> = f3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(&f3_rows, TokenColor::Attribute, "@link"));
+    assert!(has_run(
+        &f3_rows,
+        TokenColor::Attribute,
+        "@composeDirective"
+    ));
+    assert!(has_run(&f3_rows, TokenColor::Attribute, "@key"));
+    assert!(has_run(&f3_rows, TokenColor::Attribute, "@shareable"));
+    assert!(has_run(&f3_rows, TokenColor::Attribute, "@requires"));
+    assert!(has_run(&f3_rows, TokenColor::Attribute, "@provides"));
+    assert!(has_run(&f3_rows, TokenColor::Attribute, "@interfaceObject"));
+    assert!(has_run(
+        &f3_rows,
+        TokenColor::Bold,
+        "Apollo Federation v2.9"
+    ));
+    assert!(has_run(&f3_rows, TokenColor::Attribute, "@link"));
+    assert!(has_run(&f3_rows, TokenColor::Type, "Station"));
+    assert!(has_run(&f3_rows, TokenColor::Link, "Federation v2"));
+    assert!(has_run(
+        &f3_rows,
+        TokenColor::Url,
+        "https://specs.apollo.dev/federation/v2.9"
+    ));
+
+    let o3 = r3
+        .files
+        .iter()
+        .find(|f| f.path == Path::new("data/graphql/operations.gql"))
+        .expect("operations.gql in data/graphql-3");
+    let o3_rows: Vec<&OutputRow> = o3.hunks.iter().flat_map(|h| &h.rows).collect();
+    assert!(has_run(
+        &o3_rows,
+        TokenColor::Function,
+        "TelemetryIntrospection"
+    ));
+    assert!(has_run(
+        &o3_rows,
+        TokenColor::Function,
+        "BatchRecordObservations"
+    ));
+    assert!(has_run(&o3_rows, TokenColor::Type, "TelemetryEnvelope"));
+    assert!(has_run(&o3_rows, TokenColor::Type, "CalibratedMetrics"));
 }

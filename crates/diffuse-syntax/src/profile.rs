@@ -15,8 +15,8 @@ pub use block::{
     KEYWORDS_TRAILING_DELIMITERS, PropertySyntax, default_is_continuation_phrase,
 };
 pub use comment::{
-    BlockCommentState, JsxFrame, JsxMultilineState, LineCommentInfo, MarkupMultilineState,
-    PerlMultilineState,
+    BlockCommentState, GraphqlBlockStringState, JsxFrame, JsxMultilineState, LineCommentInfo,
+    MarkupMultilineState, PerlMultilineState,
 };
 pub use delimiters::{
     is_closing_delimiter_char, is_delimiter_char, is_delimiter_run, is_opening_delimiter_char,

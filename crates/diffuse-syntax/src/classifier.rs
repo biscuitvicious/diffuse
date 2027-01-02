@@ -8,6 +8,7 @@
 
 pub mod config;
 pub mod css;
+pub mod graphql;
 pub mod jsx;
 pub mod makefile;
 pub mod markdown;
